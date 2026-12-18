@@ -1,7 +1,7 @@
 import {BUILDING_ASSETS,FACADE_ATLAS,buildingTags} from './building-assets.mjs';
 import {buildingIdentity,positiveMetres} from './building-dimensions.mjs';
 import {compileDistrictBoundaries,districtAt} from './arrival-banner.mjs';
-import {SCENIC_COMPOUNDS} from './scenic-compounds-data.mjs';
+import {SCENIC_HISTORIC_FACADE_META} from './scenic-compounds-loader.mjs';
 import {regionContains} from './surface-openings.mjs';
 import {CENTRAL_COURT} from './wuyi-place.mjs';
 import {sharedFacadeRecipe} from './shared-building-visuals.mjs';
@@ -11,7 +11,7 @@ const HISTORIC_FACADE_SITES=new Map([
   [22,['chaozong-historic-street']],
   [23,['taiping-historic-street','jiayi-front']],
 ].map(([profile,ids])=>[profile,ids.map(id=>{
-  const {sourceKeys,sourceRegion}=SCENIC_COMPOUNDS.sites.find(site=>site.id===id);
+  const {sourceKeys,sourceRegion}=SCENIC_HISTORIC_FACADE_META[id];
   return {sourceKeys:new Set(sourceKeys),sourceRegion};
 })]));
 

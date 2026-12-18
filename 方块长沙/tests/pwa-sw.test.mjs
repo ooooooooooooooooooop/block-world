@@ -335,3 +335,37 @@ test('built sw.js precaches the offline economy closure and excludes lazy room m
   await builtSw.event('activate');
   assert.ok(!(await builtSw.caches.keys()).includes('bw-shell-development-2'));
 });
+
+test('versioned stylesheet and home cover URLs precache and serve offline without 404', async () => {
+  const scope = new URL('beta/', origin).href;
+  const entry = './assets/bundles/app-ABCDE234.js';
+  const versionedScript = source
+    .replace('const SMALL_SHELL = false', 'const SMALL_SHELL = true')
+    .replace('/* publicEntries */ []', JSON.stringify([entry]))
+    .replace(/\/\* buildModules \*\/ \[[^\]]*\]/, JSON.stringify([entry]))
+    .replaceAll("'./styles.css'", "'./styles.css?v=12345678'")
+    .replaceAll("'./assets/ui/home/landscape.webp'", "'./assets/ui/home/landscape.webp?v=abcdef0123'")
+    .replaceAll("'./assets/ui/home/portrait.webp'", "'./assets/ui/home/portrait.webp?v=9876543210'");
+  const sw = worker(versionedScript, scope);
+  const requested = [];
+  sw.setNetwork(url => { requested.push(url); return new Response('cached:' + url); });
+  await sw.event('install');
+  for (const rel of [
+    'styles.css?v=12345678',
+    'assets/ui/home/landscape.webp?v=abcdef0123',
+    'assets/ui/home/portrait.webp?v=9876543210',
+  ]) {
+    const full = new URL(rel, scope).href;
+    assert.ok(requested.includes(full), 'install missed ' + rel);
+  }
+  sw.setNetwork(() => { throw new TypeError('offline'); });
+  for (const rel of [
+    'styles.css?v=12345678',
+    'assets/ui/home/landscape.webp?v=abcdef0123',
+    'assets/ui/home/portrait.webp?v=9876543210',
+  ]) {
+    const res = await sw.fetch(rel);
+    assert.equal(res.status, 200, rel);
+    assert.equal(await res.text(), 'cached:' + new URL(rel, scope).href);
+  }
+});

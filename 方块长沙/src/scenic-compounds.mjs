@@ -1,13 +1,31 @@
-import {SCENIC_COMPOUNDS} from './scenic-compounds-data.mjs';
+import {
+  SCENIC_COMPOUNDS,
+  COMPOUND_BINDINGS,
+  ensureScenicCompoundsLoaded,
+  getLoadedScenicCompounds,
+  hasScenicCompoundOverlap,
+  isScenicCompoundsLoaded,
+  onScenicCompoundsLoaded,
+} from './scenic-compounds-loader.mjs';
 import {compoundLevels} from './source-architecture.mjs';
 import {poiObjectId} from './place-bindings.mjs';
 import {regionContains} from './surface-openings.mjs';
-export {SCENIC_COMPOUNDS};
-export const COMPOUND_BINDINGS=SCENIC_COMPOUNDS.sites;
+export {
+  SCENIC_COMPOUNDS,
+  COMPOUND_BINDINGS,
+  ensureScenicCompoundsLoaded,
+  getLoadedScenicCompounds,
+  isScenicCompoundsLoaded,
+  onScenicCompoundsLoaded,
+};
 export const COMPOUND_DRY_GROUND=COMPOUND_BINDINGS.flatMap(s=>s.dryGroundRegions??[]);
 // Source-bound placements use the existing environment factory and one tile
 // owner. Their feet follow the same current grading as the public assembly.
 export function compoundEnvironmentObjects(entry,heightAt){
+ if(!isScenicCompoundsLoaded()){
+  if(hasScenicCompoundOverlap(entry))void ensureScenicCompoundsLoaded();
+  return[];
+ }
  const size=entry.terrain.size;
  return COMPOUND_BINDINGS.flatMap(s=>(s.environmentObjects??[]).filter(o=>o.x>=entry.originX&&o.x<entry.originX+size&&o.z>=entry.originZ&&o.z<entry.originZ+size).map(o=>{const y=heightAt(o.x,o.z);if(!Number.isFinite(y)||!o.id||o.objectId!==s.objectId)throw new RangeError('Invalid compound environment placement');return{...o,y};}));
 }
@@ -24,6 +42,11 @@ export function compoundAirClearances(entry){
  return COMPOUND_BINDINGS.flatMap(s=>s.extras.filter(e=>e.kind==='gondola-span').flatMap((e,j)=>e.points.slice(1).map((to,i)=>({id:s.id+':air:'+j+':'+i,objectId:s.objectId,source:s.source,from:e.points[i],to,width:5.6,below:4.1,above:.3})))).filter(c=>Math.max(c.from[0],c.to[0])+12>=x&&Math.min(c.from[0],c.to[0])-12<x+size&&Math.max(c.from[2],c.to[2])+12>=z&&Math.min(c.from[2],c.to[2])-12<z+size);
 }
 export function compoundSitesForEntry(entry){
+ if(!hasScenicCompoundOverlap(entry))return[];
+ if(!isScenicCompoundsLoaded()){
+  void ensureScenicCompoundsLoaded();
+  return[];
+ }
  const size=entry.terrain.size,x0=entry.originX,z0=entry.originZ;
  return COMPOUND_BINDINGS.filter(s=>s.sourceBounds[0]-4<x0+size&&s.sourceBounds[2]+4>x0&&s.sourceBounds[1]-4<z0+size&&s.sourceBounds[3]+4>z0).map(s=>({...s,renderOwner:s.owner===entry.key,appearance:{palette:s.palette},levels:compoundLevels(s).levels,platform:{region:s.sourceRegion,mountY:s.baseY-.18,topY:s.baseY,bottomY:Math.min(...s.floors.map(f=>f.bottom))}}));
 }

@@ -1,5 +1,5 @@
 import {PHOTO_LOOKOUTS} from './city-experience.mjs';
-import {SCENIC_COMPOUNDS} from './scenic-compounds-data.mjs';
+import {TAIPING_AMAN_ANCHOR} from './scenic-compounds-loader.mjs';
 import {WUYI_PATHS} from './wuyi-site.mjs';
 import {COURT_TRANSIT} from './wuyi-transit.mjs';
 import {COURT_SECTION} from './wuyi-place.mjs';
@@ -7,8 +7,6 @@ import {COURT_SECTION} from './wuyi-place.mjs';
 const bilingual = (zh, en) => Object.freeze({zh, en});
 const translate = (text, locale) => String(locale).startsWith('en') ? text.en : text.zh;
 const southPath = WUYI_PATHS.find(path => path.id === 'south-promenade');
-const taiping = SCENIC_COMPOUNDS.sites.find(site => site.id === 'taiping-historic-street');
-const taipingPath = taiping.paths.find(path => path.id === 'source-445814171');
 const foyer = COURT_TRANSIT.paths.find(path => path.spaceId === 'wuyi-portal-6D');
 const [zhouX, zhouZ] = southPath.points[29];
 
@@ -26,8 +24,8 @@ export const NAMED_NPCS = Object.freeze({
       spaceId:foyer.spaceId, source:foyer.id, estimated:true}, 0x566d83),
   aman: character('aman', bilingual('阿满','Aman'), bilingual('太平街画师','Taiping Street painter'),
     bilingual('话少，会记住别人随口说的小事','Quiet, remembers details people mention in passing'), bilingual('这笔我记得','I remember that stroke'),
-    {x:taipingPath.points[1].point[0], z:taipingPath.points[1].point[1], y:taiping.baseY,
-      bind:'outdoor-ground', source:taipingPath.sourceKey}, 0x9c7658),
+    {x:TAIPING_AMAN_ANCHOR.x, z:TAIPING_AMAN_ANCHOR.z, y:TAIPING_AMAN_ANCHOR.y,
+      bind:'outdoor-ground', source:TAIPING_AMAN_ANCHOR.source}, 0x9c7658),
 });
 
 // Preserve the existing quest and portrait keys when the world reports a character ID.

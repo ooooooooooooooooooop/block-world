@@ -15,12 +15,20 @@ uniform sampler2D uDepth;
 uniform mat4 uProjection;
 uniform mat4 uInverseProjection;
 uniform vec2 uSize;
+vec3 sanitizeRgb(vec3 c, float hi) {
+  return vec3(
+    (c.r >= 0.0 && c.r <= hi) ? c.r : 0.0,
+    (c.g >= 0.0 && c.g <= hi) ? c.g : 0.0,
+    (c.b >= 0.0 && c.b <= hi) ? c.b : 0.0
+  );
+}
 float reflectivity(vec2 p) {
   return clamp(1.0 - texture2D(uColor,p).a, 0.0, 1.0);
 }
 vec3 viewPoint(vec2 p, float depth) {
   vec4 position = uInverseProjection * vec4(p*2.0-1.0, depth*2.0-1.0, 1.0);
-  return position.xyz / position.w;
+  float safeW = abs(position.w) > 1e-5 ? position.w : (position.w < 0.0 ? -1e-5 : 1e-5);
+  return position.xyz / safeW;
 }
 float viewDepth(vec2 p) {
   return -viewPoint(p, texture2D(uDepth,p).r).z;
@@ -33,14 +41,16 @@ uniform float uNear;
 
 vec2 projectPoint(vec3 p) {
   vec4 clip = uProjection * vec4(p,1.0);
-  return clip.xy/clip.w*0.5+0.5;
+  float safeW = abs(clip.w) > 1e-5 ? clip.w : (clip.w < 0.0 ? -1e-5 : 1e-5);
+  return clip.xy/safeW*0.5+0.5;
 }
 float edgeDistance(vec2 p) {
   vec2 edge = min(p,1.0-p);
   return min(edge.x,edge.y);
 }
 float separation(vec2 uv, float inverseDepth) {
-  return 1.0/inverseDepth-viewDepth(uv);
+  float safeInv = abs(inverseDepth) > 1e-4 ? inverseDepth : (inverseDepth < 0.0 ? -1e-4 : 1e-4);
+  return 1.0/safeInv-viewDepth(uv);
 }
 void main() {
   gl_FragColor = vec4(0.0);
@@ -83,7 +93,9 @@ void main() {
         else hi=mid;
       }
       vec2 hit = mix(a,b,hi);
-      float hitDepth = 1.0/mix(za,zb,hi);
+      float hitInv = mix(za,zb,hi);
+      float safeHitInv = abs(hitInv) > 1e-4 ? hitInv : (hitInv < 0.0 ? -1e-4 : 1e-4);
+      float hitDepth = 1.0/safeHitInv;
       float error = hitDepth-viewDepth(hit);
       float thickness = clamp(0.055+hitDepth*0.008,0.12,2.4);
       if (error <= thickness && length(hit-vUv) > 2.0/uSize.y && reflectivity(hit) < 0.045) {
@@ -106,6 +118,7 @@ uniform float uBloomAvailable;
 uniform vec2 uTraceSize;
 void main() {
   vec4 base = texture2D(uColor,vUv);
+  base.rgb = sanitizeRgb(base.rgb, 64.0);
   gl_FragColor = base;
   float strength = clamp(1.0-base.a,0.0,0.80);
   if (strength < 0.045 || texture2D(uDepth,vUv).r >= 0.999999) return;
@@ -118,13 +131,14 @@ void main() {
   // contains the upsampled pyramid, available without a separate blur pass.
   float roughness = 1.0-smoothstep(0.05,0.62,strength);
   vec2 blur = vec2(mix(0.55,2.4,roughness),0.0)/uSize;
-  vec3 reflected = texture2D(uColor,hit.xy).rgb*0.60
-                 + 0.20*(texture2D(uColor,hit.xy-blur).rgb+texture2D(uColor,hit.xy+blur).rgb);
+  vec3 reflected = sanitizeRgb(texture2D(uColor,hit.xy).rgb, 64.0)*0.60
+                 + 0.20*(sanitizeRgb(texture2D(uColor,hit.xy-blur).rgb, 64.0)+sanitizeRgb(texture2D(uColor,hit.xy+blur).rgb, 64.0));
   if (uBloomAvailable > 0.0) {
-    reflected += texture2D(uBloom,hit.xy).rgb * mix(0.11,0.30,roughness);
+    reflected += sanitizeRgb(texture2D(uBloom,hit.xy).rgb, 64.0) * mix(0.11,0.30,roughness);
   }
+  reflected = sanitizeRgb(reflected, 64.0);
   // The main material already supplies the sky/planar fallback.
-  gl_FragColor.rgb = mix(base.rgb,reflected,strength*hit.a);
+  gl_FragColor.rgb = sanitizeRgb(mix(base.rgb,reflected,strength*hit.a), 64.0);
 }
 `;
 

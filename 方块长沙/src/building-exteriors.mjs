@@ -11,8 +11,10 @@ const canonicalRing=ring=>{
  const forward=JSON.stringify(p.map((_,i)=>p[(first+i)%p.length])),backward=JSON.stringify(p.map((_,i)=>p[(first-i+p.length)%p.length]));return forward<backward?forward:backward;
 };
 const frameKey=b=>JSON.stringify([canonicalRing(footprint(b).polygon),(footprint(b).holes??[]).map(canonicalRing).sort()]);
+const validatedCatalogs=new WeakSet();
 export function validateBuildingExteriors(catalog,sourceSha256=null){
  if(catalog==null)return null;
+ if(!sourceSha256&&catalog&&typeof catalog==='object'&&validatedCatalogs.has(catalog))return catalog;
  if(catalog.schemaVersion!==1||catalog.units!=='metres'||catalog.method!=='exposed-source-surfaces'||
     !Number.isFinite(catalog.coordinateStepMeters)||catalog.coordinateStepMeters<=0||catalog.coordinateStepMeters>.1||
     !/^[a-f0-9]{64}$/.test(catalog.sourceSha256??'')||!Array.isArray(catalog.records)||
@@ -33,6 +35,7 @@ export function validateBuildingExteriors(catalog,sourceSha256=null){
    }
   }
  }
+ if(catalog&&typeof catalog==='object')validatedCatalogs.add(catalog);
  return catalog;
 }
 
@@ -43,7 +46,12 @@ export function createBuildingExteriorResolver(catalog,{resolveDimensions,resolv
  validateBuildingExteriors(catalog);
  if(typeof resolveDimensions!=='function'||typeof resolveBase!=='function')throw new TypeError('Exterior dimensions/base resolver required');
  const bySource=new Map(),states=new Map();let revision=baseRevision();
- catalog.records.forEach((r,i)=>{const key=r.source.assetSource.key;const list=bySource.get(key)??[];list.push({i,key:frameKey(r.source)});bySource.set(key,list);});
+ catalog.records.forEach((r,i)=>{
+  const key=r.source.assetSource.key;
+  let list=bySource.get(key);
+  if(!list){list=[];bySource.set(key,list);}
+  list.push({i,key:null});
+ });
  const state=i=>{
   const next=baseRevision();if(next!==revision){states.clear();revision=next;}
   if(states.has(i))return states.get(i);
@@ -55,7 +63,10 @@ export function createBuildingExteriorResolver(catalog,{resolveDimensions,resolv
  };
  return{forBuilding(building){
   const matches=bySource.get(building.assetSource?.key);if(!matches)return null;
-  const key=frameKey(building),found=matches.find(m=>m.key===key);if(!found)return null;
+  const key=frameKey(building),found=matches.find(m=>{
+   if(m.key===null)m.key=frameKey(catalog.records[m.i].source);
+   return m.key===key;
+  });if(!found)return null;
   const own=state(found.i);if(!own.supported)return null;
   const peers=catalog.records[found.i].neighbours.map(n=>{
    const peer=state(n.peer),wins=peer.top>own.top+EPS||Math.abs(peer.top-own.top)<=EPS&&peer.index<own.index;

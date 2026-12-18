@@ -27,9 +27,18 @@ uniform float uProbeWeight;
 uniform vec3 uSkyProbeColor;
 uniform vec3 uGroundProbeColor;
 
+vec3 sanitizeRgb(vec3 c, float hi) {
+  return vec3(
+    (c.r >= 0.0 && c.r <= hi) ? c.r : 0.0,
+    (c.g >= 0.0 && c.g <= hi) ? c.g : 0.0,
+    (c.b >= 0.0 && c.b <= hi) ? c.b : 0.0
+  );
+}
+
 vec3 viewPoint(vec2 p, float depth) {
   vec4 position = uInverseProjection * vec4(p * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
-  return position.xyz / position.w;
+  float safeW = abs(position.w) > 1e-5 ? position.w : (position.w < 0.0 ? -1e-5 : 1e-5);
+  return position.xyz / safeW;
 }
 
 float viewDepth(vec2 p) {
@@ -38,19 +47,26 @@ float viewDepth(vec2 p) {
 
 vec2 projectPoint(vec3 p) {
   vec4 clip = uProjection * vec4(p, 1.0);
-  return clip.xy / clip.w * 0.5 + 0.5;
+  float safeW = abs(clip.w) > 1e-5 ? clip.w : (clip.w < 0.0 ? -1e-5 : 1e-5);
+  return clip.xy / safeW * 0.5 + 0.5;
 }
 
 vec3 reconstructNormal(vec2 uv, vec3 center) {
-  vec2 texel = 1.0 / max(uSize, vec2(1.0));
-  vec3 left = center - viewPoint(uv - vec2(texel.x, 0.0), texture2D(uDepth, uv - vec2(texel.x, 0.0)).r);
-  vec3 right = viewPoint(uv + vec2(texel.x, 0.0), texture2D(uDepth, uv + vec2(texel.x, 0.0)).r) - center;
-  vec3 down = center - viewPoint(uv - vec2(0.0, texel.y), texture2D(uDepth, uv - vec2(0.0, texel.y)).r);
-  vec3 up = viewPoint(uv + vec2(0.0, texel.y), texture2D(uDepth, uv + vec2(0.0, texel.y)).r) - center;
+  vec2 texelSize = 1.0 / max(uSize, vec2(1.0));
+  vec2 uvMin = vec2(0.5) * texelSize;
+  vec2 uvMax = vec2(1.0) - vec2(0.5) * texelSize;
+  vec2 uvLeft = clamp(uv - vec2(texelSize.x, 0.0), uvMin, uvMax);
+  vec2 uvRight = clamp(uv + vec2(texelSize.x, 0.0), uvMin, uvMax);
+  vec2 uvDown = clamp(uv - vec2(0.0, texelSize.y), uvMin, uvMax);
+  vec2 uvUp = clamp(uv + vec2(0.0, texelSize.y), uvMin, uvMax);
+  vec3 left = center - viewPoint(uvLeft, texture2D(uDepth, uvLeft).r);
+  vec3 right = viewPoint(uvRight, texture2D(uDepth, uvRight).r) - center;
+  vec3 down = center - viewPoint(uvDown, texture2D(uDepth, uvDown).r);
+  vec3 up = viewPoint(uvUp, texture2D(uDepth, uvUp).r) - center;
   vec3 dx = abs(left.z) < abs(right.z) ? left : right;
   vec3 dy = abs(down.z) < abs(up.z) ? down : up;
   vec3 n = cross(dx, dy);
-  vec3 toEye = normalize(-center);
+  vec3 toEye = normalize(dot(center, center) > 1e-12 ? -center : vec3(0.0, 0.0, 1.0));
   n = dot(n, n) > 1e-12 ? normalize(n) : toEye;
   return dot(n, toEye) < 0.0 ? -n : n;
 }
@@ -102,7 +118,7 @@ void main() {
     float diff = rayZ - sceneZ;
     float thickness = clamp(0.18 + sceneZ * 0.025, 0.18, 2.5);
     if (diff > 0.02 && diff < thickness) {
-      vec3 hitColor = min(texture2D(uColor, hitUv).rgb, vec3(4.0));
+      vec3 hitColor = sanitizeRgb(texture2D(uColor, hitUv).rgb, 4.0);
       float falloff = 1.0 - t;
       bounceRgb = hitColor * falloff;
       break;
@@ -111,7 +127,7 @@ void main() {
 
   float probeMix = clamp(uProbeWeight, 0.0, 1.0);
   vec3 skyBounce = probeIrradiance * uSkyBounceWeight;
-  vec3 indirect = mix(bounceRgb, bounceRgb + skyBounce, probeMix);
+  vec3 indirect = sanitizeRgb(mix(bounceRgb, bounceRgb + skyBounce, probeMix), 64.0);
   gl_FragColor = vec4(indirect, clamp(linearZ / 500.0, 0.001, 1.0));
 }
 `;
@@ -120,6 +136,14 @@ export const G4_GI_DENOISE_SHADER = /* glsl */`
 varying vec2 vUv;
 uniform sampler2D uGiRaw;
 uniform vec2 uGiSize;
+
+vec3 sanitizeRgb(vec3 c, float hi) {
+  return vec3(
+    (c.r >= 0.0 && c.r <= hi) ? c.r : 0.0,
+    (c.g >= 0.0 && c.g <= hi) ? c.g : 0.0,
+    (c.b >= 0.0 && c.b <= hi) ? c.b : 0.0
+  );
+}
 
 void main() {
   vec4 center = texture2D(uGiRaw, vUv);
@@ -139,11 +163,11 @@ void main() {
       float depthWeight = exp(-depthDelta / max(0.35, center.a * 500.0 * 0.04));
       float valid = step(0.0005, tap.a);
       float w = spatial * depthWeight * valid;
-      sum += tap.rgb * w;
+      sum += sanitizeRgb(tap.rgb, 64.0) * w;
       weightSum += w;
     }
   }
-  gl_FragColor = vec4(sum / max(weightSum, 1e-5), center.a);
+  gl_FragColor = vec4(sanitizeRgb(sum / max(weightSum, 1e-5), 64.0), center.a);
 }
 `;
 
@@ -202,8 +226,17 @@ uniform float uGiStrength;
 uniform float uGiCompositeMode;
 ${GI_COMPOSITE_GLSL_COMMON}
 
+vec3 sanitizeRgb(vec3 c, float hi) {
+  return vec3(
+    (c.r >= 0.0 && c.r <= hi) ? c.r : 0.0,
+    (c.g >= 0.0 && c.g <= hi) ? c.g : 0.0,
+    (c.b >= 0.0 && c.b <= hi) ? c.b : 0.0
+  );
+}
+
 void main() {
   vec4 base = texture2D(uColor, vUv);
+  base.rgb = sanitizeRgb(base.rgb, 64.0);
   float depth = texture2D(uDepth, vUv).r;
   if (depth >= 0.999999) {
     gl_FragColor = base;
@@ -221,11 +254,11 @@ void main() {
       vec2 sampleUv = clamp((baseCoord + tap) / max(uGiSize, vec2(1.0)), vec2(0.0), vec2(1.0));
       vec4 giTap = texture2D(uGiDenoised, sampleUv);
       float weight = w.x * w.y * step(0.0005, giTap.a);
-      giSum += giTap.rgb * weight;
+      giSum += sanitizeRgb(giTap.rgb, 64.0) * weight;
       weightSum += weight;
     }
   }
-  vec3 gi = weightSum > 0.001 ? giSum / weightSum : vec3(0.0);
+  vec3 gi = sanitizeRgb(weightSum > 0.001 ? giSum / weightSum : vec3(0.0), 64.0);
   if (uGiCompositeMode < 0.5) {
     gl_FragColor = vec4(base.rgb + gi * uGiStrength, base.a);
     return;
@@ -238,6 +271,7 @@ void main() {
     ${glslFloat(G4_GI_COMPOSITE_PARAMS.shoulderEndLuminance)},
     baseLum);
   vec3 giContribution = gi * albedoProxy * (1.0 - aoTerm) * uGiStrength * shoulder;
+  giContribution = sanitizeRgb(giContribution, 64.0);
   gl_FragColor = vec4(base.rgb + giContribution, base.a);
 }
 `;

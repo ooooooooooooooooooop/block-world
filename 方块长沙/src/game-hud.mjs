@@ -1159,6 +1159,13 @@ function paintDeliveryMarker(c, marker, waypoint) {
   c.restore();
 }
 
+const write=(node,text)=>{if(node&&node.textContent!==text)node.textContent=text;};
+const keysSig=obj=>{
+  if(!obj)return '';
+  let s='';
+  for(const k in obj)if(Object.hasOwn(obj,k))s+=k+'\x1f';
+  return s;
+};
 export function createRideHud({
   doc = globalThis.document, getDeliveryState = () => null, onDeliveryAction = () => {},
   getRideChallenge = () => null, onRideChallengeAction = () => {},
@@ -1172,7 +1179,6 @@ export function createRideHud({
   let challenge = null, acceptedChallenge = null, dismissedChallenge = null, lastOffers = null, deliveryAction = null;
   const listen = (node, fn) => node?.addEventListener('click', fn, {signal: listeners.signal});
   const visible = (node, show) => { if (node && node.hidden === show) node.hidden = !show; };
-  const write = (node, text) => { if (node && node.textContent !== text) node.textContent = text; };
   const attribute = (node, name, value) => {
     if (typeof node?.setAttribute !== 'function') return;
     if (typeof node.getAttribute !== 'function' || node.getAttribute(name) !== value) node.setAttribute(name, value);
@@ -1358,21 +1364,28 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
     journey.observeDistance(state.distanceWalked);const data=journey.snapshot();
     const narrativeById=localizedPack(narratives,narrativesEn)?.byId??narratives;
     const nearest=pois.find(p=>p.id===state.nearestPoi?.id);
-    $('place-name').textContent=state.place?`${t(state.place.name)}${state.place.level?' · '+t(state.place.level):''}`:state.arrivals?.length?t(state.arrivals[0].name):nearest&&state.nearestPoi.distance<350?message`${nearest.name}附近`:t('长沙街头');
-    $('district-name').textContent=!state.place&&nearest?.district?message`长沙 · ${t(playerDistrict(nearest.district))}`:t('长沙市');
+    write($('place-name'),state.place?`${t(state.place.name)}${state.place.level?' · '+t(state.place.level):''}`:state.arrivals?.length?t(state.arrivals[0].name):nearest&&state.nearestPoi.distance<350?message`${nearest.name}附近`:t('长沙街头'));
+    write($('district-name'),!state.place&&nearest?.district?message`长沙 · ${t(playerDistrict(nearest.district))}`:t('长沙市'));
     const worldTimeEl=$('world-time');
     const mapTime = Number.isFinite(state.clock?.hour)
       ? `${formatClockHour(state.clock.hour)} · ${weatherName(state.weather ?? state.clock.weather)}`
       : formatWorldTimeText(state);
-    if (worldTimeEl.textContent !== mapTime) worldTimeEl.textContent = mapTime;
+    write(worldTimeEl,mapTime);
     if(worldTimeEl.dataset)worldTimeEl.dataset.weather=state.weather||state.clock?.weather||'clear';
-    $('compass-direction').textContent=[t('北'),t('东北'),t('东'),t('东南'),t('南'),t('西南'),t('西'),t('西北')][((Math.round(state.yaw/(Math.PI/4))%8)+8)%8];
+    write($('compass-direction'),[t('北'),t('东北'),t('东'),t('东南'),t('南'),t('西南'),t('西'),t('西北')][((Math.round(state.yaw/(Math.PI/4))%8)+8)%8]);
     const nearby=experience.nearby(state,data),tracked=experience.tracked(data,state);
     const trackedRow=tracked&&tracked.type!=='photo'?{...tracked,...bearingTo(state,tracked.world)}:null;
     const timeMode=state.time||'day';
     if(timeMode!==lastTime){lastTime=timeMode;selectedChapters.clear();}
     const guideState=getGuideState();
-    const next=JSON.stringify([nearby.map(g=>[g.id,g.done,Math.round(g.distance/10),g.label]),data.trackedTarget,trackedRow?.id??null,Object.keys(data.photos),data.photoStamps,Object.keys(data.discoveries),Object.keys(data.encounters),timeMode,guideState?.id,guideState?.status,[...selectedChapters.entries()],poiVisuals?.postcards?.length??0]);
+    let nearbySig='';
+    for(let i=0;i<nearby.length;i++){
+      const g=nearby[i];
+      nearbySig+=`${g.id}\x1f${g.done?1:0}\x1f${Math.round(g.distance/10)}\x1f${g.label??''}\x1e`;
+    }
+    let chaptersSig='';
+    for(const [k,v] of selectedChapters)chaptersSig+=`${k}\x1f${v}\x1e`;
+    const next=`${nearbySig}\x1d${data.trackedTarget??''}\x1d${trackedRow?.id??''}\x1d${keysSig(data.photos)}\x1d${data.photoStamps?.join('\x1f')??''}\x1d${keysSig(data.discoveries)}\x1d${keysSig(data.encounters)}\x1d${timeMode}\x1d${guideState?.id??''}\x1d${guideState?.status??''}\x1d${chaptersSig}\x1d${poiVisuals?.postcards?.length??0}`;
     const stats=html`<div><strong>${formatDistance(data.distance)}</strong><span>步行里程</span></div><div><strong>${formatDistance(data.distanceRidden??0)}</strong><span>骑行里程</span></div><div><strong>${message`${Object.keys(data.photos).length} 张`}</strong><span>留下的照片</span></div><div><strong>${message`${Object.keys(data.discoveries).length} 处`}</strong><span>到访地点</span></div><div><strong>${message`${Object.keys(data.encounters).length} 位`}</strong><span>街角相遇</span></div>`;
     if(stats!==statsSignature){statsSignature=stats;$('journey-stats').innerHTML=stats;}
     if(next!==signature){signature=next;

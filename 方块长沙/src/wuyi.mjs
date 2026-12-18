@@ -15,8 +15,6 @@ import * as THREE from 'three';
 import {applyFacadeUV,createBuildingGeometry,addBuildingFoundation,createFacadeHalos} from './building-facade.mjs';
 import {createBuildingVolumeSet,volumeSpansAt} from './building-volumes.mjs';
 import {IFS_MASSING} from './wuyi-massing.mjs';
-import {IFS_CIRCULATION} from './wuyi-circulation-plan.mjs';
-import {IFS_INDOOR_RETAIL} from './wuyi-indoor-retail.mjs';
 import {indoorRetailVolumes,resolveIndoorRetail,renderIndoorRetail} from './indoor-retail.mjs';
 import {circulationVolumes,createCirculation,renderCirculation,bindPublicApproaches} from './circulation.mjs';
 import {HEIWADO_RETAIL,APPLE_RETAIL,retailRecess,LANDSCAPE_CORES,LANDSCAPE_CORE_BASIS,CENTRAL_COURT,inCentralCourt,WUYI_CLADDING,wuyiFacadeBands}from'./wuyi-place.mjs';
@@ -36,9 +34,90 @@ import { WUYI } from './wuyi-data.mjs';
 import {gradeTerrainHeight} from './terrain-grading.mjs';
 import { resolveWuyiHeight, HEIGHT_DECISIONS } from './wuyi-heights.mjs';
 import { SCULPTURE_SITE,WUYI_PATHS, inPolygon, pathDistance, isWuyiGarden, heiwadoFascias,heiwadoCurvedFootprint } from './wuyi-site.mjs';
-import {createPlanarIndex} from './planar-index.mjs';
-import {walkSurface} from './walk-spaces.mjs';
+import {createPlanarIndex,furnitureBounds} from './planar-index.mjs';
+import {walkSurface,createWalkSurfaceIndex} from './walk-spaces.mjs';
 import {clipGroundWalkPath,registerWalkConnection} from './walk-connections.mjs';
+
+const IFS_PODIUM_ID='527545435';
+let cachedInteriorData=null;
+let interiorDataPromise=null;
+export function isWuyiInteriorLoaded(){return cachedInteriorData!==null;}
+export function loadWuyiInteriorData(){
+ if(cachedInteriorData)return Promise.resolve(cachedInteriorData);
+ if(!interiorDataPromise){
+  interiorDataPromise=Promise.all([
+   import('./wuyi-circulation-plan.mjs'),
+   import('./wuyi-indoor-retail.mjs'),
+  ]).then(([circulationModule,indoorRetailModule])=>{
+   cachedInteriorData={
+    IFS_CIRCULATION:circulationModule.IFS_CIRCULATION,
+    IFS_INDOOR_RETAIL:indoorRetailModule.IFS_INDOOR_RETAIL,
+   };
+   return cachedInteriorData;
+  }).catch(error=>{
+   interiorDataPromise=null;
+   throw error;
+  });
+ }
+ return interiorDataPromise;
+}
+function disposeOwnedSubtree(root){
+ root.traverse(o=>{
+  if(o.isInstancedMesh&&o.name==='facade-relief-instances'){o.dispose?.();return;}
+  if(o.geometry)o.geometry.dispose();
+  const materials=Array.isArray(o.material)?o.material:o.material?[o.material]:[];
+  for(const m of materials){
+   if(m?.userData?.worldShared===false){
+    if(!m.map?.userData?.sharedSurface)m.map?.dispose();
+    if(m.emissiveMap&&m.emissiveMap!==m.map)m.emissiveMap.dispose();
+    m.dispose();
+   }
+  }
+ });
+}
+function refreshEntrySpatial(entry,buildingId,collisionFootprints){
+ if(Array.isArray(entry.buildings)&&collisionFootprints){
+  const prev=entry.buildings.find(b=>b.id===buildingId);
+  if(prev){
+   for(let i=entry.buildings.length-1;i>=0;i--)if(entry.buildings[i].id===buildingId)entry.buildings.splice(i,1);
+   for(const fp of collisionFootprints)entry.buildings.push({id:buildingId,chunkKey:prev.chunkKey,volumeId:prev.volumeId,height:prev.height,sourceKey:prev.sourceKey,...fp});
+   if(entry.buildingIndex){
+    entry.buildingIndex=createPlanarIndex(entry.buildings,({polygon})=>({
+     minX:Math.min(...polygon.map(p=>p[0])),maxX:Math.max(...polygon.map(p=>p[0])),
+     minZ:Math.min(...polygon.map(p=>p[1])),maxZ:Math.max(...polygon.map(p=>p[1])),
+    }));
+   }
+  }
+ }
+ if(entry.walkSurfaceIndex&&entry.group){
+  const oldObstacles=new Set(entry.walkSurfaceIndex.obstacles??[]);
+  entry.walkSurfaceIndex.dispose?.();
+  if(Array.isArray(entry.furniture)&&oldObstacles.size){
+   for(let i=entry.furniture.length-1;i>=0;i--)if(oldObstacles.has(entry.furniture[i]))entry.furniture.splice(i,1);
+  }
+  entry.walkSurfaceIndex=createWalkSurfaceIndex(entry.group);
+  if(entry.walkBounds){
+   entry.walkBounds.makeEmpty();
+   const supportBounds=new THREE.Box3(),localSize=new THREE.Vector3();
+   entry.group.updateMatrixWorld(true);
+   entry.group.traverse(mesh=>{
+    if(!mesh.userData.walkSurface&&!mesh.userData.walkSolid)return;
+    const {geometry,matrixWorld}=mesh;
+    if(!geometry?.boundingBox)geometry?.computeBoundingBox();
+    const box=geometry?.boundingBox;
+    if(!box||box.isEmpty())return;
+    supportBounds.copy(box).applyMatrix4(matrixWorld);
+    localSize.set(Math.max(Math.abs(box.min.x),Math.abs(box.max.x)),Math.max(Math.abs(box.min.y),Math.abs(box.max.y)),Math.max(Math.abs(box.min.z),Math.abs(box.max.z)));
+    const m=matrixWorld.elements,gain=Math.max(Math.abs(m[0])+Math.abs(m[4])+Math.abs(m[8]),Math.abs(m[2])+Math.abs(m[6])+Math.abs(m[10]));
+    entry.walkBounds.union(supportBounds.expandByScalar(.001+Math.max(1,localSize.x,localSize.y,localSize.z)*gain*2**-23));
+   });
+  }
+  entry.furniture??=[];entry.furniture.push(...entry.walkSurfaceIndex.obstacles);
+ }
+ if(entry.furnitureIndex&&Array.isArray(entry.furniture)){
+  entry.furnitureIndex=createPlanarIndex(entry.furniture,furnitureBounds);
+ }
+}
 
 // Original pixel materials. Reference photographs guide form, never become textures.
 const inside = (x,z,b=WUYI.sampleBounds)=>x>=b.minX&&x<=b.maxX&&z>=b.minZ&&z<=b.maxZ;
@@ -193,7 +272,7 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
  const indoorMaterials={floor:indoorFloor,wall:interiorWall,ceiling:interiorCeiling,back:glow,metal:facadeMetal,glass:paneGlass,light:facadeLight,stone:cream,wood,display:indoorDisplay,mannequin:indoorMannequin};
  const claddingMaterials={podiumStone,podiumGlass,heiwadoWhite,dark,pavement,facadeMetal,facadePale,facadeLight,interiorWall,interiorCeiling};
  const retailMaterials={pavement,cream,dark,trim,clearGlass:paneGlass,gradientGlass,wood,glow,red,orange,aqua,retailMarble:retailMarbleMaterial};
- const buildings=new Map(),objects=new Map(),siteRoots=[],lampPositions=[];let currentEnvironmentTime='day';
+ const buildings=new Map(),objects=new Map(),siteRoots=[],lampPositions=[],releasedEntries=new WeakSet();let currentEnvironmentTime='day',disposed=false,labelsVisible=true;
  const signsByEntry=new Map();
  let signGlow=0;
  function setSignGlow(value){
@@ -235,22 +314,21 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
    group.add(set);group.userData.collisionFootprints=[...set.userData.collisionFootprints];group.userData.volumeAssembly=set.userData;
    group.userData.geometryHeightMeters=Math.max(...volumes.map(v=>v.maxHeight))-Math.min(...volumes.map(v=>v.minHeight));
    group.userData.facadeBands={...WUYI_CLADDING[id],bands,regions:set.userData.facadeRegions,relief:set.userData.facadeRelief,method:'base bands plus explicit source-wall regions and clipped physical relief; occupancy from unchanged volume records'};
+   const facadeLabels=[];
    for(const r of set.userData.facadeRegions)for(const label of r.labels??[]){
     const along=r.minAlong+(r.maxAlong-r.minAlong)*label.alongFraction;
     const object=sign(group,label.text,r.a[0]+r.tx*along+r.nx*.12,y+label.atHeight,r.a[1]+r.tz*along+r.nz*.12,label.width,label.height,Math.atan2(r.nx,r.nz),null);
     object.userData.facadeLabel={region:r.id,...label};
+    facadeLabels.push(object);
    }
+   set.userData._facadeLabels=facadeLabels;
    return set;
   }
   if(tower){
-   const spaceBaseElevation=entry.buildingBases?.get(IFS_CIRCULATION.buildingId);
-   if(!Number.isFinite(spaceBaseElevation)||!IFS_CIRCULATION.assemblyHosts?.some(h=>h.hostId===id))throw new RangeError('Missing circulation assembly host datum: '+id);
-   const volumes=circulationVolumes([{id:'source-tower',polygon:ps,holes:building.holes??[],minHeight:0,maxHeight:height}],IFS_CIRCULATION,WUYI_LEVELS[IFS_CIRCULATION.buildingId],{spaceBaseElevation,hostBaseElevation:y,hostId:id});
+   const spaceBaseElevation=entry.buildingBases?.get(IFS_PODIUM_ID);
+   if(!Number.isFinite(spaceBaseElevation))throw new RangeError('Missing circulation assembly host datum: '+id);
+   const baseVolumes=[{id:'source-tower',polygon:ps,holes:building.holes??[],minHeight:0,maxHeight:height}];
    group.remove(mesh);geometry.dispose();
-   const set=createBuildingVolumeSet({building,entry,heightMeters:height,levels:adopted.levels,baseElevation:y,volumes,
-    bands:[{id:'tower-glass',minHeight:0,maxHeight:height,material:'towerGlass',repeatWidth:18,repeatHeight:16}],materials:{...claddingMaterials,towerGlass:glass},sampleGround});
-   group.add(set);group.userData.collisionFootprints=set.userData.collisionFootprints;group.userData.volumeAssembly=set.userData;
-   group.userData.publicClearance={spaceId:IFS_CIRCULATION.id,ownerId:IFS_CIRCULATION.buildingId,hostId:id,spaceBaseElevation,hostBaseElevation:y,levelScheduleId:WUYI_LEVELS[IFS_CIRCULATION.buildingId].id,source:IFS_CIRCULATION.source,mapVersion:IFS_CIRCULATION.mapVersion,basis:IFS_CIRCULATION.clearanceBasis};
    const levels=id==='527545453'?[28/94,43/94,56/94,70/94,83/94]:[34/63];
    const addRibbon=(bottom,thickness,{crown=false}={})=>{
     const result=createBuildingGeometry(building,entry,{heightMeters:thickness,bodyHeightMeters:thickness,minHeightMeters:0});
@@ -264,12 +342,47 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
    const local=ps.map(([x,z])=>[x-entry.originX,z-entry.originZ]);
    let area=0;for(let i=0;i<local.length;i++){const a=local[i],b=local[(i+1)%local.length];area+=a[0]*b[1]-b[0]*a[1];}
    const winding=area>=0?1:-1;
-   for(let i=0;i<local.length;i++){
-    const a=local[i],b=local[(i+1)%local.length],dx=b[0]-a[0],dz=b[1]-a[1],length=Math.hypot(dx,dz);if(length<1e-5)continue;
-    const nx=winding*dz/length,nz=-winding*dx/length,reverse=a[0]>b[0]||a[0]===b[0]&&a[1]>b[1],start=reverse?b:a,tx=(reverse?-dx:dx)/length,tz=(reverse?-dz:dz)/length;
-    for(let along=0;along<length;along+=4.5){const x=start[0]+tx*along,z=start[1]+tz*along;
-     for(const[lo,hi]of volumeSpansAt(volumes,x+entry.originX-nx*.05,z+entry.originZ-nz*.05)){const rib=box(group,trim,x+nx*.06,y+lo,z+nz*.06,along===0?.28:.12,hi-lo,.12);rib.rotation.y=-Math.atan2(tz,tx);}
+   const buildTowerRibs=volumes=>{
+    const ribs=new THREE.Group();ribs.name='ifs-tower-ribs';
+    for(let i=0;i<local.length;i++){
+     const a=local[i],b=local[(i+1)%local.length],dx=b[0]-a[0],dz=b[1]-a[1],length=Math.hypot(dx,dz);if(length<1e-5)continue;
+     const nx=winding*dz/length,nz=-winding*dx/length,reverse=a[0]>b[0]||a[0]===b[0]&&a[1]>b[1],start=reverse?b:a,tx=(reverse?-dx:dx)/length,tz=(reverse?-dz:dz)/length;
+     for(let along=0;along<length;along+=4.5){const x=start[0]+tx*along,z=start[1]+tz*along;
+      for(const[lo,hi]of volumeSpansAt(volumes,x+entry.originX-nx*.05,z+entry.originZ-nz*.05)){const rib=box(ribs,trim,x+nx*.06,y+lo,z+nz*.06,along===0?.28:.12,hi-lo,.12);rib.rotation.y=-Math.atan2(tz,tx);}
+     }
     }
+    return ribs;
+   };
+   const mountTowerBody=(volumes,circulationPlan=null)=>{
+    const set=createBuildingVolumeSet({building,entry,heightMeters:height,levels:adopted.levels,baseElevation:y,volumes,
+     bands:[{id:'tower-glass',minHeight:0,maxHeight:height,material:'towerGlass',repeatWidth:18,repeatHeight:16}],materials:{...claddingMaterials,towerGlass:glass},sampleGround});
+    const ribs=buildTowerRibs(volumes);
+    group.add(set);group.add(ribs);
+    group.userData.collisionFootprints=set.userData.collisionFootprints;group.userData.volumeAssembly=set.userData;
+    if(circulationPlan){
+     group.userData.publicClearance={spaceId:circulationPlan.id,ownerId:circulationPlan.buildingId,hostId:id,spaceBaseElevation,hostBaseElevation:y,levelScheduleId:WUYI_LEVELS[circulationPlan.buildingId].id,source:circulationPlan.source,mapVersion:circulationPlan.mapVersion,basis:circulationPlan.clearanceBasis};
+     group.userData.interiorLoaded=true;
+    }else{
+     group.userData.interiorLoaded=false;
+    }
+    return {set,ribs};
+   };
+   if(cachedInteriorData){
+    const {IFS_CIRCULATION}=cachedInteriorData;
+    if(!IFS_CIRCULATION.assemblyHosts?.some(h=>h.hostId===id))throw new RangeError('Missing circulation assembly host datum: '+id);
+    const volumes=circulationVolumes(baseVolumes,IFS_CIRCULATION,WUYI_LEVELS[IFS_CIRCULATION.buildingId],{spaceBaseElevation,hostBaseElevation:y,hostId:id});
+    mountTowerBody(volumes,IFS_CIRCULATION);
+   }else{
+    let initial=mountTowerBody(baseVolumes,null);
+    loadWuyiInteriorData().then(({IFS_CIRCULATION})=>{
+     if(disposed||releasedEntries.has(entry)||!objects.get(id)?.has(group))return;
+     if(!IFS_CIRCULATION.assemblyHosts?.some(h=>h.hostId===id))return;
+     const volumes=circulationVolumes(baseVolumes,IFS_CIRCULATION,WUYI_LEVELS[IFS_CIRCULATION.buildingId],{spaceBaseElevation,hostBaseElevation:y,hostId:id});
+     group.remove(initial.set,initial.ribs);
+     disposeOwnedSubtree(initial.set);disposeOwnedSubtree(initial.ribs);
+     initial=mountTowerBody(volumes,IFS_CIRCULATION);
+     refreshEntrySpatial(entry,id,group.userData.collisionFootprints);
+    },()=>{});
    }
   }
   if(id==='273260769'||id==='273251507'){
@@ -294,23 +407,48 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
    const requests=[{edge,record:bindRetailLevels({...APPLE_RETAIL,from:edge.from,to:edge.to},levels)},...IFS_STREET_RETAIL.map(record=>{const edge=retailEdgeForSpan(ps,record.sourceSpan);return{edge,record:bindRetailLevels({...record,from:edge.from,to:edge.to},levels)};})];
    const shell=composeRetailShell(ps,requests,{baseElevation:y,ceilingHeight:lowerTop,floorAt:(x,z)=>sampleGround?.(x,z)??y});
    group.remove(mesh);geometry.dispose();
-   const circulation=createCirculation(IFS_CIRCULATION,{levels,baseElevation:y}),floorBindings={baseElevation:y,floors:circulation.floors};
-   const volumes=indoorRetailVolumes(circulationVolumes([...shell.volumes,
+   const baseVolumes=[...shell.volumes,
     ...massing.upperSolids.map(v=>({...v,minHeight:lowerTop,maxHeight:deckTop})),
-    ...massing.roofSolids.map(v=>({...v,minHeight:deckTop,maxHeight:height}))],IFS_CIRCULATION,levels),IFS_INDOOR_RETAIL,levels,floorBindings);
-   addCladVolumes(volumes,false,wuyiFacadeRegions({id,polygon:ps,entry,heightMeters:height,baseElevation:y,frontages:shell.frontages,lowerTop,volumes,levels}));
-   entry.furniture??=[];group.add(renderCirculation(circulation,entry,{floor:indoorFloor,metal:facadeMetal,glass:clearGlass,light:facadeLight}));
-   const approaches=bindPublicApproaches(circulation,entry,{heightAt:sampleGround});
-   group.add(renderIndoorRetail(resolveIndoorRetail(IFS_INDOOR_RETAIL,{levels,...floorBindings}),entry,{
-    materials:indoorMaterials,box,sign,visibility:streamingRenderDetails?front=>({
-     volume:{polygon:ps,holes:building.holes},minY:front.floorY-.25,
-     maxY:y+levelElevation(levels,front.nextLevel)+.25,
-     portals:approaches.filter(path=>path.supportDomain.level===front.level)
-      .flatMap(path=>path.points.filter(point=>point.supportRole==='indoor')
-       .map(point=>({...point,y:point.y+1.65}))),
-    }):null,
-   }));
-   group.userData.publicCirculation={id:circulation.id,floors:circulation.floors.map(f=>({id:f.id,level:f.level,y:f.y})),stairs:circulation.stairs,source:circulation.source,mapVersion:circulation.mapVersion,dimensionsEstimated:circulation.dimensionsEstimated};
+    ...massing.roofSolids.map(v=>({...v,minHeight:deckTop,maxHeight:height}))];
+   const mountPodiumInterior=({IFS_CIRCULATION,IFS_INDOOR_RETAIL})=>{
+    const circulation=createCirculation(IFS_CIRCULATION,{levels,baseElevation:y}),floorBindings={baseElevation:y,floors:circulation.floors};
+    const volumes=indoorRetailVolumes(circulationVolumes(baseVolumes,IFS_CIRCULATION,levels),IFS_INDOOR_RETAIL,levels,floorBindings);
+    const clad=addCladVolumes(volumes,false,wuyiFacadeRegions({id,polygon:ps,entry,heightMeters:height,baseElevation:y,frontages:shell.frontages,lowerTop,volumes,levels}));
+    entry.furniture??=[];
+    const circGroup=renderCirculation(circulation,entry,{floor:indoorFloor,metal:facadeMetal,glass:clearGlass,light:facadeLight});
+    group.add(circGroup);
+    const approaches=bindPublicApproaches(circulation,entry,{heightAt:sampleGround});
+    const retailGroup=renderIndoorRetail(resolveIndoorRetail(IFS_INDOOR_RETAIL,{levels,...floorBindings}),entry,{
+     materials:indoorMaterials,box,sign,visibility:streamingRenderDetails?front=>({
+      volume:{polygon:ps,holes:building.holes},minY:front.floorY-.25,
+      maxY:y+levelElevation(levels,front.nextLevel)+.25,
+      portals:approaches.filter(path=>path.supportDomain.level===front.level)
+       .flatMap(path=>path.points.filter(point=>point.supportRole==='indoor')
+        .map(point=>({...point,y:point.y+1.65}))),
+     }):null,
+    });
+    group.add(retailGroup);
+    if(!labelsVisible){
+     for(const root of [clad,circGroup,retailGroup,...(clad.userData._facadeLabels??[])])root.traverse(o=>{if(o.userData.referenceLabel)o.visible=false;});
+    }
+    group.userData.publicCirculation={id:circulation.id,floors:circulation.floors.map(f=>({id:f.id,level:f.level,y:f.y})),stairs:circulation.stairs,source:circulation.source,mapVersion:circulation.mapVersion,dimensionsEstimated:circulation.dimensionsEstimated};
+    group.userData.interiorLoaded=true;
+    return clad;
+   };
+   if(cachedInteriorData){
+    mountPodiumInterior(cachedInteriorData);
+   }else{
+    const initialClad=addCladVolumes(baseVolumes,false,wuyiFacadeRegions({id,polygon:ps,entry,heightMeters:height,baseElevation:y,frontages:shell.frontages,lowerTop,volumes:baseVolumes,levels}));
+    group.userData.interiorLoaded=false;
+    loadWuyiInteriorData().then(data=>{
+     if(disposed||releasedEntries.has(entry)||!objects.get(id)?.has(group))return;
+     for(const label of initialClad.userData._facadeLabels??[]){group.remove(label);disposeOwnedSubtree(label);}
+     group.remove(initialClad);
+     disposeOwnedSubtree(initialClad);
+     mountPodiumInterior(data);
+     refreshEntrySpatial(entry,id,group.userData.collisionFootprints);
+    },()=>{});
+   }
    const localRing=ring=>ring.map(([x,z])=>[x-entry.originX,z-entry.originZ]);
    for(const p of massing.deck){const surface=footprintSurface(localRing(p.polygon),pavement,y+deckTop+.02,p.holes.map(localRing));surface.name='ifs-open-roof-deck';group.add(surface);}
    for(const p of massing.plantings){
@@ -594,6 +732,7 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
  let clockLighting=false;
  function setTime(mode){if(!['day','sunset','night'].includes(mode))return;clockLighting=false;crownTrim.emissiveIntensity=crownLighting[mode];currentEnvironmentTime=mode;environmentKit.setTime(mode);const night=mode==='night';setSignGlow(night?1:0);facadeHalos.setStrength(night?.34:0);glass.emissiveIntensity=night?.48:0;showcase.emissiveIntensity=night?1.25:mode==='sunset'?.36:0;white.emissiveIntensity=night?.035:.12;trim.emissiveIntensity=ribbonTrim.emissiveIntensity=night?.32:0;stone.emissiveIntensity=night?.62:.025;glow.emissiveIntensity=night?2.35:.15;}
  function releaseEntry(entry){
+  releasedEntries.add(entry);
   signsByEntry.delete(entry);
   const owned=root=>{for(let p=root;p;p=p.parent)if(p===entry.group)return true;return false;};
   for(let i=lampPositions.length-1;i>=0;i--)if(lampPositions[i][2]===entry.key)lampPositions.splice(i,1);
@@ -603,7 +742,7 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
    if(roots.size){if(buildings.has(id))buildings.set(id,[...roots].at(-1).userData);}else{objects.delete(id);buildings.delete(id);}
   }
  }
- function dispose(){crownTrim.dispose();facadeHalos.dispose();environmentKit.dispose();signsByEntry.clear();siteRoots.length=lampPositions.length=0;objects.clear();buildings.clear();for(const m of pooled){if(!m.map?.userData.sharedSurface)m.map?.dispose();if(m.emissiveMap!==m.map)m.emissiveMap?.dispose();m.dispose();}if(ownsSurfaces)surfaces.dispose();}
+ function dispose(){disposed=true;crownTrim.dispose();facadeHalos.dispose();environmentKit.dispose();signsByEntry.clear();siteRoots.length=lampPositions.length=0;objects.clear();buildings.clear();for(const m of pooled){if(!m.map?.userData.sharedSurface)m.map?.dispose();if(m.emissiveMap!==m.map)m.emissiveMap?.dispose();m.dispose();}if(ownsSurfaces)surfaces.dispose();}
  function setLightingSample(sample){
   clockLighting=true;currentEnvironmentTime=sample.time;
   environmentKit.setLightingSample(sample);
@@ -618,6 +757,6 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
   stone.emissiveIntensity=THREE.MathUtils.lerp(.025,.62,glowLevel);
   glow.emissiveIntensity=THREE.MathUtils.lerp(.15,2.35,sample.glow.lamp);
  }
- function setLabelsVisible(visible){for(const root of [...[...objects.values()].flatMap(roots=>[...roots]),...siteRoots])root.traverse(o=>{if(o.userData.referenceLabel)o.visible=visible;});}
- return{surfaceOpenings:WUYI_SURFACE_OPENINGS,releaseEntry,environmentEvidence:()=>({...environmentKit.evidence(),sceneRoots:siteRoots.length,subjectRoots:[...objects.values()].reduce((n,roots)=>n+roots.size,0),sourceSubjects:objects.size,subjectOwners:[...objects].map(([sourceId,roots])=>({sourceId,instances:roots.size,owners:[...new Set([...roots].map(root=>root.userData.ownerKey))]})),lightSlots:lampPositions.length,pointLights:0,dynamicLighting:'world shared emitter pool'}),setLabelsVisible,detailBuilding,decorate,subjectObjects,photoSubjects,setTime,setLightingSample,setScreenBloom:facadeHalos.setScreenBloom,dispose,pavement,asphalt,buildings,WUYI};
+ function setLabelsVisible(visible){labelsVisible=visible;for(const root of [...[...objects.values()].flatMap(roots=>[...roots]),...siteRoots])root.traverse(o=>{if(o.userData.referenceLabel)o.visible=visible;});}
+ return{surfaceOpenings:WUYI_SURFACE_OPENINGS,ensureLoaded:loadWuyiInteriorData,isInteriorLoaded:isWuyiInteriorLoaded,releaseEntry,environmentEvidence:()=>({...environmentKit.evidence(),sceneRoots:siteRoots.length,subjectRoots:[...objects.values()].reduce((n,roots)=>n+roots.size,0),sourceSubjects:objects.size,subjectOwners:[...objects].map(([sourceId,roots])=>({sourceId,instances:roots.size,owners:[...new Set([...roots].map(root=>root.userData.ownerKey))]})),lightSlots:lampPositions.length,pointLights:0,dynamicLighting:'world shared emitter pool'}),setLabelsVisible,detailBuilding,decorate,subjectObjects,photoSubjects,setTime,setLightingSample,setScreenBloom:facadeHalos.setScreenBloom,dispose,pavement,asphalt,buildings,WUYI};
 }

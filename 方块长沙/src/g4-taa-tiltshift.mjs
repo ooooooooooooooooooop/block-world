@@ -89,6 +89,14 @@ uniform float historyBlend;
 uniform float hasHistory;
 uniform float sharpenStrength;
 
+vec3 sanitizeRgb(vec3 c, float hi) {
+  return vec3(
+    (c.r >= 0.0 && c.r <= hi) ? c.r : 0.0,
+    (c.g >= 0.0 && c.g <= hi) ? c.g : 0.0,
+    (c.b >= 0.0 && c.b <= hi) ? c.b : 0.0
+  );
+}
+
 vec3 rgbToYcocg(vec3 rgb) {
   float y = dot(rgb, vec3(0.25, 0.5, 0.25));
   float co = dot(rgb, vec3(0.5, 0.0, -0.5));
@@ -115,13 +123,13 @@ vec3 robustSharpen(vec3 centerRgb, vec2 uv) {
   if (sharpenStrength <= 0.0) {
     return centerRgb;
   }
+  vec3 c = sanitizeRgb(centerRgb, 64.0);
   vec2 lo = 0.5 * texel;
   vec2 hi = 1.0 - 0.5 * texel;
-  vec3 c = max(centerRgb, vec3(0.0));
-  vec3 nTap = max(texture2D(currentColor, clamp(uv + vec2(0.0, texel.y), lo, hi)).rgb, vec3(0.0));
-  vec3 sTap = max(texture2D(currentColor, clamp(uv - vec2(0.0, texel.y), lo, hi)).rgb, vec3(0.0));
-  vec3 eTap = max(texture2D(currentColor, clamp(uv + vec2(texel.x, 0.0), lo, hi)).rgb, vec3(0.0));
-  vec3 wTap = max(texture2D(currentColor, clamp(uv - vec2(texel.x, 0.0), lo, hi)).rgb, vec3(0.0));
+  vec3 nTap = sanitizeRgb(texture2D(currentColor, clamp(uv + vec2(0.0, texel.y), lo, hi)).rgb, 64.0);
+  vec3 sTap = sanitizeRgb(texture2D(currentColor, clamp(uv - vec2(0.0, texel.y), lo, hi)).rgb, 64.0);
+  vec3 eTap = sanitizeRgb(texture2D(currentColor, clamp(uv + vec2(texel.x, 0.0), lo, hi)).rgb, 64.0);
+  vec3 wTap = sanitizeRgb(texture2D(currentColor, clamp(uv - vec2(texel.x, 0.0), lo, hi)).rgb, 64.0);
   float lC = sharpenLuma(c);
   float lN = sharpenLuma(nTap);
   float lS = sharpenLuma(sTap);
@@ -138,7 +146,7 @@ vec3 robustSharpen(vec3 centerRgb, vec2 uv) {
   float delta = clamp(highPass, -range * 0.5, range * 0.5) * adaptiveWeight * lobe;
   float targetLuma = clamp(lC + delta, lMin, lMax);
   if (lC <= 1e-4) {
-    return centerRgb;
+    return c;
   }
   float ratio = clamp(targetLuma / lC, 0.0, 1.0 + lobe);
   return max(c * ratio, vec3(0.0));
@@ -147,10 +155,11 @@ vec3 robustSharpen(vec3 centerRgb, vec2 uv) {
 void main() {
   vec2 unjitteredUv = clamp(screenUv + jitterUv, 0.0, 1.0);
   vec4 currentSample = texture2D(currentColor, unjitteredUv);
+  vec3 currentRgb = sanitizeRgb(currentSample.rgb, 64.0);
   float rawAlpha = texture2D(currentColor, screenUv).a;
 
   if (hasHistory < 0.5) {
-    gl_FragColor = vec4(robustSharpen(currentSample.rgb, unjitteredUv), rawAlpha);
+    gl_FragColor = vec4(sanitizeRgb(robustSharpen(currentRgb, unjitteredUv), 64.0), rawAlpha);
     return;
   }
 
@@ -163,7 +172,7 @@ void main() {
   vec2 prevUv = (prevClip.xy / max(abs(prevClip.w), 1e-6)) * 0.5 + 0.5;
 
   if (prevClip.w <= 0.0 || prevUv.x < 0.0 || prevUv.x > 1.0 || prevUv.y < 0.0 || prevUv.y > 1.0) {
-    gl_FragColor = vec4(robustSharpen(currentSample.rgb, unjitteredUv), rawAlpha);
+    gl_FragColor = vec4(sanitizeRgb(robustSharpen(currentRgb, unjitteredUv), 64.0), rawAlpha);
     return;
   }
 
@@ -173,7 +182,7 @@ void main() {
   for (int y = -1; y <= 1; y++) {
     for (int x = -1; x <= 1; x++) {
       vec2 sampleUv = clamp(unjitteredUv + vec2(float(x), float(y)) * texel, 0.5 * texel, 1.0 - 0.5 * texel);
-      vec3 neighbor = rgbToYcocg(max(texture2D(currentColor, sampleUv).rgb, vec3(0.0)));
+      vec3 neighbor = rgbToYcocg(sanitizeRgb(texture2D(currentColor, sampleUv).rgb, 64.0));
       m1 += neighbor;
       m2 += neighbor * neighbor;
     }
@@ -183,14 +192,14 @@ void main() {
   vec3 boxMin = mean - historyClampGamma * stdDev;
   vec3 boxMax = mean + historyClampGamma * stdDev;
 
-  vec3 historyRgb = max(texture2D(historyColor, prevUv).rgb, vec3(0.0));
+  vec3 historyRgb = sanitizeRgb(texture2D(historyColor, prevUv).rgb, 64.0);
   vec3 historyYcocg = clamp(rgbToYcocg(historyRgb), boxMin, boxMax);
-  vec3 clampedHistoryRgb = max(ycocgToRgb(historyYcocg), vec3(0.0));
+  vec3 clampedHistoryRgb = sanitizeRgb(ycocgToRgb(historyYcocg), 64.0);
 
   float velocityPx = length((prevUv - screenUv) / texel);
   float adaptiveBlend = mix(historyBlend, historyBlend * 0.5, clamp(velocityPx * 0.08, 0.0, 1.0));
-  vec3 resolved = mix(currentSample.rgb, clampedHistoryRgb, adaptiveBlend);
-  resolved = robustSharpen(resolved, unjitteredUv);
+  vec3 resolved = sanitizeRgb(mix(currentRgb, clampedHistoryRgb, adaptiveBlend), 64.0);
+  resolved = sanitizeRgb(robustSharpen(resolved, unjitteredUv), 64.0);
 
   // Preserve RGBA16F contract: alpha = 1 - reflectivity (strict unjittered passthrough)
   gl_FragColor = vec4(resolved, rawAlpha);
@@ -208,6 +217,14 @@ uniform float focusDistanceMeters;
 uniform float apertureFStop;
 uniform float tiltShiftBlurPx;
 uniform float uAutoFocus;
+
+vec3 sanitizeRgb(vec3 c, float hi) {
+  return vec3(
+    (c.r >= 0.0 && c.r <= hi) ? c.r : 0.0,
+    (c.g >= 0.0 && c.g <= hi) ? c.g : 0.0,
+    (c.b >= 0.0 && c.b <= hi) ? c.b : 0.0
+  );
+}
 
 float linearDepth(float depth) {
   float uNear = clipPlanes.x;
@@ -251,8 +268,9 @@ float resolveFocusDistance() {
 
 void main() {
   vec4 centerSample = texture2D(sourceColor, screenUv);
+  vec3 centerRgb = sanitizeRgb(centerSample.rgb, 64.0);
   if (tiltShiftBlurPx <= 0.05) {
-    gl_FragColor = vec4(centerSample.rgb, centerSample.a);
+    gl_FragColor = vec4(centerRgb, centerSample.a);
     return;
   }
 
@@ -268,11 +286,11 @@ void main() {
   float radius = coc * tiltShiftBlurPx;
 
   if (radius <= 0.15) {
-    gl_FragColor = vec4(centerSample.rgb, centerSample.a);
+    gl_FragColor = vec4(centerRgb, centerSample.a);
     return;
   }
 
-  vec3 accum = centerSample.rgb;
+  vec3 accum = centerRgb;
   float totalWeight = 1.0;
 
   // 8-tap circular Poisson-like gather
@@ -288,7 +306,7 @@ void main() {
 
   for (int i = 0; i < 8; i++) {
     vec2 tapUv = clamp(screenUv + offsets[i] * radius * texel, 0.5 * texel, 1.0 - 0.5 * texel);
-    accum += texture2D(sourceColor, tapUv).rgb;
+    accum += sanitizeRgb(texture2D(sourceColor, tapUv).rgb, 64.0);
     totalWeight += 1.0;
   }
 

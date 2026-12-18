@@ -27,6 +27,15 @@ void main() {
   gl_Position=vec4(position.xy,0.0,1.0);
 }`;
 
+const sanitizeGlsl = /* glsl */`
+vec3 sanitizeRgb(vec3 c, float hi) {
+  return vec3(
+    (c.r >= 0.0 && c.r <= hi) ? c.r : 0.0,
+    (c.g >= 0.0 && c.g <= hi) ? c.g : 0.0,
+    (c.b >= 0.0 && c.b <= hi) ? c.b : 0.0
+  );
+}`;
+
 const extraction = /* glsl */`
 uniform float bloomThreshold, bloomKnee, exposure;
 vec3 extractBloom(vec3 color) {
@@ -41,10 +50,10 @@ varying vec2 screenUv;
 uniform sampler2D source;
 uniform vec2 texel;
 uniform bool extract;
-`+extraction+/* glsl */`
+`+sanitizeGlsl+extraction+/* glsl */`
 vec3 tap(vec2 offset) {
-  vec3 rgb=texture2D(source,screenUv+offset*texel).rgb;
-  return extract ? extractBloom(rgb) : rgb;
+  vec3 rgb=sanitizeRgb(texture2D(source,screenUv+offset*texel).rgb, 64.0);
+  return extract ? sanitizeRgb(extractBloom(rgb), 64.0) : rgb;
 }
 void karis(vec3 group,float weight,inout vec3 rgb,inout float total) {
   // Weight groups to keep subpixel lights from flickering during camera motion.
@@ -65,7 +74,7 @@ void main() {
   karis((d+e+g+h)*.25,.125,rgb,total);
   karis((e+f+h+i)*.25,.125,rgb,total);
   karis((j+k+l+m)*.25,.5,rgb,total);
-  gl_FragColor=vec4(rgb/total,1.0);
+  gl_FragColor=vec4(sanitizeRgb(rgb/max(total,1e-5), 64.0),1.0);
 }`;
 
 const upsample = /* glsl */`
@@ -73,13 +82,14 @@ varying vec2 screenUv;
 uniform sampler2D source;
 uniform vec2 texel;
 uniform float coarseWeight;
-vec3 tap(vec2 offset) {return texture2D(source,screenUv+offset*texel*1.35).rgb;}
+`+sanitizeGlsl+/* glsl */`
+vec3 tap(vec2 offset) {return sanitizeRgb(texture2D(source,screenUv+offset*texel*1.35).rgb, 64.0);}
 void main() {
   vec3 rgb=4.0*tap(vec2(0));
   rgb+=2.0*(tap(vec2(-1,0))+tap(vec2(1,0))+tap(vec2(0,-1))+tap(vec2(0,1)));
   rgb+=tap(vec2(-1,-1))+tap(vec2(-1,1))+tap(vec2(1,-1))+tap(vec2(1,1));
   // Fixed-function blending mixes the tent with the existing finer mip.
-  gl_FragColor=vec4(rgb/16.0,coarseWeight);
+  gl_FragColor=vec4(sanitizeRgb(rgb/16.0, 64.0),coarseWeight);
 }`;
 
 const composite = /* glsl */`
@@ -88,7 +98,8 @@ uniform sampler2D source, bloom;
 uniform vec2 texel;
 uniform float strength;
 uniform bool fxaa;
-vec3 sceneColor(vec2 uv) {return texture2D(source,uv).rgb;}
+`+sanitizeGlsl+/* glsl */`
+vec3 sceneColor(vec2 uv) {return sanitizeRgb(texture2D(source,uv).rgb, 64.0);}
 float luma(vec3 rgb) {return dot(sqrt(max(rgb,vec3(0.0))),vec3(.299,.587,.114));}
 vec3 antialias(vec3 rgb) {
   float nw=luma(sceneColor(screenUv+texel*vec2(-1,-1)));
@@ -109,8 +120,8 @@ void main() {
   vec3 rgb=sceneColor(screenUv);
   if (fxaa) rgb=antialias(rgb);
   if (strength > 0.0)
-    rgb+=strength*texture2D(bloom,screenUv).rgb;
-  gl_FragColor=vec4(rgb,1.0);
+    rgb+=strength*sanitizeRgb(texture2D(bloom,screenUv).rgb, 64.0);
+  gl_FragColor=vec4(sanitizeRgb(rgb, 64.0),1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }`;

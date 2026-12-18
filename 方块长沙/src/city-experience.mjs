@@ -1,5 +1,5 @@
 import { WUYI } from './wuyi-data.mjs';
-import {SCENIC_COMPOUNDS} from './scenic-compounds-data.mjs';
+import {TAIPING_NORTH_GATE_CENTRE} from './scenic-compounds-loader.mjs';
 import {poiObjectId,connectionEntranceAnchors} from './place-bindings.mjs';
 export const playerDistrict = name => !name || /待核/.test(name) ? '其他地点' : name;
 export const hasMapPosition = place => Number.isFinite(place?.world?.x) && Number.isFinite(place?.world?.z);
@@ -13,7 +13,7 @@ const center = id => {
     z: points.reduce((sum,p)=>sum+p[1],0)/points.length };
 };
 const towerA=center('527545453'), towerB=center('527545451');
-const [gateX,gateZ]=SCENIC_COMPOUNDS.sites.find(site=>site.id==='taiping-historic-street').claims.gate.frame.centre;
+const [gateX,gateZ]=TAIPING_NORTH_GATE_CENTRE;
 export const PHOTO_LOOKOUTS = Object.freeze([
   { id:'photo:heiwado', title:'平和堂街角', short:'平和堂', type:'photo',
     world:center('52072595'),pointRole:'representative',objectIds:['osm:way/52072595'],observationWorld:{x:-2868,z:120},observationSource:'artifacts/commercial-envelope-r108/plan.json; actual supported wide-street render A-heiwado-wide',subjects:['osm:52072595'],

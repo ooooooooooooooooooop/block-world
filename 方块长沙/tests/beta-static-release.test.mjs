@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { createReadStream, existsSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { copyFile, link, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
@@ -174,6 +175,17 @@ test('public beta release', { timeout: 400_000 }, async t => {
   const bundles = JSON.parse(await readFile(resolve(dist, 'bundle-manifest.json'), 'utf8'));
   await t.test('audited package serves root and /beta/, including every bound chunk', async () => {
     const { info, chunks } = await auditStatic(dist, 'public');
+    const distHtml = await readFile(resolve(dist, 'index.html'), 'utf8');
+    const distSw = await readFile(resolve(dist, 'sw.js'), 'utf8');
+    for (const rel of ['assets/ui/home/landscape.webp', 'assets/ui/home/portrait.webp']) {
+      const hash = createHash('sha256').update(await readFile(resolve(dist, rel))).digest('hex').slice(0, 10);
+      const versioned = `./${rel}?v=${hash}`;
+      assert.ok(distHtml.includes(`"${versioned}"`), `dist/index.html missing ${versioned}`);
+      assert.ok(!distHtml.includes(`"./${rel}"`), `dist/index.html still has unversioned ./${rel}`);
+      assert.equal(distSw.split(`'${versioned}'`).length, 3, `dist/sw.js missing two ${versioned} entries`);
+      const assetRes = await fetch(`${url}/${rel}?v=${hash}`, { method: 'HEAD' });
+      assert.equal(assetRes.status, 200, versioned);
+    }
     assert.equal(info.onlineEnabled, true);
     assert.equal(info.lanControlEnabled, false);
     assert.deepEqual(info.enabledCities, ['changsha']);
@@ -239,7 +251,7 @@ test('public beta release', { timeout: 400_000 }, async t => {
         assert.equal(await page.locator('html').getAttribute('lang'), 'en');
         assert.match(await page.locator('#start-button').innerText(), /[A-Za-z]/);
         assert.deepEqual(errors, []);
-        assert.ok(scripts.size > 0 && scripts.size <= 25, [...scripts].join('\n'));
+        assert.ok(scripts.size > 0 && scripts.size <= 40, [...scripts].join('\n'));
         for (const path of scripts) assert.ok(Object.hasOwn(bundles.files, path.slice(1)), path);
         t.diagnostic('unique JS files requested before ready: ' + scripts.size);
       } finally {

@@ -26,6 +26,7 @@ import {buildGraphAsync, findRouteAsync, routeProjections} from './routes.mjs';
 import {canEnterRoadClass,createVehicleMotionState,stepUniversalVehicle,vehicleFootprintPoints} from './vehicle-motion.mjs';
 import {applyPhotoFilter,normalizePhotoFilter} from './photo-filters.mjs';
 import {compoundRoadProfile,compoundSupportOwners} from './scenic-compounds.mjs';
+import {ensureScenicCompoundsLoaded,hasScenicCompoundOverlap,isScenicCompoundsLoaded} from './scenic-compounds-loader.mjs';
 import {SCENIC_DATA,scenicAreaFor,scenicOwnsPoi,scenicForestAppearance,scenicDestination,prepareScenicRoutes,registerScenicPlaces,registerCityScenicPlaces,cityScenicDeparture,isScenicArrival,scenicSourceFootways,scenicFootwayElevations} from './scenic-routes.mjs';
 import {createBuildingKit,createBuildingGeometry,buildingSolidFootprint} from './building-facade.mjs';
 import {createFacadeReliefChunk} from './facade-relief.mjs';
@@ -541,6 +542,12 @@ function resourceVisitor(visitResource) {
       disposedMaterials.add(material);
       for (const texture of Object.values(material)) {
         if (!texture?.isTexture || texture.userData.sharedSurface || texture.userData.worldShared || disposedTextures.has(texture)) continue;
+        disposedTextures.add(texture);
+        visitResource('texture',texture,()=>texture.dispose());
+      }
+      for (const uniform of Object.values(material.uniforms ?? {})) {
+        const texture = uniform?.value;
+        if (!texture?.isTexture || texture.userData?.sharedSurface || texture.userData?.worldShared || disposedTextures.has(texture)) continue;
         disposedTextures.add(texture);
         visitResource('texture',texture,()=>texture.dispose());
       }
@@ -1148,7 +1155,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   const QUALITY_PRESETS = {
     low: { maxDpr: 0.85, shadows: false, shadowIntervalMs: Infinity, fogNear: 450, fogFar: 1600, cameraFar: 6000, waterWaves: 1, waterBankLights: false },
     medium: { maxDpr: 1.25, shadows: true, shadowIntervalMs: mobile?160:80, fogNear: 600, fogFar: 2100, cameraFar: 6000, waterWaves: 2, waterBankLights: true },
-    high: { maxDpr: mobile?1.5:2.0, shadows: true, shadowIntervalMs: mobile?120:40, fogNear: 700, fogFar: 2600, cameraFar: 6000, waterWaves: 3, waterBankLights: true },
+    high: { maxDpr: mobile ? 1.5 : 1.25, shadows: true, shadowIntervalMs: mobile?120:40, fogNear: 700, fogFar: 2600, cameraFar: 6000, waterWaves: 3, waterBankLights: true },
     ultra: { maxDpr: 2.0, shadows: true, shadowIntervalMs: 32, fogNear: 820, fogFar: 3200, cameraFar: 6000, waterWaves: 4, waterBankLights: true },
   };
   let qualityMode = mobileProfile.quality??'medium';
@@ -2077,7 +2084,13 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     },
     prepare:key=>{
       const [ix,iz]=key.split('_').map(Number);
-      return sourceModelKit.ensureChunk?.(ix*size,iz*size,size);
+      const originX=ix*size,originZ=iz*size;
+      const modelDep=sourceModelKit.ensureChunk?.(originX,originZ,size);
+      const scenicDep=!isScenicCompoundsLoaded()&&hasScenicCompoundOverlap({key,originX,originZ,terrain:{size}})
+        ?ensureScenicCompoundsLoaded()
+        :null;
+      if(modelDep&&scenicDep)return Promise.all([modelDep,scenicDep]);
+      return modelDep||scenicDep||undefined;
     },
     priority:key=>{
       if(welcomePreview&&key===WELCOME_DIRECTOR_CONFIG.requiredChunk)return -6;

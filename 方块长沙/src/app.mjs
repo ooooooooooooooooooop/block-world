@@ -97,7 +97,7 @@ let previewBlob,previewMeta,previewUrl,currentTime='day',viewMode='third',toastT
 const pendingPhotoSaves=new Set(),savedPhotoIds=new Set();
 const photoScores=new Map();
 let mapPromise,graphPromise,last=performance.now(),lastHud=0,lastSave=0,visited=new Set(),visitSince=new Map();
-let routePlanRequest=0,planningPoi=null,lastRender=0,quickTravelRequest=null,welcomeStreaming=true;
+let routePlanRequest=0,planningPoi=null,lastRender=0,quickTravelRequest=null,welcomeStreaming=true,welcomeRevealStart=0,welcomeFrames=0;
 let trail,passportLedger,lastWalkPosition,passportSignature='',panelReturnFocus=null;
 let photoReturnFocus=null;
 let parentModal=null;
@@ -4822,7 +4822,7 @@ function tick(rafTimestamp){
   // Keep their panels live while the 3D background waits for the new route.
   // Menus need a quiet background, while movement and live photography keep
   // their normal render cadence and resolution. Simulation remains unchanged.
-  const menuBackground=!session.started||Boolean(session.panel);
+  const panelThrottled=Boolean(session.panel);
   const routePanel=planningPoi&&(visible('map-panel')||visible('journey-panel'));
   // Keep the first welcome image on screen while the remaining chunks commit.
   // Render the finished neighborhood together, or resume immediately on entry.
@@ -4836,8 +4836,16 @@ function tick(rafTimestamp){
   }
   if(builtWelcomeNeighborhood)performance.mark('city-welcome-neighborhood-ready');
   const streamingStatus=world.getBetaRenderState?.();
+  if(!session.started && !welcomeStaticCover && welcomeRevealStart===0)welcomeRevealStart=now;
+  const welcomeRevealWaitMs=welcomeRevealStart>0?Math.max(0,now-welcomeRevealStart):0;
+  const loadedChunks=Number(streamingStatus?.loadedChunks??streamingStatus?.loaded??0);
+  const pendingChunks=Number(streamingStatus?.inflightChunks??streamingStatus?.pending??0);
   const hasValidWelcomeNeighborhood=streamingStatus
-    ?(streamingStatus.loadedChunks>0 && streamingStatus.welcomeChunksReady)
+    ?(loadedChunks>0 && (
+      Boolean(streamingStatus.welcomeChunksReady)
+      || loadedChunks>=2
+      || (loadedChunks>=1 && (pendingChunks===0 || welcomeRevealWaitMs>=2500))
+    ))
     :(world.hasBuiltNeighborhood() && !world.getTravelState().loading);
   const welcomeNeighborhoodReady=waitingForWelcomeNeighborhood && hasValidWelcomeNeighborhood;
   if(hasValidWelcomeNeighborhood||session.started)welcomeStreaming=false;
@@ -4845,9 +4853,10 @@ function tick(rafTimestamp){
   frameScheduler.runStage('render',()=>{
     const shouldRenderWelcome=!welcomeStaticCover || lastRender===0;
     if(!document.hidden && !routePanel && shouldRenderWelcome &&
-       (welcomeNeighborhoodReady || (!waitingForWelcomeNeighborhood && (!menuBackground || lastRender===0 || now-lastRender>=1000/30)))){
+       (welcomeNeighborhoodReady || (!waitingForWelcomeNeighborhood && (!panelThrottled || lastRender===0 || now-lastRender>=1000/30)))){
       world.render(now);
-      if(welcomeSceneReady && $('welcome').dataset.sceneReady!=='true'){
+      if(!session.started && !welcomeStaticCover)welcomeFrames++;
+      if(welcomeSceneReady && welcomeFrames>=2 && $('welcome').dataset.sceneReady!=='true'){
         $('welcome').dataset.sceneReady='true';
       }
       lastRender=now;

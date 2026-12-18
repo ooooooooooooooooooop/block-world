@@ -385,6 +385,23 @@ for(const family of ['city-kit','landmarks']){
 }
 const git=(...args)=>execFileSync('git',args,{cwd:root,encoding:'utf8'}).trim();
 const bundles=target==='public'?await (await import('./lib/public-esm.mjs')).bundlePublic(out):null;
+async function shortAssetHash(relPath){
+ return createHash('sha256').update(await readFile(resolve(out,relPath))).digest('hex').slice(0,10);
+}
+const versionedAssets={
+ './styles.css':await shortAssetHash('styles.css'),
+ './assets/ui/home/landscape.webp':await shortAssetHash('assets/ui/home/landscape.webp'),
+ './assets/ui/home/portrait.webp':await shortAssetHash('assets/ui/home/portrait.webp'),
+};
+const indexFile=resolve(out,'index.html');
+{
+ let html=await readFile(indexFile,'utf8');
+ for(const [assetPath,assetHash] of Object.entries(versionedAssets)){
+  const escaped=assetPath.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+  html=html.replace(new RegExp(`(['"])${escaped}(?!\\?v=)\\1`,'g'),`$1${assetPath}?v=${assetHash}$1`);
+ }
+ await writeFile(indexFile,html);
+}
 const {version:releaseVersion}=JSON.parse(await readFile(resolve(root,'package.json'),'utf8'));
 const buildIdentity={version:releaseVersion,commit:git('rev-parse','HEAD'),
  dirty:Boolean(git('status','--porcelain')),target,onlineEnabled,lanControlEnabled,
@@ -441,18 +458,25 @@ if(!bundles)for(const module of [
 ]){
  if(!modules.includes(module))throw Error(`Missing required module from offline build: ${module}`);
 }
-const stylesheetPath="'./styles.css'";
-if(bundles&&template.split(stylesheetPath).length!==3)throw Error('Expected two sw.js stylesheet injection points');
-const worker=template.replace("const VERSION = 'development'", "const VERSION = '"+version+"'")
+const swVersionedAssets={
+ './styles.css':bundles?bundles.cssHash:versionedAssets['./styles.css'],
+ './assets/ui/home/landscape.webp':versionedAssets['./assets/ui/home/landscape.webp'],
+ './assets/ui/home/portrait.webp':versionedAssets['./assets/ui/home/portrait.webp'],
+};
+for(const assetPath of Object.keys(swVersionedAssets)){
+ if(template.split(`'${assetPath}'`).length!==3)throw Error(`Expected two sw.js injection points for ${assetPath}`);
+}
+let worker=template.replace("const VERSION = 'development'", "const VERSION = '"+version+"'")
  .replace(/\/\* buildModules \*\/ \[[^\]]*\]/,()=>JSON.stringify(bundles?Object.keys(bundles.manifest.files).map(path=>'./'+path):modules))
  .replace('/* publicEntries */ []',()=>JSON.stringify(bundles?.manifest.pageEntries.map(path=>'./'+path)??[]))
- .replace('const SMALL_SHELL = false',`const SMALL_SHELL = ${target==='public'}`)
- .replaceAll(stylesheetPath,bundles?`'./styles.css?v=${bundles.cssHash}'`:stylesheetPath);
+ .replace('const SMALL_SHELL = false',`const SMALL_SHELL = ${target==='public'}`);
+for(const [assetPath,assetHash] of Object.entries(swVersionedAssets)){
+ worker=worker.replaceAll(`'${assetPath}'`,`'${assetPath}?v=${assetHash}'`);
+}
 if(worker===template||worker.includes('/* buildModules */'))throw Error('Missing service worker injection');
 await writeFile(resolve(out,'sw.js'),worker);
 buildInfo.cacheVersion=version;
 await writeFile(resolve(out,'build-info.json'),JSON.stringify(buildInfo,null,2));
-const indexFile=resolve(out,'index.html');
 const html=await readFile(indexFile,'utf8');
 if(!html.includes('</head>'))throw Error('Missing build metadata injection point');
 await writeFile(indexFile,html.replace('</head>',()=>

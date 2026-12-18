@@ -97,6 +97,13 @@ void main() {
   }
 
   vec3 viewPos = reconstructViewPos(vUv, depth);
+  float dist = uIsOrthographic > 0.5 ? length(viewPos.xy) : length(viewPos);
+  float distFade = 1.0 - smoothstep(uFadeStart, max(uFadeEnd, uFadeStart + 1.0), dist);
+  if (distFade <= 0.0001) {
+    gl_FragColor = base;
+    return;
+  }
+
   vec3 worldPos = (uInverseView * vec4(viewPos, 1.0)).xyz;
 
   // Project along sun direction to the shared voxel cloud altitude so ground shadows align with visible clouds.
@@ -109,7 +116,6 @@ void main() {
   float sinD = sin(driftAngle);
   vec2 rotatedSky = vec2(ringDelta.x * cosD - ringDelta.y * sinD, ringDelta.x * sinD + ringDelta.y * cosD);
 
-  float period = max(uLoopPeriodSec, 0.001);
   float phase = fract(driftAngle / 6.28318530718);
 
   float layerPrimary = periodicFbm(rotatedSky, uScalePrimary, vec2(1.0, 0.0), phase);
@@ -130,9 +136,6 @@ void main() {
   float edgeLow = clamp(1.0 - uCoverage - uSoftness * 0.5, 0.0, 0.98);
   float edgeHigh = clamp(1.0 - uCoverage + uSoftness * 0.5, edgeLow + 0.02, 1.0);
   float cloudMask = smoothstep(edgeLow, edgeHigh, combined);
-
-  float dist = uIsOrthographic > 0.5 ? length(viewPos.xy) : length(viewPos);
-  float distFade = 1.0 - smoothstep(uFadeStart, max(uFadeEnd, uFadeStart + 1.0), dist);
 
   float shadowFactor = clamp(cloudMask * distFade * uStrength, 0.0, 1.0);
   vec3 shadedRgb = base.rgb * mix(vec3(1.0), uShadowTint, shadowFactor);
