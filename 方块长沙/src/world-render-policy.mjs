@@ -11,7 +11,7 @@ export function detectMobileRenderProfile({isMobileUA, isAppleMobile, coarsePoin
   const mobile = Boolean(isMobileUA ||
     (coarsePointer && maxTouchPoints !== 0 && (compact || !shortSidePx)) ||
     (coarsePointer == null && hasTouch && shortSidePx > 0 && shortSidePx <= 600));
-  if (!mobile) return {mobile};
+  if (!mobile) return {mobile, quality: 'high'};
 
   // Safari does not expose deviceMemory. Let its measured frame times drive fallback.
   const weak = Number.isFinite(deviceMemoryGb) ? deviceMemoryGb <= 4 : !isAppleMobile;

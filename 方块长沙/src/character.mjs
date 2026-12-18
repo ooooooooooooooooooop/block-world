@@ -408,7 +408,10 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
   }
   const pelvis = box(rig,'pelvis',.289,PELVIS_HEIGHT,.207,0,hipY,0,trousers);
 
-  box(headFrame, 'head', .165,headHeight,.181,0,HEAD_CENTER,0,skin);
+  const headSkin = skin.clone();
+  headSkin.name = skin.name;
+  headSkin.userData = { ...skin.userData };
+  box(headFrame, 'head', .165,headHeight,.181,0,HEAD_CENTER,0,headSkin);
   const eyes = [];
   for (const side of [-1, 1]) {
     const white = box(headFrame, 'eye-white', .024,.017,.006,side*EYE_SPACING[0],eyeY,-.092,eyeWhite);
@@ -605,6 +608,7 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
       applyEyeTransform('blink');
     }
     skin.color.setHex(SKINS[next.skinTone]);
+    headSkin.color.setHex(SKINS[next.skinTone]);
     hair.color.setHex(HAIR[next.hairColor]);
     shirt.color.setHex(PLAYER_SHIRTS[next.shirtColor]);
     setShirtTrim(trim.color, shirt.color);

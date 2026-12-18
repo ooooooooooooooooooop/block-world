@@ -1815,7 +1815,7 @@ function queueWelcomeEntry(action){
   if(pendingStart)return;
   pendingStart=action;
   setWelcomeEntryDisabled(true);
-  setWelcomeBootStatus(t('铺好脚下的道路，准备附近的风景…'));
+  setWelcomeBootStatus(t('正在加载长沙…'));
 }
 function enterWorld(){
   characterCreator?.close({restoreFocus:false});
@@ -3634,8 +3634,8 @@ function bind(){
   if(qualitySetting){
     let savedQuality;
     try{savedQuality=localStorage.getItem('block-changsha-quality');}catch{}
-    if(['low','medium','high'].includes(savedQuality))world.setQuality(savedQuality);
-    qualitySetting.value=world.getBetaRenderState?.().activeQuality??'medium';
+    if(['low','medium','high','ultra'].includes(savedQuality))world.setQuality(savedQuality);
+    qualitySetting.value=world.getBetaRenderState?.().activeQuality??'high';
     qualitySetting.onchange=()=>{
       world.setQuality(qualitySetting.value);
       try{localStorage.setItem('block-changsha-quality',qualitySetting.value);}catch{}
@@ -4767,20 +4767,22 @@ function tick(rafTimestamp){
     }
   });
   frameScheduler.runStage('ui',()=>{
-    const walletDt=walletTickerLast?Math.min(120,Math.max(0,now-walletTickerLast)):0;
-    walletTickerLast=now;
-    if(walletTicker){
-      let displayValue=NaN;
-      try{displayValue=walletTicker.tick(walletDt);}catch{}
-      const walletEl=$('wallet-balance');
-      if(walletEl&&Number.isFinite(displayValue)){
-        const expected=Math.round(displayValue).toLocaleString('zh-CN');
-        if(walletEl.textContent!==expected)walletEl.textContent=expected;
+    if(session.started){
+      const walletDt=walletTickerLast?Math.min(120,Math.max(0,now-walletTickerLast)):0;
+      walletTickerLast=now;
+      if(walletTicker){
+        let displayValue=NaN;
+        try{displayValue=walletTicker.tick(walletDt);}catch{}
+        const walletEl=$('wallet-balance');
+        if(walletEl&&Number.isFinite(displayValue)){
+          const expected=Math.round(displayValue).toLocaleString('zh-CN');
+          if(walletEl.textContent!==expected)walletEl.textContent=expected;
+        }
       }
+      feedAudioEventBridge(now);
+      syncTransitPisTicker(now);
+      if(!session.photography)syncClockControls();
     }
-    feedAudioEventBridge(now);
-    syncTransitPisTicker(now);
-    if(session.started && !session.photography)syncClockControls();
     if(now-lastStreetHud>=(activities?.getSnapshot().mode==='fishing'?33:100)){
       lastStreetHud=now;syncStreetPlay();
       friendsPanel?.updateCarpoolControls();
@@ -5115,7 +5117,7 @@ async function boot(){try{
  passportLedger=createPassportLedger(placeRecords);trail=createBreadcrumbTrail();
  districtBoundaries=compileDistrictBoundaries(districtData,manifest.origin);
  const districtContext=createDistrictFacadeContext({districts:districtBoundaries,waterBodies});
- setWelcomeBootStatus(t('铺好脚下的道路，准备附近的风景…'));
+ setWelcomeBootStatus(t('正在加载长沙…'));
  const perfOptions=new URLSearchParams(location.search);
  frameMetrics=createFrameMetrics();
  const maxRenderReservation=DEFAULT_FRAME_BUDGET_MS-DEFAULT_STAGE_QUOTAS_MS.sim-

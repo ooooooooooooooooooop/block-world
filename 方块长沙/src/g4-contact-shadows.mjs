@@ -304,9 +304,9 @@ function createResources() {
 
   const compositeUniforms = {
     uDepth: { value: null },
-    uClipPlanes: { value: traceUniforms.uClipPlanes },
-    uViewScale: { value: traceUniforms.uViewScale },
-    uViewOffset: { value: traceUniforms.uViewOffset },
+    uClipPlanes: { value: new THREE.Vector2(0.1, 1000) },
+    uViewScale: { value: new THREE.Vector2(1, 1) },
+    uViewOffset: { value: new THREE.Vector2(0, 0) },
     uSceneColor: { value: null },
     uHalfShadow: { value: null },
     uHalfSize: { value: new THREE.Vector2(1, 1) },
@@ -474,9 +474,11 @@ export function createG4ContactShadows(renderPipeline, options = {}) {
     resources.outputTargetAlt?.setSize(width, height);
 
     const projection = camera.projectionMatrix.elements;
+    const nearClip = Number.isFinite(camera.near) && camera.near > 0 ? camera.near : 0.1;
+    const farClip = Number.isFinite(camera.far) && camera.far > nearClip ? camera.far : 1000;
     const tu = traceMaterial.uniforms;
     tu.uDepth.value = depthTexture;
-    tu.uClipPlanes.value.set(camera.near ?? 0.1, camera.far ?? 1000);
+    tu.uClipPlanes.value.set(nearClip, farClip);
     tu.uViewScale.value.set(1 / projection[0], 1 / projection[5]);
     tu.uViewOffset.value.set(projection[8], projection[9]);
     tu.uTraceSize.value.set(halfWidth, halfHeight);
@@ -493,6 +495,9 @@ export function createG4ContactShadows(renderPipeline, options = {}) {
 
     const cu = compositeMaterial.uniforms;
     cu.uDepth.value = depthTexture;
+    cu.uClipPlanes.value.copy(tu.uClipPlanes.value);
+    cu.uViewScale.value.copy(tu.uViewScale.value);
+    cu.uViewOffset.value.copy(tu.uViewOffset.value);
     cu.uSceneColor.value = colorTexture;
     cu.uHalfShadow.value = halfTarget.texture;
     cu.uHalfSize.value.set(halfWidth, halfHeight);

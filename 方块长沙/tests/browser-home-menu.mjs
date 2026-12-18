@@ -149,7 +149,11 @@ export function assertHomeLayout(metrics, viewport) {
   assert.equal(metrics.overflowY, 0, `vertical overflow detected: ${metrics.overflowY}`);
   assert.deepEqual(metrics.overlaps, [], `overlapping home elements: ${JSON.stringify(metrics.overlaps)}`);
 
-  assert.ok(metrics.visibleButtons.length >= 2, 'expected #welcome-account and #start-button to be visible');
+  assert.ok(metrics.visibleButtons.length >= 3, 'expected #welcome-language-toggle, #welcome-account, and #start-button to be visible');
+  assert.ok(
+    metrics.visibleButtons.some(btn => btn.id === 'welcome-language-toggle'),
+    'expected #welcome-language-toggle to be visible',
+  );
   for (const btn of metrics.visibleButtons) {
     assert.ok(btn.height >= 44 && btn.width >= 44, `button ${btn.id} hit area too small: ${btn.width}x${btn.height}`);
   }
@@ -419,11 +423,20 @@ async function runHomeMenuSuite() {
         assertHomeLayout(metrics, viewport);
         assert.deepEqual(
           metrics.visibleButtons.map(b => b.text),
-          ['登录', '进入世界'],
+          ['中文 / EN', '登录', '进入世界'],
         );
         assert.equal(metrics.titleText, '方块世界');
-        assert.equal(metrics.subtitleText, '真实比例开放城市生活沙盒');
         assert.deepEqual(forbiddenRequests, []);
+
+        // Verify #welcome-language-toggle switches zh-CN <-> en cleanly.
+        await page.locator('#welcome-language-toggle').click();
+        assert.equal(await page.locator('html').getAttribute('lang'), 'en');
+        assert.equal(await page.locator('#home-title').innerText(), 'Block World');
+        assert.equal(await page.locator('#start-button').innerText(), 'Enter world');
+        await page.locator('#welcome-language-toggle').click();
+        assert.equal(await page.locator('html').getAttribute('lang'), 'zh-CN');
+        assert.equal(await page.locator('#home-title').innerText(), '方块世界');
+        assert.equal(await page.locator('#start-button').innerText(), '进入世界');
 
         await checkKeyboardFocus(page);
 

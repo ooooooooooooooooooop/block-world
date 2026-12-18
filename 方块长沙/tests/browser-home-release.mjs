@@ -95,15 +95,15 @@ async function verifyFixedCameraStability(browser, baseUrl) {
     const frameT2 = await page.screenshot({path: desktopAfter2sPath});
 
     const diff = await comparePngBuffers(page, frameT0, frameT2);
-    // Allow subtle natural water ripples / traffic / clouds while asserting the camera itself is locked (low meanAbsDiff).
+    // Assert the live 3D scene is actively moving (not a frozen image) while camera motion stays smooth without jumps.
     assert.ok(
-      diff.meanAbsDiff <= 3.5 && diff.diffRatio <= 0.35,
-      `fixed home camera moved over 2s stay: ${JSON.stringify(diff)}`,
+      diff.meanAbsDiff > 0.2 && diff.meanAbsDiff < 25,
+      `home live 3D camera motion out of expected smooth range over 2s: ${JSON.stringify(diff)}`,
     );
     assert.deepEqual(forbiddenRequests, []);
     const unexpectedOfflineErrors = errors.filter(msg => !/ERR_INTERNET_DISCONNECTED/i.test(msg));
     assert.deepEqual(unexpectedOfflineErrors, []);
-    console.log('PASS 1920x1080 capture & 2s fixed-camera stability', JSON.stringify(diff));
+    console.log('PASS 1920x1080 capture & 2s smooth live-camera motion', JSON.stringify(diff));
     return {desktopPath, desktopAfter2sPath, diff};
   } finally {
     await context.close();

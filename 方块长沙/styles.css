@@ -2187,7 +2187,6 @@ body[data-play-mode="explore"][data-panel=""]:not(.photo-mode) #phone-toggle {
   font-family: system-ui, sans-serif;
 }
 body:not(:has(#welcome:not([hidden]))) #character-edit { display: none; }
-body:has(#character-editor:not([hidden])) .home-atmosphere { visibility: hidden; }
 #character-editor [hidden] { display: none !important; }
 #character-editor :is(button,input):focus-visible {
   outline: 2px solid var(--workshop-accent);

@@ -7,11 +7,16 @@ export function bindHomeMenu({document,buildInfo,showPanel}) {
   const badge = $('home-city');
   const onlineCity = $('online-city');
   const current = cities.find(city => city.id === onlineCity?.value) ?? cities[0];
+  const languageToggle = $('welcome-language-toggle');
+  const languageSelect = $('welcome-language');
   let picker;
   const locale = () => {
     let saved;
     try { saved = JSON.parse(globalThis.localStorage?.getItem(PROGRESS_KEY)); } catch {}
     const en = getLocale()==='en';
+    if (languageToggle) {
+      languageToggle.setAttribute('aria-label', en ? 'Switch language' : '切换语言');
+    }
     const startButton = $('start-button');
     if (startButton) startButton.textContent = saved ? (en?'Continue playing':'继续游玩') : (en?'Enter world':'进入世界');
     const title = $('home-title');
@@ -49,6 +54,12 @@ export function bindHomeMenu({document,buildInfo,showPanel}) {
     if (!button) continue;
     button.onclick = () => showPanel(panel,button);
     button.disabled = false;
+  }
+  if (languageToggle && languageSelect) {
+    languageToggle.onclick = () => {
+      languageSelect.value = getLocale() === 'en' ? 'zh-CN' : 'en';
+      languageSelect.dispatchEvent(new Event('change'));
+    };
   }
   const account = $('welcome-account');
   if (account) {

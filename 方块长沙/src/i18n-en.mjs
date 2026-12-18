@@ -124,6 +124,7 @@ export const EN = Object.freeze({
   "关闭账号与档案": "Close account and profiles",
   "社区服务器": "Community servers",
   "正在准备街区…": "Preparing the city…",
+  "正在加载长沙…": "Loading Changsha…",
   "以此造型进城": "Enter with this look",
   "编辑角色": "Edit character",
 

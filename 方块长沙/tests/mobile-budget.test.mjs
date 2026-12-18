@@ -103,7 +103,7 @@ test('mobile profiles cover Safari, 4 GB Android, missing memory and fine-pointe
   assert.deepEqual(safari, {...android, weak: false, antialias: true, maxDpr: 1.5, maxPixels: 1_150_000, maxChunks: 12,
     geometryHighBytes: 80 * MIB, geometryLowBytes: 64 * MIB});
   assert.deepEqual(detectMobileRenderProfile({isMobileUA: false, coarsePointer: false, maxTouchPoints: 10,
-    shortSidePx: 800, deviceMemoryGb: 16}), {mobile: false});
+    shortSidePx: 800, deviceMemoryGb: 16}), {mobile: false, quality: 'high'});
 });
 
 test('geometry pressure alone evicts through its low water mark in visibility, distance and LRU order', () => {

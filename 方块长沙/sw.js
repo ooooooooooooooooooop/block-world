@@ -56,6 +56,7 @@ const shellPaths = [
   './src/rental-shop.mjs', './src/taxi-service.mjs', './src/browser-crypto.mjs',
   './src/dealership-world.mjs', './src/taxi-ride-session.mjs', './src/fashion-barber.mjs',
   './src/delivery-contract.mjs', './src/delivery-routes.mjs', './src/delivery.mjs',
+  './src/world-emote-pis-bridge.mjs', './src/world-ambient-transit-bridge.mjs',
   './vendor/three/three.module.js', './vendor/three/three.core.js',
   './vendor/three/addons/utils/BufferGeometryUtils.js',
   ],

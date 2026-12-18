@@ -7,6 +7,7 @@ import {createWorldPhoto} from './world-photo.mjs';
 import {createStreetLife,streetLifePlacement,streetLifeStoolAnchors} from './street-life.mjs';
 import {createFoodPlay,FOOD_PLAY_RADIUS} from './food-play.mjs';
 import {createStreetOrders} from './street-orders.mjs';
+import {createStreetTricks} from './street-tricks.mjs';
 import {createStreetHorn,createStreetToys} from './street-toys.mjs';
 import {createRiverPlay,RIVER_FISHING_RANGE_M} from './river-play.mjs';
 import {VENUES,getVenue} from './venue-registry.mjs';
@@ -123,6 +124,8 @@ import {createSeasonalEcology,sampleCanopySeason} from './seasonal-ecology.mjs';
 import {createOldStreetVignettes,QUALITY_PROFILES as VIGNETTE_QUALITY_PROFILES} from './old-street-vignettes.mjs';
 import {applyEmotePose,createPairConsent,getEmote,sampleEmotePose,sampleFaceFrame} from './social-emotes.mjs';
 import {buildAnnouncement,computeNextArrivals,describeForScreenReader,layoutPisBoard} from './transit-pis.mjs';
+import {createWorldEmotePisBridge} from './world-emote-pis-bridge.mjs';
+import {createWorldAmbientTransitBridge} from './world-ambient-transit-bridge.mjs';
 import {COURT_TRANSIT} from './wuyi-transit.mjs';
 import {inPolygon} from './wuyi-site.mjs';
 import {clampCameraPitch,createThirdPersonRig,createPassageCameraClearance,snapshotCameraOccluders,compactDetachedCameraOccluders,nearCameraOccluders,portraitFraming,createWalkingStride,STREET_ORBIT_METRES,PHOTO_ORBIT_METRES} from './camera-rig.mjs';
@@ -1145,7 +1148,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   const QUALITY_PRESETS = {
     low: { maxDpr: 0.85, shadows: false, shadowIntervalMs: Infinity, fogNear: 450, fogFar: 1600, cameraFar: 6000, waterWaves: 1, waterBankLights: false },
     medium: { maxDpr: 1.25, shadows: true, shadowIntervalMs: mobile?160:80, fogNear: 600, fogFar: 2100, cameraFar: 6000, waterWaves: 2, waterBankLights: true },
-    high: { maxDpr: 1.5, shadows: true, shadowIntervalMs: mobile?120:40, fogNear: 700, fogFar: 2600, cameraFar: 6000, waterWaves: 3, waterBankLights: true },
+    high: { maxDpr: mobile?1.5:2.0, shadows: true, shadowIntervalMs: mobile?120:40, fogNear: 700, fogFar: 2600, cameraFar: 6000, waterWaves: 3, waterBankLights: true },
     ultra: { maxDpr: 2.0, shadows: true, shadowIntervalMs: 32, fogNear: 820, fogFar: 3200, cameraFar: 6000, waterWaves: 4, waterBankLights: true },
   };
   let qualityMode = mobileProfile.quality??'medium';
@@ -2232,7 +2235,9 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     for(const npc of npcs)npc.root.updateMatrixWorld(true);
     if(peopleBatch.update(npcs,lightFrustum) && lightFrustum)npcShadowDirty=true;
   }
+  const emotePisBridge=createWorldEmotePisBridge();
   const playerMade = makeBlockPerson({surfaces,playerAppearance:playerLook,appearance:{bag:0}});
+  emotePisBridge.attachPlayer(playerMade.root);
   let playerDecorations=applyCharacterV2Decorations(playerMade.root,playerLook);
   let playerAnchors=playerMade.getBodyAnchors();
   const playerEyes=[];
@@ -2247,6 +2252,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     }else{
       playerDecorations.dispose({keepDecal:true});
       playerMade.setPlayerAppearance(look);
+      emotePisBridge.attachPlayer(playerMade.root);
       playerDecorations=applyCharacterV2Decorations(playerMade.root,look);
       playerAnchors=playerMade.getBodyAnchors();
     }
@@ -2372,6 +2378,9 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     else if(state.phase==='idle'&&streetHeld?.kind==='order')holdStreetItem(null);
     if(event.type==='complete')onStreetActivityComplete?.(event.completedActivity);
   }});
+  const streetTricks=createStreetTricks({idPrefix:`street-trick:${streetSession}`,onChange(_state,event){
+    if(event.type==='complete')onStreetActivityComplete?.(event.completedActivity);
+  }});
   const seats=createSeatOccupancy();
   const streetHorn=createStreetHorn();
   const toyHandView=new THREE.Group();
@@ -2478,6 +2487,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     groundAt:fxGroundAt,
   });
   worldRoot.add(oldStreetStalls.root);
+  const ambientTransitBridge=createWorldAmbientTransitBridge({parent:worldRoot,quality:qualityMode});
   let activeSocialEmote=null;
   function readPlayerEmoteBasePose(){
     const copyRot=node=>node?.rotation
@@ -2505,6 +2515,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   function triggerSocialEmote(emoteId,opts={}){
     if(!emoteId){
       activeSocialEmote=null;
+      emotePisBridge.triggerEmote(null,0);
       return {ok:true,active:false,emoteId:null};
     }
     const emote=getEmote(emoteId);
@@ -2521,6 +2532,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       seed,
       face:sampleFaceFrame(emote.id,startAt,seed),
     };
+    emotePisBridge.triggerEmote(emote?.id||null,seed);
     return {
       ok:true,
       active:true,
@@ -2675,6 +2687,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       oldStreetVignettes.root.visible=false;
     }
     oldStreetStalls.update(dt,{hour,weather,cameraPosition:cameraWorld});
+    emotePisBridge.update(dt,{hour,pisSummary:wave6TransitPisLive,activeEmote:activeSocialEmote});
+    ambientTransitBridge.update(dt,{hour,weather,cameraPos:cameraWorld,renderOriginX:0,renderOriginZ:0,enabled:true});
     if(Math.abs(stepClock-lastNpcFaceUpdateS)>=0.1){
       lastNpcFaceUpdateS=stepClock;
       const faceRadiusSq=25*25, nearFaces=[];
@@ -3510,6 +3524,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     });
     if(sliced)yield;
     streetLife.mountChunk(entry,furnishedSpots);
+    emotePisBridge.mountChunkTransit(entry.key,entry.group,data,heightAt);
     if(streetCorners)entry.streetCorners=fittedStreetCorners(cornerContext,furnishedSpots,
       footprint=>streetLifePlacement(footprint,{...stoolSurface,
         blocked:(x,z,y)=>buildingAt(entry,x,z,y,ACTOR_BODY)}));
@@ -3583,7 +3598,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   function discardChunkBuild(entry){
     streetCorners?.release(entry);
     entry.ambienceRegions?.dispose();entry.walkSurfaceIndex?.dispose();placeBindings.release(entry.key);
-    wuyiKit.releaseEntry(entry);sourceModelKit.releaseEntry(entry);streetLife.releaseChunk(entry.key);
+    wuyiKit.releaseEntry(entry);sourceModelKit.releaseEntry(entry);streetLife.releaseChunk(entry.key);emotePisBridge.unmountChunkTransit(entry.key);
     disposeTree(entry.group,(_kind,id,release)=>{
       if(!entry.pipelineResources?.has(id)&&!entry.pooledGeometries?.has(id))release();
     });
@@ -4150,6 +4165,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     seats.releaseChunk(entry.key);
     streetToys.releaseChunk(entry.key);
     streetLife.releaseChunk(entry.key);
+    emotePisBridge.unmountChunkTransit(entry.key);
     streetCorners?.release(entry);
     if (!disposed) artLayerHost.onChunkDisposed(entry.key);
     traffic.unregister(entry.key);
@@ -5643,12 +5659,13 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     const hadSpot=Boolean(streetSpot);
     const hadSeat=standStreetSeat();
     const hadOrder=streetOrders.cancel();
+    const hadTrick=streetTricks.cancel('exit');
     const hadToy=streetToys.exit({preserveHeld:preserveToyHold});
     if(hadSpot)foodPlay.exit();
     cancelFishing();
     riverPlay.exit();
     streetSpot=null;
-    return hadSpot||hadSeat||hadOrder||hadToy;
+    return hadSpot||hadSeat||hadOrder||hadTrick||hadToy;
   }
 
   function setFishingLoadout({rodSku,baitSku}={}){
@@ -5807,6 +5824,9 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     if(action==='order-plate')return streetOrders.plate();
     if(action==='order-deliver')return streetOrders.deliver(player);
     if(action==='order-cancel')return streetOrders.cancel();
+    if(action==='trick-start')return Boolean(value&&typeof value==='object'&&streetTricks.start(player,value));
+    if(action==='trick-input'){const res=streetTricks.input(value,player);return Boolean(res?.ok);}
+    if(action==='trick-cancel')return streetTricks.cancel(value||'manual');
     if(action==='interact'&&streetSeat)return standStreetSeat();
     if(action==='interact'&&streetOrders.getState().phase!=='idle')return false;
     if(action==='stow'&&streetHeld){
@@ -5860,11 +5880,12 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
 
   function getStreetPlayState(){
     const river=riverPlay.getState();
+    const trickState=streetTricks.getState();
     return {spot:streetSpot,candidate:streetSpot?null:streetCandidate(),
       food:foodPlay.getState(),river:{...river,castId:fishingCast?.id??river.castId,
         pending:fishingCast?.pending??null,water:fishingCast?{...fishingCast.water}:null},
       held:streetHeld,
-      line:streetLineTime>0?streetLine:null,order:streetOrders.getState(),trick:null,
+      line:streetLineTime>0?streetLine:null,order:streetOrders.getState(),trick:trickState.phase==='idle'?null:trickState,
       seat:streetSeat?{...streetSeat}:null,seats:seats.getState(),toys:streetToys.getState()};
   }
 
@@ -5880,6 +5901,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     }
     if(streetSeat&&(command.forward||command.right||command.jump))standStreetSeat();
     streetOrders.update(dt,player);
+    streetTricks.update(dt,player);
     if(!streetSpot)return;
     const kind=streetKind(streetSpot);
     const distance=Math.hypot(player.x-streetSpot.x,player.z-streetSpot.z);
@@ -5979,24 +6001,25 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   }
 
   const WELCOME_DIRECTOR_CONFIG = {
-    hour: 17.95,
+    hour: 19.05,
     weather: 'clear',
     requiredChunk: '-4_1',
     extraChunks: ['-4_1', '-4_0', '-5_1'],
     portraitAspectThreshold: 0.85,
     landscape: {
-      position: { x: -3725, y: 36.5, z: 1435 },
-      target: { x: -3662, y: 41.5, z: 1255 },
-      fov: 48,
+      position: { x: -3762, y: 46.5, z: 1408 },
+      target: { x: -3670, y: 61, z: 1222 },
+      fov: 45,
     },
     portrait: {
-      position: { x: -3692, y: 43, z: 1418 },
-      target: { x: -3632, y: 31.5, z: 1278 },
-      fov: 58,
+      position: { x: -3815, y: 47, z: 1468 },
+      target: { x: -3638, y: 39, z: 1252 },
+      fov: 53,
     },
   };
   let welcomeSavedState = null;
   let welcomeDirectorOverride = null;
+  let welcomeDirectorElapsedSec = 0;
 
   function canUseWelcomeDirector() {
     if (welcomeDirectorOverride?.position && welcomeDirectorOverride?.target) return true;
@@ -6013,7 +6036,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       : WELCOME_DIRECTOR_CONFIG.landscape;
   }
 
-  function applyWelcomeDirectorCamera() {
+  function applyWelcomeDirectorCamera(elapsedSec = welcomeDirectorElapsedSec) {
     if (!welcomePreview || !canUseWelcomeDirector()) return false;
     const shot = resolveWelcomeDirectorShot();
     const nextFov = Number.isFinite(shot.fov) ? shot.fov : baseFov;
@@ -6022,8 +6045,44 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       camera.updateProjectionMatrix();
     }
     cameraRig.reset();
-    camera.position.set(shot.position.x - renderOriginX, shot.position.y, shot.position.z - renderOriginZ);
-    camera.lookAt(shot.target.x - renderOriginX, shot.target.y, shot.target.z - renderOriginZ);
+    const reducedMotion = Boolean(
+      motionPreference?.matches
+      || shot.staticFrame
+      || shot.reducedMotion
+      || welcomeDirectorOverride?.staticFrame
+      || welcomeDirectorOverride?.reducedMotion,
+    );
+    const safeElapsed = !reducedMotion && Number.isFinite(elapsedSec) ? Math.max(0, elapsedSec) : 0;
+    let posX = shot.position.x;
+    let posY = shot.position.y;
+    let posZ = shot.position.z;
+    let targetX = shot.target.x;
+    let targetY = shot.target.y;
+    let targetZ = shot.target.z;
+    if (safeElapsed > 0) {
+      // 60s ultra-slow cinematic aerial glide across Xiangjiang, Du Fu Pavilion, and the skyline.
+      const phase = (safeElapsed / 60) * Math.PI * 2;
+      const dx = shot.target.x - shot.position.x;
+      const dz = shot.target.z - shot.position.z;
+      const distXZ = Math.hypot(dx, dz) || 1;
+      const forwardX = dx / distXZ;
+      const forwardZ = dz / distXZ;
+      const rightX = -forwardZ;
+      const rightZ = forwardX;
+      const lateral = Math.sin(phase) * 18;
+      const dolly = (1 - Math.cos(phase)) * 3;
+      const lift = Math.sin(phase * 0.5) * 1.8;
+      const targetLateral = Math.sin(phase) * 4.5;
+      const targetLift = Math.sin(phase * 0.5) * 0.6;
+      posX += rightX * lateral + forwardX * dolly;
+      posY += lift;
+      posZ += rightZ * lateral + forwardZ * dolly;
+      targetX += rightX * targetLateral;
+      targetY += targetLift;
+      targetZ += rightZ * targetLateral;
+    }
+    camera.position.set(posX - renderOriginX, posY, posZ - renderOriginZ);
+    camera.lookAt(targetX - renderOriginX, targetY, targetZ - renderOriginZ);
     camera.updateMatrixWorld();
     bike.root.visible = false;
     scooter.root.visible = false;
@@ -6034,6 +6093,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   function syncWelcomeDirectorState(active, options) {
     if (disposed) return;
     if (active) {
+      welcomeDirectorElapsedSec = 0;
       if (options && typeof options === 'object') {
         welcomeDirectorOverride = options.shot ?? null;
       }
@@ -6093,11 +6153,14 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   }
 
   function updateCamera(dt=0,forceShelter=true) {
-    if (welcomePreview && typeof applyWelcomeDirectorCamera === 'function' && applyWelcomeDirectorCamera()) {
-      syncPlayerVisibility(photoMode?(photoOptions.view||'first'):cameraMode,null);
-      syncWeatherShelter(forceShelter);
-      syncChunkVisibility();
-      return;
+    if (welcomePreview && typeof applyWelcomeDirectorCamera === 'function') {
+      if (Number.isFinite(dt) && dt > 0) welcomeDirectorElapsedSec += dt;
+      if (applyWelcomeDirectorCamera(welcomeDirectorElapsedSec)) {
+        syncPlayerVisibility(photoMode?(photoOptions.view||'first'):cameraMode,null);
+        syncWeatherShelter(forceShelter);
+        syncChunkVisibility();
+        return;
+      }
     }
     const anchorMetrics=playerMade.getBodyAnchors?.()??CHARACTER_BODY;
     cameraFeetY=dt>0&&Number.isFinite(cameraFeetY)?cameraFeetY+(player.y-cameraFeetY)*(1-Math.exp(-18*dt)):player.y;
@@ -6901,7 +6964,9 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       focusDistanceMeters: g4TiltShift.focusDistanceMeters,
       apertureFStop: g4TiltShift.apertureFStop,
       tiltShiftBlurPx: g4TiltShift.tiltShiftBlurPx,
-      sharpenStrength: taaSlot.sharpenStrength ?? 0,
+      sharpenStrength: (tier === 'high' || tier === 'ultra')
+        ? Math.max(0.35, Number(taaSlot.sharpenStrength) || 0)
+        : (taaSlot.sharpenStrength ?? 0),
       tiltShiftMode: taaSlot.tiltShiftMode ?? 'photo-only',
       photoMode: Boolean(photoMode),
     });
@@ -7151,6 +7216,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     seasonalEcology.root.visible=isSeasonalEcologyEnabled();
     oldStreetVignettes.setQuality(mode);
     oldStreetStalls.setQuality(mode);
+    ambientTransitBridge.setQuality(mode);
     shadowDirty = true;
     resize();
     notifyState(true);
@@ -7865,6 +7931,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     worldRoot.remove(seasonalEcology.root);seasonalEcology.dispose();
     worldRoot.remove(oldStreetVignettes.root);oldStreetVignettes.dispose();
     worldRoot.remove(oldStreetStalls.root);oldStreetStalls.dispose();
+    emotePisBridge.dispose();
+    ambientTransitBridge.dispose();
     wave6TransitPisLive=null;wave6TransitPisLastRefreshS=-Infinity;
     gradingModels.clear();
     contactShadows.dispose();
