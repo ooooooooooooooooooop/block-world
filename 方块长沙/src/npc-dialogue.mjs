@@ -373,7 +373,19 @@ function buildBucketPicker(doc) {
 }
 
 function normalizeDialogueWeather(weather) {
-  if (weather === 'rain' || weather === 'rainy' || weather === 'drizzle' || weather === 'light-rain') {
+  const token = String(weather ?? '').trim().toLowerCase();
+  if (
+    token === 'rain'
+    || token === 'rainy'
+    || token === 'drizzle'
+    || token === 'light-rain'
+    || token === 'heavy-rain'
+    || token === 'storm'
+    || token === 'thunderstorm'
+    || token === 'downpour'
+    || token === 'shower'
+    || token === 'squall'
+  ) {
     return 'rain';
   }
   return 'clear';
@@ -868,13 +880,405 @@ export const LOCAL_AMBIENT_DIALOGUE_POOL = Object.freeze({
   }),
 });
 
+export const CONTEXTUAL_CHANGSHA_CHATTER = Object.freeze({
+  'morning-noodle': Object.freeze({
+    label: '清晨嗦粉赶早',
+    zoneId: 'old-neighborhood',
+    time: 'day',
+    weather: 'clear',
+    entries: Object.freeze([
+      Object.freeze({
+        id: 'ctx-morning-noodle-1',
+        roleKey: 'local-elder',
+        role: '本地老口子',
+        greeting: '七点不到粉店锅气就冲出来了，今天这锅骨头汤熬得有韵味，八块钱一两肉丝粉，趁热嗦粉最舒坦。',
+        followUp: '码子台上的酸豆角、榨菜、剁辣椒随便自己舀，再配个两块钱的葱油粑粑，一上午都不饿。',
+        storyTurn: '长沙人赶早哪能不嗦粉，老街坊进了门不用开口，老板手一抖就晓得你要宽粉还是圆粉。',
+        en: Object.freeze({
+          greeting: 'Steam is already rising from the noodle pot before seven—this bone broth smells rich, and an eight-yuan shredded-pork rice noodle bowl hits the spot.',
+          followUp: 'Help yourself to pickled long beans, mustard greens, and chopped chili at the counter, and grab a two-yuan scallion rice cake to go with it.',
+          storyTurn: 'Morning in Changsha starts with slurping rice noodles; regulars walk in and the owner already knows whether they want flat or round noodles.',
+        }),
+      }),
+      Object.freeze({
+        id: 'ctx-morning-noodle-2',
+        roleKey: 'shop-assistant',
+        role: '粉店帮工',
+        greeting: '莫急咯，刚下锅的扁粉两分钟就好！十块钱一碗原汤牛肉粉，浇头多给您舀一勺汤。',
+        followUp: '早高峰这会儿八点刚过，赶地铁的上班族嗦完粉擦把嘴，骑辆一块五的共享单车就冲去站口了。',
+        storyTurn: '我们凌晨四点半就开始吊高汤、炒码子，街坊们吃得满头微微冒汗，这生意就做得有味。',
+        en: Object.freeze({
+          greeting: 'Hold on, the flat rice noodles just hit the pot—two minutes! Ten yuan for beef brisket noodles in clear broth, with an extra ladle of soup.',
+          followUp: 'Just past eight is rush hour; commuters finish their bowls, wipe their mouths, and hop on a 1.5-yuan shared bike to the metro.',
+          storyTurn: 'We start simmering broth and stir-frying toppings at four-thirty; seeing neighbors work up a light sweat over breakfast makes it worth it.',
+        }),
+      }),
+      Object.freeze({
+        id: 'ctx-morning-noodle-3',
+        roleKey: 'morning-elder',
+        role: '晨练老人',
+        greeting: '刚在公园甩完胳膊出来，趁九点前菜场和粉摊还没收早市，先来嗦碗七块钱的猪油拌粉。',
+        followUp: '猪油拌粉讲究趁滚烫拌开，香葱蒜末一裹，配碗免费的紫菜蛋花汤，清清爽爽又顶饱。',
+        storyTurn: '早起半个钟头能多享半条街的清静，太阳刚晒到梧桐树梢，空气里全是汤粉和豆浆味。',
+        en: Object.freeze({
+          greeting: 'Just wrapped up morning stretches at the park—grabbing a seven-yuan lard-tossed rice noodle bowl before the nine o\'clock breakfast rush ends.',
+          followUp: 'Toss it while it is piping hot so the scallions and garlic coat every strand, paired with a free seaweed egg-drop soup.',
+          storyTurn: 'Waking up half an hour early buys you a quiet street; sunlight hits the plane-tree tops while the air smells of broth and soy milk.',
+        }),
+      }),
+    ]),
+  }),
+  'riverfront-blue-hour': Object.freeze({
+    label: '杜甫江阁与湘江蓝调吹风',
+    zoneId: 'riverfront',
+    time: 'night',
+    weather: 'clear',
+    entries: Object.freeze([
+      Object.freeze({
+        id: 'ctx-riverfront-blue-hour-1',
+        roleKey: 'local-elder',
+        role: '本地老口子',
+        greeting: '这会儿快七点，天边刚好暗成一片深蓝，杜甫江阁的暖黄檐灯一亮，站岸边吹江风真有韵味。',
+        followUp: '白天的暑气一下散了大半，江面吹过来的风带着水汽，手里拎杯两块钱的冰矿泉水坐石阶上发呆最惬意。',
+        storyTurn: '我们老长沙晚饭后最爱沿湘江中路溜达，看着对岸岳麓山的轮廓一点点融进暮色里，心里特别踏实。',
+        en: Object.freeze({
+          greeting: 'Near seven o\'clock the sky turns deep twilight blue and Du Fu Pavilion\'s warm eaves light up—catching the river breeze here feels wonderful.',
+          followUp: 'The daytime heat fades fast; the damp breeze off the Xiang River pairs nicely with a two-yuan bottle of cold water on the stone steps.',
+          storyTurn: 'After dinner locals love strolling along Xiangjiang Middle Road, watching Yuelu Mountain\'s silhouette melt into dusk.',
+        }),
+      }),
+      Object.freeze({
+        id: 'ctx-riverfront-blue-hour-2',
+        roleKey: 'night-runner',
+        role: '夜跑青年',
+        greeting: '七点半前后的湘江边最舒服，晚霞刚退完、华灯初上，沿着亲水步道吹江风慢跑五公里一点不闷。',
+        followUp: '江风从河西吹过来凉丝丝的，跑完正好去岸上小卖部买份八块钱的紫苏桃子姜，酸甜脆爽特别解乏。',
+        storyTurn: '下班后把脑子里的杂事全丢在江风里，听着江水拍岸和远处轮渡的汽笛声，整个人就松快下来了。',
+        en: Object.freeze({
+          greeting: 'Around seven-thirty is the best window by the Xiang River—afterglow fading, city lights coming on, and a five-kilometer jog in the breeze.',
+          followUp: 'A cool wind drifts over from Hexi; afterward I grab an eight-yuan cup of perilla peach-ginger from a riverside stall to refresh.',
+          storyTurn: 'Letting the river breeze clear the day\'s work out of your head, with water lapping the bank and distant ferry horns, unwinds everything.',
+        }),
+      }),
+      Object.freeze({
+        id: 'ctx-riverfront-blue-hour-3',
+        roleKey: 'tea-clerk',
+        role: '茶饮店员',
+        greeting: '杜甫江阁亮灯那十几分钟天色最耐看，江面映着橘黄和靛蓝，好多街坊端着十三块的柠檬茶坐栏杆边吹江风。',
+        followUp: '这会儿湘江中路车流慢慢多起来了，走路比打车顺心，沿树荫步道吹着风慢慢踱步刚好。',
+        storyTurn: '每天傍晚看着江阁檐角的灯一盏盏亮齐，就晓得长沙最有烟火气的夜场又要开锣了。',
+        en: Object.freeze({
+          greeting: 'Those fifteen minutes when Du Fu Pavilion lights up are lovely—amber and indigo reflected on the river while neighbors sip thirteen-yuan lemon tea in the breeze.',
+          followUp: 'Traffic picks up along Xiangjiang Middle Road around now, so walking the shaded riverside path beats waiting for a cab.',
+          storyTurn: 'Watching the pavilion\'s eave lamps switch on one by one every evening means Changsha\'s lively night is about to begin.',
+        }),
+      }),
+    ]),
+  }),
+  'late-night-supper': Object.freeze({
+    label: '坡子街与五一深夜夜宵烟火',
+    zoneId: 'wuyi',
+    time: 'night',
+    weather: 'clear',
+    entries: Object.freeze([
+      Object.freeze({
+        id: 'ctx-late-night-supper-1',
+        roleKey: 'local-elder',
+        role: '本地老口子',
+        greeting: '晚上十点坡子街的炉火才刚旺起来咯！来恰夜宵莫慌，十块钱一份现炸臭豆腐配紫苏，外酥里嫩有韵味得很。',
+        followUp: '再点一盘蒜蓉烤茄子和几串湘西小串，小塑料凳往巷边一摆，吹着晚风能聊到半夜十二点。',
+        storyTurn: '长沙的夜哪有那么早收场，白天的闷热全靠晚上这一顿热辣夜宵加冰绿豆沙给治服帖。',
+        en: Object.freeze({
+          greeting: 'At ten in the evening Pozi Street\'s stoves are just hitting full heat! Grab a ten-yuan order of crispy stinky tofu with perilla—so savory.',
+          followUp: 'Add grilled garlic eggplant and a handful of Xiangxi skewers on low stools by the alley, and you can chat past midnight.',
+          storyTurn: 'Changsha nights never wrap up early; a spicy late-night supper with iced mung-bean soup cures all the daytime heat.',
+        }),
+      }),
+      Object.freeze({
+        id: 'ctx-late-night-supper-2',
+        roleKey: 'shop-assistant',
+        role: '夜宵摊帮工',
+        greeting: '刚出锅的糖油粑粑六块钱一份，还有现炒的紫苏口味花甲，五一商圈这会儿越夜越热闹，来恰夜宵正当时。',
+        followUp: '铁板鱿鱼刷上长沙老酱和孜然，滋啦一响整条巷子都香，怕辣的话提前讲一声少放小米椒。',
+        storyTurn: '过了十一点地铁收班前最忙，好多人刚下晚班顺路来嗦碗热炒粉，吃得额头冒汗才肯回家。',
+        en: Object.freeze({
+          greeting: 'Fresh sugar-oil rice cakes at six yuan, plus wok-fried clams with perilla—Wuyi Square only gets livelier late at night, perfect for supper.',
+          followUp: 'Sizzling squid brushed with local chili sauce and cumin scents the whole lane; say the word if you want less bird\'s-eye chili.',
+          storyTurn: 'Right before the metro closes after eleven is our busiest rush—night-shift folks stop by for spicy fried rice noodles before heading home.',
+        }),
+      }),
+      Object.freeze({
+        id: 'ctx-late-night-supper-3',
+        roleKey: 'night-runner',
+        role: '晚归市民',
+        greeting: '五一广场这边半夜十一点多还亮堂得像白天，巷子里全是炒辣椒和炭火味，不恰夜宵总觉得今晚少了点啥。',
+        followUp: '不想吃太油的话，拐角那家五块钱的冰凉粉加满红糖水、山楂碎和花生，清凉解辣刚好收尾。',
+        storyTurn: '端着一碗热腾腾的捆鸡拌粉坐在路灯底下，听着旁边桌划拳笑闹，这才是地道长沙夜。',
+        en: Object.freeze({
+          greeting: 'Wuyi Square is still bright as noon past eleven, with wok-seared chili and charcoal smoke drifting down the lanes—hard to skip late-night supper.',
+          followUp: 'If you want something lighter, the corner stall sells five-yuan iced jelly with brown sugar, hawthorn flakes, and peanuts.',
+          storyTurn: 'Sitting under a streetlight with spicy noodles while the next table laughs over drinks—that is a real Changsha night.',
+        }),
+      }),
+    ]),
+  }),
+  'summer-storm-shelter': Object.freeze({
+    label: '长沙夏日雷雨躲雨',
+    zoneId: 'old-street',
+    time: 'day',
+    weather: 'rain',
+    entries: Object.freeze([
+      Object.freeze({
+        id: 'ctx-summer-storm-shelter-1',
+        roleKey: 'local-elder',
+        role: '本地老口子',
+        greeting: '哎哟，长沙这夏日雷雨真是说变脸就变脸，快到骑楼底下躲躲雨！雨点砸得地面直冒白烟，莫硬闯咯。',
+        followUp: '阵雨来得猛去得也快，一般闷半个钟头就收势了，不如趁这空档去旁边小店喝碗十块钱的热汤面。',
+        storyTurn: '老长沙都习惯了，夏天一场雷阵雨浇下来，空气里的闷热劲一扫而光，雨停后吹风还格外凉快。',
+        en: Object.freeze({
+          greeting: 'Whoa, Changsha\'s summer thunderstorms turn on a dime—step under the arcade! The rain is bouncing off the pavement, no sense braving it.',
+          followUp: 'These downpours hit hard and pass fast, usually easing in half an hour—good excuse to grab a ten-yuan bowl of hot noodles next door.',
+          storyTurn: 'Locals are used to it: once a summer storm washes the streets, the muggy heat breaks and the breeze afterward feels crisp.',
+        }),
+      }),
+      Object.freeze({
+        id: 'ctx-summer-storm-shelter-2',
+        roleKey: 'tea-clerk',
+        role: '茶饮店员',
+        greeting: '外面打雷落大雨咯，快进来屋檐下抖抖伞！纸巾在柜台边随便抽，来杯十二块的热红茶暖暖身子刚刚好。',
+        followUp: '雷雨天路边排水口容易积水，过马路踩着高处的麻石板走，共享单车坐垫湿透了等雨停再骑。',
+        storyTurn: '一到夏日午后起黑云，整条街的人都默契地往骑楼和茶店里钻，陌生人站一块聊两句天，雨也就小了。',
+        en: Object.freeze({
+          greeting: 'Thunder and heavy rain outside—come shake your umbrella under the eaves! Help yourself to tissues by the counter, or warm up with a twelve-yuan hot black tea.',
+          followUp: 'Curb drains puddle fast in a storm, so stick to the higher flagstones and wait for the rain to pass before riding a wet bike.',
+          storyTurn: 'Whenever summer clouds roll in dark, everyone on the street ducks into arcades and tea shops, chatting with strangers until it lets up.',
+        }),
+      }),
+      Object.freeze({
+        id: 'ctx-summer-storm-shelter-3',
+        roleKey: 'student',
+        role: '高校学生',
+        greeting: '刚听见江面上滚过一声闷雷，不到三分钟豆大的雨点就劈头盖脸砸下来了，幸好离这片屋檐近。',
+        followUp: '雨伞差点被阵风掀翻，站在亭子里听雨水顺着瓦檐哗哗往下淌，倒也别有一番韵味。',
+        storyTurn: '长沙夏天的雷雨总像给城市冲个凉，等云散了地面蒸出一点湿润泥土味，晚风吹着特别舒服。',
+        en: Object.freeze({
+          greeting: 'Heard a low rumble over the river and within three minutes big raindrops came pouring down—lucky we made it under this awning.',
+          followUp: 'The gust nearly flipped my umbrella, though standing here listening to rain pour off the tiled eaves has its own charm.',
+          storyTurn: 'Summer storms here cool the whole city down; once the clouds clear and earthy steam rises off the pavement, the breeze feels great.',
+        }),
+      }),
+    ]),
+  }),
+  'juzizhou-fireworks-eve': Object.freeze({
+    label: '橘子洲烟花夜期待',
+    zoneId: 'juzizhou',
+    time: 'night',
+    weather: 'clear',
+    entries: Object.freeze([
+      Object.freeze({
+        id: 'ctx-juzizhou-fireworks-eve-1',
+        roleKey: 'local-elder',
+        role: '本地老口子',
+        greeting: '听说今晚橘子洲那头有烟花夜，还没到点，洲上和对岸江堤就已经满是摇着蒲扇等开场的街坊了。',
+        followUp: '看烟花不用挤到最前头，找块视野开阔的草坪或石阶坐着吹江风，手里剥点五块钱的卤毛豆最巴适。',
+        storyTurn: '橘子洲的烟花一炸开，整片湘江水面都被映成彩色的，那种全城一块仰头欢呼的热闹劲最让人难忘。',
+        en: Object.freeze({
+          greeting: 'Word is there are fireworks at Orange Isle tonight—hours before showtime, neighbors are already fanning themselves along the isle and embankment.',
+          followUp: 'No need to crowd the very front; find an open patch of grass or stone steps in the river breeze with a five-yuan bag of spiced edamame.',
+          storyTurn: 'When the fireworks burst over Orange Isle and paint the whole Xiang River in color, hearing the city cheer together is unforgettable.',
+        }),
+      }),
+      Object.freeze({
+        id: 'ctx-juzizhou-fireworks-eve-2',
+        roleKey: 'student',
+        role: '高校学生',
+        greeting: '和室友早早坐两块钱公交过来占位等烟花，这会儿江风把树叶吹得沙沙响，心里满是盼头。',
+        followUp: '等下八点半前后要是准点升空，从洲头到湘江大桥连成一片流光，空气里都会飘着淡淡的火药香。',
+        storyTurn: '在长沙读书这几年，最盼着的就是橘子洲烟花夜，散场后大家沿江慢慢走回城里，一路都在回味。',
+        en: Object.freeze({
+          greeting: 'My roommates and I took the two-yuan bus over early to wait for the fireworks; leaves rustling in the river breeze make the anticipation feel electric.',
+          followUp: 'When the first shells go up around eight-thirty, the glow stretches from the isle tip to Xiangjiang Bridge with a faint scent of sparklers in the air.',
+          storyTurn: 'Fireworks night at Orange Isle is what we look forward to most during college here—walking back along the river afterward, everyone is still buzzing.',
+        }),
+      }),
+      Object.freeze({
+        id: 'ctx-juzizhou-fireworks-eve-3',
+        roleKey: 'tea-clerk',
+        role: '饮品摊主',
+        greeting: '一到橘子洲烟花夜，岸边人声鼎沸的，十二块钱一杯的冰镇金桔柠檬卖得飞快，大家边喝边盯着洲头夜空。',
+        followUp: '散场那会儿地铁口人多，莫急着扎堆挤，留在江边再吹十来分钟江风，等第一波人流散了走回去更轻松。',
+        storyTurn: '每次第一朵金菊烟花在江面上炸响，整条江岸齐刷刷“哇”的一声，听多少次都觉得有韵味。',
+        en: Object.freeze({
+          greeting: 'On Orange Isle fireworks nights the riverbank hums with excitement—twelve-yuan iced kumquat lemon teas fly off the counter while everyone watches the sky.',
+          followUp: 'The metro gets packed right after the finale, so linger ten minutes in the river breeze until the first wave clears.',
+          storyTurn: 'Every time that first golden chrysanthemum burst echoes over the water and the whole bank gasps in unison, it never gets old.',
+        }),
+      }),
+    ]),
+  }),
+  'yuelu-campus-daily': Object.freeze({
+    label: '岳麓山与校园日常闲聊',
+    zoneId: 'yuelu',
+    time: 'day',
+    weather: 'clear',
+    entries: Object.freeze([
+      Object.freeze({
+        id: 'ctx-yuelu-campus-daily-1',
+        roleKey: 'student',
+        role: '高校学生',
+        greeting: '刚从麓山南路下课出来，书包里还塞着高数笔记，准备去后街吃碗九块钱的辣椒炒肉盖码饭犒劳自己。',
+        followUp: '大学城这边没有围墙，走着走着就从教室晃到了岳麓山脚下，骑辆一块五的共享单车五分钟就能钻进树荫里。',
+        storyTurn: '最喜欢下午四五点的校园林荫道，阳光从香樟树叶缝里漏下来，球场边全是拍球和起哄的笑声。',
+        en: Object.freeze({
+          greeting: 'Just got out of class along Lushan South Road with calculus notes stuffed in my bag—heading to the back street for a nine-yuan chili pork rice bowl.',
+          followUp: 'The university town has no walls; you wander straight from classrooms to the foot of Yuelu Mountain, or hop a 1.5-yuan shared bike into the shade.',
+          storyTurn: 'My favorite time is late afternoon on the camphor-lined campus road, sunlight filtering through leaves while basketballs bounce nearby.',
+        }),
+      }),
+      Object.freeze({
+        id: 'ctx-yuelu-campus-daily-2',
+        roleKey: 'morning-elder',
+        role: '登山老口子',
+        greeting: '岳麓山不收门票敞开爬，我每天带个保温杯顺着青石台阶走半圈，山里的风比城里凉快三四度，真有韵味。',
+        followUp: '路过岳麓书院外墙那截红砖道最清静，听得见竹林沙沙响，歇脚的时候还能跟下课的学生唠两句家常。',
+        storyTurn: '这山跟山脚的几所大学早就长成一块了，春天看新绿、秋天看枫叶，一年四季走不腻。',
+        en: Object.freeze({
+          greeting: 'Yuelu Mountain is open and free to climb—I bring my thermos for a half-loop up the stone steps where the mountain air is three or four degrees cooler.',
+          followUp: 'The red-brick lane beside Yuelu Academy\'s outer wall is peaceful, with bamboo rustling overhead and students passing by between classes.',
+          storyTurn: 'The mountain and the universities at its foot grew together—fresh green in spring, red maples in autumn, never tiring any season.',
+        }),
+      }),
+      Object.freeze({
+        id: 'ctx-yuelu-campus-daily-3',
+        roleKey: 'tea-clerk',
+        role: '麓山南路店员',
+        greeting: '麓山南路一到饭点就满是背双肩包的学生，十块钱一杯的现磨冰美式和五块钱的烤冷面是咱们这条街的标配。',
+        followUp: '天热的时候好多同学抱着电脑在树荫长椅上改作业，偶尔一阵山风吹下来，满街都是桂花和炒粉的香味。',
+        storyTurn: '在这条街开了七八年小店，看熟了一届又一届毕业生，每次听见下课铃响就觉得人还年轻着。',
+        en: Object.freeze({
+          greeting: 'Lushan South Road fills with students carrying backpacks at mealtime—ten-yuan iced Americanos and five-yuan grilled cold noodles are the local staples.',
+          followUp: 'On warm days folks bring laptops to shaded benches; a breeze drifts down from the mountain carrying osmanthus and wok-fried noodle aromas.',
+          storyTurn: 'Running a shop here for seven or eight years, watching class after class graduate, hearing the school bell still keeps you feeling young.',
+        }),
+      }),
+    ]),
+  }),
+});
+
+const CHATTER_JUZIZHOU_RE = /juzizhou|orange[-_\s]?isle|橘子洲|洲头|烟花|firework/i;
+const CHATTER_RIVERFRONT_RE = /riverfront|dufu|xiangjiang|binjiang|杜甫江阁|湘江|滨江|江边|渔人码头|风光带/i;
+const CHATTER_SUPPER_RE = /wuyi|pozi|taiping|old-street|huangxing|五一|坡子街|太平街|黄兴|解放西|冬瓜山|四方坪|老街/i;
+const CHATTER_YUELU_RE = /yuelu|campus|university|academy|aiwan|houhu|岳麓|大学城|校园|书院|爱晚亭|麓山南路|后湖|中南|湖大|师大/i;
+
+function normalizeChatterHour(hour) {
+  const num = Number(hour);
+  if (!Number.isFinite(num)) return 12;
+  if (num === 24) return 24;
+  return ((num % 24) + 24) % 24;
+}
+
+function resolveChangshaChatterContext({ hour = 12, weather = 'clear', district = '' } = {}) {
+  const h = normalizeChatterHour(hour);
+  const normalizedWeather = normalizeDialogueWeather(weather);
+  const dist = String(district ?? '').trim();
+
+  if (normalizedWeather === 'rain') return 'summer-storm-shelter';
+
+  const isJuzizhou = CHATTER_JUZIZHOU_RE.test(dist);
+  const isRiverfront = CHATTER_RIVERFRONT_RE.test(dist);
+  const isSupperDistrict = CHATTER_SUPPER_RE.test(dist);
+  const isYueluCampus = CHATTER_YUELU_RE.test(dist);
+
+  if (isJuzizhou && ((h >= 18 && h <= 24) || h < 1 || /烟花|firework/i.test(dist))) {
+    return 'juzizhou-fireworks-eve';
+  }
+  if ((h >= 18.5 && h < 20) || (h === 20 && isRiverfront)) {
+    if (!isYueluCampus) return 'riverfront-blue-hour';
+  }
+  if (h >= 6 && h <= 9) {
+    return 'morning-noodle';
+  }
+  if ((h >= 20 && h <= 24) || (h >= 0 && h < 2)) {
+    if (isSupperDistrict || (!isYueluCampus && !isJuzizhou)) {
+      return 'late-night-supper';
+    }
+  }
+  if (isYueluCampus) return 'yuelu-campus-daily';
+  if (isJuzizhou) return 'juzizhou-fireworks-eve';
+  if (isRiverfront) return 'riverfront-blue-hour';
+  if (isSupperDistrict) return 'late-night-supper';
+  return 'morning-noodle';
+}
+
+export function pickContextualChangshaChatter({
+  hour = 12,
+  weather = 'clear',
+  district = '',
+  seed = 0,
+} = {}) {
+  const normalizedHour = normalizeChatterHour(hour);
+  const normalizedWeather = normalizeDialogueWeather(weather);
+  const normalizedDistrict = String(district ?? '').trim();
+  const contextKey = resolveChangshaChatterContext({
+    hour: normalizedHour,
+    weather: normalizedWeather,
+    district: normalizedDistrict,
+  });
+  const group = CONTEXTUAL_CHANGSHA_CHATTER[contextKey] ?? CONTEXTUAL_CHANGSHA_CHATTER['morning-noodle'];
+  const entries = group.entries;
+  const seedHash = hashDialogueSeed(`${contextKey}:${normalizedWeather}:${normalizedDistrict}:${seed >>> 0}`);
+  const picked = entries[seedHash % entries.length];
+  const resolvedTime = normalizedHour >= 18.5 || normalizedHour < 6 ? 'night' : 'day';
+  const zoneId = group.zoneId;
+
+  return {
+    ...picked,
+    contextKey,
+    contextLabel: group.label,
+    hour: normalizedHour,
+    weather: normalizedWeather,
+    district: normalizedDistrict || zoneId,
+    zoneId,
+    zoneLabel: DIALOGUE_ZONE_LABELS[zoneId] ?? '长沙街头',
+    time: resolvedTime,
+    storyTurn: picked.storyTurn ?? null,
+    photoLine: null,
+    audioPath: null,
+    greetingAudioPath: null,
+    followUpAudioPath: null,
+    storyTurnAudioPath: null,
+    photoLineAudioPath: null,
+    version: 2,
+    bucketKey: `contextual:${contextKey}:${picked.roleKey}:${resolvedTime}:${normalizedWeather}`,
+  };
+}
+
 export function pickLocalAmbientDialogue({
   zoneId = 'old-neighborhood',
   role = 'local-elder',
   time = 'day',
   weather = 'clear',
   seed = 0,
+  hour = null,
+  district = null,
 } = {}) {
+  if (Number.isFinite(Number(hour)) && hour !== null && hour !== ''
+    || (typeof district === 'string' && district.trim().length > 0)) {
+    const fallbackHour = time === 'night' ? 21 : 12;
+    const contextual = pickContextualChangshaChatter({
+      hour: (hour !== null && hour !== '' && Number.isFinite(Number(hour))) ? Number(hour) : fallbackHour,
+      weather,
+      district: (typeof district === 'string' && district.trim().length > 0) ? district : zoneId,
+      seed,
+    });
+    return {
+      ...contextual,
+      zoneId: normalizeDialogueZoneForPool(zoneId),
+      zoneLabel: DIALOGUE_ZONE_LABELS[normalizeDialogueZoneForPool(zoneId)] ?? contextual.zoneLabel,
+      time: time === 'night' ? 'night' : contextual.time,
+    };
+  }
+
   const normalizedZone = normalizeDialogueZoneForPool(zoneId);
   const normalizedTime = time === 'night' ? 'night' : 'day';
   const normalizedWeather = normalizeDialogueWeather(weather);
@@ -925,6 +1329,8 @@ export function createDialoguePicker(doc, fallbackDoc = null, options = {}) {
           time: pickOptions?.time,
           weather: pickOptions?.weather ?? defaultWeather,
           seed: pickOptions?.npcSeed ?? 0,
+          hour: pickOptions?.hour ?? null,
+          district: pickOptions?.district ?? null,
         });
       }
       return null;

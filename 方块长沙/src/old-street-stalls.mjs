@@ -34,6 +34,7 @@ function part(shape, pos, size, color, opts = {}) {
     rainOnly: Boolean(opts.rainOnly),
     style: opts.style ?? null,
     heatSource: Boolean(opts.heatSource),
+    glowRole: opts.glowRole ?? null,
     estimated: true,
     provenance: 'authored-estimate',
   });
@@ -105,8 +106,14 @@ function buildStinkyTofuOpen() {
   parts.push(part('box', [-0.56, 1.10, 0.355], [0.20, 0.025, 0.008], 0x2a1d14));
   parts.push(part('box', [-0.56, 1.02, 0.355], [0.15, 0.025, 0.008], 0x2a1d14));
 
-  // 10. LED 灯条 (glow)
-  parts.push(part('glow', [0.0, 1.29, -0.32], [1.22, 0.035, 0.035], 0xfff0cc));
+  // 10. LED 灯条 + 挑杆红灯笼 + 灶口暖火 (glow)
+  parts.push(part('glow', [0.0, 1.29, -0.32], [1.22, 0.035, 0.035], 0xfff0cc, { glowRole: 'strip' }));
+  parts.push(part('box', [0.68, 1.28, -0.26], [0.028, 0.96, 0.028], 0x5c361c));
+  parts.push(part('box', [0.68, 1.74, -0.06], [0.026, 0.026, 0.42], 0x5c361c));
+  parts.push(part('round', [0.68, 1.66, 0.12], [0.11, 0.024, 0.11], 0xd4a238));
+  parts.push(part('glow', [0.68, 1.54, 0.12], [0.18, 0.20, 0.18], 0xff5a2a, { glowRole: 'lantern' }));
+  parts.push(part('round', [0.68, 1.42, 0.12], [0.10, 0.022, 0.10], 0xd4a238));
+  parts.push(part('glow', [0.22, 0.78, 0.0], [0.30, 0.028, 0.30], 0xff7a22, { glowRole: 'hearth' }));
 
   // 11. 雨天蓝色防雨布一角
   parts.push(part('box', [-0.38, 0.78, -0.18], [0.68, 0.03, 0.52], 0x2b6cb0, { rot: [0.06, 0.08, -0.12], rainOnly: true }));
@@ -192,10 +199,14 @@ function buildNoodleSteamOpen() {
     parts.push(part('box', [sx + 0.09, 0.19, sz], [0.03, 0.36, 0.20], col));
   }
 
-  // 7. 大号遮阳伞 (红伞面 + 立杆 + 配重底座)
+  // 7. 大号遮阳伞 (红伞面 + 立杆 + 配重底座) + 伞下暖红灯笼 + 炉口灶火
   parts.push(part('box', [-0.62, 0.06, 0.42], [0.42, 0.12, 0.42], 0x50565e, { contour: true }));
   parts.push(part('round', [-0.62, 1.24, 0.42], [0.06, 2.32, 0.06], 0x8e969e, { contour: true }));
   parts.push(part('round', [-0.62, 2.38, 0.42], [2.25, 0.14, 2.25], 0xc42f2b, { contour: true }));
+  parts.push(part('round', [-0.14, 2.20, 0.36], [0.10, 0.022, 0.10], 0xd4a238));
+  parts.push(part('glow', [-0.14, 2.08, 0.36], [0.17, 0.19, 0.17], 0xff5c2b, { glowRole: 'lantern' }));
+  parts.push(part('round', [-0.14, 1.97, 0.36], [0.09, 0.02, 0.09], 0xd4a238));
+  parts.push(part('glow', [0.0, 0.42, 0.365], [0.24, 0.10, 0.022], 0xff6e1f, { glowRole: 'hearth' }));
 
   // 8. 雨天防雨布一角
   parts.push(part('box', [0.95, 0.80, 0.24], [0.65, 0.03, 0.36], 0x2b6cb0, { rot: [0.08, 0, 0], rainOnly: true }));
@@ -244,7 +255,7 @@ function buildSugarOilBabaOpen() {
 
   // 2. 浅口大铁锅 + 暖橙油温 glow (中心 [0.18, 0.84, 0], 高 0.12 -> 顶面 y = 0.90 对齐热源)
   parts.push(part('round', [0.18, 0.83, 0], [0.60, 0.12, 0.60], 0x232529, { contour: true, heatSource: true }));
-  parts.push(part('glow', [0.18, 0.88, 0], [0.48, 0.035, 0.48], 0xf28c28));
+  parts.push(part('glow', [0.18, 0.88, 0], [0.48, 0.035, 0.48], 0xf28c28, { glowRole: 'hearth' }));
 
   // 3. 锅内 9 个琥珀色圆饼 (糖油粑粑)
   const babaCoords = [
@@ -273,10 +284,13 @@ function buildSugarOilBabaOpen() {
   parts.push(part('box', [-0.46, 0.79, 0.05], [0.15, 0.02, 0.19], 0xcc9f72));
   parts.push(part('box', [-0.46, 0.81, 0.03], [0.15, 0.02, 0.19], 0xb88d60));
 
-  // 7. 防风小挡板 + 暖光小灯头
+  // 7. 防风小挡板 + 老街红灯笼挂灯
   parts.push(part('box', [0.18, 0.92, -0.34], [0.68, 0.34, 0.02], 0x9cb4c2));
-  parts.push(part('box', [-0.52, 1.02, -0.32], [0.03, 0.52, 0.03], 0x454a52));
-  parts.push(part('glow', [-0.52, 1.28, -0.28], [0.12, 0.08, 0.12], 0xffe4a0));
+  parts.push(part('box', [-0.52, 1.12, -0.32], [0.03, 0.72, 0.03], 0x5c361c));
+  parts.push(part('box', [-0.52, 1.46, -0.18], [0.026, 0.026, 0.30], 0x5c361c));
+  parts.push(part('round', [-0.52, 1.38, -0.06], [0.10, 0.022, 0.10], 0xd4a238));
+  parts.push(part('glow', [-0.52, 1.27, -0.06], [0.16, 0.18, 0.16], 0xff642e, { glowRole: 'lantern' }));
+  parts.push(part('round', [-0.52, 1.16, -0.06], [0.09, 0.02, 0.09], 0xd4a238));
 
   // 8. 雨天防雨布一角
   parts.push(part('box', [-0.36, 0.78, -0.14], [0.56, 0.03, 0.48], 0x2b6cb0, { rot: [0.05, 0, -0.10], rainOnly: true }));
@@ -311,7 +325,7 @@ function buildBbqCharcoalOpen() {
   parts.push(part('box', [0.74, 0.34, 0.14], [0.04, 0.68, 0.04], 0x25282c, { contour: true }));
 
   // 2. 炉膛炭火 glow (中心 [0, 0.82, 0], 高 0.04 -> 顶面 y = 0.84 对齐热源)
-  parts.push(part('glow', [0, 0.82, 0], [1.46, 0.04, 0.27], 0xff4c12, { heatSource: true }));
+  parts.push(part('glow', [0, 0.82, 0], [1.46, 0.04, 0.27], 0xff4c12, { heatSource: true, glowRole: 'hearth' }));
 
   // 3. 烤网铁条 (3 根横向)
   parts.push(part('box', [0, 0.845, -0.09], [1.52, 0.012, 0.014], 0x7e858e));
@@ -610,19 +624,124 @@ function parseCameraPosition(raw) {
   return null;
 }
 
-function isRainWeather(weather) {
-  if (typeof weather === 'string') {
-    return weather.toLowerCase().includes('rain');
-  }
+function clamp01(v) {
+  if (!Number.isFinite(v)) return 0;
+  if (v <= 0) return 0;
+  if (v >= 1) return 1;
+  return v;
+}
+
+function smoothstep(edge0, edge1, x) {
+  if (edge1 === edge0) return x < edge0 ? 0 : 1;
+  const t = clamp01((x - edge0) / (edge1 - edge0));
+  return t * t * (3 - 2 * t);
+}
+
+function normalizeHour(hour) {
+  if (!Number.isFinite(hour)) return 12;
+  const wrapped = ((hour % 24) + 24) % 24;
+  return wrapped === 24 ? 0 : wrapped;
+}
+
+function resolveRainIntensity(weather) {
   if (typeof weather === 'number') {
-    return weather > 0.3;
+    return clamp01(weather);
+  }
+  if (typeof weather === 'string') {
+    const label = weather.toLowerCase();
+    if (label.includes('storm') || (label.includes('heavy') && label.includes('rain'))) return 0.9;
+    if (label.includes('drizzle') || (label.includes('light') && label.includes('rain'))) return 0.45;
+    if (label.includes('rain') || label.includes('shower')) return 0.7;
+    if (label.includes('fog') || label.includes('mist')) return 0.15;
+    return 0;
   }
   if (weather && typeof weather === 'object') {
-    if (Number.isFinite(weather.rain) && weather.rain > 0.3) return true;
-    const label = String(weather.kind ?? weather.type ?? weather.name ?? '').toLowerCase();
-    return label.includes('rain');
+    if (Number.isFinite(weather.rain)) return clamp01(weather.rain);
+    const label = String(weather.kind ?? weather.type ?? weather.name ?? '');
+    return resolveRainIntensity(label);
   }
-  return false;
+  return 0;
+}
+
+function isRainWeather(weather) {
+  return resolveRainIntensity(weather) > 0.3;
+}
+
+/**
+ * Pure atmosphere evaluator for Pozi/Taiping old-street snack stalls.
+ * Computes warm gold-red lantern glow, frying-pan/hearth pulse (locked static under reducedMotion),
+ * and steam visibility (softly dampened in rain, naturally light in daytime).
+ */
+export function evaluateStallAtmosphere(hour, weather = 'clear', timeSec = 0, reducedMotion = false) {
+  const h = normalizeHour(hour);
+  const rainIntensity = resolveRainIntensity(weather);
+  const isRain = rainIntensity > 0.3;
+  const rm = Boolean(reducedMotion);
+  const t = Number.isFinite(timeSec) ? timeSec : 0;
+
+  let phase = 'day';
+  if (h >= 20.0 && h <= 23.5) {
+    phase = 'night-market';
+  } else if (h >= 18.0 && h < 20.0) {
+    phase = 'blue-hour';
+  } else if (h > 23.5 || h < 5.0) {
+    phase = 'late-night';
+  } else if (h >= 5.0 && h < 7.5) {
+    phase = 'dawn';
+  }
+
+  let nightFactor = 0;
+  if (h >= 20.0 && h <= 23.5) {
+    nightFactor = 1.0;
+  } else if (h >= 17.5 && h < 20.0) {
+    nightFactor = smoothstep(17.5, 20.0, h);
+  } else if (h > 23.5) {
+    nightFactor = 1.0 - 0.28 * smoothstep(23.5, 26.0, h);
+  } else if (h < 2.0) {
+    nightFactor = 1.0 - 0.28 * smoothstep(23.5, 26.0, h + 24.0);
+  } else if (h < 5.0) {
+    nightFactor = 0.72;
+  } else if (h < 7.5) {
+    nightFactor = 0.72 * (1.0 - smoothstep(5.0, 7.5, h));
+  }
+
+  // Red-gold lantern glow: faint in daylight, rising through blue hour (19.05h), rich at night-market peak (20.0h-23.5h)
+  const lanternBase = 0.08 + 0.88 * nightFactor;
+  const lanternSway = rm ? 0 : 0.022 * Math.sin(t * 1.9 + 0.4) * (0.25 + 0.75 * nightFactor);
+  const lanternGlow = clamp01(lanternBase * (1 - 0.12 * rainIntensity) + lanternSway);
+
+  // Oil-pan & charcoal hearth warm pulse: organic dual-frequency breath, locked static under reducedMotion
+  const hearthBase = 0.20 + 0.68 * nightFactor;
+  const pulseWave = rm ? 0 : (0.65 * Math.sin(t * 3.1) + 0.35 * Math.sin(t * 7.3 + 0.85));
+  const pulseAmp = 0.11 * (0.35 + 0.65 * nightFactor);
+  const hearthPulse = clamp01(hearthBase * (1 - 0.14 * rainIntensity) * (1 + pulseAmp * pulseWave));
+
+  // Steam visibility: light in daytime, cozy morning noodle lift, rich under night-market lanterns, softened by rain
+  const morningBoost = 0.16 * Math.exp(-Math.pow((h - 7.0) / 1.3, 2));
+  const steamBase = 0.34 + 0.58 * nightFactor + morningBoost;
+  const steamVisibility = clamp01(steamBase * (1 - 0.46 * rainIntensity));
+
+  let warmTintHex = 0xffcfa0;
+  if (phase === 'night-market') {
+    warmTintHex = isRain ? 0xf08c38 : 0xff7e2e;
+  } else if (phase === 'blue-hour') {
+    warmTintHex = isRain ? 0xeb9240 : 0xff9a3c;
+  } else if (phase === 'late-night') {
+    warmTintHex = isRain ? 0xe68436 : 0xf58232;
+  }
+
+  return Object.freeze({
+    hour: h,
+    phase,
+    isRain,
+    rainIntensity,
+    reducedMotion: rm,
+    nightFactor,
+    lanternGlow,
+    hearthPulse,
+    steamVisibility,
+    warmTintHex,
+  });
 }
 
 function shouldRenderPart(p, siteStyle, lod, rain) {
@@ -735,6 +854,9 @@ export function createOldStreetStalls(options = {}) {
   let glowMesh = null;
 
   const _scratchColor = new THREE.Color();
+  const _warmTintColor = new THREE.Color();
+  const glowBaseColors = glowCap > 0 ? new Uint32Array(glowCap) : null;
+  const glowRoles = glowCap > 0 ? new Array(glowCap).fill('strip') : null;
 
   if (bodyCap > 0) {
     const geom = new THREE.BoxGeometry(1, 1, 1);
@@ -791,7 +913,70 @@ export function createOldStreetStalls(options = {}) {
 
   let lastHour = 12;
   let lastRain = false;
+  let lastWeather = 'clear';
+  let elapsedSec = 0;
   let dirty = true;
+  let currentAtmosphere = evaluateStallAtmosphere(lastHour, lastWeather, 0, reducedMotion);
+  let lastAppliedLantern = -1;
+  let lastAppliedHearth = -1;
+  let lastAppliedTint = -1;
+  let lastAppliedHasOpen = null;
+
+  function applyAtmosphere(atmo, forceGlowColorUpdate) {
+    currentAtmosphere = atmo;
+
+    let hasOpenStalls = false;
+    for (let i = 0; i < sites.length; i++) {
+      if (sites[i].open && sites[i].lod !== 'culled') {
+        hasOpenStalls = true;
+        break;
+      }
+    }
+
+    const lanternChanged = Math.abs(atmo.lanternGlow - lastAppliedLantern) > 1e-4;
+    const hearthChanged = Math.abs(atmo.hearthPulse - lastAppliedHearth) > 1e-4;
+    const tintChanged = atmo.warmTintHex !== lastAppliedTint;
+    const openStateChanged = hasOpenStalls !== lastAppliedHasOpen;
+
+    if (!forceGlowColorUpdate && !lanternChanged && !hearthChanged && !tintChanged && !openStateChanged) {
+      return;
+    }
+
+    const ambientEmissive = hasOpenStalls ? atmo.lanternGlow * 0.14 : 0;
+    if (bodyMesh && bodyMesh.material && bodyMesh.material.emissive) {
+      bodyMesh.material.emissive.setHex(atmo.warmTintHex);
+      bodyMesh.material.emissiveIntensity = ambientEmissive;
+    }
+    if (roundMesh && roundMesh.material && roundMesh.material.emissive) {
+      roundMesh.material.emissive.setHex(atmo.warmTintHex);
+      roundMesh.material.emissiveIntensity = ambientEmissive;
+    }
+
+    if (glowMesh && glowMesh.count > 0 && glowBaseColors && glowRoles) {
+      _warmTintColor.setHex(atmo.warmTintHex);
+      for (let i = 0; i < glowMesh.count; i++) {
+        const baseHex = glowBaseColors[i];
+        const role = glowRoles[i];
+        _scratchColor.setHex(baseHex);
+        if (role === 'lantern') {
+          _scratchColor.lerp(_warmTintColor, 0.25 * atmo.lanternGlow);
+          _scratchColor.multiplyScalar(0.32 + 0.68 * atmo.lanternGlow);
+        } else if (role === 'hearth') {
+          _scratchColor.lerp(_warmTintColor, 0.18 * atmo.hearthPulse);
+          _scratchColor.multiplyScalar(0.30 + 0.70 * atmo.hearthPulse);
+        } else {
+          _scratchColor.multiplyScalar(0.35 + 0.65 * atmo.lanternGlow);
+        }
+        glowMesh.setColorAt(i, _scratchColor);
+      }
+      if (glowMesh.instanceColor) glowMesh.instanceColor.needsUpdate = true;
+    }
+
+    lastAppliedLantern = atmo.lanternGlow;
+    lastAppliedHearth = atmo.hearthPulse;
+    lastAppliedTint = atmo.warmTintHex;
+    lastAppliedHasOpen = hasOpenStalls;
+  }
 
   function rebuildInstances(rain) {
     let bIdx = 0;
@@ -838,6 +1023,8 @@ export function createOldStreetStalls(options = {}) {
           if (glowMesh && gIdx < glowCap) {
             glowMesh.setMatrixAt(gIdx, _mat4);
             glowMesh.setColorAt(gIdx, _scratchColor);
+            if (glowBaseColors) glowBaseColors[gIdx] = p.color;
+            if (glowRoles) glowRoles[gIdx] = p.glowRole || 'strip';
             gIdx++;
           }
         }
@@ -867,8 +1054,17 @@ export function createOldStreetStalls(options = {}) {
     const context = ctx && typeof ctx === 'object' ? ctx : {};
     const hour = Number.isFinite(context.hour) ? context.hour : lastHour;
     lastHour = hour;
-    const rain = isRainWeather(context.weather);
+    const weather = context.weather !== undefined ? context.weather : lastWeather;
+    lastWeather = weather;
+    const rain = isRainWeather(weather);
     const camPos = parseCameraPosition(context.cameraPosition);
+
+    if (Number.isFinite(context.timeSec)) {
+      elapsedSec = context.timeSec;
+    } else if (!reducedMotion && Number.isFinite(dt) && dt > 0) {
+      elapsedSec += Math.min(dt, 0.25);
+    }
+    const atmo = evaluateStallAtmosphere(hour, weather, elapsedSec, reducedMotion);
 
     let changed = dirty || (rain !== lastRain);
 
@@ -903,18 +1099,21 @@ export function createOldStreetStalls(options = {}) {
       }
     }
 
-    if (!changed) return;
+    if (changed) {
+      for (let i = 0; i < sites.length; i++) {
+        const site = sites[i];
+        site.lastOpen = site.open;
+        site.lastLod = site.lod;
+        site.lastRain = rain;
+      }
+      lastRain = rain;
+      dirty = false;
 
-    for (let i = 0; i < sites.length; i++) {
-      const site = sites[i];
-      site.lastOpen = site.open;
-      site.lastLod = site.lod;
-      site.lastRain = rain;
+      rebuildInstances(rain);
+      applyAtmosphere(atmo, true);
+    } else {
+      applyAtmosphere(atmo, false);
     }
-    lastRain = rain;
-    dirty = false;
-
-    rebuildInstances(rain);
   }
 
   function setQuality(q) {
@@ -926,7 +1125,12 @@ export function createOldStreetStalls(options = {}) {
   }
 
   function setReducedMotion(b) {
-    reducedMotion = Boolean(b);
+    const next = Boolean(b);
+    if (next !== reducedMotion) {
+      reducedMotion = next;
+      lastAppliedLantern = -1;
+      lastAppliedHearth = -1;
+    }
     return reducedMotion;
   }
 
@@ -984,6 +1188,7 @@ export function createOldStreetStalls(options = {}) {
       disposed,
       rain: lastRain,
       hour: lastHour,
+      atmosphere: currentAtmosphere,
       limits: STALL_LIMITS,
       counts: {
         body: bodyMesh ? bodyMesh.count : 0,

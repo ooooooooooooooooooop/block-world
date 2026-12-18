@@ -177,6 +177,68 @@ export const METAL_SALT_PALETTES = Object.freeze({
 });
 
 /**
+ * Curated two-tone Juzizhou firework palettes for multi-layer shells and willow trails.
+ */
+export const JUZIZHOU_FIREWORK_PALETTES = Object.freeze({
+  changsha_warm_gold_chrysanthemum: Object.freeze({
+    key: 'changsha_warm_gold_chrysanthemum',
+    labelZh: '长沙暖金菊',
+    labelEn: 'Changsha Warm Gold Chrysanthemum',
+    shellType: 'chrysanthemum',
+    primaryRgb: Object.freeze([1.0, 0.82, 0.28]),
+    secondaryRgb: Object.freeze([1.0, 0.46, 0.14]),
+    rgb: Object.freeze([1.0, 0.82, 0.28]),
+    emberRgb: Object.freeze([0.64, 0.24, 0.04]),
+    hdrPeak: 3.1,
+    provenance: 'authored-local',
+    sourceUrl: null,
+    note: '橘子洲多层暖金菊双色渐变配色',
+  }),
+  xiangjiang_vermilion_peony: Object.freeze({
+    key: 'xiangjiang_vermilion_peony',
+    labelZh: '湘江朱红牡丹',
+    labelEn: 'Xiangjiang Vermilion Peony',
+    shellType: 'peony',
+    primaryRgb: Object.freeze([1.0, 0.18, 0.16]),
+    secondaryRgb: Object.freeze([1.0, 0.56, 0.22]),
+    rgb: Object.freeze([1.0, 0.18, 0.16]),
+    emberRgb: Object.freeze([0.56, 0.10, 0.03]),
+    hdrPeak: 3.0,
+    provenance: 'authored-local',
+    sourceUrl: null,
+    note: '湘江夜空朱红牡丹双色渐变配色',
+  }),
+  guojin_purple_gold_ring: Object.freeze({
+    key: 'guojin_purple_gold_ring',
+    labelZh: '国金紫金星环',
+    labelEn: 'IFS Purple-Gold Star Ring',
+    shellType: 'saturn_ring',
+    primaryRgb: Object.freeze([0.74, 0.32, 1.0]),
+    secondaryRgb: Object.freeze([1.0, 0.80, 0.26]),
+    rgb: Object.freeze([0.74, 0.32, 1.0]),
+    emberRgb: Object.freeze([0.48, 0.20, 0.36]),
+    hdrPeak: 2.9,
+    provenance: 'authored-local',
+    sourceUrl: null,
+    note: '国金紫金星环双色对比渐变配色',
+  }),
+  emerald_willow: Object.freeze({
+    key: 'emerald_willow',
+    labelZh: '翡翠垂柳',
+    labelEn: 'Emerald Willow',
+    shellType: 'willow',
+    primaryRgb: Object.freeze([0.16, 0.96, 0.52]),
+    secondaryRgb: Object.freeze([0.92, 0.82, 0.30]),
+    rgb: Object.freeze([0.16, 0.96, 0.52]),
+    emberRgb: Object.freeze([0.68, 0.34, 0.06]),
+    hdrPeak: 2.85,
+    provenance: 'authored-local',
+    sourceUrl: null,
+    note: '翡翠入魂金丝垂柳双色渐变配色',
+  }),
+});
+
+/**
  * Eight distinct aerial shell archetypes with independent physics and star distributions.
  */
 export const SHELL_TYPES = Object.freeze({
@@ -828,25 +890,124 @@ function resolveVec3(input, fallback) {
   };
 }
 
-function computeStarColor(palette, ageNorm, strobeMul, visibilityFactor, out) {
-  const hotMix = ageNorm < 0.14 ? 1 - ageNorm / 0.14 : 0;
-  const emberMix = ageNorm > 0.70 ? (ageNorm - 0.70) / 0.30 : 0;
-  const fade = ageNorm < 0.10
-    ? 0.65 + 0.35 * (ageNorm / 0.10)
-    : Math.pow(clamp(1 - (ageNorm - 0.10) / 0.90, 0, 1), 1.35);
+/**
+ * Pure spark brightness, size, trail, and color-transition profile for ascent, bloom, and willow trails.
+ * All outputs are strictly finite and bounded to prevent overexposure or NaN propagation.
+ */
+export function sampleFireworkSparkProfile(ageNorm, kind = 'normal') {
+  const t = typeof ageNorm === 'number' && Number.isFinite(ageNorm)
+    ? clamp(ageNorm, 0, 1)
+    : 1;
+  const normKind = typeof kind === 'string' ? kind.trim().toLowerCase() : 'normal';
 
-  const baseR = palette.rgb[0] * (1 - emberMix) + palette.emberRgb[0] * emberMix;
-  const baseG = palette.rgb[1] * (1 - emberMix) + palette.emberRgb[1] * emberMix;
-  const baseB = palette.rgb[2] * (1 - emberMix) + palette.emberRgb[2] * emberMix;
+  let brightness;
+  let sizeScale;
+  let trailScale;
+  let hotMix;
+  let secondaryMix;
+  let emberMix;
 
-  const r = baseR * (1 - hotMix) + 1.0 * hotMix;
-  const g = baseG * (1 - hotMix) + 0.98 * hotMix;
-  const b = baseB * (1 - hotMix) + 0.93 * hotMix;
+  if (normKind === 'ascent') {
+    brightness = Math.pow(1 - t, 1.35) * 0.95;
+    sizeScale = 0.95 - 0.55 * t;
+    trailScale = 1.15 - 0.55 * t;
+    hotMix = t < 0.25 ? 1 - t / 0.25 : 0;
+    secondaryMix = clamp(t * 1.4, 0, 1);
+    emberMix = clamp((t - 0.20) / 0.80, 0, 1);
+  } else if (normKind === 'chrysanthemum') {
+    brightness = t < 0.12
+      ? 0.72 + 0.36 * (t / 0.12)
+      : 1.08 * Math.pow(clamp(1 - (t - 0.12) / 0.88, 0, 1), 1.45);
+    sizeScale = t < 0.15
+      ? 0.95 + 0.38 * (t / 0.15)
+      : 1.33 - 0.83 * ((t - 0.15) / 0.85);
+    trailScale = 1.15 + 0.35 * Math.sin(t * Math.PI);
+    hotMix = t < 0.16 ? 1 - t / 0.16 : 0;
+    secondaryMix = clamp((t - 0.12) / 0.45, 0, 1);
+    emberMix = clamp((t - 0.58) / 0.42, 0, 1);
+  } else if (normKind === 'willow') {
+    brightness = t < 0.10
+      ? 0.68 + 0.32 * (t / 0.10)
+      : 1.0 * Math.pow(clamp(1 - (t - 0.10) / 0.90, 0, 1), 0.95);
+    sizeScale = 1.12 - 0.67 * Math.pow(t, 0.85);
+    trailScale = 1.20 + 0.60 * Math.sin(Math.min(1, t * 1.1) * Math.PI * 0.85);
+    hotMix = t < 0.12 ? 1 - t / 0.12 : 0;
+    secondaryMix = clamp((t - 0.10) / 0.38, 0, 1);
+    emberMix = clamp((t - 0.38) / 0.62, 0, 1);
+  } else if (normKind === 'peony') {
+    brightness = t < 0.10
+      ? 0.70 + 0.35 * (t / 0.10)
+      : 1.05 * Math.pow(clamp(1 - (t - 0.10) / 0.90, 0, 1), 1.55);
+    sizeScale = t < 0.14
+      ? 0.92 + 0.36 * (t / 0.14)
+      : 1.28 - 0.83 * ((t - 0.14) / 0.86);
+    trailScale = 0.95 - 0.40 * t;
+    hotMix = t < 0.14 ? 1 - t / 0.14 : 0;
+    secondaryMix = clamp((t - 0.15) / 0.45, 0, 1);
+    emberMix = clamp((t - 0.65) / 0.35, 0, 1);
+  } else if (normKind === 'saturn_ring') {
+    brightness = t < 0.10
+      ? 0.70 + 0.32 * (t / 0.10)
+      : 1.02 * Math.pow(clamp(1 - (t - 0.10) / 0.90, 0, 1), 1.30);
+    sizeScale = 1.10 - 0.60 * t;
+    trailScale = 1.05 - 0.30 * t;
+    hotMix = t < 0.12 ? 1 - t / 0.12 : 0;
+    secondaryMix = clamp((t - 0.18) / 0.45, 0, 1);
+    emberMix = clamp((t - 0.66) / 0.34, 0, 1);
+  } else if (normKind === 'waterfall') {
+    brightness = t < 0.12
+      ? 0.65 + 0.32 * (t / 0.12)
+      : 0.97 * Math.pow(clamp(1 - (t - 0.12) / 0.88, 0, 1), 1.05);
+    sizeScale = 1.05 - 0.55 * t;
+    trailScale = 1.35 + 0.35 * (1 - t);
+    hotMix = t < 0.12 ? 1 - t / 0.12 : 0;
+    secondaryMix = clamp((t - 0.15) / 0.45, 0, 1);
+    emberMix = clamp((t - 0.45) / 0.55, 0, 1);
+  } else {
+    brightness = t < 0.10
+      ? 0.65 + 0.35 * (t / 0.10)
+      : 1.0 * Math.pow(clamp(1 - (t - 0.10) / 0.90, 0, 1), 1.35);
+    sizeScale = 1.10 - 0.62 * t;
+    trailScale = 1.0 - 0.35 * t;
+    hotMix = t < 0.14 ? 1 - t / 0.14 : 0;
+    secondaryMix = clamp((t - 0.16) / 0.48, 0, 1);
+    emberMix = clamp((t - 0.70) / 0.30, 0, 1);
+  }
 
-  const hdr = palette.hdrPeak * fade * strobeMul * clamp(visibilityFactor, 0.05, 1.0);
-  out[0] = r * hdr;
-  out[1] = g * hdr;
-  out[2] = b * hdr;
+  return {
+    brightness: clamp(t >= 1 ? 0 : brightness, 0, 1.15),
+    sizeScale: clamp(sizeScale, 0.25, 1.45),
+    trailScale: clamp(trailScale, 0.35, 1.85),
+    hotMix: clamp(hotMix, 0, 1),
+    secondaryMix: clamp(secondaryMix, 0, 1),
+    emberMix: clamp(t >= 1 ? 1 : emberMix, 0, 1),
+  };
+}
+
+function computeStarColor(palette, ageNorm, strobeMul, visibilityFactor, out, profileInput = null) {
+  const profile = profileInput ?? sampleFireworkSparkProfile(ageNorm, 'normal');
+  const primary = palette.primaryRgb ?? palette.rgb;
+  const secondary = palette.secondaryRgb ?? primary;
+  const ember = palette.emberRgb ?? primary;
+
+  const midR = primary[0] * (1 - profile.secondaryMix) + secondary[0] * profile.secondaryMix;
+  const midG = primary[1] * (1 - profile.secondaryMix) + secondary[1] * profile.secondaryMix;
+  const midB = primary[2] * (1 - profile.secondaryMix) + secondary[2] * profile.secondaryMix;
+
+  const baseR = midR * (1 - profile.emberMix) + ember[0] * profile.emberMix;
+  const baseG = midG * (1 - profile.emberMix) + ember[1] * profile.emberMix;
+  const baseB = midB * (1 - profile.emberMix) + ember[2] * profile.emberMix;
+
+  const r = baseR * (1 - profile.hotMix) + 1.0 * profile.hotMix;
+  const g = baseG * (1 - profile.hotMix) + 0.98 * profile.hotMix;
+  const b = baseB * (1 - profile.hotMix) + 0.93 * profile.hotMix;
+
+  const safePeak = clamp(palette.hdrPeak ?? 3.0, 0.5, 3.8);
+  const safeStrobe = clamp(strobeMul, 0, 1.5);
+  const hdr = safePeak * profile.brightness * safeStrobe * clamp(visibilityFactor, 0.05, 1.0);
+  out[0] = clamp(r * hdr, 0, 4.5);
+  out[1] = clamp(g * hdr, 0, 4.5);
+  out[2] = clamp(b * hdr, 0, 4.5);
 }
 
 /**
@@ -1025,9 +1186,20 @@ export function createJuzizhouFireworks(options = {}) {
     });
   }
 
+  const CURATED_BY_SHELL = Object.freeze({
+    chrysanthemum: JUZIZHOU_FIREWORK_PALETTES.changsha_warm_gold_chrysanthemum,
+    peony: JUZIZHOU_FIREWORK_PALETTES.xiangjiang_vermilion_peony,
+    saturn_ring: JUZIZHOU_FIREWORK_PALETTES.guojin_purple_gold_ring,
+    willow: JUZIZHOU_FIREWORK_PALETTES.emerald_willow,
+  });
+
   function detonateShell(shell) {
     const spec = SHELL_TYPES[shell.shellType] ?? SHELL_TYPES.peony;
-    const palette = METAL_SALT_PALETTES[shell.colorKey] ?? METAL_SALT_PALETTES.strontium_red;
+    const curatedPalette = CURATED_BY_SHELL[shell.shellType] ?? null;
+    const useCurated = curatedPalette !== null && (!shell.isSubShell || rand() < 0.5);
+    const palette = useCurated
+      ? curatedPalette
+      : (METAL_SALT_PALETTES[shell.colorKey] ?? METAL_SALT_PALETTES.strontium_red);
     const secPalette = METAL_SALT_PALETTES[shell.secondaryColorKey] ?? palette;
     const q = preset();
     const count = Math.max(8, Math.round(spec.starCount * q.starScale * (shell.isSubShell ? 0.35 : 1.0)));
@@ -1038,6 +1210,9 @@ export function createJuzizhouFireworks(options = {}) {
     if (Math.abs(ringNormal.dot(tangentA)) > 0.9) tangentA.set(0, 0, 1);
     tangentA.crossVectors(ringNormal, tangentA).normalize();
     const tangentB = new THREE.Vector3().crossVectors(ringNormal, tangentA).normalize();
+
+    const isMultiLayerChrysanthemum = shell.shellType === 'chrysanthemum' && !shell.isSubShell;
+    const outerLayerCount = isMultiLayerChrysanthemum ? Math.round(count * 0.68) : count;
 
     for (let i = 0; i < count; i++) {
       let dirX = 0;
@@ -1063,8 +1238,12 @@ export function createJuzizhouFireworks(options = {}) {
         dirZ = r * Math.sin(phi);
       }
 
-      const speed = (spec.speedMin + rand() * (spec.speedMax - spec.speedMin)) * shell.scale * (shell.isSubShell ? 0.58 : 1.0);
-      const starPalette = shell.shellType === 'saturn_ring' && i >= count * 0.72 ? secPalette : palette;
+      const isInnerChrysanthemum = isMultiLayerChrysanthemum && i >= outerLayerCount;
+      const layerSpeedScale = isInnerChrysanthemum ? 0.58 : 1.0;
+      const speed = (spec.speedMin + rand() * (spec.speedMax - spec.speedMin)) * shell.scale * (shell.isSubShell ? 0.58 : 1.0) * layerSpeedScale;
+      const starPalette = shell.shellType === 'saturn_ring' && i >= count * 0.72
+        ? secPalette
+        : (isInnerChrysanthemum ? secPalette : palette);
 
       spawnStar({
         x: shell.x,
@@ -1074,12 +1253,13 @@ export function createJuzizhouFireworks(options = {}) {
         vy: shell.vy * 0.25 + dirY * speed,
         vz: shell.vz * 0.25 + dirZ * speed,
         age: 0,
-        life: spec.lifeMin + rand() * (spec.lifeMax - spec.lifeMin),
+        life: (spec.lifeMin + rand() * (spec.lifeMax - spec.lifeMin)) * (isInnerChrysanthemum ? 0.82 : 1.0),
         drag: spec.drag,
         gravityScale: spec.gravityScale,
-        size: spec.size * shell.scale,
+        size: spec.size * shell.scale * (isInnerChrysanthemum ? 0.88 : 1.0),
         trail: trailMul,
         palette: starPalette,
+        kind: shell.shellType,
         mode: shell.shellType === 'strobe' ? 'strobe' : (shell.shellType === 'crackle' ? 'crackle' : 'normal'),
         phase: rand() * Math.PI * 2,
         crackleDone: false,
@@ -1200,6 +1380,7 @@ export function createJuzizhouFireworks(options = {}) {
             size: 0.75,
             trail: 0.8,
             palette: METAL_SALT_PALETTES.sodium_yellow,
+            kind: 'ascent',
             mode: 'normal',
             phase: 0,
             crackleDone: true,
@@ -1277,17 +1458,18 @@ export function createJuzizhouFireworks(options = {}) {
       starVelArr[i3] = st.vx;
       starVelArr[i3 + 1] = st.vy;
       starVelArr[i3 + 2] = st.vz;
-      starSizeArr[i] = st.size;
-      starTrailArr[i] = st.trail;
+      const ageNorm = st.life > 0 ? clamp(st.age / st.life, 0, 1) : 1;
+      const profile = sampleFireworkSparkProfile(ageNorm, st.kind ?? 'normal');
+      starSizeArr[i] = clamp(st.size * profile.sizeScale, 0.05, 6.0);
+      starTrailArr[i] = clamp(st.trail * profile.trailScale, 0.05, 6.0);
 
-      const ageNorm = st.age / st.life;
       let strobeMul = 1.0;
       if (!reducedMotion && st.mode === 'strobe') {
         strobeMul = Math.sin(st.age * 28 + st.phase) > 0 ? 1.35 : 0.12;
       } else if (!reducedMotion && st.mode === 'crackle' && ageNorm > 0.72) {
         strobeMul = Math.sin(st.age * 48 + st.phase) > 0.2 ? 1.45 : 0.2;
       }
-      computeStarColor(st.palette, ageNorm, strobeMul, lastVisibility, tmpRgb);
+      computeStarColor(st.palette, ageNorm, strobeMul, lastVisibility, tmpRgb, profile);
       starColorArr[i3] = tmpRgb[0];
       starColorArr[i3 + 1] = tmpRgb[1];
       starColorArr[i3 + 2] = tmpRgb[2];
