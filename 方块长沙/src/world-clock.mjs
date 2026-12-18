@@ -46,7 +46,7 @@ export function createWorldClock({
       clockState.shadowDirty = true;
       syncNpcPoses();
       prepareFrame();
-      renderer.compile?.(scene,camera);
+      if (clockState.compileOnActivate) renderer.compile?.(scene,camera);
     }
   }
 

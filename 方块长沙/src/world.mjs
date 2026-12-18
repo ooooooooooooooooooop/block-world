@@ -1098,7 +1098,7 @@ export async function planTaxiRoadTrip(chunks, start, destination, {tier,checkpo
   return null;
 }
 
-export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch = null, buildingHeightEvidence=null, buildingSourceSha256=null, buildingExteriorCatalog=null, environmentObjects=null, publicAreas=null, waterBodies=null, streetLifeCatalog, facadeLookOptions=null, visualDetails = {}, actorSpatialGridEnabled=true, reuseCorridorCandidates=true, budgetNpcCorridorWidths=true, fogCullHistoryChunks = true, woodPassBatching = true, scenicStaticBatching = true, frameScheduler, resourceRegistry, useWorker=true, useSlicedPipeline=true, rendererFactory=options=>new THREE.WebGLRenderer(options), sourceModelFactory=createSourceModelKit, onState, onNotice, onWalkStep, onFootstep, onPositionReset, onStreetFind, onStreetActivityComplete, onStreetToyEvent, onStreetToySound, onFishingAction, fishingRuleVersion=1, cityAudio, playerAppearance } = {}) {
+export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch = null, buildingHeightEvidence=null, buildingSourceSha256=null, buildingExteriorCatalog=null, environmentObjects=null, publicAreas=null, waterBodies=null, streetLifeCatalog, facadeLookOptions=null, visualDetails = {}, actorSpatialGridEnabled=true, reuseCorridorCandidates=true, budgetNpcCorridorWidths=true, fogCullHistoryChunks = true, woodPassBatching = true, scenicStaticBatching = true, frameScheduler, resourceRegistry, useWorker=true, useSlicedPipeline=true, rendererFactory=options=>new THREE.WebGLRenderer(options), sourceModelFactory=createSourceModelKit, onState, onNotice, onWalkStep, onFootstep, onPositionReset, onStreetFind, onStreetActivityComplete, onStreetToyEvent, onStreetToySound, onFishingAction, fishingRuleVersion=1, cityAudio, playerAppearance, welcomePreview: initialWelcomePreview = false } = {}) {
   if (!canvas) throw new TypeError('createWorld requires a canvas');
   if (!manifest || manifest.schemaVersion !== 1) throw new TypeError('Unsupported or missing world manifest schemaVersion');
   const heightEvidence=validateBuildingHeightEvidence(buildingHeightEvidence);
@@ -2074,10 +2074,11 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   }
   canvas.addEventListener?.('webglcontextlost',onBloomContextLost);
   canvas.addEventListener?.('webglcontextrestored',onContextRestored);
-  const pinned=key=>restorePins.has(key)||venueSupports.has(key)||destinationReadiness.isPinned(key)||(welcomePreview&&WELCOME_DIRECTOR_CONFIG.extraChunks.includes(key));
+  const pinned=key=>restorePins.has(key)||venueSupports.has(key)||destinationReadiness.isPinned(key)||(welcomePreview&&canUseWelcomeDirector()&&key===WELCOME_DIRECTOR_CONFIG.requiredChunk);
   const venueSupports=new Set();
   const queueOptions={
     sources:chunkSources,build:commitChunk,keep:key=>{
+      if(welcomePreview&&canUseWelcomeDirector())return key===WELCOME_DIRECTOR_CONFIG.requiredChunk||key===keyAt(player.x,player.z);
       if(bikeAhead.has(key)||pinned(key)||key===keyAt(player.x,player.z))return true;
       if(memoryGovernor?.getSnapshot().stopPrefetch)return false;
       return neighborhood.has(key)||[...entries.values()].some(e=>e.heritageSites?.some(site=>site.owner===key));
@@ -2093,7 +2094,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       return modelDep||scenicDep||undefined;
     },
     priority:key=>{
-      if(welcomePreview&&key===WELCOME_DIRECTOR_CONFIG.requiredChunk)return -6;
+      if(welcomePreview&&canUseWelcomeDirector()&&key===WELCOME_DIRECTOR_CONFIG.requiredChunk)return -6;
       if(key===keyAt(player.x,player.z))return -5;
       if(bikeAhead.has(key))return -4+bikeAhead.get(key);
       const [ix,iz]=key.split('_').map(Number);
@@ -2119,8 +2120,10 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     ...queueOptions,scheduler:frameScheduler,resourceRegistry,
     useWorker:useWorker&&typeof globalThis.Worker==='function',
     createWorker:()=>new Worker(new URL('./chunk-worker.mjs',import.meta.url),{type:'module'}),
-    priority:key=>neighborPriority(key,{cx:Math.floor(player.x/size),cz:Math.floor(player.z/size),
-      fx:forwardX,fz:forwardZ,pinned:pinned(key),ahead:bikeAhead.has(key),nearby:neighborhood.has(key)}),
+    priority:key=>welcomePreview&&canUseWelcomeDirector()&&key===WELCOME_DIRECTOR_CONFIG.requiredChunk
+      ?'underfoot'
+      :neighborPriority(key,{cx:Math.floor(player.x/size),cz:Math.floor(player.z/size),
+        fx:forwardX,fz:forwardZ,pinned:pinned(key),ahead:bikeAhead.has(key),nearby:neighborhood.has(key)}),
     maxBackgroundChunks:mobile?1:undefined,
     maxUploadBytesPerFrame:visualDetails.maxUploadBytesPerFrame??(mobile?256*1024:undefined),
     maxMaterialVariantsPerFrame:visualDetails.maxMaterialVariantsPerFrame,
@@ -2340,7 +2343,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     speed:mobility.speed,steer:mobility.steer,bikePitch:mobility.pitch,bikeLean:mobility.lean,dt});
   let bellAt=-Infinity, afterDismount=null, baseFov=camera.fov, bikeFov=0, bikeView=0, suppressJump=false;
   let orbitTarget=STREET_ORBIT_METRES, orbitDistance=STREET_ORBIT_METRES, lastOrbitZoom, cruiseYaw=null;
-  let welcomePreview=false;
+  let welcomePreview=Boolean(initialWelcomePreview);
   const handlebars=new THREE.InstancedMesh(new THREE.BoxGeometry(),new THREE.MeshBasicMaterial(),6);
   handlebars.name='first-person-bike-handlebars';
   handlebars.visible=false;
@@ -4024,8 +4027,10 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       entry.geometryBytes??=chunkGeometryBytes(entry.group,entry.cameraOccluders);
       residentGeometryBytes+=entry.geometryBytes;
     }
-    for(const owner of new Set((entry.heritageSites??[]).map(s=>s.owner))){
-      if(owner&&owner!==key)void loadChunkKey(owner);
+    if(!(welcomePreview&&canUseWelcomeDirector())){
+      for(const owner of new Set((entry.heritageSites??[]).map(s=>s.owner))){
+        if(owner&&owner!==key)void loadChunkKey(owner);
+      }
     }
     failed.delete(key);
   }
@@ -4368,6 +4373,21 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   }
 
   function requestNeighborhood(fx = 0, fz = 0) {
+    if (welcomePreview && canUseWelcomeDirector()) {
+      const reqChunk = WELCOME_DIRECTOR_CONFIG.requiredChunk;
+      const signature = `welcome_${reqChunk}`;
+      const changed = signature !== lastNeighborhood;
+      if (changed) {
+        lastNeighborhood = signature;
+        neighborhood.clear();
+        if (chunkSources[reqChunk]) neighborhood.add(reqChunk);
+        evictChunks();
+      }
+      if (chunkSources[reqChunk] && !entries.has(reqChunk) && (changed || !inflight.has(reqChunk))) {
+        void loadChunkKey(reqChunk, true);
+      }
+      return;
+    }
     if (!Number.isFinite(player.x)) return;
     const [cx, cz] = toIndex(player.x, player.z);
     const octant=Math.round(Math.atan2(fz,fx)/(Math.PI/4))*(Math.PI/4);
@@ -6017,7 +6037,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     hour: 19.05,
     weather: 'clear',
     requiredChunk: '-4_1',
-    extraChunks: ['-4_1', '-4_0', '-5_1'],
+    extraChunks: ['-4_1'],
     portraitAspectThreshold: 0.85,
     landscape: {
       position: { x: -3762, y: 46.5, z: 1408 },
@@ -6130,14 +6150,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       if (isWeatherMode(targetWeather) && weather !== targetWeather) setWeather(targetWeather);
       setClockHour(targetHour, { playing: false, immediate: true });
       if (canUseWelcomeDirector()) {
-        const welcomeTargets = mobile
-          ? [WELCOME_DIRECTOR_CONFIG.requiredChunk]
-          : WELCOME_DIRECTOR_CONFIG.extraChunks;
-        for (const key of welcomeTargets) {
-          if (chunkSources?.[key] && !entries.has(key) && !inflight.has(key)) {
-            void loadChunkKey(key, true);
-          }
-        }
+        requestNeighborhood();
       }
       updateCamera(0, true);
       shadowDirty = true;
@@ -6161,7 +6174,10 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       camera.updateMatrixWorld();
       updateCamera(0, true);
       shadowDirty = true;
+      requestNeighborhood();
       notifyState(true);
+    } else {
+      requestNeighborhood();
     }
   }
 
@@ -6304,7 +6320,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     const next=Boolean(active);
     const changed=next!==welcomePreview;
     welcomePreview=next;
-    if((changed || (next && options)) && typeof syncWelcomeDirectorState==='function'){
+    if((changed || (next && (!welcomeSavedState || options))) && typeof syncWelcomeDirectorState==='function'){
       syncWelcomeDirectorState(next, options);
     }
     syncPlayerVisibility(photoMode?(photoOptions.view||'first'):cameraMode,cameraRig.getEvidence());

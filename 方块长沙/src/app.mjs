@@ -5261,7 +5261,7 @@ async function boot(){try{
    // Preserve a chunks allowance after a slow render. Metrics retain the full sample.
    renderP95:()=>Math.min(frameMetrics.renderP95(),maxRenderReservation),
  }});
-  const worldReady=createWorld({canvas:$('world'),manifest,pois,playerAppearance,environmentObjects,waterBodies,streetLifeCatalog,spawnPrefetch,publicAreas:publicAreaCatalog,buildingHeightEvidence:heightEvidence,buildingSourceSha256:buildingAssets.sourceSha256,buildingExteriorCatalog:exteriorCatalog,facadeLookOptions:{districtContext},visualDetails:{streamingRenderDetails:true},budgetNpcCorridorWidths:perfOptions.get('npcCorridorBudget')!=='0',onStreetFind:(kind,id)=>{if(journey?.recordStreetFind(kind,id))saveProgress();},onFootstep:step=>audio?.footstep(step),
+  const worldReady=createWorld({canvas:$('world'),manifest,pois,playerAppearance,environmentObjects,waterBodies,streetLifeCatalog,spawnPrefetch,publicAreas:publicAreaCatalog,buildingHeightEvidence:heightEvidence,buildingSourceSha256:buildingAssets.sourceSha256,buildingExteriorCatalog:exteriorCatalog,facadeLookOptions:{districtContext},visualDetails:{streamingRenderDetails:true},budgetNpcCorridorWidths:perfOptions.get('npcCorridorBudget')!=='0',welcomePreview:true,onStreetFind:(kind,id)=>{if(journey?.recordStreetFind(kind,id))saveProgress();},onFootstep:step=>audio?.footstep(step),
   rendererFactory:options=>{
     const renderer=new WebGLRenderer(options),render=renderer.render.bind(renderer);
     renderer.render=(scene,camera)=>{refreshSignTextures(scene);render(scene,camera);startup.mark('first-3d-frame');};
