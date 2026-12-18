@@ -55,17 +55,39 @@ function checkPublicStylesheet(html, sw, hash) {
 
 export async function auditStatic(directory = 'dist', expectedTarget) {
   const files = new Map();
-  async function scan(folder = '') {
-    for (const entry of await readdir(join(directory, folder), { withFileTypes: true })) {
-      const path = folder ? `${folder}/${entry.name}` : entry.name;
-      if (entry.isDirectory()) await scan(path);
-      else {
-        assert.ok(entry.isFile(), `Non-regular deployable file: ${path}`);
-        files.set(path, (await stat(join(directory, path))).size);
+  let pendingDirs = [''];
+  const filePaths = [];
+  while (pendingDirs.length > 0) {
+    const batch = pendingDirs;
+    pendingDirs = [];
+    const results = await Promise.all(batch.map(async folder => ({
+      folder,
+      entries: await readdir(join(directory, folder), { withFileTypes: true }),
+    })));
+    for (const { folder, entries } of results) {
+      for (const entry of entries) {
+        const path = folder ? `${folder}/${entry.name}` : entry.name;
+        if (entry.isDirectory()) pendingDirs.push(path);
+        else {
+          assert.ok(entry.isFile(), `Non-regular deployable file: ${path}`);
+          filePaths.push(path);
+        }
       }
     }
   }
-  await scan();
+  filePaths.sort();
+  const sizes = new Array(filePaths.length);
+  let next = 0;
+  const statWorkers = Math.min(32, filePaths.length);
+  await Promise.all(Array.from({ length: statWorkers }, async () => {
+    while (next < filePaths.length) {
+      const index = next++;
+      sizes[index] = (await stat(join(directory, filePaths[index]))).size;
+    }
+  }));
+  for (let i = 0; i < filePaths.length; i++) {
+    files.set(filePaths[i], sizes[i]);
+  }
   const read = path => readFile(join(directory, path), 'utf8');
   const readJson = async path => JSON.parse(await read(path));
   function requireFile(path) {
