@@ -150,12 +150,90 @@ export function createArchBridgeParts(road,entry,c,{groundAt}){
 }
 export const ARCH_RIB_GLOW=Object.freeze({day:0,sunset:.18,night:.55});
 
+const ZERO_ARCH_NIGHT_ACCENT=Object.freeze({ribGoldGlow:0,deckRailGlow:0,pierReflectionBias:0,accentHex:0});
+const ARCH_NIGHT_WEATHER=Object.freeze({
+ clear:Object.freeze({glow:1,refl:1,desat:0}),
+ overcast:Object.freeze({glow:.92,refl:.9,desat:.04}),
+ mist:Object.freeze({glow:.8,refl:.78,desat:.12}),
+ fog:Object.freeze({glow:.74,refl:.7,desat:.16}),
+ rain:Object.freeze({glow:.78,refl:.84,desat:.1}),
+ storm:Object.freeze({glow:.66,refl:.68,desat:.18}),
+});
+const ARCH_DEEP_GOLD_RGB=Object.freeze({r:1,g:191/255,b:117/255});
+const ARCH_BLUE_GOLD_RGB=Object.freeze({r:1,g:180/255,b:76/255});
+
+function archSmoothstep(e0,e1,x){
+ if(!Number.isFinite(x)||e1<=e0)return 0;
+ const t=clamp((x-e0)/(e1-e0),0,1);
+ return t*t*(3-2*t);
+}
+function round4(v){return Number.isFinite(v)?Math.round(v*1e4)/1e4:0;}
+function normalizeArchWeather(weather){
+ const raw=weather&&typeof weather==='object'?(weather.type??weather.mode??weather.weather??''):weather;
+ const key=typeof raw==='string'?raw.trim().toLowerCase():'';
+ if(key==='storm'||key==='rainstorm'||key==='heavy-rain'||key==='heavy_rain')return 'storm';
+ if(key==='rain'||key==='rainy'||key==='drizzle'||key==='shower')return 'rain';
+ if(key==='fog'||key==='foggy')return 'fog';
+ if(key==='mist'||key==='misty'||key==='haze'||key==='smog')return 'mist';
+ if(key==='overcast'||key==='cloudy')return 'overcast';
+ return 'clear';
+}
+function mixArchAccentHex(blueWeight,desat){
+ const t=clamp(blueWeight,0,1),d=clamp(desat,0,1);
+ let r=ARCH_DEEP_GOLD_RGB.r+(ARCH_BLUE_GOLD_RGB.r-ARCH_DEEP_GOLD_RGB.r)*t;
+ let g=ARCH_DEEP_GOLD_RGB.g+(ARCH_BLUE_GOLD_RGB.g-ARCH_DEEP_GOLD_RGB.g)*t;
+ let b=ARCH_DEEP_GOLD_RGB.b+(ARCH_BLUE_GOLD_RGB.b-ARCH_DEEP_GOLD_RGB.b)*t;
+ if(d>0){const lum=r*.299+g*.587+b*.114;r+=(lum-r)*d;g+=(lum-g)*d;b+=(lum-b)*d;}
+ const ri=Math.round(clamp(r,0,1)*255),gi=Math.round(clamp(g,0,1)*255),bi=Math.round(clamp(b,0,1)*255);
+ return clamp((ri<<16)|(gi<<8)|bi,0,0xffffff);
+}
+
+export function evaluateArchBridgeNightAccent(hour,weather='clear'){
+ if(typeof hour!=='number'||!Number.isFinite(hour))return ZERO_ARCH_NIGHT_ACCENT;
+ const h=((hour%24)+24)%24;
+ const nightMask=h>=17.2?archSmoothstep(17.2,18.6,h):h<=6.8?(1-archSmoothstep(5.2,6.8,h)):0;
+ if(nightMask<=1e-6)return ZERO_ARCH_NIGHT_ACCENT;
+ const w=ARCH_NIGHT_WEATHER[normalizeArchWeather(weather)]??ARCH_NIGHT_WEATHER.clear;
+ const blueHourWeight=clamp(archSmoothstep(18.1,18.75,h)*(1-archSmoothstep(19.35,20.1,h)),0,1);
+ const lateNightCalm=h>=23?archSmoothstep(23,24,h):h<=4.5?(1-archSmoothstep(3.5,4.5,h)):0;
+ const ribGoldGlow=round4(clamp(nightMask*(.55+.24*blueHourWeight-.06*lateNightCalm)*w.glow,0,1));
+ const deckRailGlow=round4(clamp(nightMask*(.28+.14*blueHourWeight-.04*lateNightCalm)*w.glow,0,1));
+ const pierReflectionBias=round4(clamp(nightMask*(.44+.22*blueHourWeight-.05*lateNightCalm)*w.refl,0,1));
+ const accentHex=mixArchAccentHex(blueHourWeight,w.desat);
+ return Object.freeze({ribGoldGlow,deckRailGlow,pierReflectionBias,accentHex});
+}
+
+export function applyArchBridgeNightAccent(materials,options={}){
+ const opts=options&&typeof options==='object'?options:{};
+ const accent=evaluateArchBridgeNightAccent(opts.hour,opts.weather);
+ if(!materials||typeof materials!=='object')return accent;
+ const ribMat=materials.isMaterial?materials:materials.archRibMaterial;
+ const railMat=materials.isMaterial?null:materials.deckRailMaterial;
+ if(ribMat&&typeof ribMat==='object'){
+  if('emissiveIntensity' in ribMat)ribMat.emissiveIntensity=accent.ribGoldGlow;
+  if(accent.ribGoldGlow>0&&ribMat.emissive?.setHex)ribMat.emissive.setHex(accent.accentHex);
+ }
+ if(railMat&&railMat!==ribMat&&typeof railMat==='object'){
+  if('emissiveIntensity' in railMat)railMat.emissiveIntensity=accent.deckRailGlow;
+  if(accent.deckRailGlow>0&&railMat.emissive?.setHex)railMat.emissive.setHex(accent.accentHex);
+ }
+ return accent;
+}
+
 export function resolveArchBridgeNightProgram(c){
  return resolveBridgeNightProgram(c);
 }
 
-export function assembleArchBridges(entry,configurations,{groundAt,material,archRibMaterial=material}){
+export function assembleArchBridges(entry,configurations,{groundAt,material,archRibMaterial=material,deckRailMaterial=null,hour,weather}={}){
  const evidence=[];
+ let resolvedDeckRailMaterial=deckRailMaterial&&deckRailMaterial!==material?deckRailMaterial:null;
+ if(!resolvedDeckRailMaterial&&hour!==undefined&&archRibMaterial!==material&&typeof material?.clone==='function'){
+  resolvedDeckRailMaterial=material.clone();
+  resolvedDeckRailMaterial.userData={...resolvedDeckRailMaterial.userData,estimated:true,archDeckRailAutoCloned:true};
+  resolvedDeckRailMaterial.emissive?.setHex?.(0xffbf75);
+  if('emissiveIntensity' in resolvedDeckRailMaterial)resolvedDeckRailMaterial.emissiveIntensity=0;
+ }
+ const nightAccent=hour===undefined?null:applyArchBridgeNightAccent({archRibMaterial:archRibMaterial!==material?archRibMaterial:null,deckRailMaterial:resolvedDeckRailMaterial},{hour,weather});
  for(const c of configurations){
   const road=entry.roads.find(r=>String(r.id)===c.hostRoad&&r.bridge);if(!road)continue;
   const {parts,layout,reflectionSegments}=createArchBridgeParts(road,entry,c,{groundAt});
@@ -163,8 +241,13 @@ export function assembleArchBridges(entry,configurations,{groundAt,material,arch
   const ribs=parts.filter(p=>p.kind==='arch-rib');
   const loadedSpans=[...new Set(ribs.map(p=>p.span))];
   const litRibs=archRibMaterial===material?[]:[...new Set(ribs.map(p=>p.span+':'+p.rib))];
-  for(const p of parts){const mesh=new THREE.Mesh(p.geometry,p.kind==='arch-rib'?archRibMaterial:material);mesh.name=p.id;mesh.castShadow=mesh.receiveShadow=true;walkSolid(mesh,{id:p.id,kind:p.kind,mode:'profiled-solid'});entry.group.add(mesh);}
-  evidence.push({id:c.id,role:'source-arch-bridge',sourceKey:'way/'+c.hostRoad,source:c.source,estimated:true,independentMeasurement:false,basis:c.basis,scope:c.scope,spanCount:layout.spans.length,loadedSpans,litRibs,loadedSpanCount:loadedSpans.length,litRibCount:litRibs.length,spanScale:layout.scale,supportStations:layout.supports,springDrops:layout.springDrops,clearanceAdaptation:{stationAdjustments:c.stationAdjustments,supportRiseLimits:c.supportRiseLimits,pierLegOffsets:c.pierLegOffsets,sectionTaper:c.sectionTaper,basis:c.clearanceBasis},nightProgram:resolveBridgeNightProgram(c),parts:parts.length,piers:parts.filter(p=>p.kind==='bridge-pier').map(({id,station,top,bottom})=>({id,station,top,bottom}))});
+  for(const p of parts){
+   const partMaterial=p.kind==='arch-rib'?archRibMaterial:(resolvedDeckRailMaterial&&p.kind==='spandrel-arch'?resolvedDeckRailMaterial:material);
+   const mesh=new THREE.Mesh(p.geometry,partMaterial);mesh.name=p.id;mesh.castShadow=mesh.receiveShadow=true;walkSolid(mesh,{id:p.id,kind:p.kind,mode:'profiled-solid'});entry.group.add(mesh);
+  }
+  evidence.push({id:c.id,role:'source-arch-bridge',sourceKey:'way/'+c.hostRoad,source:c.source,estimated:true,independentMeasurement:false,basis:c.basis,scope:c.scope,spanCount:layout.spans.length,loadedSpans,litRibs,loadedSpanCount:loadedSpans.length,litRibCount:litRibs.length,spanScale:layout.scale,supportStations:layout.supports,springDrops:layout.springDrops,clearanceAdaptation:{stationAdjustments:c.stationAdjustments,supportRiseLimits:c.supportRiseLimits,pierLegOffsets:c.pierLegOffsets,sectionTaper:c.sectionTaper,basis:c.clearanceBasis},nightProgram:resolveBridgeNightProgram(c),...(nightAccent?{nightAccent}:{}),parts:parts.length,piers:parts.filter(p=>p.kind==='bridge-pier').map(({id,station,top,bottom})=>({id,station,top,bottom}))});
  }
+ if(resolvedDeckRailMaterial)entry.archBridgeDeckRailMaterial=resolvedDeckRailMaterial;
+ if(nightAccent&&archRibMaterial!==material)entry.archBridgeNightAccent=nightAccent;
  entry.surfaceEvidence??=[];entry.surfaceEvidence.push(...evidence);return evidence;
 }

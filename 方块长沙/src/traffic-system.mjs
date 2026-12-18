@@ -12,7 +12,59 @@ const SEAM_EPS = .001;
 const PAINTS = [0xaec2ca, 0x25374c, 0xf1ece0, 0x408799, 0xb74637, 0x687f59];
 const DECORATION = { decorativeVisual: true, estimated: true };
 const POOL_OPACITY = { day: 0, sunset: .26, night: .46 };
+const PRESET_MODE_HOURS = Object.freeze({ day: 12, sunset: 17.5, night: 21 });
+const TRAFFIC_LIGHT_CLAMP = Object.freeze({
+  headlightGlow: 1.25,
+  taillightGlow: 1.2,
+  cabinTintWarmth: 1.0,
+  rainHaloScale: 1.4,
+});
+const ZERO_LIGHT_GRADE = Object.freeze({
+  headlightGlow: 0,
+  taillightGlow: 0,
+  cabinTintWarmth: 0,
+  rainHaloScale: 0,
+});
 const POOL_LIFT = .027;
+
+function smoothstep01(edge0, edge1, x) {
+  const t = THREE.MathUtils.clamp((x - edge0) / (edge1 - edge0), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
+export function evaluateTrafficNightLightGrade(hour, weather = 'clear') {
+  if (typeof hour !== 'number' || !Number.isFinite(hour)) {
+    return { ...ZERO_LIGHT_GRADE };
+  }
+  const h = ((hour % 24) + 24) % 24;
+  let base = 0;
+  if (h >= 8.5 && h <= 16.5) {
+    base = 0;
+  } else if (h > 16.5 && h < 20.0) {
+    base = smoothstep01(16.5, 19.6, h);
+  } else if (h >= 20.0 || h <= 5.0) {
+    base = 1;
+  } else {
+    base = 1 - smoothstep01(5.0, 8.5, h);
+  }
+  if (base <= 0) {
+    return { ...ZERO_LIGHT_GRADE };
+  }
+  const w = typeof weather === 'string' ? weather.trim().toLowerCase() : 'clear';
+  const isStorm = w === 'storm';
+  const isRain = w === 'rain' || isStorm;
+  const isFog = w === 'fog' || w === 'mist';
+  const headlightBoost = isStorm ? 1.18 : isRain ? 1.14 : isFog ? 1.12 : 1.0;
+  const taillightBoost = isStorm ? 1.2 : isRain ? 1.16 : isFog ? 1.14 : 1.0;
+  const haloBoost = isStorm ? 1.32 : isRain ? 1.24 : isFog ? 1.18 : 1.0;
+  const eveningPeak = Math.exp(-(((h - 19.5) / 2.2) ** 2));
+  return {
+    headlightGlow: THREE.MathUtils.clamp(base * headlightBoost, 0, TRAFFIC_LIGHT_CLAMP.headlightGlow),
+    taillightGlow: THREE.MathUtils.clamp(base * 0.92 * taillightBoost, 0, TRAFFIC_LIGHT_CLAMP.taillightGlow),
+    cabinTintWarmth: THREE.MathUtils.clamp(base * (0.78 + 0.12 * eveningPeak), 0, TRAFFIC_LIGHT_CLAMP.cabinTintWarmth),
+    rainHaloScale: THREE.MathUtils.clamp(base * haloBoost, 0, TRAFFIC_LIGHT_CLAMP.rainHaloScale),
+  };
+}
 const SAME_LEVEL_TOLERANCE = .8;
 const LANE_EDGE_CLEARANCE = .07;
 const CRUISE_SPEED = 9, YIELD_LOOKAHEAD = 22, YIELD_CLEARANCE = .65;
@@ -445,10 +497,16 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
   const batches = pools ? [...meshes, pools] : meshes;
   const body = new THREE.Object3D(), part = new THREE.Object3D(), matrix = new THREE.Matrix4();
   const color = new THREE.Color();
+  const headColor = new THREE.Color(0xffe7bd), tailColor = new THREE.Color(0xff4032);
+  const headWarm = new THREE.Color(0xffe4b5), headCrisp = new THREE.Color(0xfff1d6);
+  const tailDusk = new THREE.Color(0xff4c38), tailCrimson = new THREE.Color(0xff2d2a);
+  const poolAmberBase = new THREE.Color(0xffb367), poolAmberWarm = new THREE.Color(0xffbc73);
   const coordinates = new Float64Array(PRESETS.high[0] * 3);
   const contacts = new Float64Array(PRESETS.high[0] * 7);
   let vehicleCount = 0;
   let disposed = false, time = 0, simulatedAt = 0, mode = 'day', dirty = true;
+  let currentHour = PRESET_MODE_HOURS.day, currentWeather = 'clear', explicitGlow = null;
+  let lightGrade = evaluateTrafficNightLightGrade(currentHour, currentWeather);
   let poolOpacity = 0;
   let spatialIndex = null, overheadIndex = null, rejections = {}, counts = {};
   function clear() {
@@ -537,25 +595,70 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
     overheadIndex = createPlanarIndex(overhead, ({vertices})=>bounds(...vertices));
     dirty = false;
   }
+  function applyLightState() {
+    const rawGrade = evaluateTrafficNightLightGrade(currentHour, currentWeather);
+    const hasExplicit = explicitGlow !== null;
+    const validExplicit = !hasExplicit || Number.isFinite(explicitGlow);
+    if (mode === 'day' || !validExplicit) {
+      lightGrade = { ...ZERO_LIGHT_GRADE };
+      modelLighting.value = 0;
+      setPoolOpacity(0);
+      for (let i = 2; i < meshes.length; i++) {
+        meshes[i].visible = false;
+        meshes[i].material.emissiveIntensity = 0;
+      }
+      return;
+    }
+    const glowScale = hasExplicit ? THREE.MathUtils.clamp(explicitGlow, 0, 1) : 1;
+    lightGrade = hasExplicit
+      ? {
+          headlightGlow: THREE.MathUtils.clamp(rawGrade.headlightGlow * glowScale, 0, TRAFFIC_LIGHT_CLAMP.headlightGlow),
+          taillightGlow: THREE.MathUtils.clamp(rawGrade.taillightGlow * glowScale, 0, TRAFFIC_LIGHT_CLAMP.taillightGlow),
+          cabinTintWarmth: THREE.MathUtils.clamp(rawGrade.cabinTintWarmth * glowScale, 0, TRAFFIC_LIGHT_CLAMP.cabinTintWarmth),
+          rainHaloScale: THREE.MathUtils.clamp(rawGrade.rainHaloScale * glowScale, 0, TRAFFIC_LIGHT_CLAMP.rainHaloScale),
+        }
+      : rawGrade;
+    const active = lightGrade.headlightGlow > 0 || lightGrade.taillightGlow > 0;
+    modelLighting.value = active
+      ? THREE.MathUtils.clamp(1.25 * Math.min(1, lightGrade.headlightGlow) * (0.72 + 0.28 * lightGrade.cabinTintWarmth), 0, 1.35)
+      : 0;
+    const targetPool = !active
+      ? 0
+      : hasExplicit
+        ? POOL_OPACITY.night * glowScale
+        : (POOL_OPACITY[mode] ?? POOL_OPACITY.night) * Math.min(1, Math.max(lightGrade.headlightGlow, mode === 'sunset' ? 1 : 0));
+    setPoolOpacity(targetPool);
+    for (let i = 2; i < meshes.length; i++) {
+      meshes[i].visible = active;
+      meshes[i].material.emissiveIntensity = active ? lightGrade.headlightGlow : 0;
+    }
+  }
   function setTime(value) {
     if (!['day', 'sunset', 'night'].includes(value)) return;
     mode = value;
-    modelLighting.value = mode === 'day' ? 0 : 1.25;
-    setPoolOpacity(POOL_OPACITY[mode]);
-    for (const mesh of meshes.slice(2)) {
-      mesh.visible = mode !== 'day';
-      mesh.material.emissiveIntensity = mode === 'day' ? 0 : 1;
-    }
+    currentHour = PRESET_MODE_HOURS[mode];
+    explicitGlow = null;
+    applyLightState();
   }
   function setLightingSample(sample) {
-    mode = sample.time;
-    const glow = sample.glow.traffic;
-    modelLighting.value = mode !== 'day' && Number.isFinite(glow) ? 1.25 * THREE.MathUtils.clamp(glow, 0, 1) : 0;
-    setPoolOpacity(mode === 'day' || !Number.isFinite(glow) ? 0 : POOL_OPACITY.night * THREE.MathUtils.clamp(glow, 0, 1));
-    for (let i=2;i<meshes.length;i++) {
-      meshes[i].visible = modelLighting.value > 0;
-      meshes[i].material.emissiveIntensity = modelLighting.value / 1.25;
+    if (!sample || typeof sample !== 'object') return;
+    const hasHour = typeof sample.hour === 'number' && Number.isFinite(sample.hour);
+    const wrappedHour = hasHour ? ((sample.hour % 24) + 24) % 24 : null;
+    mode = ['day', 'sunset', 'night'].includes(sample.time)
+      ? sample.time
+      : hasHour
+        ? (wrappedHour >= 19 || wrappedHour < 5.5 ? 'night' : wrappedHour >= 17 || wrappedHour < 7 ? 'sunset' : 'day')
+        : mode;
+    currentHour = hasHour ? sample.hour : (PRESET_MODE_HOURS[mode] ?? PRESET_MODE_HOURS.day);
+    if (typeof sample.weather === 'string') currentWeather = sample.weather;
+    const hasTrafficGlow = sample.glow != null && Object.hasOwn(sample.glow, 'traffic');
+    const trafficGlow = hasTrafficGlow ? sample.glow.traffic : null;
+    if (hasTrafficGlow && !Number.isFinite(trafficGlow)) {
+      explicitGlow = NaN;
+    } else {
+      explicitGlow = hasHour ? null : (hasTrafficGlow ? trafficGlow : null);
     }
+    applyLightState();
   }
   function setPoolOpacity(value) {
     poolOpacity = value;
@@ -624,12 +727,23 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
   function sync({ cameraWorld, renderOriginX = 0, renderOriginZ = 0, weather = 'clear', signalSeconds = time }) {
     if (!enabled || disposed) return;
     if (dirty) rebuild();
+    if (weather !== currentWeather) {
+      currentWeather = weather;
+      applyLightState();
+    }
     const [limit, range] = PRESETS[quality] ?? PRESETS.medium;
     pools.visible = poolOpacity > 0;
-    const rainy = weather === 'rain';
+    const rainy = weather === 'rain' || weather === 'storm';
     pools.material.uniforms.strength.value = poolOpacity * (rainy ? .57 : 1);
+    pools.material.uniforms.amber.value.copy(poolAmberBase).lerp(poolAmberWarm, lightGrade.cabinTintWarmth * 0.35);
     const fadeEnd = range * (weather === 'clear' ? .86 : .68);
     pools.material.uniforms.fadeRange.value.set(fadeEnd * .44, fadeEnd);
+    headColor.copy(headWarm).lerp(headCrisp, lightGrade.cabinTintWarmth * 0.55);
+    tailColor.copy(tailDusk).lerp(tailCrimson, lightGrade.cabinTintWarmth * 0.65);
+    if (lightGrade.headlightGlow > EPS) {
+      const tailRatio = THREE.MathUtils.clamp(lightGrade.taillightGlow / lightGrade.headlightGlow, 0.55, 1.25);
+      tailColor.multiplyScalar(tailRatio);
+    }
     let candidates = [];
     const seen = new Set();
     const { x, z } = cameraWorld;
@@ -674,8 +788,8 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
       }
       place(meshes[2], lampY, length / 2-.0125, width, .18, .025, count * 2);
       place(meshes[2], lampY, -length / 2+.0125, width, .15, .025, count * 2 + 1);
-      meshes[2].setColorAt(count * 2, color.setHex(0xffe7bd));
-      meshes[2].setColorAt(count * 2 + 1, color.setHex(0xff4032));
+      meshes[2].setColorAt(count * 2, headColor);
+      meshes[2].setColorAt(count * 2 + 1, tailColor);
       const poolStart = length / 2 + 1;
       const span = pools.visible && pools.count < pools.instanceMatrix.count
         ? supportedPoolLength(lane, piece, s, pose, poolStart, bus ? 12 : 10) : 0;
@@ -791,6 +905,7 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
     evidence: () => ({
       enabled, quality, mode, estimated: true, chunkCount: owners.size, vehicles: vehicleCount,
       drawCalls: batches.filter(m => m.count && m.visible).length, counts: { ...counts }, rejections: { ...rejections },
+      nightLightGrade: { ...lightGrade },
     }),
   };
 }

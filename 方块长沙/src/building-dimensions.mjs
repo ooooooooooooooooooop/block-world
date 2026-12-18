@@ -80,6 +80,172 @@ export function validateBuildingHeightEvidence(catalog) {
   return catalog;
 }
 
+export function partitionBuildingHeightEvidenceByChunk(catalog, chunkAssetKeysMap) {
+  const validated = validateBuildingHeightEvidence(catalog);
+  if (!validated) throw new TypeError('Invalid building height evidence catalog');
+  if (validated.schemaVersion !== 1 || validated.units !== 'metres' ||
+    validated.method !== 'external-height-estimate' ||
+    !SHA256_RE.test(validated.sourceSha256 ?? '') ||
+    typeof validated.provider !== 'string' || !validated.provider) {
+    throw new TypeError('Invalid building height evidence catalog');
+  }
+  if (!chunkAssetKeysMap || typeof chunkAssetKeysMap !== 'object') {
+    throw new TypeError('Invalid chunk asset key map');
+  }
+  const mapEntries = chunkAssetKeysMap instanceof Map
+    ? [...chunkAssetKeysMap.entries()]
+    : Object.entries(chunkAssetKeysMap);
+  mapEntries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  const meta = {
+    schemaVersion: validated.schemaVersion,
+    units: validated.units,
+    method: validated.method,
+    sourceSha256: validated.sourceSha256,
+    provider: validated.provider,
+  };
+  const chunkKeys = [];
+  const chunks = {};
+  for (const [chunkKey, assetKeys] of mapEntries) {
+    if (!assetKeys) continue;
+    const matched = [];
+    for (const key of assetKeys) {
+      if (Object.prototype.hasOwnProperty.call(validated.entries, key)) matched.push(key);
+    }
+    if (!matched.length) continue;
+    matched.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    const entries = {};
+    for (const key of matched) {
+      const entry = validated.entries[key];
+      entries[key] = entry.footprintIoU === 1
+        ? [entry.heightMeters, entry.varianceMeters2]
+        : [entry.heightMeters, entry.varianceMeters2, entry.footprintIoU];
+    }
+    chunkKeys.push(chunkKey);
+    chunks[chunkKey] = { ...meta, _runtimeCompact: 1, chunkKey, entries };
+  }
+  return { index: { ...meta, chunkKeys }, chunks };
+}
+
+export function createChunkedHeightEvidenceResolver(config = {}) {
+  const {
+    index = null,
+    loadChunkHeightEvidence = null,
+    fallbackCatalog = null,
+  } = config ?? {};
+  if (!index) {
+    if (fallbackCatalog) {
+      const fallback = validateBuildingHeightEvidence(fallbackCatalog);
+      return {
+        index: null,
+        hasChunk: () => false,
+        isChunkLoaded: () => false,
+        ensureChunk: async () => false,
+        getEntry: (key) => (Object.prototype.hasOwnProperty.call(fallback.entries, key) ? fallback.entries[key] : null),
+        asCatalog: () => fallback,
+      };
+    }
+    return {
+      index: null,
+      hasChunk: () => false,
+      isChunkLoaded: () => false,
+      ensureChunk: async () => false,
+      getEntry: () => null,
+      asCatalog: () => null,
+    };
+  }
+  if (typeof index !== 'object' || Array.isArray(index) ||
+    index.schemaVersion !== 1 || index.units !== 'metres' ||
+    index.method !== 'external-height-estimate' ||
+    !SHA256_RE.test(index.sourceSha256 ?? '') ||
+    typeof index.provider !== 'string' || !index.provider ||
+    !Array.isArray(index.chunkKeys) ||
+    !index.chunkKeys.every((k) => typeof k === 'string' && k.length > 0)) {
+    throw new TypeError('Invalid building height evidence index identity');
+  }
+  if (index.chunkKeys.length > 0 && typeof loadChunkHeightEvidence !== 'function') {
+    throw new TypeError('Height evidence chunk loader required');
+  }
+  let fallbackEntries = null;
+  if (fallbackCatalog) {
+    const fallback = validateBuildingHeightEvidence(fallbackCatalog);
+    if (fallback.sourceSha256 !== index.sourceSha256) {
+      throw new TypeError('Fallback height evidence sourceSha256 mismatch');
+    }
+    fallbackEntries = Object.create(null);
+    for (const key in fallback.entries) {
+      if (Object.prototype.hasOwnProperty.call(fallback.entries, key)) {
+        fallbackEntries[key] = fallback.entries[key];
+      }
+    }
+  }
+  const frozenIndex = Object.freeze({
+    ...index,
+    chunkKeys: Object.freeze([...index.chunkKeys]),
+  });
+  const knownChunks = new Set(index.chunkKeys);
+  const loadedChunks = new Set();
+  const inflight = new Map();
+  const mergedEntries = Object.create(fallbackEntries);
+  const catalogView = {
+    schemaVersion: index.schemaVersion,
+    units: index.units,
+    method: index.method,
+    sourceSha256: index.sourceSha256,
+    provider: index.provider,
+    entries: mergedEntries,
+  };
+  VALIDATED_CATALOGS.add(catalogView);
+  Object.defineProperty(catalogView, '_validated', { value: true, writable: true, configurable: true, enumerable: false });
+  return {
+    index: frozenIndex,
+    hasChunk: (chunkKey) => knownChunks.has(chunkKey),
+    isChunkLoaded: (chunkKey) => loadedChunks.has(chunkKey),
+    async ensureChunk(chunkKey) {
+      if (!knownChunks.has(chunkKey)) return false;
+      if (loadedChunks.has(chunkKey)) return true;
+      if (inflight.has(chunkKey)) return inflight.get(chunkKey);
+      const promise = (async () => {
+        const shard = await loadChunkHeightEvidence(chunkKey);
+        if (!shard || typeof shard !== 'object' || Array.isArray(shard)) {
+          throw new TypeError(`Invalid height evidence chunk payload for ${chunkKey}`);
+        }
+        if (typeof shard.chunkKey !== 'string' || shard.chunkKey !== chunkKey) {
+          throw new TypeError(`Height evidence chunk key mismatch: expected ${chunkKey}, got ${shard.chunkKey}`);
+        }
+        if (shard.schemaVersion !== index.schemaVersion ||
+          shard.units !== index.units ||
+          shard.method !== index.method ||
+          shard.provider !== index.provider ||
+          shard.sourceSha256 !== index.sourceSha256) {
+          throw new TypeError(`Height evidence chunk identity mismatch for ${chunkKey}`);
+        }
+        if (shard._runtimeCompact !== 1) {
+          throw new TypeError(`Invalid height evidence chunk format for ${chunkKey}`);
+        }
+        const expanded = expandRuntimeHeightEvidence(shard);
+        for (const key in expanded.entries) {
+          if (Object.prototype.hasOwnProperty.call(expanded.entries, key)) {
+            mergedEntries[key] = expanded.entries[key];
+          }
+        }
+        loadedChunks.add(chunkKey);
+        return true;
+      })();
+      inflight.set(chunkKey, promise);
+      try {
+        return await promise;
+      } finally {
+        inflight.delete(chunkKey);
+      }
+    },
+    getEntry(key) {
+      if (typeof key !== 'string') return null;
+      return mergedEntries[key] ?? null;
+    },
+    asCatalog: () => catalogView,
+  };
+}
+
 export function resolveBuildingDimensions(building,overrides={},heightEvidence=null) {
   const b=building&&typeof building==='object'?building:{},known=overrides[buildingIdentity(building)],p=b.heightProvenance;
   const tags=buildingTags(b),finish=result=>volumeDimensions(verticalDimensions(result,tags),b);

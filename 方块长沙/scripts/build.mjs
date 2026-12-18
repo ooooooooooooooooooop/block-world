@@ -356,6 +356,14 @@ await writeFile(resolve(out,'data/building-height-evidence.runtime.json'),JSON.s
  _runtimeCompact:1,
  entries:runtimeEntries,
 }));
+const {partitionBuildingHeightEvidenceByChunk}=await import('../src/building-dimensions.mjs');
+const {index:heightEvidenceIndex,chunks:heightEvidenceChunks}=partitionBuildingHeightEvidenceByChunk(evidenceData,chunkAssetKeysByChunk);
+await writeFile(resolve(out,'data/building-height-evidence-index.json'),JSON.stringify(heightEvidenceIndex));
+const heightEvidenceChunksOut=resolve(out,'data/building-height-evidence-chunks');
+await mkdir(heightEvidenceChunksOut,{recursive:true});
+await runPool(Object.entries(heightEvidenceChunks),32,([key,chunkData])=>
+ writeFile(resolve(heightEvidenceChunksOut,`${key}.json`),JSON.stringify(chunkData))
+);
 const exteriorCatalogData=JSON.parse(await readFile(resolve(root,'data/building-exteriors.json'),'utf8'));
 const {slimBuildingExteriorsCatalog,partitionBuildingExteriorsByChunk}=await import('../src/building-exteriors.mjs');
 await writeFile(resolve(out,'data/building-exteriors.runtime.json'),JSON.stringify(slimBuildingExteriorsCatalog(exteriorCatalogData)));
@@ -432,6 +440,8 @@ const versionedAssets={
  './styles.css':await shortAssetHash('styles.css'),
  './assets/ui/home/landscape.webp':await shortAssetHash('assets/ui/home/landscape.webp'),
  './assets/ui/home/portrait.webp':await shortAssetHash('assets/ui/home/portrait.webp'),
+ './assets/ui/home/hero-landscape.mp4':await shortAssetHash('assets/ui/home/hero-landscape.mp4'),
+ './assets/ui/home/hero-portrait.mp4':await shortAssetHash('assets/ui/home/hero-portrait.mp4'),
 };
 const indexFile=resolve(out,'index.html');
 {

@@ -6,6 +6,145 @@ import {ACTOR_BODY} from './actor-motion.mjs';
 import {bodyBoundaryClearance} from './space-clearances.mjs';
 import {registerWalkConnection} from './walk-connections.mjs';
 
+const METRO_WEATHER_ATTENUATION = Object.freeze({
+  clear: 1.0,
+  sunny: 1.0,
+  cloudy: 0.92,
+  overcast: 0.9,
+  mist: 0.8,
+  haze: 0.8,
+  fog: 0.74,
+  rain: 0.78,
+  drizzle: 0.82,
+  shower: 0.78,
+  storm: 0.66,
+  thunderstorm: 0.66,
+  'heavy-rain': 0.68
+});
+
+const METRO_GLOW_ZERO = Object.freeze({
+  totemGlow: 0,
+  canopyGlow: 0,
+  trimGlow: 0,
+  warmBias: 0
+});
+
+function clamp01(value) {
+  if (!Number.isFinite(value)) return 0;
+  return value <= 0 ? 0 : value >= 1 ? 1 : value;
+}
+
+function smoothstep(edge0, edge1, x) {
+  if (edge1 <= edge0) return x >= edge1 ? 1 : 0;
+  const t = clamp01((x - edge0) / (edge1 - edge0));
+  return t * t * (3 - 2 * t);
+}
+
+function round4(value) {
+  return Math.round(clamp01(value) * 10000) / 10000;
+}
+
+function resolveWeatherAttenuation(weather) {
+  if (typeof weather !== 'string') return 1.0;
+  const key = weather.trim().toLowerCase();
+  if (!key) return 1.0;
+  return METRO_WEATHER_ATTENUATION[key] ?? 1.0;
+}
+
+/**
+ * Pure evaluator for Changsha Metro entrance blue-hour & night lightbox/canopy glow.
+ * - Daytime (8.0h–17.0h inclusive, including 12.0h noon): strictly extinguished (0).
+ * - Blue hour (peaking at 19.05h) and evening/night (20.0h–23.5h): softly lights
+ *   red-blue metro totem lightboxes and warm-white canopy soffit/lining.
+ * - Rain/storm/fog/mist weather: softly attenuated to avoid bloom overexposure.
+ * - Invalid inputs (NaN/Infinity/null/undefined): safely zeroed.
+ */
+export function evaluateMetroEntranceNightGlow(hour, weather = 'clear') {
+  if (typeof hour !== 'number' || !Number.isFinite(hour)) {
+    return METRO_GLOW_ZERO;
+  }
+  const h = ((hour % 24) + 24) % 24;
+  if (h >= 8.0 && h <= 17.0) {
+    return METRO_GLOW_ZERO;
+  }
+
+  let nightEnvelope = 0;
+  if (h > 17.0 && h < 18.85) {
+    nightEnvelope = smoothstep(17.0, 18.85, h);
+  } else if (h >= 18.85 && h <= 23.5) {
+    nightEnvelope = 1.0;
+  } else if (h > 23.5) {
+    nightEnvelope = 1.0 - 0.28 * smoothstep(23.5, 24.5, h);
+  } else if (h < 0.5) {
+    nightEnvelope = 1.0 - 0.28 * smoothstep(23.5, 24.5, h + 24.0);
+  } else if (h < 5.0) {
+    nightEnvelope = 0.72;
+  } else {
+    nightEnvelope = 0.72 * (1.0 - smoothstep(5.0, 8.0, h));
+  }
+
+  if (!(nightEnvelope > 0)) {
+    return METRO_GLOW_ZERO;
+  }
+
+  const blueDelta = (h - 19.05) / 0.52;
+  const blueHourBoost = h >= 17.5 && h <= 21.0
+    ? Math.exp(-(blueDelta * blueDelta))
+    : 0;
+
+  const weatherAtten = resolveWeatherAttenuation(weather);
+  const totemGlow = round4((0.84 * nightEnvelope + 0.16 * blueHourBoost * nightEnvelope) * weatherAtten);
+  const canopyGlow = round4((0.76 * nightEnvelope + 0.14 * blueHourBoost * nightEnvelope) * weatherAtten);
+  const trimGlow = round4((0.46 * nightEnvelope + 0.12 * blueHourBoost * nightEnvelope) * weatherAtten);
+  const warmWeatherShift = 0.88 + 0.12 * weatherAtten;
+  const warmBias = round4((0.68 * nightEnvelope + 0.22 * (1 - 0.35 * blueHourBoost) * nightEnvelope) * warmWeatherShift);
+
+  return Object.freeze({
+    totemGlow,
+    canopyGlow,
+    trimGlow,
+    warmBias
+  });
+}
+
+export function applyMetroEntranceNightGlow(materials = null, hour = 12, weather = 'clear') {
+  const glow = evaluateMetroEntranceNightGlow(hour, weather);
+  if (!materials || typeof materials !== 'object') return glow;
+
+  const r = 0.92 + (1.0 - 0.92) * glow.warmBias;
+  const g = 0.94 + (0.89 - 0.94) * glow.warmBias;
+  const b = 0.98 + (0.72 - 0.98) * glow.warmBias;
+
+  if (materials.glow && typeof materials.glow === 'object') {
+    if (materials.glow.emissive && typeof materials.glow.emissive.setRGB === 'function') {
+      materials.glow.emissive.setRGB(r, g, b);
+    }
+    if ('emissiveIntensity' in materials.glow) {
+      materials.glow.emissiveIntensity = Number((glow.canopyGlow * 1.45 + glow.totemGlow * 0.45).toFixed(4));
+    }
+  }
+  if (materials.totem && materials.totem !== materials.glow && typeof materials.totem === 'object') {
+    if (materials.totem.emissive && typeof materials.totem.emissive.setRGB === 'function') {
+      materials.totem.emissive.setRGB(r, g, b);
+    }
+    if ('emissiveIntensity' in materials.totem) {
+      materials.totem.emissiveIntensity = Number((glow.totemGlow * 1.6).toFixed(4));
+    }
+  }
+  if (
+    materials.trim &&
+    materials.trim !== materials.glow &&
+    materials.trim !== materials.pavement &&
+    typeof materials.trim === 'object'
+  ) {
+    if ('emissiveIntensity' in materials.trim) {
+      materials.trim.emissiveIntensity = Number((glow.trimGlow * 0.35).toFixed(4));
+    }
+  }
+
+  return glow;
+}
+
 
 function worldPoint(exit,lateral,along){return entrancePoint(exit,along,lateral);}
 
@@ -103,28 +242,33 @@ function addOneExit(group, entry, sample, m, sign, exit) {
   group.add(roof);
 
   // The 2025 canopy has a pale soffit beneath the dark rounded metal edge.
-  addBox(group,entry,exit,heading,m.cream,0,roofBottom-.08,roofCenter,roofWidth-.22,.04,roofLength-.3);
+  const soffit = addBox(group,entry,exit,heading,m.cream,0,roofBottom-.08,roofCenter,roofWidth-.22,.04,roofLength-.3);
+  soffit.userData.metroGlowRole = 'canopy-soffit';
   // Warm edge strip, paired ceiling lights, and the black station header.
   const roofTop = roofBottom + roofDepth + 0.035;
   const halfW = roofWidth / 2;
   const halfL = roofLength / 2;
   for (const lateral of [-halfW + 0.08, halfW - 0.08]) {
-    addBox(group, entry, exit, heading, m.glow, lateral, roofTop,
+    const strip = addBox(group, entry, exit, heading, m.glow, lateral, roofTop,
       roofCenter, 0.07, 0.055, roofLength - 1.4);
+    strip.userData.metroGlowRole = 'canopy-strip';
   }
   for (const along of [roofCenter - halfL + 0.08, roofCenter + halfL - 0.08]) {
-    addBox(group, entry, exit, heading, m.glow, 0, roofTop,
+    const strip = addBox(group, entry, exit, heading, m.glow, 0, roofTop,
       along, roofWidth - 1.4, 0.055, 0.07);
+    strip.userData.metroGlowRole = 'canopy-strip';
   }
   for (const lateral of [-2.05, 2.05]) {
-    addBox(group, entry, exit, heading, m.glow, lateral,
+    const lamp = addBox(group, entry, exit, heading, m.glow, lateral,
       roofBottom - 0.10, 1.0, 1.25, 0.025, 0.42);
+    lamp.userData.metroGlowRole = 'canopy-light';
   }
 
   const headerAlong = -1.95;
   const headerBottom = baseY + 2.72;
-  addBox(group, entry, exit, heading, m.dark, 0, headerBottom,
+  const header = addBox(group, entry, exit, heading, m.dark, 0, headerBottom,
     headerAlong, profile.width - 0.7, 0.82, 0.2);
+  header.userData.metroGlowRole = 'totem-header';
   if (typeof sign === 'function') {
     const faceYaw = Math.atan2(-exit.dx, -exit.dz);
     const signY = headerBottom + 0.42;
@@ -234,10 +378,19 @@ function addOneExit(group, entry, sample, m, sign, exit) {
   registerWalkConnection(entry,{id:`metro:${exit.stationName??''}:${exit.id}:walk`,spaceId:`metro:${exit.stationName??''}:${exit.id}`,kind:'entrance-stairs',width:stairLane.width,source:exit.source,terminal:'closed-modeled-run',points:accessPoints});
 }
 
-export function decorateMetroEntrances(group, entry, sample, m, sign, exits, size=entry?.terrain?.size??1024) {
+export function decorateMetroEntrances(group, entry, sample, m, sign, exits, size=entry?.terrain?.size??1024, options=null) {
   if (!group || !entry || typeof sample !== 'function' || !m) return;
   if (!Array.isArray(entry.furniture)) entry.furniture = [];
-  for (const exit of exits) {
-    if (isEligible(entry, exit, size)){addOneExit(group, entry, sample, m, sign, exit);entry.surfaceMetroEvidence??=[];entry.surfaceMetroEvidence.push(exit);}
+  if (Array.isArray(exits)) {
+    for (const exit of exits) {
+      if (isEligible(entry, exit, size)){addOneExit(group, entry, sample, m, sign, exit);entry.surfaceMetroEvidence??=[];entry.surfaceMetroEvidence.push(exit);}
+    }
+  }
+  if (options && typeof options === 'object' && Number.isFinite(options.hour)) {
+    applyMetroEntranceNightGlow(m, options.hour, options.weather);
+  }
+  if (group.userData && typeof group.userData === 'object') {
+    group.userData.updateMetroNightGlow = (hour = 12, weather = 'clear') =>
+      applyMetroEntranceNightGlow(m, hour, weather);
   }
 }

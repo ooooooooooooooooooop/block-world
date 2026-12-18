@@ -49,7 +49,7 @@ import {compactAreaDecks,assembleCompactAreaDeck} from './public-decks.mjs';
 import {assemblePublicBridgeAccesses} from './public-bridge-access.mjs';
 import {ORANGE_BRIDGE_ACCESSES,PUBLIC_BRIDGE_ACCESSES} from './public-bridge-access-data.mjs';
 import {assembleIslandBridgeAccesses,registerOrangeBridgeEastWalk} from './island-bridge-access.mjs';
-import {assembleArchBridges,ARCH_RIB_GLOW} from './arch-bridges.mjs';
+import {assembleArchBridges,ARCH_RIB_GLOW,applyArchBridgeNightAccent} from './arch-bridges.mjs';
 import {RIVER_BOAT_ROUTE_PLAN} from './river-boat-routes.mjs';
 import {createRiverBoatSystem} from './river-boats.mjs';
 import {ARCH_BRIDGES} from './arch-bridge-data.mjs';
@@ -73,6 +73,7 @@ import {createSelectiveBloom} from './selective-bloom.mjs';
 import {createPlanarReflection,createRiverVisibility,reflectionTier} from './planar-reflection.mjs';
 import {createScreenSpaceReflections} from './screen-space-reflections.mjs';
 import {createCityLighting,resolveCityLighting,SHADOW_TARGET_MOVE_METRES} from './city-lighting.mjs';
+import {createSkyDomeUniforms,updateSkyDomeUniforms} from './sky-dome.mjs';
 import {createCascadedShadows} from './cascaded-shadows.mjs';
 import {createAmbientOcclusion} from './ambient-occlusion.mjs';
 import {createCityClouds} from './city-clouds.mjs';
@@ -129,7 +130,7 @@ import {createWorldEmotePisBridge} from './world-emote-pis-bridge.mjs';
 import {createWorldAmbientTransitBridge} from './world-ambient-transit-bridge.mjs';
 import {COURT_TRANSIT} from './wuyi-transit.mjs';
 import {inPolygon} from './wuyi-site.mjs';
-import {clampCameraPitch,createThirdPersonRig,createPassageCameraClearance,snapshotCameraOccluders,compactDetachedCameraOccluders,nearCameraOccluders,portraitFraming,createWalkingStride,STREET_ORBIT_METRES,PHOTO_ORBIT_METRES} from './camera-rig.mjs';
+import {clampCameraPitch,createThirdPersonRig,createPassageCameraClearance,snapshotCameraOccluders,compactDetachedCameraOccluders,nearCameraOccluders,portraitFraming,createWalkingStride,evaluateCameraLivingFeel,STREET_ORBIT_METRES,PHOTO_ORBIT_METRES} from './camera-rig.mjs';
 import {MOVE_SPEED,RUN_SPEED,analogMoveSpeed,dampAngle,dampVelocity,arriveVelocity,bodyHeading} from './motion.mjs';
 import { chunkKey } from './geo.mjs';
 import { createBudgetedChunkStreaming, createChunkStreamingScheduler, fetchChunkBytes, neighborPriority, shouldShortCircuitOfflineChunkLoad } from './chunk-streaming.mjs';
@@ -146,7 +147,7 @@ import {compileLandscapeAssembly} from './landscape-assembly.mjs';
 import {compoundAirClearances,compoundEnvironmentObjects} from './scenic-compounds.mjs';
 import {boundarySpanAt,footprintClearance,boundarySweepInterval,profiledBoundaryTriangles,triangleSweepInterval,triangleSolidHit,triangleSolidSweep} from './space-boundaries.mjs';
 import { resolveWuyiHeight } from './wuyi-heights.mjs';
-import {validateBuildingHeightEvidence} from './building-dimensions.mjs';
+import {validateBuildingHeightEvidence,createChunkedHeightEvidenceResolver} from './building-dimensions.mjs';
 import {validateBuildingExteriors,createBuildingExteriorResolver,createChunkedBuildingExteriorResolver} from './building-exteriors.mjs';
 import { createWuyiKit, inWuyi, wuyiStart, wuyiGround } from './wuyi.mjs';
 import {GROUND_FLIGHTS} from './wuyi-underground.mjs';
@@ -1011,16 +1012,47 @@ export function createArchBridgeLighting(archStructureMaterial) {
   archRibMaterial.userData.estimated=true;
   archRibMaterial.emissive.setHex(0xffbf75);
   archRibMaterial.emissiveIntensity=ARCH_RIB_GLOW.day;
+  const deckRailMaterial=archStructureMaterial.clone();
+  deckRailMaterial.userData.estimated=true;
+  deckRailMaterial.emissive.setHex(0xffbf75);
+  deckRailMaterial.emissiveIntensity=0;
   let disposed=false;
+  let lastNightKey=null;
+  let lastNightAccent=null;
+  function syncNightAccent(hour,weather='clear',force=false){
+    if(disposed||!Number.isFinite(hour))return lastNightAccent;
+    const key=`${Math.round(hour*1000)}|${weather??'clear'}`;
+    if(!force&&key===lastNightKey)return lastNightAccent;
+    lastNightKey=key;
+    lastNightAccent=applyArchBridgeNightAccent({archRibMaterial,deckRailMaterial},{hour,weather});
+    return lastNightAccent;
+  }
   return {
     archRibMaterial,
-    setTime(mode){if(Object.hasOwn(ARCH_RIB_GLOW,mode))archRibMaterial.emissiveIntensity=ARCH_RIB_GLOW[mode];},
-    setLightingSample(sample){archRibMaterial.emissiveIntensity=blendPreset(ARCH_RIB_GLOW,sample);},
+    deckRailMaterial,
+    syncNightAccent,
+    setTime(mode){
+      lastNightKey=null;
+      if(Object.hasOwn(ARCH_RIB_GLOW,mode)){
+        archRibMaterial.emissiveIntensity=ARCH_RIB_GLOW[mode];
+        deckRailMaterial.emissiveIntensity=mode==='day'?0:mode==='sunset'?.1:.28;
+      }
+    },
+    setLightingSample(sample){
+      if(Number.isFinite(sample?.hour)){
+        syncNightAccent(sample.hour,sample.weather??'clear');
+        return;
+      }
+      lastNightKey=null;
+      archRibMaterial.emissiveIntensity=blendPreset(ARCH_RIB_GLOW,sample);
+      deckRailMaterial.emissiveIntensity=archRibMaterial.emissiveIntensity*.5;
+    },
     dispose(){
       if(disposed)return;
       disposed=true;
       archStructureMaterial.dispose();
       archRibMaterial.dispose();
+      deckRailMaterial.dispose();
     }
   };
 }
@@ -1098,11 +1130,22 @@ export async function planTaxiRoadTrip(chunks, start, destination, {tier,checkpo
   return null;
 }
 
-export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch = null, buildingHeightEvidence=null, buildingSourceSha256=null, buildingExteriorCatalog=null, buildingExteriorResolver=null, environmentObjects=null, publicAreas=null, waterBodies=null, streetLifeCatalog, facadeLookOptions=null, visualDetails = {}, actorSpatialGridEnabled=true, reuseCorridorCandidates=true, budgetNpcCorridorWidths=true, fogCullHistoryChunks = true, woodPassBatching = true, scenicStaticBatching = true, frameScheduler, resourceRegistry, useWorker=true, useSlicedPipeline=true, rendererFactory=options=>new THREE.WebGLRenderer(options), sourceModelFactory=createSourceModelKit, onState, onNotice, onWalkStep, onFootstep, onPositionReset, onStreetFind, onStreetActivityComplete, onStreetToyEvent, onStreetToySound, onFishingAction, fishingRuleVersion=1, cityAudio, playerAppearance, welcomePreview: initialWelcomePreview = false } = {}) {
+export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch = null, buildingHeightEvidence=null, buildingHeightEvidenceResolver=null, buildingSourceSha256=null, buildingExteriorCatalog=null, buildingExteriorResolver=null, environmentObjects=null, publicAreas=null, waterBodies=null, streetLifeCatalog, facadeLookOptions=null, visualDetails = {}, actorSpatialGridEnabled=true, reuseCorridorCandidates=true, budgetNpcCorridorWidths=true, fogCullHistoryChunks = true, woodPassBatching = true, scenicStaticBatching = true, frameScheduler, resourceRegistry, useWorker=true, useSlicedPipeline=true, rendererFactory=options=>new THREE.WebGLRenderer(options), sourceModelFactory=createSourceModelKit, onState, onNotice, onWalkStep, onFootstep, onPositionReset, onStreetFind, onStreetActivityComplete, onStreetToyEvent, onStreetToySound, onFishingAction, fishingRuleVersion=1, cityAudio, playerAppearance, welcomePreview: initialWelcomePreview = false } = {}) {
   if (!canvas) throw new TypeError('createWorld requires a canvas');
   if (!manifest || manifest.schemaVersion !== 1) throw new TypeError('Unsupported or missing world manifest schemaVersion');
-  const heightEvidence=validateBuildingHeightEvidence(buildingHeightEvidence);
-  if(heightEvidence&&heightEvidence.sourceSha256!==buildingSourceSha256)throw new TypeError('建筑高度资料与当前城市源数据版本不一致，请重新导入高度资料。');
+  const heightEvidenceCatalog=validateBuildingHeightEvidence(buildingHeightEvidence);
+  const heightEvidenceResolver=typeof buildingHeightEvidenceResolver==='function'
+    ?buildingHeightEvidenceResolver()
+    :(buildingHeightEvidenceResolver&&typeof buildingHeightEvidenceResolver.ensureChunk==='function'
+      ?buildingHeightEvidenceResolver
+      :(buildingHeightEvidenceResolver&&typeof buildingHeightEvidenceResolver==='object'&&buildingHeightEvidenceResolver.index
+        ?createChunkedHeightEvidenceResolver(buildingHeightEvidenceResolver)
+        :null));
+  const heightEvidenceSourceSha256=heightEvidenceCatalog?.sourceSha256??heightEvidenceResolver?.index?.sourceSha256??buildingHeightEvidenceResolver?.index?.sourceSha256??null;
+  if(heightEvidenceCatalog&&heightEvidenceCatalog.sourceSha256!==buildingSourceSha256)throw new TypeError('建筑高度资料与当前城市源数据版本不一致，请重新导入高度资料。');
+  if(heightEvidenceSourceSha256&&buildingSourceSha256&&heightEvidenceSourceSha256!==buildingSourceSha256)throw new TypeError('建筑高度资料与当前城市源数据版本不一致，请重新导入高度资料。');
+  if(heightEvidenceResolver?.index?.sourceSha256&&buildingSourceSha256&&heightEvidenceResolver.index.sourceSha256!==buildingSourceSha256)throw new TypeError('建筑高度资料与当前城市源数据版本不一致，请重新导入高度资料。');
+  const heightEvidence=heightEvidenceResolver?.asCatalog?.()??heightEvidenceCatalog;
   const exteriorCatalog=validateBuildingExteriors(buildingExteriorCatalog,buildingSourceSha256);
   if(buildingExteriorResolver&&typeof buildingExteriorResolver==='object'&&buildingExteriorResolver.index&&buildingSourceSha256&&buildingExteriorResolver.index.sourceSha256!==buildingSourceSha256){
     throw new TypeError('Invalid building exterior index identity');
@@ -1159,7 +1202,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   const QUALITY_PRESETS = {
     low: { maxDpr: 0.85, shadows: false, shadowIntervalMs: Infinity, fogNear: 450, fogFar: 1600, cameraFar: 6000, waterWaves: 1, waterBankLights: false },
     medium: { maxDpr: 1.25, shadows: true, shadowIntervalMs: mobile?160:80, fogNear: 600, fogFar: 2100, cameraFar: 6000, waterWaves: 2, waterBankLights: true },
-    high: { maxDpr: mobile ? 1.5 : 1.25, shadows: true, shadowIntervalMs: mobile?120:40, fogNear: 700, fogFar: 2600, cameraFar: 6000, waterWaves: 3, waterBankLights: true },
+    high: { maxDpr: mobile ? 1.5 : 1.75, shadows: true, shadowIntervalMs: mobile?120:40, fogNear: 700, fogFar: 2600, cameraFar: 6000, waterWaves: 3, waterBankLights: true },
     ultra: { maxDpr: 2.0, shadows: true, shadowIntervalMs: 32, fogNear: 820, fogFar: 3200, cameraFar: 6000, waterWaves: 4, waterBankLights: true },
   };
   let qualityMode = mobileProfile.quality??'medium';
@@ -1928,6 +1971,16 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   const archStructureMaterial=ARCH_BRIDGES.length?colorMaterial(0xa2a398,{colourSource:{state:'reference-estimate',source:ARCH_BRIDGES[0].source}}):null;
   const archLighting=archStructureMaterial?createArchBridgeLighting(archStructureMaterial):null;
   const lighting=createCityLighting(scene,sun,{renderer,materials,cascades,artProfile:activeArtProfileConfig()});
+  const skyDomeUniforms=lighting.sky?.material?.uniforms??null;
+  if(skyDomeUniforms)Object.assign(skyDomeUniforms,createSkyDomeUniforms({time:0}));
+  function syncSkyDomeUniforms(){
+    if(!skyDomeUniforms)return;
+    updateSkyDomeUniforms(skyDomeUniforms,{
+      time:stepClock,
+      hour:Number.isFinite(clockSample?.hour)?clockSample.hour:clock.hour,
+      weather,
+    });
+  }
   const heightRiverFog=createHeightRiverFog(waterBodies,lighting.atmosphereUniforms);
   const farAtmosphere=createFarAtmospherePass(scene,camera,lighting.sky);
   const cityClouds=createCityClouds(farAtmosphere.scene);
@@ -1969,8 +2022,27 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   const riverReflectionSource=RIVER_BOAT_ROUTE_PLAN.waterSource;
   const riverVisibility=createRiverVisibility(riverReflectionSource);
   const riverReflection=createPlanarReflection({uniforms:cityWater.uniforms,staticMaterials:new Set([
-    groundMat,bridgeMat,archStructureMaterial,archLighting?.archRibMaterial,...Object.values(bridgeStructureMaterials),
+    groundMat,bridgeMat,archStructureMaterial,archLighting?.archRibMaterial,archLighting?.deckRailMaterial,...Object.values(bridgeStructureMaterials),
   ].filter(Boolean))});
+  const metroNightGlowUpdaters = new Map();
+  let lastMetroNightGlowKey = null;
+  function currentNightCraftHour() {
+    if (Number.isFinite(clockSample?.hour)) return clockSample.hour;
+    if (Number.isFinite(clock?.hour)) return clock.hour;
+    return PRESET_HOURS[timeMode] ?? 12;
+  }
+  function syncNightCraftLighting(force = false) {
+    if (disposed) return;
+    const hour = currentNightCraftHour();
+    archLighting?.syncNightAccent?.(hour, weather, force);
+    const metroKey = `${Math.round(hour * 1000)}|${weather ?? 'clear'}`;
+    if (force || metroKey !== lastMetroNightGlowKey) {
+      lastMetroNightGlowKey = metroKey;
+      for (const updateMetroNightGlow of metroNightGlowUpdaters.values()) {
+        updateMetroNightGlow(hour, weather);
+      }
+    }
+  }
   const screenReflections=createScreenSpaceReflections();
   let removePlanarPass,removeSSRPass,hdrReflectionsUnavailable=false;
   const waterMat = cityWater.material;
@@ -2106,7 +2178,12 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         &&(!exteriorResolver.isChunkLoaded||!exteriorResolver.isChunkLoaded(key))
         ?exteriorResolver.ensureChunk(key)
         :null;
-      const deps=[modelDep,scenicDep,exteriorDep].filter(Boolean);
+      const heightEvidenceDep=typeof heightEvidenceResolver?.ensureChunk==='function'
+        &&(!heightEvidenceResolver.hasChunk||heightEvidenceResolver.hasChunk(key))
+        &&(!heightEvidenceResolver.isChunkLoaded||!heightEvidenceResolver.isChunkLoaded(key))
+        ?heightEvidenceResolver.ensureChunk(key)
+        :null;
+      const deps=[modelDep,scenicDep,exteriorDep,heightEvidenceDep].filter(Boolean);
       if(deps.length>1)return Promise.all(deps);
       return deps[0]||undefined;
     },
@@ -3402,7 +3479,15 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       // The foot of this flight meets the finished public junction cap.
       return Math.max(terrain,dufuLandingY);
     });
-    wuyiKit.decorate(entry,data,sampleTerrain);
+    const nightCraftHour = currentNightCraftHour();
+    entry.metroNightGlowOptions = { hour: nightCraftHour, weather };
+    const wuyiGroup = wuyiKit.decorate(entry,data,sampleTerrain);
+    const updateMetroNightGlow = wuyiGroup?.userData?.updateMetroNightGlow ?? entry.updateMetroNightGlow ?? null;
+    if (typeof updateMetroNightGlow === 'function') {
+      entry.updateMetroNightGlow = updateMetroNightGlow;
+      metroNightGlowUpdaters.set(entry.key, updateMetroNightGlow);
+      updateMetroNightGlow(nightCraftHour, weather);
+    }
     if(sliced)yield;
     sourceModelKit.decorate(entry,heightAt);
     if(sliced)yield;
@@ -3415,7 +3500,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
      registerOrangeBridgeEastWalk(entry);
      const islandAccess=assembleIslandBridgeAccesses(entry,ORANGE_BRIDGE_ACCESSES,{groundAt:heightAt,materials:{...accessMaterials,structure:archStructureMaterial}});
      entry.surfaceEvidence.push(...islandAccess.map(fact=>({...fact,role:'island-bridge-access'})));
-    assembleArchBridges(entry,ARCH_BRIDGES,{groundAt:heightAt,material:archStructureMaterial,archRibMaterial:archLighting.archRibMaterial});
+    assembleArchBridges(entry,ARCH_BRIDGES,{groundAt:heightAt,material:archStructureMaterial,archRibMaterial:archLighting.archRibMaterial,deckRailMaterial:archLighting.deckRailMaterial,hour:currentNightCraftHour(),weather});
     const mapped=[],conflicts=[];
     for(const source of environmentSource?.forChunk(entry.key)??[]){
       const y=sampleTerrain(entry,source.x,source.z);
@@ -3694,6 +3779,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   function discardChunkBuild(entry){
     streetCorners?.release(entry);
     entry.ambienceRegions?.dispose();entry.walkSurfaceIndex?.dispose();placeBindings.release(entry.key);
+    metroNightGlowUpdaters.delete(entry.key);
     wuyiKit.releaseEntry(entry);sourceModelKit.releaseEntry(entry);streetLife.releaseChunk(entry.key);emotePisBridge.unmountChunkTransit(entry.key);
     disposeTree(entry.group,(_kind,id,release)=>{
       if(!entry.pipelineResources?.has(id)&&!entry.pooledGeometries?.has(id))release();
@@ -4280,6 +4366,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     residentGeometryBytes-=entry.geometryBytes??0;
     ownedTextureBytes.delete(entry.key);
     entries.delete(entry.key);spatialRevision++;walkingGraphCache=null;lightEmittersDirty=true;shadowDirty=true;
+    metroNightGlowUpdaters.delete(entry.key);
     entry.ambienceRegions?.dispose();entry.walkSurfaceIndex?.dispose();placeBindings.release(entry.key);wuyiKit.releaseEntry(entry);sourceModelKit.releaseEntry(entry);worldRoot.remove(entry.group);
     if(!frameScheduler||!entry.pipelineResources)disposeTree(entry.group,(_kind,id,release)=>{
       if(!entry.pipelineResources?.has(id)&&!entry.pooledGeometries?.has(id))release();
@@ -5684,11 +5771,12 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     rideSampleMs=0;
     if(!steps)return;
     const kind=mobility.vehicleKind,wet=weather==='rain',stopping=mobility.mode==='stopping';
+    const reducedMotion=Boolean(visualDetails.reducedMotion||motionPreference?.matches);
     const actors=refreshActorBodies();
     let from={x:player.x,y:player.groundY,z:player.z},distance=0,reason=null;
     for(let i=0;i<steps;i++){
       const next=stepUniversalVehicle(mobility,command,FIXED_PHYSICS_STEP,
-        {wet,stopping,slope:Math.tan(mobility.groundPitch),loadout:vehicleLoadout,cargoWeightKg:deliveryCargoWeightKg});
+        {wet,weather,stopping,slope:Math.tan(mobility.groundPitch),loadout:vehicleLoadout,cargoWeightKg:deliveryCargoWeightKg,reducedMotion});
       rideSampleMs+=FIXED_PHYSICS_STEP*1000;
       if(next.distance>0){
         const to={x:from.x+next.dx,z:from.z+next.dz};
@@ -6266,6 +6354,62 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     }
   }
 
+  let playerIdleSec=0;
+  function isPlayerNearWaterfront() {
+    if(streetKind(streetSpot)==='river-bench'||fishingCast)return true;
+    for(const entry of entries.values()){
+      if(!entry.water?.length)continue;
+      for(const wb of entry.water){
+        const pts=wb?.polygon;
+        if(!Array.isArray(pts)||!pts.length)continue;
+        let minX=Infinity,maxX=-Infinity,minZ=Infinity,maxZ=-Infinity;
+        for(const pt of pts){
+          const px=Array.isArray(pt)?pt[0]:pt.x;
+          const pz=Array.isArray(pt)?pt[1]:pt.z;
+          if(px<minX)minX=px; if(px>maxX)maxX=px;
+          if(pz<minZ)minZ=pz; if(pz>maxZ)maxZ=pz;
+        }
+        const dx=player.x<minX?minX-player.x:player.x>maxX?player.x-maxX:0;
+        const dz=player.z<minZ?minZ-player.z:player.z>maxZ?player.z-maxZ:0;
+        if(dx*dx+dz*dz<=120*120)return true;
+      }
+    }
+    return false;
+  }
+
+  function resolveCameraLivingFeel(dt=0) {
+    const isRiding=riding();
+    const speedMps=isRiding
+      ?Math.abs(Number(mobility.speed)||0)
+      :Math.hypot(moveVelocity.x,moveVelocity.z);
+    if(dt>0){
+      playerIdleSec=(!isRiding&&speedMps<0.15)?Math.min(60,playerIdleSec+dt):0;
+    }
+    let mode='walk';
+    if(isRiding){
+      const spec=universalVehicle?vehicleSpec(mobility.vehicleKind):null;
+      if(spec?.chassis==='urban-four-wheel')mode='car';
+      else if(mobility.vehicleKind==='bike'||mobility.vehicleKind==='folding-bike')mode='bike';
+      else mode='ebike';
+    }else if(speedMps>MOVE_SPEED*1.15){
+      mode='run';
+    }
+    const reducedMotion=Boolean(visualDetails.reducedMotion||motionPreference?.matches);
+    const nearWaterfront=isPlayerNearWaterfront();
+    const params={
+      speedMps,
+      mode,
+      idleSec:playerIdleSec,
+      timeSec:stepClock,
+      nearWaterfront,
+      reducedMotion,
+    };
+    return {
+      params,
+      feel:evaluateCameraLivingFeel(params),
+    };
+  }
+
   function updateCamera(dt=0,forceShelter=true) {
     if (welcomePreview && typeof applyWelcomeDirectorCamera === 'function') {
       if (Number.isFinite(dt) && dt > 0) welcomeDirectorElapsedSec += dt;
@@ -6291,6 +6435,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       pitch:THREE.MathUtils.lerp(player.pitch,benchCamera.pitch,benchBlend),
     }:player;
     const mode=photoMode?(photoOptions.view||'first'):cameraMode;
+    const cameraLiving=!welcomePreview&&!photoMode&&typeof resolveCameraLivingFeel==='function'?resolveCameraLivingFeel(dt):null;
     const vehicle=riding()?vehicleSpec(mobility.vehicleKind):null;
     const cruise=!photoMode&&mode==='third'&&vehicle?.chassis==='urban-four-wheel';
     if(!cruise)cruiseYaw=null;
@@ -6306,7 +6451,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     const blend=dt>0?1-Math.exp(-dt/.25):1;
     if(dt>0&&!photoMode)orbitDistance+=(orbitTarget-orbitDistance)*(1-Math.exp(-12*dt));
     bikeView+=((riding()?1:0)-bikeView)*blend;
-    if(!photoMode){
+    if(!photoMode&&(mode==='first'||!cameraLiving)){
       const sprint=universalVehicle?vehicleSpec(mobility.vehicleKind).dynamics.boostSpeed:vehicleProfile(mobility.vehicleKind).speed.sprint;
       const speedFov=cruise?1.5:5;
       bikeFov+=((riding()?speedFov*Math.abs(mobility.speed)/sprint:0)-bikeFov)*blend;
@@ -6376,6 +6521,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       passageCamera.setNear(dt,passage?{thirdPerson:true,occluders}:undefined);
       const rigState=cameraRig.update({x,y:anchor.y,z,yaw,
         pitch,photo:photoMode,dt,occluders,passageEyeY,
+        ...(cameraLiving?{livingFeel:cameraLiving.params,baseFov}:{}),
         groundAt:(cameraX,cameraZ)=>sampleAt(cameraX+renderOriginX,cameraZ+renderOriginZ),
         ...(!photoMode?{orbitMeters,anchorHeight,eyeHeight:cruise?roof+.65:riderEyeOffset+.18*bikeView,
           targetHeight:cruise?roof+.12:THREE.MathUtils.lerp(anchorMetrics.shoulderY,riderEyeOffset-.20,bikeView),
@@ -7056,6 +7202,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       cityWater.setTime(timeMode, weather);
       cityClouds.setTime(timeMode, weather);
     }
+    syncSkyDomeUniforms();
+    syncNightCraftLighting(true);
     refreshWeather();
     syncNpcPoses();notifyState(true);
   }
@@ -7500,9 +7648,11 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     }
     cityWater.syncOrigin(renderOriginX, renderOriginZ, cameraWorld.x, cameraWorld.z);
     cityWater.syncSurfaceDetails(entries.values(),cameraWorld.x,cameraWorld.z,riverBoatHulls,riverReflectionSource);
+    syncNightCraftLighting();
     cityWater.syncArchReflections(archLighting?.archRibMaterial, entries.values(), cameraWorld.x, cameraWorld.z);
     cityWeather.syncFrame(camera, renderOriginX, renderOriginZ, cameraShelter);
     lighting.update(camera,welcomePreview?cameraWorld:player,renderOriginX,renderOriginZ);
+    syncSkyDomeUniforms();
     artLayerHost.update({
       time: timeMode,
       weather,
@@ -7673,7 +7823,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     }
   }
 
-  const {syncRealtimeClock,resetRealtimeClock,getClockState,applyClockLighting,setTimeFlow,setTimeOfDay,setClockHour,restoreClock,setTime}=createWorldClock({
+  const {syncRealtimeClock,resetRealtimeClock,getClockState,applyClockLighting,setTimeFlow,setTimeOfDay:setClockTimeOfDay,setClockHour,restoreClock,setTime:setClockTime}=createWorldClock({
     realtimeHourFromDate,lighting,cityWater,cityClouds,traffic,archLighting,riverBoats,
     heritageKit,sourceModelKit,streetscapeKit,wuyiKit,environmentKit,streetLighting,cityBuildingKit,
     entries,setLandmarkTime,syncNpcPoses,prepareFrame,renderer,scene,camera,
@@ -7687,6 +7837,14 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     get facadeGlowFrom(){return facadeGlowFrom;},set facadeGlowFrom(value){facadeGlowFrom=value;},get facadeGlowTarget(){return facadeGlowTarget;},set facadeGlowTarget(value){facadeGlowTarget=value;},get facadeGlowElapsed(){return facadeGlowElapsed;},set facadeGlowElapsed(value){facadeGlowElapsed=value;}
   }
   });
+  function setTimeOfDay(hour) {
+    setClockTimeOfDay(hour);
+    syncNightCraftLighting(true);
+  }
+  function setTime(mode, notify = true, animate = true) {
+    setClockTime(mode, notify, animate);
+    syncNightCraftLighting(true);
+  }
 
 
   function setCameraMode(mode) {
@@ -8081,6 +8239,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     traffic.dispose();
     riverBoats.dispose();
     streetCorners?.dispose();
+    metroNightGlowUpdaters.clear();
     archLighting?.dispose();
     streaming.dispose();
     renderPages.dispose();

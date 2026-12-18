@@ -66,12 +66,147 @@ function requireVehicle(vehicleId) {
   return model;
 }
 
+// Tactile ride-feel profiles keyed by vehicle category/chassis family.
+const TACTILE_PROFILES = {
+  bicycle: {
+    isTwoWheeler: true, maxLeanRad: 0.32, leanSpeedRef: 6.5,
+    windExposure: 1.0, windSpeedRef: 11, uphillSensitivity: 1.0,
+    vibrationBase: 0.55, rainGrip: 0.87, stormGrip: 0.84, rainBrakeScale: 1.16, stormBrakeScale: 1.21,
+  },
+  ebike: {
+    isTwoWheeler: true, maxLeanRad: 0.38, leanSpeedRef: 9.0,
+    windExposure: 0.95, windSpeedRef: 15, uphillSensitivity: 0.62,
+    vibrationBase: 0.42, rainGrip: 0.88, stormGrip: 0.85, rainBrakeScale: 1.15, stormBrakeScale: 1.20,
+  },
+  motorcycle: {
+    isTwoWheeler: true, maxLeanRad: 0.48, leanSpeedRef: 14.0,
+    windExposure: 0.92, windSpeedRef: 24, uphillSensitivity: 0.42,
+    vibrationBase: 0.48, rainGrip: 0.87, stormGrip: 0.84, rainBrakeScale: 1.16, stormBrakeScale: 1.21,
+  },
+  trike: {
+    isTwoWheeler: false, maxLeanRad: 0.045, leanSpeedRef: 8.0,
+    windExposure: 0.78, windSpeedRef: 14, uphillSensitivity: 0.72,
+    vibrationBase: 0.58, rainGrip: 0.88, stormGrip: 0.85, rainBrakeScale: 1.15, stormBrakeScale: 1.20,
+  },
+  car: {
+    isTwoWheeler: false, maxLeanRad: 0.055, leanSpeedRef: 16.0,
+    windExposure: 0.44, windSpeedRef: 28, uphillSensitivity: 0.36,
+    vibrationBase: 0.26, rainGrip: 0.89, stormGrip: 0.86, rainBrakeScale: 1.13, stormBrakeScale: 1.18,
+  },
+};
+
+function resolveTactileProfile(vehicleKind) {
+  const raw = typeof vehicleKind === 'string' ? vehicleKind.trim().toLowerCase() : '';
+  const model = raw ? vehicleSpec(raw) : null;
+  let base;
+  if (model) {
+    if (model.chassis === 'human-light') base = TACTILE_PROFILES.bicycle;
+    else if (model.category === 'motorcycle') base = TACTILE_PROFILES.motorcycle;
+    else if (model.chassis === 'powered-two-wheel') base = TACTILE_PROFILES.ebike;
+    else if (model.chassis === 'cargo-trike') base = TACTILE_PROFILES.trike;
+    else base = TACTILE_PROFILES.car;
+    const comfort = clamp(finiteOrZero(model.driveFeel?.suspensionComfort), 0, 1);
+    const isolation = clamp(finiteOrZero(model.driveFeel?.cabinIsolation), 0, 1);
+    return {
+      ...base,
+      windExposure: clamp(base.windExposure * (1 - isolation * 0.35), 0.18, 1),
+      vibrationBase: clamp(base.vibrationBase * (1.15 - comfort * 0.55), 0.08, 0.85),
+    };
+  }
+  if (!raw || raw === 'bicycle' || raw === 'bike' || raw === 'shared-bike' || raw === 'shared_bike') {
+    return TACTILE_PROFILES.bicycle;
+  }
+  if (raw === 'ebike' || raw === 'e-bike' || raw === 'scooter' || raw === 'moped'
+    || raw === 'shared-ebike' || raw === 'shared-scooter' || raw === 'shared_scooter') {
+    return TACTILE_PROFILES.ebike;
+  }
+  if (raw === 'motorcycle' || raw === 'moto' || raw === 'motorbike') {
+    return TACTILE_PROFILES.motorcycle;
+  }
+  if (raw === 'trike' || raw === 'trike-van' || raw === 'tricycle') {
+    return TACTILE_PROFILES.trike;
+  }
+  if (raw === 'car' || raw === 'sedan' || raw === 'suv' || raw === 'taxi' || raw === 'van'
+    || raw === 'shared-car' || raw === 'shared_car' || raw === 'private-car') {
+    return TACTILE_PROFILES.car;
+  }
+  return TACTILE_PROFILES.bicycle;
+}
+
+function resolveWeatherGrip(weather, profile) {
+  const key = typeof weather === 'string' ? weather.trim().toLowerCase() : 'clear';
+  if (key === 'storm' || key === 'thunderstorm' || key === 'rainstorm') {
+    return { gripFactor: profile.stormGrip, brakeDistanceScale: profile.stormBrakeScale, windBoost: 1.12 };
+  }
+  if (key === 'rain' || key === 'moderate_rain' || key === 'heavy_rain' || key === 'rainy') {
+    return { gripFactor: profile.rainGrip, brakeDistanceScale: profile.rainBrakeScale, windBoost: 1.05 };
+  }
+  if (key === 'drizzle' || key === 'light_rain' || key === 'wet' || key === 'fog' || key === 'mist') {
+    return { gripFactor: 0.93, brakeDistanceScale: 1.08, windBoost: 1.02 };
+  }
+  if (key === 'snow' || key === 'sleet') {
+    return { gripFactor: 0.82, brakeDistanceScale: 1.24, windBoost: 1.08 };
+  }
+  return { gripFactor: 1, brakeDistanceScale: 1, windBoost: 1 };
+}
+
+// Pure tactile feel evaluator for camera tilt, river-wind audio/FX, wet braking and slope effort.
+export function evaluateVehicleTactileFeel(params = {}) {
+  const opts = params && typeof params === 'object' ? params : {};
+  const profile = resolveTactileProfile(opts.vehicleKind);
+  const speed = clamp(finiteOrZero(opts.speedMps), 0, 120);
+  const steer = clamp(finiteOrZero(opts.steerInput), -1, 1);
+  const slope = clamp(finiteOrZero(opts.slopeGrade), -0.5, 0.5);
+  const reducedMotion = Boolean(opts.reducedMotion);
+
+  const { gripFactor, brakeDistanceScale, windBoost } = resolveWeatherGrip(opts.weather, profile);
+
+  const speedFactor = smoothRamp(speed, 0.4, profile.leanSpeedRef);
+  const steerCurve = Math.sign(steer) * Math.abs(steer) ** 1.15;
+  const wetConfidence = 0.55 + 0.45 * gripFactor;
+  const motionScale = reducedMotion ? 0.35 : 1;
+  const rawLean = (profile.isTwoWheeler ? 1 : -1)
+    * steerCurve * speedFactor * profile.maxLeanRad * wetConfidence * motionScale;
+  const leanLimit = profile.isTwoWheeler ? 0.52 : 0.08;
+  const leanAngleRad = clamp(rawLean, -leanLimit, leanLimit) || 0;
+
+  const rawWind = speed > 0
+    ? (1 - Math.exp(-((speed / profile.windSpeedRef) ** 1.35))) * profile.windExposure * windBoost
+    : 0;
+  const windRushIntensity = clamp(rawWind, 0, 1);
+
+  const rawUphill = slope > 0
+    ? Math.tanh(slope * 7.5 * profile.uphillSensitivity)
+    : slope < 0
+      ? Math.tanh(slope * 4.2 * profile.uphillSensitivity)
+      : 0;
+  const uphillEffort = clamp(rawUphill, -0.5, 1) || 0;
+
+  const speedBuzz = smoothRamp(speed, 0.3, profile.windSpeedRef * 1.1) * profile.vibrationBase;
+  const cornerBuzz = Math.abs(steer) * speedFactor * 0.18;
+  const wetBuzz = (1 - gripFactor) * speedFactor * 0.45;
+  const climbBuzz = Math.max(0, uphillEffort) * speedFactor * 0.14;
+  const handleVibration = speed > 0
+    ? clamp((speedBuzz + cornerBuzz + wetBuzz + climbBuzz) * motionScale, 0, 1)
+    : 0;
+
+  return {
+    leanAngleRad,
+    windRushIntensity,
+    gripFactor: clamp(gripFactor, 0.5, 1),
+    brakeDistanceScale: clamp(brakeDistanceScale, 1, 1.6),
+    uphillEffort,
+    handleVibration,
+  };
+}
+
 export function createVehicleMotionState(vehicleId) {
   requireVehicle(vehicleId);
   return {
     ...createDefaultVehicleMotion(vehicleId), vehicleId,
     pitch: 0, roll: 0, steerLeft: 0, steerRight: 0, wheelieHold: 0, wheelieSpent: false,
     remainder: 0, distance: 0, dx: 0, dz: 0, pedaling: false,
+    tactileFeel: evaluateVehicleTactileFeel({ vehicleKind: vehicleId }),
   };
 }
 
@@ -248,5 +383,24 @@ export function stepUniversalVehicle(state, input = {}, dt = 0, env = {}) {
     dx += next.dx;
     dz += next.dz;
   }
-  return { ...motion, remainder: Math.max(0, elapsed - ticks * FIXED_PHYSICS_STEP), distance, dx, dz };
+  const steerInput = env.stopping ? 0 : clamp(finiteOrZero(input.right), -1, 1);
+  const weather = typeof env.weather === 'string' && env.weather.trim()
+    ? env.weather
+    : (env.wet ? 'rain' : 'clear');
+  const tactileFeel = evaluateVehicleTactileFeel({
+    vehicleKind: model.id,
+    speedMps: motion.speed,
+    steerInput,
+    slopeGrade: env.slope,
+    weather,
+    reducedMotion: Boolean(env.reducedMotion),
+  });
+  return {
+    ...motion,
+    remainder: Math.max(0, elapsed - ticks * FIXED_PHYSICS_STEP),
+    distance,
+    dx,
+    dz,
+    tactileFeel,
+  };
 }

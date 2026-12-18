@@ -1,4 +1,7 @@
-import { EN } from './i18n-en.mjs';
+let EN = {};
+let enLoaded = false;
+let enLoadPromise = null;
+const localeListeners = new Set();
 
 const WORKSHOP_EN = {
   '造型分类': 'Appearance categories',
@@ -46,8 +49,65 @@ let locale = DEFAULT_LOCALE;
 const englishNames = new Map();
 
 export const getLocale = () => locale;
+export const isLocaleLoaded = (targetLocale = locale) => sanitizeLocale(targetLocale) !== 'en' || enLoaded;
+
+export function onLocaleLoaded(callback) {
+  if (typeof callback !== 'function') return () => {};
+  if (enLoaded) {
+    callback(locale, EN);
+    return () => {};
+  }
+  localeListeners.add(callback);
+  return () => { localeListeners.delete(callback); };
+}
+
+export function ensureLocaleLoaded(targetLocale = locale, onLoaded = null) {
+  const normalized = sanitizeLocale(targetLocale);
+  if (normalized !== 'en') {
+    if (typeof onLoaded === 'function') {
+      try { onLoaded(normalized, null); } catch {}
+    }
+    return Promise.resolve(null);
+  }
+  if (typeof onLoaded === 'function') onLocaleLoaded(onLoaded);
+  if (enLoaded) return Promise.resolve(EN);
+  if (!enLoadPromise) {
+    enLoadPromise = import('./i18n-en.mjs')
+      .then(mod => {
+        EN = mod.EN ?? {};
+        enLoaded = true;
+        translatedMarkup = new WeakMap();
+        for (const cb of [...localeListeners]) {
+          localeListeners.delete(cb);
+          try { cb(locale, EN); } catch {}
+        }
+        return EN;
+      })
+      .catch(err => {
+        enLoadPromise = null;
+        throw err;
+      });
+  }
+  return enLoadPromise;
+}
+
 export function setLocale(value) {
   locale = sanitizeLocale(value);
+  if (locale === 'en' && !enLoaded) {
+    void ensureLocaleLoaded('en').catch(() => {});
+  }
+  return locale;
+}
+
+export async function setLocaleAsync(value, onLoaded = null) {
+  const next = sanitizeLocale(value);
+  locale = next;
+  if (next === 'en') {
+    await ensureLocaleLoaded('en');
+  }
+  if (typeof onLoaded === 'function') {
+    try { onLoaded(locale, next === 'en' ? EN : null); } catch {}
+  }
   return locale;
 }
 
@@ -88,7 +148,7 @@ export function message(parts, ...values) {
   return String.raw({raw: parts}, ...values);
 }
 
-const translatedMarkup = new WeakMap();
+let translatedMarkup = new WeakMap();
 const htmlEscape = value => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;')
   .replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;');
 
@@ -102,7 +162,7 @@ export function html(parts, ...values) {
       const value = t(chunk);
       return value === chunk ? chunk : htmlEscape(value);
     }).join(''));
-    translatedMarkup.set(parts, translated);
+    if (enLoaded) translatedMarkup.set(parts, translated);
   }
   return String.raw({raw: translated}, ...values);
 }
@@ -113,12 +173,16 @@ export function bindStaticLocale(document) {
   const walker = document.createTreeWalker(document.documentElement, 4);
   while (walker.nextNode()) {
     const node = walker.currentNode;
-    if (hasTranslation(node.data.trim())) text.push([node, node.data]);
+    const tag = node.parentElement?.tagName;
+    if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT') continue;
+    const trimmed = node.data.trim();
+    if (!trimmed) continue;
+    if (!enLoaded || hasTranslation(trimmed)) text.push([node, node.data]);
   }
   for (const element of document.querySelectorAll('[aria-label],[title],[placeholder],[alt],meta[name="description"]')) {
     for (const attribute of ['aria-label', 'title', 'placeholder', 'alt', 'content']) {
       const value = element.getAttribute(attribute);
-      if (value !== null && hasTranslation(value)) attributes.push([element, attribute, value]);
+      if (value !== null && (!enLoaded || hasTranslation(value))) attributes.push([element, attribute, value]);
     }
   }
   return () => {
@@ -126,4 +190,14 @@ export function bindStaticLocale(document) {
     for (const [node, source] of text) if (node.isConnected) node.data = t(source);
     for (const [element, attribute, source] of attributes) element.setAttribute(attribute, t(source));
   };
+}
+
+const IS_NODE_RUNTIME =
+  typeof window === 'undefined' &&
+  typeof document === 'undefined' &&
+  typeof process !== 'undefined' &&
+  Boolean(process.versions?.node);
+
+if (IS_NODE_RUNTIME && !globalThis.__I18N_DEFER_LOAD__) {
+  await ensureLocaleLoaded('en');
 }

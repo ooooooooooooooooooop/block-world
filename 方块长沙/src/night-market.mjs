@@ -352,3 +352,196 @@ export function settleNightMarketRushReward(state, operationId) {
     snapshot: { ...state, nightMarketRushRewards: { ...state.nightMarketRushRewards, [id]: settled } },
   };
 }
+
+const NIGHT_MARKET_FRESHNESS_PROFILES = Object.freeze({
+  'stinky-tofu': Object.freeze({
+    id: 'stinky-tofu',
+    name: '老长沙臭豆腐',
+    enName: 'Old Changsha Stinky Tofu',
+    district: '坡子街夜市',
+    enDistrict: 'Pozi Street Night Market',
+    referencePriceYuan: 10,
+    pipingNote: '刚起锅黑壳酥脆鼓泡，摊主一筷子戳洞灌满蒜蓉剁椒原汤，外焦里嫩一咬爆汁。',
+    enPipingNote: 'Fresh from the fryer with a blistered crisp shell—pierced and ladled with hot garlic-chili broth that bursts at the first bite.',
+    idealNote: '晾去头阵滚油热气，脆壳依旧咔嚓作响，蒜蓉剁椒原汤正好不烫嘴。',
+    enIdealNote: 'Just cooled past scalding—the crust stays loud and crisp while the garlic-chili broth is ready to savor.',
+    softeningNote: '泡在原汤里放了会儿，脆壳边缘微微回软，吸满蒜汤赶快趁热吃完还挺香。',
+    enSofteningNote: 'After sitting in the broth, the crust softens at the edges—still savory and best finished while warm.',
+    cooledNote: '放凉久了表皮失脆、原汤也不再滚热，臭豆腐还是刚起锅端在手里吃最地道。',
+    enCooledNote: 'Once cooled, the crust loses its snap and the broth dulls—stinky tofu is always best straight off the wok.',
+  }),
+  'sugar-oil-baba': Object.freeze({
+    id: 'sugar-oil-baba',
+    name: '手工现炸糖油粑粑',
+    enName: 'Fresh-Fried Sugar-Oil Baba',
+    district: '坡子街夜市',
+    enDistrict: 'Pozi Street Night Market',
+    referencePriceYuan: 6,
+    pipingNote: '刚从滚糖锅里捞出，老红糖挂浆亮泽微烫拉丝，咬开糯米心软糯烫口。',
+    enPipingNote: 'Lifted straight from the bubbling brown-sugar pan—glossy glaze stretches in warm threads over a pillowy glutinous-rice center.',
+    idealNote: '糖壳收成薄薄一层脆衣，里头糯米依然温软拉丝，甜香刚好不腻口。',
+    enIdealNote: 'The brown-sugar glaze settles into a delicate crisp coat around a soft, chewy rice core.',
+    softeningNote: '放了一会儿红糖浆开始微凝发黏，趁还有余温快吃，口感依然软糯。',
+    enSofteningNote: 'The syrup starts to thicken and turn tacky as it rests, though the rice center stays pleasantly chewy.',
+    cooledNote: '凉透后糖壳变硬发粘、糯米心也紧实了，糖油粑粑全靠刚出锅那口热拉丝。',
+    enCooledNote: 'Once cold, the glaze firms up and the rice tightens—sugar-oil baba lives for that fresh-off-the-pan warmth.',
+  }),
+  'dongguashan-sausage': Object.freeze({
+    id: 'dongguashan-sausage',
+    name: '冬瓜山肉肠',
+    enName: 'Dongguashan Charcoal Sausage',
+    district: '冬瓜山夜市',
+    enDistrict: 'Dongguashan Night Market',
+    referencePriceYuan: 5,
+    pipingNote: '炭火滋滋冒油刚离炉，表面微焦开花，趁热撒上紫苏碎与干辣椒面，焦香弹牙。',
+    enPipingNote: 'Sizzling straight off the charcoal grate with split, caramelized skin dusted in crushed perilla and dry chili flakes.',
+    idealNote: '表皮炭香收紧、肉汁锁在肠衣里，紫苏与辣椒面的香气正往鼻尖冒。',
+    enIdealNote: 'The smoky skin snaps cleanly around juicy pork, perfumed with perilla and toasted chili.',
+    softeningNote: '稍微放凉后油香收了些，肠衣没那么脆弹，趁热几口吃完最合适。',
+    enSofteningNote: 'Cooling down softens the snap of the casing, so it is best finished while the charcoal warmth lingers.',
+    cooledNote: '放凉后油脂凝住、炭火焦香淡了不少，冬瓜山肉肠得在炭炉旁趁热咬才够味。',
+    enCooledNote: 'Once cold, the rendered fat sets and the charcoal aroma fades—best eaten piping hot beside the grill.',
+  }),
+  'spicy-crayfish': Object.freeze({
+    id: 'spicy-crayfish',
+    name: '坡子街夜宵口味虾',
+    enName: 'Pozi Street Spicy Crayfish',
+    district: '坡子街夜市',
+    enDistrict: 'Pozi Street Night Market',
+    referencePriceYuan: 48,
+    pipingNote: '紫苏热油大火现焖出锅，虾壳红亮挂满卤汁，剥壳烫手越嗦越香。',
+    enPipingNote: 'Wok-braised to order with perilla and chili oil—glossy red shells dripping with hot spiced sauce.',
+    idealNote: '卤汁稍微收浓挂住虾肉，剥起来正好不烫指尖，麻香辣味最入骨。',
+    enIdealNote: 'The spiced glaze clings tightly to the tail meat and is comfortable to peel by hand.',
+    softeningNote: '放久了卤油微温，剥开沾一下盆底红汤依然香辣过瘾。',
+    enSofteningNote: 'As the pot cools to warm, dipping each peeled tail back into the spiced broth keeps the flavor bright.',
+    cooledNote: '放凉后红油浮面凝起，少了刚端上桌那股热辣烟火劲。',
+    enCooledNote: 'Once cooled, the chili oil settles and loses that lively midnight-table heat.',
+  }),
+});
+
+function resolveNightMarketSession(hour) {
+  const normalized = hour === 24 ? 0 : hour;
+  if (normalized >= 18 && normalized < 20) {
+    return Object.freeze({
+      phase: 'opening',
+      label: '晚市刚开摊',
+      enLabel: 'Evening Stall Opening',
+      note: '傍晚刚开摊，头锅清油与头炉炭火刚烧旺，摊前还没排长队，正好看着摊主现炸现烤出头一锅。',
+      enNote: 'Stalls have just fired up fresh oil and glowing charcoal—short lines and the crispest first batch of the night.',
+      scoreAdjust: 1,
+    });
+  }
+  if (normalized >= 20 && normalized < 23.5) {
+    return Object.freeze({
+      phase: 'peak',
+      label: '黄金烟火高峰',
+      enLabel: 'Peak Night-Market Rush',
+      note: '坡子街与冬瓜山正值黄金烟火高峰，油锅炭炉翻滚不停，流水现炸现烤一出锅就被接走，锅气最足。',
+      enNote: 'Peak night-market hustle from 20:00 to 23:30—woks and charcoal grills turn over nonstop with maximum wok-hei.',
+      scoreAdjust: 2,
+    });
+  }
+  if (normalized >= 23.5 || normalized < 2) {
+    return Object.freeze({
+      phase: 'closing',
+      label: '深夜收摊前',
+      enLabel: 'Late-Night Last Batch',
+      note: '深夜收摊前最后一两锅，街声慢下来、火候却收得老道，摊主顺手常多淋一勺蒜蓉原汤或紫苏。',
+      enNote: 'The final late-night batches before closing—quieter lanes, seasoned heat, and an extra generous splash of broth or perilla.',
+      scoreAdjust: 0,
+    });
+  }
+  return Object.freeze({
+    phase: 'daytime',
+    label: '白天现点现做',
+    enLabel: 'Daytime Made-to-Order',
+    note: '白天还没到夜市鼎沸时辰，但档口照样按单现炸现烤，不提前炸好放凉。',
+    enNote: 'Before the night-market bustle begins, stalls still fry and grill fresh to order.',
+    scoreAdjust: -1,
+  });
+}
+
+export function evaluateNightMarketFreshness(options = {}) {
+  if (!isPlainObject(options)) return fail('INVALID_FOOD_ORDER');
+  const { itemId, hour = 21, weather = 'clear', waitSec = 0 } = options;
+
+  if (typeof itemId !== 'string' || !Object.hasOwn(NIGHT_MARKET_FRESHNESS_PROFILES, itemId)) {
+    return fail('INVALID_FOOD_ORDER');
+  }
+  if (typeof hour !== 'number' || !Number.isFinite(hour) || hour < 0 || hour > 24) {
+    return fail('INVALID_FOOD_ORDER');
+  }
+  if (typeof waitSec !== 'number' || !Number.isFinite(waitSec) || waitSec < 0) {
+    return fail('INVALID_FOOD_ORDER');
+  }
+
+  const profile = NIGHT_MARKET_FRESHNESS_PROFILES[itemId];
+  const session = resolveNightMarketSession(hour);
+  const rainy = isRaining({ weather }) || weather === 'storm' || weather === 'rainy';
+  const effectiveWait = rainy ? waitSec * 1.25 : waitSec;
+
+  let freshnessTier;
+  let baseScore;
+  let textureNote;
+  let enTextureNote;
+  if (effectiveWait <= 30) {
+    freshnessTier = 'piping-hot';
+    baseScore = Math.round(98 - (effectiveWait / 30) * 3);
+    textureNote = profile.pipingNote;
+    enTextureNote = profile.enPipingNote;
+  } else if (effectiveWait <= 120) {
+    freshnessTier = 'ideal-eat';
+    baseScore = Math.round(94 - ((effectiveWait - 30) / 90) * 14);
+    textureNote = profile.idealNote;
+    enTextureNote = profile.enIdealNote;
+  } else if (effectiveWait <= 300) {
+    freshnessTier = 'warm-softening';
+    baseScore = Math.round(79 - ((effectiveWait - 120) / 180) * 24);
+    textureNote = profile.softeningNote;
+    enTextureNote = profile.enSofteningNote;
+  } else {
+    freshnessTier = 'cooled';
+    baseScore = Math.max(30, Math.round(54 - Math.min(24, ((effectiveWait - 300) / 300) * 24)));
+    textureNote = profile.cooledNote;
+    enTextureNote = profile.enCooledNote;
+  }
+
+  const freshnessScore = Math.max(0, Math.min(100, baseScore + session.scoreAdjust));
+  const rainTip = rainy
+    ? '雨点落下来了，摊主撑起雨棚遮住油锅和炭火，接过热食先在棚下趁热吃，别让雨水打软了脆劲。'
+    : null;
+  const enRainTip = rainy
+    ? 'Rain is tapping on the tarp—the vendor props up the canopy over the sizzling wok and grill. Step under the shelter and eat it hot before rain softens the crust.'
+    : null;
+
+  const heatCraftNote = `${session.label}·${profile.district}现做：${textureNote}${rainTip ? ` ${rainTip}` : ''}`;
+  const enHeatCraftNote = `${session.enLabel} · ${profile.enDistrict}: ${enTextureNote}${enRainTip ? ` ${enRainTip}` : ''}`;
+
+  return Object.freeze({
+    ok: true,
+    code: 'OK',
+    itemId: profile.id,
+    itemName: profile.name,
+    enItemName: profile.enName,
+    district: profile.district,
+    enDistrict: profile.enDistrict,
+    referencePriceYuan: profile.referencePriceYuan,
+    sessionPhase: session.phase,
+    sessionLabel: session.label,
+    enSessionLabel: session.enLabel,
+    sessionNote: session.note,
+    enSessionNote: session.enNote,
+    freshnessTier,
+    freshnessScore,
+    heatCraftNote,
+    enHeatCraftNote,
+    textureNote,
+    enTextureNote,
+    isRainy: rainy,
+    canopyShelter: rainy,
+    rainTip,
+    enRainTip,
+    waitSec,
+  });
+}

@@ -381,3 +381,619 @@ export function quoteMilkTeaOrder(order = {}) {
   };
   return { ok: true, code: 'OK', amount, priceYuan: amount, shopId: shop.id, cupLabel: label(name => name), label, effect };
 }
+
+const BRAND_EN = Object.freeze({
+  youlan: 'Orchid Tea House',
+  'orange-isle': 'Orange Isle Smashed Lemon',
+  'pozi-sweets': 'Pozi Street Sweet Shop',
+});
+
+const BRAND_QUEUE_PREFIX = Object.freeze({
+  youlan: 'A',
+  'orange-isle': 'B',
+  'pozi-sweets': 'C',
+});
+
+const DRINK_EN = Object.freeze({
+  'orchid-latte': 'Orchid Tea Latte',
+  'oolong-milk': 'Oolong Fresh Milk Tea',
+  'osmanthus-jelly': 'Osmanthus Jelly Tea',
+  'matcha-snowcap': 'Matcha Cream Snowcap',
+  'dancong-lemon': 'Smashed Lemon with Yashixiang Oolong',
+  'bayberry-cold-brew': 'Xiang River Iced Bayberry Tea',
+  'salted-wampee': 'Salted Wampee Lemon Tea',
+  'mulberry-slush': 'Fresh Mulberry Slush',
+  'brown-sugar-mochi': 'Brown Sugar Mochi Milk',
+  'taro-milk': 'Taro and Boba Creamy Milk',
+  'mung-bean-milk': 'Chilled Mung Bean Milk',
+  'berry-cheese': 'Berry Tea with Cheese Foam',
+});
+
+const SIZE_EN = Object.freeze({
+  medium: 'Medium',
+  large: 'Large',
+  bucket: 'Jumbo Bucket',
+});
+
+const SWEETNESS_EN = Object.freeze({
+  full: 'Full Sugar',
+  seven: '70% Sugar',
+  half: 'Half Sugar',
+  three: '30% Sugar',
+  zero: 'No Added Sugar',
+});
+
+const ICE_EN = Object.freeze({
+  normal: 'Regular Ice',
+  less: 'Less Ice',
+  'no-ice': 'No Ice',
+  hot: 'Hot',
+});
+
+const TOPPING_EN = Object.freeze({
+  pecan: 'Crushed Pecans',
+  'crystal-boba': 'Crystal Boba',
+  'brown-pearl': 'Brown Sugar Pearls',
+  'taro-paste': 'Hand-mashed Taro',
+  'tea-jelly': 'Dong Ding Tea Jelly',
+  'cheese-foam': 'Cheese Foam',
+});
+
+const TOPPING_TEXTURE = Object.freeze({
+  pecan: Object.freeze({
+    zh: '碧根果碎焦香酥脆，裹着茶乳越嚼越香',
+    en: 'toasted crushed pecans stay crisp and nutty in the creamy tea',
+  }),
+  'crystal-boba': Object.freeze({
+    zh: '脆波波咔哧弹牙，给顺滑茶汤添了轻快嚼劲',
+    en: 'crystal boba pops with a crisp bounce against the smooth tea',
+  }),
+  'brown-pearl': Object.freeze({
+    zh: '黑糖珍珠软糯 Q 弹，咬开还带着温润焦糖香',
+    en: 'brown sugar pearls chew soft and springy with warm caramel notes',
+  }),
+  'taro-paste': Object.freeze({
+    zh: '手捣芋泥绵沙挂壁，每一口都扎实粉糯',
+    en: 'hand-mashed taro clings thickly with soft, powdery richness',
+  }),
+  'tea-jelly': Object.freeze({
+    zh: '冻顶茶冻滑溜微弹，吸进嘴里满是清亮茶韵',
+    en: 'silky Dong Ding tea jelly glides in with a clean roasted-tea lift',
+  }),
+  'cheese-foam': Object.freeze({
+    zh: '咸香芝士奶盖化进茶汤，咸甜交融更顺口',
+    en: 'savory cheese foam folds into the tea for a rounded sweet-salt finish',
+  }),
+});
+
+const DISTRICT_EN = Object.freeze({
+  '五一广场': 'Wuyi Square',
+  '坡子街': 'Pozi Street',
+  '湘江风光带': 'Xiangjiang Waterfront',
+  '太平街': 'Taiping Street',
+  '黄兴广场': 'Huangxing Square',
+  '橘子洲': 'Orange Isle',
+  '岳麓山': 'Yuelu Mountain',
+  '梅溪湖': 'Meixi Lake',
+});
+
+const SNOWCAP_DRINKS = new Set(['orchid-latte', 'matcha-snowcap']);
+
+function normalizeHour(hour, fallback = 15) {
+  if (typeof hour !== 'number' || !Number.isFinite(hour)) return fallback;
+  return ((Math.floor(hour) % 24) + 24) % 24;
+}
+
+function hourToTimeBand(hour) {
+  if (hour >= 5 && hour < 11) return 'morning';
+  if (hour >= 11 && hour < 14) return 'noon';
+  if (hour >= 14 && hour < 18) return 'afternoon';
+  if (hour >= 18 && hour < 21) return 'evening';
+  return 'night';
+}
+
+function resolveShopAndDrink(drinkId, brand) {
+  if (typeof drinkId === 'string' && drinkId.trim()) {
+    const cleanId = drinkId.trim();
+    const matchedShop = MILK_TEA_BRANDS.find(shop => Object.hasOwn(shop.drinks, cleanId));
+    if (matchedShop) return { shop: matchedShop, drink: matchedShop.drinks[cleanId] };
+  }
+  if (typeof brand === 'string' && brand.trim()) {
+    const key = brand.trim();
+    const matchedShop = MILK_TEA_BRANDS.find(
+      shop => shop.id === key || shop.name === key || BRAND_EN[shop.id]?.toLowerCase() === key.toLowerCase(),
+    );
+    if (matchedShop) {
+      const [firstDrink] = Object.values(matchedShop.drinks);
+      return { shop: matchedShop, drink: firstDrink };
+    }
+  }
+  const defaultShop = MILK_TEA_BRANDS[0];
+  return { shop: defaultShop, drink: defaultShop.drinks['orchid-latte'] };
+}
+
+function resolveOption(catalog, key, fallbackId) {
+  if (typeof key === 'string' && Object.hasOwn(catalog, key)) return catalog[key];
+  if (typeof key === 'string' && key.trim()) {
+    const trimmed = key.trim();
+    const byName = Object.values(catalog).find(item => item.name === trimmed);
+    if (byName) return byName;
+  }
+  return catalog[fallbackId];
+}
+
+function sanitizeToppings(toppings) {
+  if (!Array.isArray(toppings)) return [];
+  const seen = new Set();
+  const result = [];
+  for (const raw of toppings) {
+    if (result.length >= 3) break;
+    let item = null;
+    if (typeof raw === 'string' && Object.hasOwn(MILK_TEA_TOPPINGS, raw)) {
+      item = MILK_TEA_TOPPINGS[raw];
+    } else if (typeof raw === 'string' && raw.trim()) {
+      const trimmed = raw.trim();
+      item = Object.values(MILK_TEA_TOPPINGS).find(opt => opt.name === trimmed) || null;
+    } else if (raw && typeof raw === 'object' && typeof raw.id === 'string' && Object.hasOwn(MILK_TEA_TOPPINGS, raw.id)) {
+      item = MILK_TEA_TOPPINGS[raw.id];
+    }
+    if (item && !seen.has(item.id)) {
+      seen.add(item.id);
+      result.push(item);
+    }
+  }
+  return result;
+}
+
+function formatQueueCode(queueNumber, shopId) {
+  const prefix = BRAND_QUEUE_PREFIX[shopId] || 'A';
+  if (typeof queueNumber === 'string') {
+    const trimmed = queueNumber.trim();
+    const match = /^([A-Za-z])(\d{1,4})$/.exec(trimmed);
+    if (match) {
+      const seq = Math.max(1, Number.parseInt(match[2], 10));
+      return { queueCode: `${match[1].toUpperCase()}${String(seq).padStart(3, '0')}`, queueSeq: seq };
+    }
+    const digitsOnly = /^\d{1,4}$/.exec(trimmed);
+    if (digitsOnly) {
+      const seq = Math.max(1, Number.parseInt(trimmed, 10));
+      return { queueCode: `${prefix}${String(seq).padStart(3, '0')}`, queueSeq: seq };
+    }
+  }
+  if (typeof queueNumber === 'number' && Number.isFinite(queueNumber)) {
+    const rawInt = Math.abs(Math.trunc(queueNumber));
+    const seq = rawInt === 0 ? 1 : ((rawInt - 1) % 999) + 1;
+    return { queueCode: `${prefix}${String(seq).padStart(3, '0')}`, queueSeq: seq };
+  }
+  return { queueCode: `${prefix}001`, queueSeq: 1 };
+}
+
+function estimateWaitSeconds({ shop, drink, temperature, extras, district, hour, weather }) {
+  let wait = 12;
+  if (district === '五一广场' || district === '黄兴广场') wait += 22;
+  else if (district === '坡子街' || district === '太平街') wait += 18;
+  else if (district === '湘江风光带' || district === '橘子洲') wait += 10;
+  else wait += 14;
+
+  const isCoreHub = district === '五一广场' || district === '坡子街' || district === '黄兴广场' || district === '太平街';
+  if (hour >= 18 && hour <= 22) {
+    wait += isCoreHub ? 36 : 22;
+  } else if (hour >= 12 && hour <= 16) {
+    wait += isCoreHub ? 20 : 12;
+  } else if (hour >= 23 || hour <= 1) {
+    wait += isCoreHub ? 10 : 4;
+  } else if (hour >= 6 && hour <= 10) {
+    wait -= 8;
+  } else {
+    wait -= 10;
+  }
+
+  if (shop.id === 'orange-isle' || drink.id === 'mulberry-slush') wait += 8;
+  if (SNOWCAP_DRINKS.has(drink.id) || drink.id === 'berry-cheese') wait += 5;
+  if (temperature.id === 'hot') wait += 4;
+  wait += extras.length * 4;
+
+  if (weather === 'rainy') wait -= 6;
+  else if (weather === 'hot' && temperature.id !== 'hot') wait += 8;
+  else if (weather === 'chilly' && temperature.id === 'hot') wait += 5;
+
+  return Math.max(10, Math.min(180, Math.round(wait)));
+}
+
+function buildStoreHint({ shop, drink, temperature, weather, hour }) {
+  const isHot = temperature.id === 'hot';
+  const isNight = hour >= 19 || hour <= 4;
+  let zh = '';
+  let en = '';
+
+  if (shop.id === 'youlan') {
+    if (SNOWCAP_DRINKS.has(drink.id)) {
+      zh = '现打奶油雪顶易融，先挑一勺奶油配坚果碎，再搅匀茶底入口更香。';
+      en = 'Fresh cream snowcap melts quickly—scoop a bit of cream and nuts first, then stir into the tea.';
+    } else {
+      zh = '现泡鲜奶茶到手趁香喝，先轻晃两下让花茶香和鲜乳合拍。';
+      en = 'Freshly brewed milk tea tastes brightest right away—give it a gentle swirl to blend tea and milk.';
+    }
+  } else if (shop.id === 'orange-isle') {
+    zh = '香水柠檬现锤出汁，插管前摇匀三下，青皮果香和茶底更利落。';
+    en = 'Hand-smashed perfume lemon is packed with citrus oils—shake three times before piercing for a crisp finish.';
+  } else {
+    zh = '老街糖水现熬挂壁，吸之前绕杯底搅两圈，糯甜香醇不沉底。';
+    en = 'Slow-simmered street-style sweet cup—stir twice around the bottom so the rich base mixes evenly.';
+  }
+
+  if (weather === 'rainy' && isHot) {
+    zh += '雨天备了加厚隔热杯套，慢走暖手小心烫口。';
+    en += ' Double cup sleeve included for the rain—stay warm and mind the heat.';
+  } else if (weather === 'hot' && !isHot) {
+    zh += '暑气重杯壁易起水珠，取杯顺手拿张纸巾擦手。';
+    en += ' Humid heat builds condensation quickly—grab a napkin at the pickup counter.';
+  } else if (isNight && drink.caffeineLevel === 'none') {
+    zh += '无茶底不扰晚间好眠，慢慢逛长沙夜街刚好。';
+    en += ' Caffeine-free base for an easy late Changsha stroll.';
+  }
+  return { zh, en };
+}
+
+export function buildDrinkOrderTicket(rawOrder = {}) {
+  const input = rawOrder && typeof rawOrder === 'object' && !Array.isArray(rawOrder) ? rawOrder : {};
+  const { shop, drink } = resolveShopAndDrink(input.drinkId, input.brand);
+  const cup = resolveOption(MILK_TEA_SIZES, input.size, 'medium');
+  const sugar = resolveOption(MILK_TEA_SWEETNESS, input.sugar ?? input.sweetness, drink.recommendedSweetness);
+  const requestedIce = resolveOption(MILK_TEA_ICE, input.ice, drink.recommendedIce);
+  const allowedIce = milkTeaIceChoices(drink.id);
+  const temperature = allowedIce.includes(requestedIce.id)
+    ? requestedIce
+    : MILK_TEA_ICE[drink.recommendedIce];
+  const extras = sanitizeToppings(input.toppings);
+
+  const rawDistrict = typeof input.storeDistrict === 'string' && input.storeDistrict.trim()
+    ? input.storeDistrict.trim()
+    : shop.district;
+  const storeDistrict = rawDistrict;
+  const storeDistrictEn = DISTRICT_EN[storeDistrict] || storeDistrict;
+  const normalizedHour = normalizeHour(input.hour, 15);
+  const timeBand = hourToTimeBand(normalizedHour);
+  const normalizedWeather = normalizeWeather(input.weather) || 'clear';
+  const { queueCode, queueSeq } = formatQueueCode(input.queueNumber, shop.id);
+
+  const zhTags = [temperature.name, sugar.name];
+  const enTags = [ICE_EN[temperature.id], SWEETNESS_EN[sugar.id]];
+  for (const extra of extras) {
+    if (extra.id === 'pecan' && SNOWCAP_DRINKS.has(drink.id)) {
+      zhTags.push('碧根果奶油顶');
+      enTags.push('Pecan Cream Snowcap');
+    } else {
+      zhTags.push(extra.name);
+      enTags.push(TOPPING_EN[extra.id]);
+    }
+  }
+  if (!extras.length && SNOWCAP_DRINKS.has(drink.id)) {
+    zhTags.push(drink.id === 'orchid-latte' ? '碧根果奶油顶' : '抹茶奶油顶');
+    enTags.push(drink.id === 'orchid-latte' ? 'Pecan Cream Snowcap' : 'Matcha Cream Snowcap');
+  }
+
+  const customLabel = zhTags.join('·');
+  const customLabelEn = enTags.join(' · ');
+  const estimatedWaitSec = estimateWaitSeconds({
+    shop, drink, temperature, extras, district: storeDistrict, hour: normalizedHour, weather: normalizedWeather,
+  });
+
+  let crowdLevel = 'steady';
+  let waitLabel = `现调稍候，约 ${estimatedWaitSec} 秒`;
+  let waitLabelEn = `Freshly made, ~${estimatedWaitSec}s`;
+  if (estimatedWaitSec <= 25) {
+    crowdLevel = 'quiet';
+    waitLabel = `现点秒出杯，约 ${estimatedWaitSec} 秒`;
+    waitLabelEn = `Quick pour, ~${estimatedWaitSec}s`;
+  } else if (estimatedWaitSec > 75) {
+    crowdLevel = 'peak';
+    waitLabel = `高峰现泡排队中，约 ${estimatedWaitSec} 秒`;
+    waitLabelEn = `Peak rush freshly brewed, ~${estimatedWaitSec}s`;
+  } else if (estimatedWaitSec > 50) {
+    crowdLevel = 'busy';
+    waitLabel = `门前微排队，约 ${estimatedWaitSec} 秒`;
+    waitLabelEn = `Light queue ahead, ~${estimatedWaitSec}s`;
+  }
+
+  const hint = buildStoreHint({
+    shop, drink, temperature, weather: normalizedWeather, hour: normalizedHour,
+  });
+  const priceYuan = drink.price + cup.price + extras.reduce((sum, item) => sum + item.price, 0);
+  const brandNameEn = BRAND_EN[shop.id] || shop.name;
+  const drinkNameEn = DRINK_EN[drink.id] || drink.name;
+  const storeTitle = `${shop.name}（${storeDistrict}店）`;
+  const storeTitleEn = `${brandNameEn} (${storeDistrictEn})`;
+
+  const ticketLines = Object.freeze([
+    `取茶号 ${queueCode} ｜ ${storeTitle}`,
+    `${drink.name}（${cup.name}） ¥${priceYuan}`,
+    `定制：${customLabel}`,
+    `预计出杯：${waitLabel}`,
+    `门店提示：${hint.zh}`,
+  ]);
+  const ticketLinesEn = Object.freeze([
+    `Pickup ${queueCode} | ${storeTitleEn}`,
+    `${drinkNameEn} (${SIZE_EN[cup.id]}) ¥${priceYuan}`,
+    `Custom: ${customLabelEn}`,
+    `Est. Ready: ${waitLabelEn}`,
+    `Store Note: ${hint.en}`,
+  ]);
+
+  return Object.freeze({
+    queueNumber: queueCode,
+    queueSeq,
+    brandId: shop.id,
+    brandName: shop.name,
+    brandNameEn,
+    drinkId: drink.id,
+    drinkName: drink.name,
+    drinkNameEn,
+    sizeId: cup.id,
+    sizeName: cup.name,
+    sizeNameEn: SIZE_EN[cup.id],
+    iceId: temperature.id,
+    iceName: temperature.name,
+    iceNameEn: ICE_EN[temperature.id],
+    sugarId: sugar.id,
+    sugarName: sugar.name,
+    sugarNameEn: SWEETNESS_EN[sugar.id],
+    toppings: Object.freeze(extras.map(item => item.id)),
+    toppingNames: Object.freeze(extras.map(item => item.name)),
+    toppingNamesEn: Object.freeze(extras.map(item => TOPPING_EN[item.id])),
+    storeDistrict,
+    storeDistrictEn,
+    storeTitle,
+    storeTitleEn,
+    customLabel,
+    customLabelEn,
+    storeHint: hint.zh,
+    storeHintEn: hint.en,
+    estimatedWaitSec,
+    crowdLevel,
+    waitLabel,
+    waitLabelEn,
+    priceYuan,
+    hour: normalizedHour,
+    timeBand,
+    weather: normalizedWeather,
+    ticketLines,
+    ticketLinesEn,
+  });
+}
+
+function unwrapDrinkInput(drink) {
+  if (typeof drink === 'string') {
+    const { shop, drink: resolved } = resolveShopAndDrink(drink, null);
+    return {
+      shop,
+      drink: resolved,
+      ice: MILK_TEA_ICE[resolved.recommendedIce],
+      sugar: MILK_TEA_SWEETNESS[resolved.recommendedSweetness],
+      extras: [],
+      size: MILK_TEA_SIZES.medium,
+    };
+  }
+  if (!drink || typeof drink !== 'object' || Array.isArray(drink)) {
+    const { shop, drink: resolved } = resolveShopAndDrink(null, null);
+    return {
+      shop,
+      drink: resolved,
+      ice: MILK_TEA_ICE[resolved.recommendedIce],
+      sugar: MILK_TEA_SWEETNESS[resolved.recommendedSweetness],
+      extras: [],
+      size: MILK_TEA_SIZES.medium,
+    };
+  }
+
+  let candidateDrinkId = drink.drinkId ?? drink.id ?? null;
+  if (!candidateDrinkId && typeof drink.cupLabel === 'string') {
+    for (const shop of MILK_TEA_BRANDS) {
+      const hit = Object.values(shop.drinks).find(item => drink.cupLabel.includes(item.name));
+      if (hit) {
+        candidateDrinkId = hit.id;
+        break;
+      }
+    }
+  }
+  const { shop, drink: resolved } = resolveShopAndDrink(candidateDrinkId, drink.brandId ?? drink.shopId ?? drink.brand);
+  const inferredIceId = drink.iceId ?? drink.ice ?? drink.temperature
+    ?? (drink.effect?.status === 'warm' ? 'hot' : resolved.recommendedIce);
+  const requestedIce = resolveOption(MILK_TEA_ICE, inferredIceId, resolved.recommendedIce);
+  const allowedIce = milkTeaIceChoices(resolved.id);
+  const ice = allowedIce.includes(requestedIce.id) ? requestedIce : MILK_TEA_ICE[resolved.recommendedIce];
+  const sugar = resolveOption(MILK_TEA_SWEETNESS, drink.sugarId ?? drink.sugar ?? drink.sweetness, resolved.recommendedSweetness);
+  const extras = sanitizeToppings(drink.toppings);
+  const size = resolveOption(MILK_TEA_SIZES, drink.sizeId ?? drink.size, 'medium');
+  return { shop, drink: resolved, ice, sugar, extras, size };
+}
+
+function buildSipAmbient({ isHot, isNoIce, drink, hour, weather }) {
+  const isNight = hour >= 19 || hour <= 4;
+  const isRainy = weather === 'rainy';
+  const isHotWeather = weather === 'hot';
+  const isChilly = weather === 'chilly';
+
+  if (isRainy && isHot) {
+    return {
+      zh: isNight
+        ? '雨夜微凉，捧着热饮暖手又暖胃，湿气被一口口茶香散开。'
+        : '窗外飘着长沙细雨，热饮握在掌心暖烘烘的，整个人都舒展开来。',
+      en: isNight
+        ? 'On a cool rainy night, the hot cup warms your hands and stomach sip by sip.'
+        : 'With Changsha drizzle outside, the hot cup keeps your palms warm and relaxed.',
+      temperatureFeel: 'warm-cozy',
+      comfortBonus: 14,
+    };
+  }
+  if ((isHotWeather || (isNight && !isRainy && !isChilly)) && !isHot) {
+    return {
+      zh: isNight
+        ? '夏夜江风还带着余温，冰饮入口透凉解暑，闷热瞬间退散。'
+        : '日头正盛时抿一口冰爽茶汤，暑气顺着喉间一路压下去，格外清爽。',
+      en: isNight
+        ? 'Through the warm summer night breeze, each iced sip cuts the heat with crisp relief.'
+        : 'Under the bright Changsha heat, the chilled tea cools your throat with clean refreshment.',
+      temperatureFeel: 'cool-refreshing',
+      comfortBonus: 14,
+    };
+  }
+  if (isChilly && isHot) {
+    return {
+      zh: '湘江微风带点凉意，热茶滑进喉咙，从指尖暖到肩头。',
+      en: 'Against the chilly river breeze, the warm brew spreads steady heat from hands to shoulders.',
+      temperatureFeel: 'warm-cozy',
+      comfortBonus: 12,
+    };
+  }
+  if (isRainy && !isHot) {
+    return {
+      zh: isNoIce
+        ? '雨天喝去冰茶饮温和不激喉，茶香在湿润空气里显得格外清透。'
+        : '雨夜喝冷饮清冽醒神，凉意配着雨声反倒透出几分爽利。',
+      en: isNoIce
+        ? 'No-ice tea goes down gently in the rain, letting the aroma stay clear and smooth.'
+        : 'A cold sip in the rain feels crisp and awakening alongside the patter of drops.',
+      temperatureFeel: isNoIce ? 'mild-smooth' : 'crisp-chill',
+      comfortBonus: isNoIce ? 8 : 5,
+    };
+  }
+  if (isNight && drink.caffeineLevel === 'none') {
+    return {
+      zh: '夜色渐深，无茶底甜水喝着毫无负担，慢悠悠散步正舒服。',
+      en: 'Late in the evening, a caffeine-free sweet cup lets you unwind with zero restlessness.',
+      temperatureFeel: isHot ? 'warm-cozy' : 'mild-smooth',
+      comfortBonus: 10,
+    };
+  }
+  if (isHot) {
+    return {
+      zh: '温热茶香顺着掌心散开，慢抿一口不急不躁。',
+      en: 'Steady warmth rises from the cup, inviting an unhurried sip.',
+      temperatureFeel: 'warm-cozy',
+      comfortBonus: 6,
+    };
+  }
+  return {
+    zh: '清凉茶汤顺喉而下，长沙街头的烟火气都跟着轻快起来。',
+    en: 'Cool tea glides down cleanly, lightening your pace along the Changsha streets.',
+    temperatureFeel: isNoIce ? 'mild-smooth' : 'cool-refreshing',
+    comfortBonus: 6,
+  };
+}
+
+export function evaluateSipExperience(rawInput = {}) {
+  const input = rawInput && typeof rawInput === 'object' && !Array.isArray(rawInput) ? rawInput : {};
+  const { shop, drink, ice, extras, size } = unwrapDrinkInput(input.drink);
+  const defaultTotal = size.id === 'bucket' ? 8 : size.id === 'large' ? 6 : 5;
+  const rawTotal = typeof input.totalSips === 'number' && Number.isFinite(input.totalSips)
+    ? Math.trunc(input.totalSips)
+    : defaultTotal;
+  const totalSips = Math.max(1, Math.min(12, rawTotal > 0 ? rawTotal : defaultTotal));
+
+  const rawSip = typeof input.sipIndex === 'number' && Number.isFinite(input.sipIndex)
+    ? Math.trunc(input.sipIndex)
+    : 1;
+  const sipIndex = Math.max(1, Math.min(totalSips, rawSip <= 1 ? 1 : rawSip));
+  const remainingSips = totalSips - sipIndex;
+  const progress = Math.round((sipIndex / totalSips) * 1000) / 1000;
+  const isFirstSip = sipIndex === 1;
+  const isFinalSip = sipIndex === totalSips;
+  const stage = totalSips === 1 ? 'final' : isFirstSip ? 'first' : isFinalSip ? 'final' : 'middle';
+
+  const normalizedHour = normalizeHour(input.hour, 15);
+  const timeBand = hourToTimeBand(normalizedHour);
+  const normalizedWeather = normalizeWeather(input.weather) || 'clear';
+  const isHot = ice.id === 'hot';
+  const isNoIce = ice.id === 'no-ice';
+  const hasSnowcap = SNOWCAP_DRINKS.has(drink.id) || extras.some(item => item.id === 'cheese-foam');
+  const hasPecan = drink.hasNuts || extras.some(item => item.id === 'pecan');
+
+  let headline = '';
+  let headlineEn = '';
+  let tasteNote = '';
+  let tasteNoteEn = '';
+
+  if (stage === 'first') {
+    headline = hasSnowcap ? '第 1 口 · 挑开奶油顶与茶香初遇' : '第 1 口 · 茶香初入口';
+    headlineEn = hasSnowcap ? 'First Sip · Cream Cap & First Tea Aroma' : 'First Sip · First Burst of Aroma';
+    if (hasSnowcap && hasPecan) {
+      tasteNote = `轻挑绵密奶油顶连着焦香碧根果碎入口，紧接着${drink.teaBase}清亮茶香在舌尖铺开。`;
+      tasteNoteEn = `Scooping through the airy cream cap and toasted pecans opens into a bright wave of ${DRINK_EN[drink.id] || drink.name}.`;
+    } else if (hasSnowcap) {
+      tasteNote = `先抿开厚实绵密的奶盖雪顶，再吸进一口${drink.teaBase}，茶香与乳香层层交叠。`;
+      tasteNoteEn = `Sipping through the rich cream cap brings out layered tea fragrance and velvety milkiness.`;
+    } else if (shop.id === 'orange-isle') {
+      tasteNote = `第一口就被现锤鲜果与青皮香气撞满口腔，${drink.teaBase}收口清冽利落。`;
+      tasteNoteEn = `The opening sip hits with bright hand-smashed citrus and fruit juice, followed by a crisp tea finish.`;
+    } else if (shop.id === 'pozi-sweets') {
+      tasteNote = `刚入口便是老街手熬的温润香甜，${drink.flavorTags[0]}率先裹住舌尖。`;
+      tasteNoteEn = `The first taste wraps your palate in rich street-style sweetness and comforting texture.`;
+    } else {
+      tasteNote = `${drink.flavorTags[0]}先一步漫上鼻尖，${drink.teaBase}顺滑入喉，清爽不腻。`;
+      tasteNoteEn = `Fragrant top notes rise first, followed by a clean, smooth pour of ${DRINK_EN[drink.id] || drink.name}.`;
+    }
+  } else if (stage === 'middle') {
+    headline = extras.length ? '中段 · 茶底回甘与小料嚼劲' : '中段 · 茶底回甘渐浓';
+    headlineEn = extras.length ? 'Mid-Cup · Tea Finish & Chewy Toppings' : 'Mid-Cup · Deepening Tea Finish';
+    if (extras.length) {
+      const picked = extras[(sipIndex - 2) % extras.length];
+      const tex = TOPPING_TEXTURE[picked.id];
+      tasteNote = `喝到中段茶底回甘越发清晰，吸上一口${tex.zh}，越喝越有层次。`;
+      tasteNoteEn = `Mid-cup the tea aftertaste deepens while ${tex.en}, making every sip more layered.`;
+    } else {
+      tasteNote = `喝到中段，${drink.teaBase}的回甘慢慢铺开，${drink.flavorTags.slice(0, 2).join('与')}揉得恰到好处。`;
+      tasteNoteEn = `Halfway through, the tea base opens with a lingering sweet finish and well-balanced aroma.`;
+    }
+  } else {
+    headline = '最后一口 · 吸管到底的满足感';
+    headlineEn = 'Final Sip · Last Satisfying Pull';
+    if (extras.length) {
+      const namesZh = extras.map(item => item.name).join('和');
+      const namesEn = extras.map(item => TOPPING_EN[item.id]).join(' and ');
+      tasteNote = `吸管轻轻探到杯底，把最后一口茶汤连着沉底的${namesZh}一起收干净，唇齿留香满是满足感。`;
+      tasteNoteEn = `The straw reaches the bottom, pulling up the final drops along with the last ${namesEn} for a deeply satisfying finish.`;
+    } else {
+      tasteNote = `吸管探到杯底发出轻响，最后一口${drink.name}把余韵收得干干净净，满心舒坦。`;
+      tasteNoteEn = `The straw hits the bottom with a quiet pull, finishing the last of your ${DRINK_EN[drink.id] || drink.name} with lingering aroma.`;
+    }
+  }
+
+  const ambient = buildSipAmbient({
+    isHot, isNoIce, drink, hour: normalizedHour, weather: normalizedWeather,
+  });
+  const baseSatisfaction = stage === 'first' ? 76 : stage === 'middle' ? 82 : 88;
+  const toppingBonus = Math.min(6, extras.length * 2);
+  const satisfactionScore = Math.max(0, Math.min(100, baseSatisfaction + ambient.comfortBonus + toppingBonus));
+  const brandNameEn = BRAND_EN[shop.id] || shop.name;
+  const drinkNameEn = DRINK_EN[drink.id] || drink.name;
+
+  return Object.freeze({
+    drinkId: drink.id,
+    drinkName: drink.name,
+    drinkNameEn,
+    brandId: shop.id,
+    brandName: shop.name,
+    brandNameEn,
+    sipIndex,
+    totalSips,
+    remainingSips,
+    progress,
+    stage,
+    isFirstSip,
+    isFinalSip,
+    headline,
+    headlineEn,
+    tasteNote,
+    tasteNoteEn,
+    ambientNote: ambient.zh,
+    ambientNoteEn: ambient.en,
+    fullNote: `${tasteNote}${ambient.zh}`,
+    fullNoteEn: `${tasteNoteEn} ${ambient.en}`,
+    temperatureFeel: ambient.temperatureFeel,
+    satisfactionScore,
+    hour: normalizedHour,
+    timeBand,
+    weather: normalizedWeather,
+  });
+}

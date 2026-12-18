@@ -31,7 +31,7 @@ export async function waitForHomeSceneReady(page) {
   await page.waitForFunction(() => {
     const welcome = document.getElementById('welcome');
     if (!welcome || welcome.dataset.sceneReady !== 'true') return false;
-    const covers = welcome.querySelectorAll('picture.home-backdrop-still, img, [class*="cover"], [data-cover]');
+    const covers = welcome.querySelectorAll('picture.home-backdrop-still, video#home-backdrop-video, img, [class*="cover"], [data-cover]');
     const elementsFaded = [...covers].every(el => {
       const target = el.tagName === 'IMG' && el.parentElement?.tagName === 'PICTURE' ? el.parentElement : el;
       const cs = getComputedStyle(target);
@@ -111,7 +111,10 @@ export async function inspectHomePage(page) {
       galleryCount: document.querySelectorAll('.home-gallery').length,
       cardCount: document.querySelectorAll('.gallery-card').length,
       welcomeVideoCount: document.querySelectorAll('#welcome video').length,
+      backdropVideoCount: document.querySelectorAll('#welcome video#home-backdrop-video.home-backdrop-video').length,
+      unexpectedWelcomeVideoCount: document.querySelectorAll('#welcome video:not(#home-backdrop-video.home-backdrop-video)').length,
       anyVideoSrcCount: document.querySelectorAll('video[src]').length,
+      unexpectedVideoSrcCount: document.querySelectorAll('video[src]:not(#home-backdrop-video.home-backdrop-video)').length,
       world: world ? {
         visibility: worldStyle.visibility,
         display: worldStyle.display,
@@ -135,8 +138,9 @@ export async function inspectHomePage(page) {
 export function assertHomeLayout(metrics, viewport) {
   assert.equal(metrics.galleryCount, 0, 'home must not render .home-gallery');
   assert.equal(metrics.cardCount, 0, 'home must not render .gallery-card');
-  assert.equal(metrics.welcomeVideoCount, 0, 'home must not render #welcome video');
-  assert.equal(metrics.anyVideoSrcCount, 0, 'home must not load video[src]');
+  assert.ok(metrics.backdropVideoCount <= 1, 'home may render at most one #home-backdrop-video.home-backdrop-video');
+  assert.equal(metrics.unexpectedWelcomeVideoCount, 0, 'home must not render non-backdrop #welcome video');
+  assert.equal(metrics.unexpectedVideoSrcCount, 0, 'home must not load non-backdrop video[src]');
 
   assert.ok(metrics.world, '#world canvas must exist');
   assert.notEqual(metrics.world.visibility, 'hidden', '#world must not have visibility: hidden');
@@ -254,7 +258,8 @@ async function checkEarlyEntryAndReducedMotion(browser, url) {
     await page.locator('#start-button').waitFor({state: 'visible', timeout: 30_000});
     assert.equal(await page.locator('.home-gallery').count(), 0);
     assert.equal(await page.locator('.gallery-card').count(), 0);
-    assert.equal(await page.locator('#welcome video').count(), 0);
+    assert.equal(await page.locator('#welcome video:not(#home-backdrop-video.home-backdrop-video)').count(), 0);
+    assert.equal(await page.locator('#welcome video[src]').count(), 0);
 
     await page.locator('#start-button').click();
     assert.match(await page.locator('#welcome-boot-status').innerText(), /准备/);

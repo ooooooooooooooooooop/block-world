@@ -55,6 +55,101 @@ export function createPassageCameraClearance(camera) {
   return {eyeY,setNear};
 }
 
+const MAX_FOV_DELTA_DEG = 7.5;
+const REDUCED_MOTION_MAX_FOV_DELTA_DEG = 1.8;
+const MAX_BOB_OFFSET_Y = 0.035;
+const MAX_SWAY_OFFSET_X = 0.018;
+const MAX_HORIZON_LIFT_DEG = 2.6;
+
+const LIVING_FEEL_MODES = Object.freeze({
+  walk: { fovStart: 1.4, fovFull: 5.0, maxFov: 2.4, onFoot: true, roadBob: 0, roadSway: 0 },
+  run: { fovStart: 1.8, fovFull: 6.5, maxFov: 4.2, onFoot: true, roadBob: 0, roadSway: 0 },
+  sprint: { fovStart: 1.8, fovFull: 6.5, maxFov: 4.2, onFoot: true, roadBob: 0, roadSway: 0 },
+  jog: { fovStart: 1.6, fovFull: 5.8, maxFov: 3.4, onFoot: true, roadBob: 0, roadSway: 0 },
+  bike: { fovStart: 2.0, fovFull: 8.5, maxFov: 5.5, onFoot: false, roadBob: 0.0055, roadSway: 0.004 },
+  bicycle: { fovStart: 2.0, fovFull: 8.5, maxFov: 5.5, onFoot: false, roadBob: 0.0055, roadSway: 0.004 },
+  cycle: { fovStart: 2.0, fovFull: 8.5, maxFov: 5.5, onFoot: false, roadBob: 0.0055, roadSway: 0.004 },
+  ebike: { fovStart: 2.2, fovFull: 11.0, maxFov: 6.6, onFoot: false, roadBob: 0.005, roadSway: 0.0035 },
+  'e-bike': { fovStart: 2.2, fovFull: 11.0, maxFov: 6.6, onFoot: false, roadBob: 0.005, roadSway: 0.0035 },
+  scooter: { fovStart: 2.2, fovFull: 11.0, maxFov: 6.6, onFoot: false, roadBob: 0.005, roadSway: 0.0035 },
+  moped: { fovStart: 2.2, fovFull: 11.0, maxFov: 6.6, onFoot: false, roadBob: 0.005, roadSway: 0.0035 },
+  car: { fovStart: 3.0, fovFull: 18.0, maxFov: 7.5, onFoot: false, roadBob: 0.003, roadSway: 0.002 },
+  drive: { fovStart: 3.0, fovFull: 18.0, maxFov: 7.5, onFoot: false, roadBob: 0.003, roadSway: 0.002 },
+  vehicle: { fovStart: 3.0, fovFull: 18.0, maxFov: 7.5, onFoot: false, roadBob: 0.003, roadSway: 0.002 },
+  auto: { fovStart: 3.0, fovFull: 18.0, maxFov: 7.5, onFoot: false, roadBob: 0.003, roadSway: 0.002 },
+});
+
+function finiteOrZero(value) {
+  return typeof value === 'number' && Number.isFinite(value) ? value : 0;
+}
+
+function cleanZero(value) {
+  return !Number.isFinite(value) || value === 0 ? 0 : value;
+}
+
+function smoothUnit(t) {
+  const x = Math.max(0, Math.min(1, t));
+  return x * x * (3 - 2 * x);
+}
+
+export function evaluateCameraLivingFeel(options = {}) {
+  const input = options && typeof options === 'object' ? options : {};
+  const speedMps = Math.max(0, finiteOrZero(input.speedMps));
+  const idleSec = Math.max(0, finiteOrZero(input.idleSec));
+  const timeSec = finiteOrZero(input.timeSec);
+  const nearWaterfront = Boolean(input.nearWaterfront);
+  const reducedMotion = Boolean(input.reducedMotion);
+  const modeKey = typeof input.mode === 'string' ? input.mode.trim().toLowerCase() : 'walk';
+  const profile = LIVING_FEEL_MODES[modeKey] ?? LIVING_FEEL_MODES.walk;
+
+  const speedProgress = smoothUnit((speedMps - profile.fovStart) / Math.max(0.001, profile.fovFull - profile.fovStart));
+  const rawSpeedFov = speedProgress * profile.maxFov;
+  const waterfrontFov = nearWaterfront ? (reducedMotion ? 0.35 : 0.8) : 0;
+  const fovCap = reducedMotion ? REDUCED_MOTION_MAX_FOV_DELTA_DEG : MAX_FOV_DELTA_DEG;
+  const fovDeltaDeg = cleanZero(THREE.MathUtils.clamp(
+    (reducedMotion ? rawSpeedFov * 0.24 : rawSpeedFov) + waterfrontFov,
+    0,
+    fovCap,
+  ));
+
+  let bobOffsetY = 0;
+  let swayOffsetX = 0;
+  if (!reducedMotion) {
+    if (profile.onFoot && speedMps > 0.08) {
+      const moveIntensity = smoothUnit((speedMps - 0.08) / 1.35);
+      const runFactor = smoothUnit((speedMps - 2.0) / 3.0);
+      const cadenceHz = THREE.MathUtils.clamp(1.45 + speedMps * 0.28, 1.5, 2.8);
+      const bobAmp = THREE.MathUtils.lerp(0.018, 0.032, runFactor) * moveIntensity;
+      const swayAmp = THREE.MathUtils.lerp(0.008, 0.014, runFactor) * moveIntensity;
+      bobOffsetY = Math.sin(timeSec * cadenceHz * Math.PI * 2) * bobAmp;
+      swayOffsetX = Math.sin(timeSec * cadenceHz * Math.PI) * swayAmp;
+    } else if (!profile.onFoot && speedMps > 0.35) {
+      const rideIntensity = smoothUnit((speedMps - 0.35) / 4.5);
+      const roadHz = THREE.MathUtils.clamp(2.2 + speedMps * 0.35, 2.2, 6.5);
+      bobOffsetY = Math.sin(timeSec * roadHz * Math.PI * 2) * profile.roadBob * rideIntensity;
+      swayOffsetX = Math.sin(timeSec * roadHz * Math.PI * 0.5) * profile.roadSway * rideIntensity;
+    } else if (idleSec >= 1.5 && speedMps < 0.15) {
+      const breathBlend = 0.35 + 0.65 * smoothUnit((idleSec - 1.5) / 1.5);
+      bobOffsetY = Math.sin(timeSec * 0.22 * Math.PI * 2) * 0.0075 * breathBlend;
+      swayOffsetX = Math.cos(timeSec * 0.11 * Math.PI * 2) * 0.0025 * breathBlend;
+    }
+    bobOffsetY = cleanZero(THREE.MathUtils.clamp(bobOffsetY, -MAX_BOB_OFFSET_Y, MAX_BOB_OFFSET_Y));
+    swayOffsetX = cleanZero(THREE.MathUtils.clamp(swayOffsetX, -MAX_SWAY_OFFSET_X, MAX_SWAY_OFFSET_X));
+  }
+
+  let horizonLiftDeg = 0;
+  if (nearWaterfront) {
+    if (reducedMotion) {
+      horizonLiftDeg = 1.1;
+    } else {
+      horizonLiftDeg = 1.65 + smoothUnit(speedMps / 12) * 0.75;
+    }
+    horizonLiftDeg = cleanZero(THREE.MathUtils.clamp(horizonLiftDeg, 0, MAX_HORIZON_LIFT_DEG));
+  }
+
+  return { fovDeltaDeg, bobOffsetY, swayOffsetX, horizonLiftDeg };
+}
+
 export const STEP_METRES = .78;
 
 export function createWalkingStride() {
@@ -74,8 +169,8 @@ export function createWalkingStride() {
         contact(foot, 1 - distance / metres);
       }
     },
-    offset(enabled) {
-      if (!enabled || !strength) return { vertical:0, lateral:0 };
+    offset(enabled, { reducedMotion = false } = {}) {
+      if (!enabled || reducedMotion || !strength) return { vertical:0, lateral:0 };
       const phase = distance / STEP_METRES * Math.PI;
       return { vertical:-.028 * Math.cos(phase * 2) * strength,
         lateral:(foot === 'left' ? -1 : 1) * .012 * Math.cos(phase) * strength };
@@ -166,12 +261,13 @@ export function createThirdPersonRig(camera) {
   const origin = new THREE.Vector3(), target = new THREE.Vector3();
   const ray = new THREE.Raycaster();
   ray.layers.enable(SCENIC_QUERY_LAYER);
-  let distance = null, evidence = null, lastQuery = null;
+  let distance = null, evidence = null, lastQuery = null, smoothedFovDelta = 0;
 
   function update({ x, y, z, yaw, pitch, photo = false, dt = 0, occluders = [],
     orbitMeters=photo?PHOTO_ORBIT_METRES:STREET_ORBIT_METRES,lookAhead=2,
     targetHeight=photo?1.55:CHARACTER_BODY.shoulderY,eyeHeight=photo?3.35:CHARACTER_BODY.eyeY,
-    anchorHeight=CHARACTER_BODY.eyeY,passageEyeY=null,groundAt=()=>y }) {
+    anchorHeight=CHARACTER_BODY.eyeY,passageEyeY=null,groundAt=()=>y,
+    livingFeel=null,baseFov=null }) {
     const orbit = orbitMeters;
     const fx = Math.sin(yaw), fz = -Math.cos(yaw);
     const passage=passageEyeY!==null;
@@ -228,18 +324,47 @@ export function createThirdPersonRig(camera) {
     if (distance == null || dt <= 0 || limit < distance) distance = limit;
     else distance += (limit - distance) * (1 - Math.exp(-10 * dt));
     const solvedDistance=Math.min(distance,limit);
+    const feel = livingFeel ? evaluateCameraLivingFeel(livingFeel) : null;
     camera.position.copy(anchor).addScaledVector(direction,solvedDistance);
     // When the boom gets close, follow the torso to keep the feet in the frustum.
     const closeFraming=photo?0:1-THREE.MathUtils.smoothstep(solvedDistance,1.4,2.7);
     const aimAhead=lookAhead*(1-.7*closeFraming);
     const aimHeight=THREE.MathUtils.lerp(targetHeight,CHARACTER_BODY.hipY,closeFraming);
-    target.set(x + fx * aimAhead, y + aimHeight + groundLift, z + fz * aimAhead);
+    let horizonLiftY = 0;
+    if (feel && !photo) {
+      const clearanceScale = idealDistance > 1e-4 ? Math.min(1, solvedDistance / idealDistance) : 0;
+      const passageScale = passage ? 0.35 : 1;
+      const motionScale = clearanceScale * passageScale;
+      if (motionScale > 0) {
+        camera.position.addScaledVector(right, feel.swayOffsetX * motionScale);
+        camera.position.y += feel.bobOffsetY * motionScale;
+      }
+      if (feel.horizonLiftDeg > 0) {
+        horizonLiftY = Math.tan(THREE.MathUtils.degToRad(feel.horizonLiftDeg)) * Math.max(aimAhead, 1);
+      }
+      if (typeof baseFov === 'number' && Number.isFinite(baseFov) && baseFov > 0 && baseFov < 170) {
+        const targetFovDelta = feel.fovDeltaDeg;
+        if (dt > 0) {
+          smoothedFovDelta += (targetFovDelta - smoothedFovDelta) * (1 - Math.exp(-8 * dt));
+          if (Math.abs(targetFovDelta - smoothedFovDelta) < 1e-4) smoothedFovDelta = targetFovDelta;
+        } else {
+          smoothedFovDelta = targetFovDelta;
+        }
+        const nextFov = THREE.MathUtils.clamp(baseFov + smoothedFovDelta, 20, 120);
+        if (Math.abs(camera.fov - nextFov) > 1e-6) {
+          camera.fov = nextFov;
+          camera.updateProjectionMatrix();
+        }
+      }
+    }
+    target.set(x + fx * aimAhead, y + aimHeight + groundLift + horizonLiftY, z + fz * aimAhead);
     camera.lookAt(target);
     evidence = { orbitMeters: orbit, idealDistance, solvedDistance,
-      blocked: limit < idealDistance - 1e-5, hideAvatar: distance < 1.05, hitRays: hitCount, candidateMeshes: meshes.length, rayCount: 5, performedRayCount:queryReused?0:5,queryReused:Boolean(queryReused) };
+      blocked: limit < idealDistance - 1e-5, hideAvatar: distance < 1.05, hitRays: hitCount, candidateMeshes: meshes.length, rayCount: 5, performedRayCount:queryReused?0:5,queryReused:Boolean(queryReused),
+      ...(feel ? { livingFeel: feel } : {}) };
     return evidence;
   }
 
-  return { update, reset() { distance = null; evidence = null; lastQuery = null; },
+  return { update, reset() { distance = null; evidence = null; lastQuery = null; smoothedFovDelta = 0; },
     getEvidence: () => evidence ? { ...evidence } : null };
 }

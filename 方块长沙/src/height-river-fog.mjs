@@ -23,6 +23,50 @@ export const SCENE_FOG_TIER_PRESETS = Object.freeze({
 });
 export const CLEAR_DAY_FOG_TRANSPARENCY = 1.15;
 
+const BLUE_HOUR_NEUTRAL_GRADE = Object.freeze({
+  indigoTintWeight: 0,
+  horizonWarmMix: 0,
+  foregroundClarityBoost: 0,
+  riverMistDensityScale: 1,
+});
+
+const BLUE_HOUR_WEATHER_PROFILE = Object.freeze({
+  clear: Object.freeze({ indigo: 1.0, warm: 1.0, clarity: 1.0, mistScaleBias: -0.14 }),
+  mist: Object.freeze({ indigo: 0.72, warm: 0.30, clarity: 0.68, mistScaleBias: -0.06 }),
+  fog: Object.freeze({ indigo: 0.70, warm: 0.28, clarity: 0.65, mistScaleBias: -0.06 }),
+  rain: Object.freeze({ indigo: 0.64, warm: 0.18, clarity: 0.56, mistScaleBias: -0.08 }),
+  storm: Object.freeze({ indigo: 0.58, warm: 0.10, clarity: 0.50, mistScaleBias: -0.10 }),
+});
+
+export function evaluateRiverFogBlueHourGrade(hour, weather = 'clear') {
+  if (!Number.isFinite(hour)) {
+    return { ...BLUE_HOUR_NEUTRAL_GRADE };
+  }
+  const h = ((hour % 24) + 24) % 24;
+  const weatherKey = typeof weather === 'string' ? weather.trim().toLowerCase() : 'clear';
+  const profile = BLUE_HOUR_WEATHER_PROFILE[weatherKey] ?? BLUE_HOUR_WEATHER_PROFILE.clear;
+
+  // Evening blue hour envelope peaks around 18.95h-19.45h (incl. 19.05h) and stays
+  // strictly zero through daytime (8.5h, 12.0h, 13.0h) for crisp daylight clarity.
+  const duskBlue = smoothstep(h, 18.0, 18.95) * (1 - smoothstep(h, 19.45, 20.8));
+  const duskWarm = smoothstep(h, 18.1, 18.75) * (1 - smoothstep(h, 19.05, 19.85));
+  const dawnBlue = smoothstep(h, 4.8, 5.45) * (1 - smoothstep(h, 5.75, 6.45));
+  const dawnWarm = smoothstep(h, 5.2, 5.7) * (1 - smoothstep(h, 5.95, 6.45));
+  const deepNight = clamp(smoothstep(h, 20.2, 21.2) + (1 - smoothstep(h, 4.4, 5.4)), 0, 1);
+
+  const rawIndigo = (0.58 * duskBlue + 0.30 * dawnBlue + 0.16 * deepNight * (1 - duskBlue)) * profile.indigo;
+  const rawWarm = (0.20 * duskWarm + 0.09 * dawnWarm) * profile.warm;
+  const rawClarity = (0.42 * duskBlue + 0.22 * dawnBlue + 0.18 * deepNight * (1 - duskBlue)) * profile.clarity;
+  const rawMistScale = 1 + profile.mistScaleBias * duskBlue;
+
+  return {
+    indigoTintWeight: clamp(rawIndigo, 0, 0.75),
+    horizonWarmMix: clamp(rawWarm, 0, 0.35),
+    foregroundClarityBoost: clamp(rawClarity, 0, 0.65),
+    riverMistDensityScale: clamp(rawMistScale, 0.75, 1.15),
+  };
+}
+
 export function resolveSceneFogRange({ tier, weather, hour } = {}) {
   const preset = SCENE_FOG_TIER_PRESETS[tier] ?? SCENE_FOG_TIER_PRESETS.high;
   if (weather === 'rain') {
@@ -128,10 +172,16 @@ const fragment = `
     uCityFogSkyHorizon, uCityFogSkyBottom, uCityFogHaloColor, uCityFogHaloStrength,
     uCityFogSunsetBand, uCityFogRainNight);
   float cityFogForward = max(dot(cityFogDirection, uCityFogSun), 0.0);
-  float cityFogFar = max(fogNear + 1.0, fogFar);
+  float cityFogFar = max(max(fogNear, 0.0) + 1.0, fogFar);
   float cityFogHorizon = smoothstep(0.82 * cityFogFar, cityFogFar, cityFogDistance);
   float cityFogMid = cityFogT;
   cityFogColour += vec3(1.0, 0.57, 0.29) * pow(cityFogForward, 12.0) * uCityFogSolar * cityFogMid * (1.0 - cityFogHorizon);
+  float cityFogNearClear = 1.0 - smoothstep(0.08 * cityFogFar, 0.42 * cityFogFar, cityFogDistance);
+  cityFogT = mix(cityFogT, 1.0, clamp(uCityFogForegroundClarity * cityFogNearClear, 0.0, 0.72));
+  float cityFogDepthMix = smoothstep(0.16 * cityFogFar, 0.78 * cityFogFar, cityFogDistance);
+  float cityFogHorizonBand = 1.0 - smoothstep(-0.04, 0.24, abs(cityFogDirection.y));
+  cityFogColour = mix(cityFogColour, vec3(0.11, 0.18, 0.34), clamp(uCityFogIndigoTint * (0.35 + 0.65 * cityFogDepthMix), 0.0, 0.78));
+  cityFogColour = mix(cityFogColour, vec3(0.86, 0.50, 0.26), clamp(uCityFogHorizonWarm * cityFogDepthMix * cityFogHorizonBand, 0.0, 0.32));
   gl_FragColor.rgb = mix(cityFogColour, gl_FragColor.rgb, cityFogT);
 #endif`;
 
@@ -152,6 +202,9 @@ export function createHeightRiverFog(waterBodies, sky = {}) {
     uCityFogHaloStrength: sky.uHaloStrength ?? { value: 0 },
     uCityFogSunsetBand: sky.uSunsetBand ?? { value: 0 },
     uCityFogRainNight: sky.uCityRainNight ?? { value: 0 },
+    uCityFogIndigoTint: { value: 0 },
+    uCityFogHorizonWarm: { value: 0 },
+    uCityFogForegroundClarity: { value: 0 },
   };
   const bindings = new Map();
   let lastX, lastZ;
@@ -179,7 +232,7 @@ export function createHeightRiverFog(waterBodies, sky = {}) {
         .replace('#include <fog_pars_fragment>', `#include <fog_pars_fragment>
           ${varyings}
           uniform vec3 uCityFogSun, uCityFogSkyTop, uCityFogSkyHorizon, uCityFogSkyBottom, uCityFogHaloColor;
-          uniform float uCityFogLevel, uCityFogStrength, uCityFogMorning, uCityFogMistHeight, uCityFogSolar, uCityFogHaloStrength, uCityFogSunsetBand, uCityFogRainNight;
+          uniform float uCityFogLevel, uCityFogStrength, uCityFogMorning, uCityFogMistHeight, uCityFogSolar, uCityFogHaloStrength, uCityFogSunsetBand, uCityFogRainNight, uCityFogIndigoTint, uCityFogHorizonWarm, uCityFogForegroundClarity;
           ${sampleCitySkyGLSL}`);
       shader.fragmentShader = output.test(shader.fragmentShader)
         ? shader.fragmentShader.replace(fogInclude, stockExpFog).replace(output, match => fragment + '\n' + match)
@@ -248,13 +301,20 @@ export function createHeightRiverFog(waterBodies, sky = {}) {
       // above the river; mist/rain and next-gen5-dusk-preview keep the previous uniform
       // morning boost untouched.
       const components = cityFogComponents({ time, weather, blend, hour, interior, profileId });
+      const blueHourGrade = interior
+        ? BLUE_HOUR_NEUTRAL_GRADE
+        : evaluateRiverFogBlueHourGrade(hour, weather);
       const lowLayerMorning = weather === 'clear' && profileId !== 'next-gen5-dusk-preview';
       if (lowLayerMorning) {
-        uniforms.uCityFogStrength.value = components.baseDensity;
+        uniforms.uCityFogStrength.value = components.baseDensity * blueHourGrade.riverMistDensityScale;
         uniforms.uCityFogMorning.value = components.morningExcessDensity;
       } else {
+        uniforms.uCityFogStrength.value *= blueHourGrade.riverMistDensityScale;
         uniforms.uCityFogMorning.value = 0;
       }
+      uniforms.uCityFogIndigoTint.value = blueHourGrade.indigoTintWeight;
+      uniforms.uCityFogHorizonWarm.value = blueHourGrade.horizonWarmMix;
+      uniforms.uCityFogForegroundClarity.value = blueHourGrade.foregroundClarityBoost;
       const solar = sunDirection && [sunDirection.x, sunDirection.y, sunDirection.z].every(Number.isFinite);
       uniforms.uCityFogSolar.value = solar && !interior
         ? .62 * smoothstep(sunDirection.y, -.12, .05) * (1 - smoothstep(sunDirection.y, .25, .52))

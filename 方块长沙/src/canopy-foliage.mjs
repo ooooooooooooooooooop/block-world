@@ -99,6 +99,37 @@ export function evaluateCanopyShade({
   );
 }
 
+// Blue-hour skylight rim tint & rain/wind breeze damping (WP-D12).
+// Pure function: 19.05h peaks cool blue rim tint; 12.0h noon returns 0;
+// rain weather damps breezeScale to prevent jitter; reducedMotion locks breezeScale to 0.
+const BLUE_HOUR_DUSK_PEAK = 19.05;
+const BLUE_HOUR_DUSK_HALF_WIDTH = 1.05;
+const BLUE_HOUR_DAWN_PEAK = 5.45;
+const BLUE_HOUR_DAWN_HALF_WIDTH = 0.75;
+const BLUE_HOUR_WEATHER_BREEZE_SCALE = { clear: 1.0, mist: 0.86, rain: 0.68 };
+const BLUE_HOUR_WEATHER_RIM_SCALE = { clear: 1.0, mist: 0.78, rain: 0.65 };
+
+export function evaluateCanopyBlueHourTint(hour, weather, reducedMotion = false) {
+  const safeHour = Number.isFinite(hour) ? (((hour % 24) + 24) % 24) : 12.0;
+  const safeWeather = Object.hasOwn(BLUE_HOUR_WEATHER_BREEZE_SCALE, weather) ? weather : 'clear';
+  const duskDist = Math.abs(safeHour - BLUE_HOUR_DUSK_PEAK);
+  const dawnDist = Math.abs(safeHour - BLUE_HOUR_DAWN_PEAK);
+  const duskWeight = duskDist < BLUE_HOUR_DUSK_HALF_WIDTH
+    ? 1 - glslSmooth(0, BLUE_HOUR_DUSK_HALF_WIDTH, duskDist)
+    : 0;
+  const dawnWeight = dawnDist < BLUE_HOUR_DAWN_HALF_WIDTH
+    ? (1 - glslSmooth(0, BLUE_HOUR_DAWN_HALF_WIDTH, dawnDist)) * 0.6
+    : 0;
+  const twilight = clamp(Math.max(duskWeight, dawnWeight), 0, 1);
+  const weatherRim = BLUE_HOUR_WEATHER_RIM_SCALE[safeWeather];
+  const skyRimGain = clamp(twilight * 0.34 * weatherRim, 0, 1);
+  const shadowDeepen = clamp(twilight * 0.16, 0, 1);
+  const weatherBreeze = BLUE_HOUR_WEATHER_BREEZE_SCALE[safeWeather];
+  const calmFactor = 1 - twilight * 0.08;
+  const breezeScale = reducedMotion ? 0 : clamp(weatherBreeze * calmFactor, 0, 1);
+  return { skyRimGain, breezeScale, shadowDeepen };
+}
+
 export function canopyCellPoint(mesh,index) {
   const crown=mesh.geometry.getAttribute('instanceCrown');
   return [crown.getX(index),crown.getY(index)];
@@ -134,6 +165,8 @@ export function createCanopyFoliage({ motionPreference, canopyShadeContrast = 0,
     uCrownBreeze: { value: 0 },
     uCrownSunFleck: { value: 1 },
     uCrownWetness: { value: 0 },
+    uCrownBlueRim: { value: 0 },
+    uCrownShadowDeepen: { value: 0 },
     uCrownShade: { value: new THREE.Vector3() },
     uCrownMiddle: { value: new THREE.Vector3() },
     uCrownTop: { value: new THREE.Vector3() },
@@ -206,6 +239,7 @@ export function createCanopyFoliage({ motionPreference, canopyShadeContrast = 0,
       shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>
         uniform vec3 uCrownShade, uCrownMiddle, uCrownTop;
         uniform float uCrownSunFleck, uCrownWetness;
+        uniform float uCrownBlueRim, uCrownShadowDeepen;
         uniform vec3 uSeasonEvergreen, uSeasonDeciduous, uSeasonBloom;
         uniform float uSeasonDeciduousShare, uSeasonFlush, uSeasonOldLeaf, uSeasonBloomAmount;
         uniform float uCrownShadeContrast;
@@ -255,6 +289,10 @@ export function createCanopyFoliage({ motionPreference, canopyShadeContrast = 0,
         float crownSeam = max(crownSeamXZ, 1.0 - smoothstep(-0.5, -0.1, vCrownLocalPos.y));
         float crownShadeGain = clamp(1.0 + uCrownShadeContrast * (crownSunTier * 0.14 - crownSeam * 0.12), 0.6, 1.25);
         crownColour *= crownShadeGain;
+        float blueRimMask = smoothstep(0.45, 0.96, vCrownHeight) * clamp(uCrownBlueRim, 0.0, 1.0);
+        crownColour = mix(crownColour, crownColour * vec3(0.76, 0.88, 1.18) + vec3(0.04, 0.08, 0.16), blueRimMask * 0.65);
+        float shadowDeepenMask = (1.0 - smoothstep(0.12, 0.62, vCrownHeight)) * clamp(uCrownShadowDeepen, 0.0, 1.0);
+        crownColour *= (1.0 - shadowDeepenMask * 0.45);
         diffuseColor.rgb *= crownColour;`);
     };
     material.needsUpdate = true;
@@ -275,7 +313,7 @@ export function createCanopyFoliage({ motionPreference, canopyShadeContrast = 0,
         uniforms.uCrownClock.value = (prev + clamp(dt, 0, .1) * 1.15) % CLOCK_WRAP;
       }
     },
-    sync({ originX = 0, originZ = 0, time, weather, blend, reducedMotion = false, wetness, sunFleck } = {}) {
+    sync({ originX = 0, originZ = 0, time, weather, blend, reducedMotion = false, wetness, sunFleck, hour } = {}) {
       const a = (Object.hasOwn(LIGHT, blend?.a) ? LIGHT[blend.a] : null)
         ?? (Object.hasOwn(LIGHT, time) ? LIGHT[time] : null)
         ?? LIGHT.day;
@@ -285,10 +323,20 @@ export function createCanopyFoliage({ motionPreference, canopyShadeContrast = 0,
       uniforms.uCrownShade.value.fromArray(a).lerp(toneTarget.fromArray(b), t);
       uniforms.uCrownMiddle.value.fromArray(a, 3).lerp(toneTarget.fromArray(b, 3), t);
       uniforms.uCrownTop.value.fromArray(a, 6).lerp(toneTarget.fromArray(b, 6), t);
-      const rawBreeze = reducedMotion || motionPreference?.matches
+      const isReduced = Boolean(reducedMotion || motionPreference?.matches);
+      const rawBreeze = isReduced
         ? 0
         : (Object.hasOwn(BREEZE, weather) ? BREEZE[weather] : BREEZE.clear);
-      uniforms.uCrownBreeze.value = finiteOr(rawBreeze, BREEZE.clear);
+      if (Number.isFinite(hour)) {
+        const blueTint = evaluateCanopyBlueHourTint(hour, weather, isReduced);
+        uniforms.uCrownBlueRim.value = blueTint.skyRimGain;
+        uniforms.uCrownShadowDeepen.value = blueTint.shadowDeepen;
+        uniforms.uCrownBreeze.value = finiteOr(rawBreeze * blueTint.breezeScale, 0);
+      } else {
+        uniforms.uCrownBlueRim.value = 0;
+        uniforms.uCrownShadowDeepen.value = 0;
+        uniforms.uCrownBreeze.value = finiteOr(rawBreeze, BREEZE.clear);
+      }
       const fleckA = Object.hasOwn(TIME_FLECK, blend?.a)
         ? TIME_FLECK[blend.a]
         : (Object.hasOwn(TIME_FLECK, time) ? TIME_FLECK[time] : TIME_FLECK.day);

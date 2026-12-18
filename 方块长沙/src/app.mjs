@@ -42,7 +42,7 @@ import {prefetchSpawnChunk} from './chunk-streaming.mjs';
 import {createStartupStages,driveStartupFrames} from './startup-scheduler.mjs';
 import {createFrameBudgetScheduler,DEFAULT_FRAME_BUDGET_MS,DEFAULT_STAGE_QUOTAS_MS} from './frame-budget.mjs';
 import {createFrameMetrics} from './frame-metrics.mjs';
-import {bindStaticLocale,getLocale,html,localizedText,LOCALE_KEY,message,PROGRESS_KEY,TIME_EASTER_EGG_NOTICE,readLocale,registerPlaceNames,setLocale,t} from './i18n.mjs';
+import {bindStaticLocale,getLocale,html,localizedText,LOCALE_KEY,message,PROGRESS_KEY,TIME_EASTER_EGG_NOTICE,readLocale,registerPlaceNames,setLocale,setLocaleAsync,t} from './i18n.mjs';
 import { formatClockHour, PRESET_HOURS } from './time-of-day.mjs';
 import {WebGLRenderer} from 'three';
 import {allowSignFonts,loadCityFonts,refreshSignTextures} from './typography.mjs';
@@ -75,7 +75,7 @@ import {bindGameInput,focusModal,restoreModalFocus} from './game-input.mjs';
 import {nearbyPlaceDestinations} from './place-interactions.mjs';
 import {compileDistrictBoundaries,createArrivalBannerTracker,districtAt} from './arrival-banner.mjs';
 import {createDistrictFacadeContext} from './building-facade-look.mjs';
-import {expandRuntimeHeightEvidence} from './building-dimensions.mjs';
+import {createChunkedHeightEvidenceResolver,expandRuntimeHeightEvidence} from './building-dimensions.mjs';
 
 
 
@@ -107,6 +107,7 @@ let parentModal=null;
 let graphicsPaused=false;
 let mapFrame=0,tickFrame=0,mapObserver,appSuspended=false;
 let pendingStart=null,startup,firstSpawn,cancelPendingServerEntry;
+let backgroundSystemsPromise=null,unsubscribeGuide=null,unsubscribeRadio=null;
 let characterCreator,playerAppearance,resumingJourney=false;
 let savedCharacter=false, newCharacterConfirmed=false;
 let restingBenchId=null,panelRevision=0,districtBoundaries=[],announcedDiscoveries=new Set();
@@ -194,6 +195,17 @@ const activeModal=()=>$('smartphone-shell')?.open?$('smartphone-shell'):
 const escapeHtml=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const loadJson=async path=>{const r=await fetch(path);if(!r.ok)throw new Error(`${path} 读取失败 (${r.status})`);return r.json();};
 const loadHeightEvidenceJson=async()=>{
+  const indexUrl='./data/building-height-evidence-index.json';
+  const idxRes=await fetch(indexUrl);
+  if(idxRes.ok){
+    const index=await idxRes.json();
+    return {
+      __chunkedHeightEvidenceConfig:true,
+      index,
+      loadChunkHeightEvidence:key=>loadJson(`./data/building-height-evidence-chunks/${key}.json`),
+    };
+  }
+  if(idxRes.status!==404)throw new Error(`${indexUrl} 读取失败 (${idxRes.status})`);
   const primary='./data/building-height-evidence.runtime.json';
   const r=await fetch(primary);
   if(r.status===404)return expandRuntimeHeightEvidence(await loadJson('./data/building-height-evidence.json'));
@@ -1707,7 +1719,7 @@ function showPanel(id,trigger=document.activeElement){
   $(id).hidden=false;syncPhotoFilter();
   if(id==='journey-panel')updatePassport();
   if(id==='map-panel')drawMap();
-  if(economyPanels[id])economyUi.open(economyPanels[id],panelReturnFocus);
+  if(economyPanels[id])economyUi?.open(economyPanels[id],panelReturnFocus);
   else focusModal($(id));
 }
 function dismissPanel(){
@@ -1853,15 +1865,22 @@ function enterWorld(){
   characterCreator?.close({restoreFocus:false});
   world.setPlayerAppearance?.(playerAppearance);
   trail?.reset();lastWalkPosition=null;arrivalBanner.reset();
-  announcedDiscoveries=new Set(Object.keys(journey.snapshot().discoveries));
+  announcedDiscoveries=new Set(Object.keys(journey?.snapshot().discoveries??{}));
   session.start();syncAudioActivity();$('welcome').hidden=true;world.setWelcomePreview?.(false);
   last=performance.now();scheduleTick();
   for(const id of hudIds)$(id).hidden=false;
-  hud.update(world.getState());
+  hud?.update(world.getState());
 }
 async function start(){
   if(session.started||resumingJourney||pendingStart)return;
-  if(!world||!hud||!journey){queueWelcomeEntry('start');return;}
+  if(!world){queueWelcomeEntry('start');return;}
+  if(backgroundSystemsPromise&&(!hud||!journey||!audio)){
+    resumingJourney=true;
+    setWelcomeEntryDisabled(true);
+    try{await backgroundSystemsPromise;}
+    finally{resumingJourney=false;setWelcomeEntryDisabled(false);}
+  }
+  if(!hud||!journey){queueWelcomeEntry('start');return;}
   const home=phoneEconomy?.homeSpawnId&&housingSpec(phoneEconomy.homeSpawnId);
   if(firstSpawn?.target.kind==='anchor'&&!readProgress()){
     resumingJourney=true;
@@ -1901,7 +1920,14 @@ async function start(){
 async function continueJourney(){
   if(!activityAllowed('load_save'))return;
   if(session.started||resumingJourney||pendingStart)return;
-  if(!world||!hud||!journey){queueWelcomeEntry('continue');return;}
+  if(!world){queueWelcomeEntry('continue');return;}
+  if(backgroundSystemsPromise&&(!hud||!journey||!audio)){
+    resumingJourney=true;
+    setWelcomeEntryDisabled(true);
+    try{await backgroundSystemsPromise;}
+    finally{resumingJourney=false;setWelcomeEntryDisabled(false);}
+  }
+  if(!hud||!journey){queueWelcomeEntry('continue');return;}
   const state=readProgress();
   if(!state)return start();
   resumingJourney=true;
@@ -3608,7 +3634,7 @@ function bindFriendsPanel(){
 }
 
 function syncLocale() {
-  syncStaticLocale();
+  syncStaticLocale?.();
   const nextLocale=currentHudLocale();
   if(hudMotion&&hudMotionLocale!==nextLocale){
     hudMotion.dispose?.();
@@ -3640,7 +3666,10 @@ function syncLocale() {
 }
 function chooseLocale(value) {
   if(value===getLocale())return;
-  setLocale(value);
+  const switchingToEn=value==='en';
+  const localeReady=setLocaleAsync(value,()=>{
+    if(switchingToEn&&syncStaticLocale)syncLocale();
+  }).catch(()=>{});
   if(startup)prioritizeCatalogs(session.panel);
   audio?.stopGuide();audio?.stopRadio();
   clearToast();
@@ -3651,6 +3680,7 @@ function chooseLocale(value) {
   } catch {
     toast(t('保存语言设置失败，请检查浏览器存储空间。'),{safety:true});
   }
+  return localeReady;
 }
 
 
@@ -3661,10 +3691,10 @@ let mapBase, mapBaseSignature='';
 
 
 function readAudioPreferences(){try{return JSON.parse(localStorage.getItem('block-changsha-audio-v1')||'null');}catch{return null;}}
-function saveAudioPreferences(){try{localStorage.setItem('block-changsha-audio-v1',JSON.stringify(audio.preferences()));}catch{toast(t('声音设置暂未保存，请检查浏览器存储空间。'),{safety:true});}}
+function saveAudioPreferences(){if(!audio)return;try{localStorage.setItem('block-changsha-audio-v1',JSON.stringify(audio.preferences()));}catch{toast(t('声音设置暂未保存，请检查浏览器存储空间。'),{safety:true});}}
 function readGuideAudioPreferences(){try{return JSON.parse(localStorage.getItem('block-changsha-guide-audio-v1')||'null');}catch{return null;}}
-function saveGuideAudioPreferences(){try{localStorage.setItem('block-changsha-guide-audio-v1',JSON.stringify(audio.guidePreferences()));}catch{toast(t('导览设置暂未保存，请检查浏览器存储空间。'),{safety:true});}}
-function syncAudioSettings(){const e=audio.evidence(),pref=e.preferences,guide=audio.guidePreferences();const text=(id,value)=>{if($(id).textContent!==value)$(id).textContent=value;};text('sound-button',t('环境声与音乐：')+(pref.enabled?t('开启'):t('关闭')));$('sound-button').setAttribute('aria-checked',String(pref.enabled));$('sound-volume').value=Math.round(pref.volume*100);text('sound-volume-value',Math.round(pref.volume*100)+'%');$('music-volume').value=Math.round(pref.musicVolume*100);text('music-volume-value',Math.round(pref.musicVolume*100)+'%');text('sound-status',pref.enabled?(pref.volume===0&&pref.musicVolume===0?t('已静音'):e.active?(e.ambienceIssue==='unavailable'?t('环境声不可用'):e.ambienceIssue==='blocked'?t('点击或按键后重试环境声'):t(e.scene?.label||'室外')):t('已暂停')):t('开启后随所在环境自然变化'));text('guide-sound-button',t('语音导览：')+(guide.enabled?t('开启'):t('关闭')));$('guide-sound-button').setAttribute('aria-checked',String(guide.enabled));text('guide-autoplay-button',t('自动播报：')+(guide.autoPlay?t('开启'):t('关闭')));$('guide-autoplay-button').setAttribute('aria-checked',String(guide.autoPlay));$('guide-volume').value=Math.round(guide.volume*100);text('guide-volume-value',Math.round(guide.volume*100)+'%');}
+function saveGuideAudioPreferences(){if(!audio)return;try{localStorage.setItem('block-changsha-guide-audio-v1',JSON.stringify(audio.guidePreferences()));}catch{toast(t('导览设置暂未保存，请检查浏览器存储空间。'),{safety:true});}}
+function syncAudioSettings(){if(!audio)return;const e=audio.evidence(),pref=e.preferences,guide=audio.guidePreferences();const text=(id,value)=>{if($(id).textContent!==value)$(id).textContent=value;};text('sound-button',t('环境声与音乐：')+(pref.enabled?t('开启'):t('关闭')));$('sound-button').setAttribute('aria-checked',String(pref.enabled));$('sound-volume').value=Math.round(pref.volume*100);text('sound-volume-value',Math.round(pref.volume*100)+'%');$('music-volume').value=Math.round(pref.musicVolume*100);text('music-volume-value',Math.round(pref.musicVolume*100)+'%');text('sound-status',pref.enabled?(pref.volume===0&&pref.musicVolume===0?t('已静音'):e.active?(e.ambienceIssue==='unavailable'?t('环境声不可用'):e.ambienceIssue==='blocked'?t('点击或按键后重试环境声'):t(e.scene?.label||'室外')):t('已暂停')):t('开启后随所在环境自然变化'));text('guide-sound-button',t('语音导览：')+(guide.enabled?t('开启'):t('关闭')));$('guide-sound-button').setAttribute('aria-checked',String(guide.enabled));$('guide-autoplay-button').textContent=t('自动播报：')+(guide.autoPlay?t('开启'):t('关闭'));$('guide-autoplay-button').setAttribute('aria-checked',String(guide.autoPlay));$('guide-volume').value=Math.round(guide.volume*100);text('guide-volume-value',Math.round(guide.volume*100)+'%');}
 function audioInForeground(){return session.started&&!document.hidden&&document.hasFocus();}
 function syncAudioActivity(){
   const active=audioInForeground();
@@ -3911,8 +3941,8 @@ function bind(){
     saveProgress();syncAudioActivity();
   });
   listen(window,'focus',syncAudioActivity);
-  listen(window,'online',()=>{world.retryStreaming();audio.retryMusic();});
-  const unlockAmbience=()=>{if(!appSuspended&&audioInForeground()&&audio.needsUnlock())void audio.unlock().then(syncAudioSettings);};
+  listen(window,'online',()=>{world.retryStreaming();audio?.retryMusic();});
+  const unlockAmbience=()=>{if(!appSuspended&&audioInForeground()&&audio?.needsUnlock())void audio.unlock().then(syncAudioSettings);};
   listen(window,'pointerup',unlockAmbience);
   listen(window,'keydown',unlockAmbience);
   listen(document,'visibilitychange',()=>{
@@ -3934,19 +3964,19 @@ function bind(){
     cancelAnimationFrame(tickFrame);tickFrame=0;mapObserver.disconnect();
     if(e.persisted){
       routePlanRequest++;
-      audio.setActive(false).catch(console.error);return;
+      audio?.setActive(false).catch(console.error);return;
     }
-    economyDisposed=true;activities?.dispose();overlays.dispose();detachDiagnostics?.();economyUi.dispose();scooterSession.dispose();
+    economyDisposed=true;activities?.dispose();overlays.dispose();detachDiagnostics?.();economyUi?.dispose();scooterSession?.dispose();
     try{audioEventBridge?.dispose?.();}catch{}
     audioEventBridge=null;
     try{emoteWheel?.dispose?.();}catch{}
     emoteWheel=null;
     pisTicker=null;
     disposeHudMotionAndA11y();
-    routePlanRequest++;appListeners.abort();unsubscribeSession();unsubscribeGuide();unsubscribeRadio();input.dispose();hud.dispose();
+    routePlanRequest++;appListeners.abort();unsubscribeSession();unsubscribeGuide?.();unsubscribeRadio?.();input.dispose();hud?.dispose();
     $('journey-panel').onclick=null;
     canvas.onpointerdown=canvas.onpointermove=canvas.onpointerup=canvas.onwheel=canvas.onpointercancel=canvas.onlostpointercapture=null;
-    canvas.width=canvas.height=0;mapBase=null;world.dispose();db?.close();audio.dispose().catch(console.error);
+    canvas.width=canvas.height=0;mapBase=null;world.dispose();db?.close();audio?.dispose().catch(console.error);
   });
   listen(window,'pageshow',()=>{
     if(appSuspended){
@@ -3957,15 +3987,21 @@ function bind(){
     resumePhotoPage();syncAudioActivity();
   });
   listen(window,'resize',()=>{world.resize();syncPhotoFrame();drawMap();syncHudAccessibility();});
-  $('sound-button').onclick=()=>{const update=audio.setEnabled(!audio.preferences().enabled);saveAudioPreferences();syncAudioSettings();void update.then(syncAudioSettings);};
-  $('sound-volume').oninput=e=>{audio.setVolume(Number(e.target.value)/100).catch(console.error);saveAudioPreferences();syncAudioSettings();};
-  $('music-volume').oninput=e=>{audio.setMusicVolume(Number(e.target.value)/100).catch(console.error);saveAudioPreferences();syncAudioSettings();};
-  $('guide-sound-button').onclick=()=>{audio.setGuidePreferences({enabled:!audio.guidePreferences().enabled});saveGuideAudioPreferences();syncAudioSettings();};
-  $('guide-autoplay-button').onclick=()=>{audio.setGuidePreferences({autoPlay:!audio.guidePreferences().autoPlay});saveGuideAudioPreferences();syncAudioSettings();};
-  $('guide-volume').oninput=e=>{audio.setGuidePreferences({volume:Number(e.target.value)/100});saveGuideAudioPreferences();syncAudioSettings();};
-  $('guide-player-stop').onclick=()=>{audio.stopGuide();audio.stopRadio();};
-  const unsubscribeGuide=audio.onGuideChange(()=>{syncGuidePlayer();syncPoiAudioGuideUi();if(journey&&world)hud.update(world.getState());});
-  const unsubscribeRadio=audio.onRadioChange(()=>{syncGuidePlayer();syncWalkRadioButtons();});
+  $('sound-button').onclick=()=>{if(!audio)return;const update=audio.setEnabled(!audio.preferences().enabled);saveAudioPreferences();syncAudioSettings();void update.then(syncAudioSettings);};
+  $('sound-volume').oninput=e=>{if(!audio)return;audio.setVolume(Number(e.target.value)/100).catch(console.error);saveAudioPreferences();syncAudioSettings();};
+  $('music-volume').oninput=e=>{if(!audio)return;audio.setMusicVolume(Number(e.target.value)/100).catch(console.error);saveAudioPreferences();syncAudioSettings();};
+  $('guide-sound-button').onclick=()=>{if(!audio)return;audio.setGuidePreferences({enabled:!audio.guidePreferences().enabled});saveGuideAudioPreferences();syncAudioSettings();};
+  $('guide-autoplay-button').onclick=()=>{if(!audio)return;audio.setGuidePreferences({autoPlay:!audio.guidePreferences().autoPlay});saveGuideAudioPreferences();syncAudioSettings();};
+  $('guide-volume').oninput=e=>{if(!audio)return;audio.setGuidePreferences({volume:Number(e.target.value)/100});saveGuideAudioPreferences();syncAudioSettings();};
+  $('guide-player-stop').onclick=()=>{audio?.stopGuide();audio?.stopRadio();};
+  if(audio)attachAudioListeners();
+}
+function attachAudioListeners(){
+  if(!audio)return;
+  unsubscribeGuide?.();
+  unsubscribeRadio?.();
+  unsubscribeGuide=audio.onGuideChange(()=>{syncGuidePlayer();syncPoiAudioGuideUi();if(journey&&world&&hud)hud.update(world.getState());});
+  unsubscribeRadio=audio.onRadioChange(()=>{syncGuidePlayer();syncWalkRadioButtons();});
   syncGuidePlayer();
   syncAudioSettings();
 }
@@ -5103,10 +5139,10 @@ function tick(rafTimestamp){
       taxiPhoneRefresh?.();
       driverPhoneRefresh?.();
       syncDirectionDHud();
-      hud.syncRideHud?.({...world.getTravelState?.(),photoMode:!explorationVisible()});
+      hud?.syncRideHud?.({...world.getTravelState?.(),photoMode:!explorationVisible()});
     }
-    if(!preparingWelcome && now-lastAudio>100){lastAudio=now;audio.update(world.getAmbience());}
-    if(!preparingWelcome && now-lastHud>500){
+    if(!preparingWelcome && audio && now-lastAudio>100){lastAudio=now;audio.update(world.getAmbience());}
+    if(!preparingWelcome && hud && journey && now-lastHud>500){
       syncAudioSettings();
       lastHud=now;const state=world.getState();journey.observeDistance(state.distanceWalked,state.mobility?.distanceRidden);syncBikeControls(state.mobility);
       if(new URLSearchParams(location.search).has('inspect')){const c=$('world');c.dataset.worldState=JSON.stringify(state);c.dataset.npcStates=JSON.stringify(world.getNpcStates());c.dataset.sceneEvidence=JSON.stringify(world.getSceneEvidence());}
@@ -5131,7 +5167,7 @@ function tick(rafTimestamp){
             announcedDiscoveries.add(id);newDiscoveries.push({id,name:arrival.name});
           }
           const guide=audioGuideFor(id,currentTime);
-          if(guide&&audio.guidePreferences().autoPlay){
+          if(guide&&audio?.guidePreferences().autoPlay){
             const current=audio.guideState();
             if(!(current.id===guide.id&&['loading','playing'].includes(current.status)))void playAudioGuide(guide);
           }
@@ -5197,10 +5233,10 @@ function queueBackgroundCatalogs(){
  });
  const dialogue=()=>{dialoguePicker=createDialoguePicker(npcDialoguesV2,npcDialogues,{useLocalFallback:true});};
  function refreshGuideContent(){
-   hud.setGuideContent({narratives:poiNarratives,narrativesEn:poiNarrativesEn,audioGuidesV2,audioGuidesEn,poiVisuals});
+   hud?.setGuideContent({narratives:poiNarratives,narrativesEn:poiNarrativesEn,audioGuidesV2,audioGuidesEn,poiVisuals});
    if(session.panel)syncLocale();
  }
- catalog('poi-narratives',validNarratives,data=>{poiNarratives=data;experience.setNarratives(data);});
+ catalog('poi-narratives',validNarratives,data=>{poiNarratives=data;experience?.setNarratives(data);});
  catalog('npc-dialogues',validNpcDialogues,data=>{npcDialogues=data;dialogue();});
  catalog('npc-dialogues-v2',validNpcDialoguesV2,data=>{npcDialoguesV2=data;dialogue();});
  catalog('audio-guides-v2',validAudioGuidesV2,data=>{audioGuidesV2=data;});
@@ -5237,6 +5273,30 @@ async function readEntryCity(currentCityId){
 }
 
 async function boot(){try{
+ // The first visit can exceed the browser's default 250 timing entries
+ // before the worker takes control, including the spawn chunk and textures.
+ if(isSecureContext&&'serviceWorker' in navigator)performance.setResourceTimingBufferSize?.(1024);
+ // T=0ms: fire core world JSON & spawn chunk (-4_1) requests in parallel before any awaits
+ void fetch('./data/texture-manifest.json').catch(()=>null);
+ void fetch('./data/far-skyline.json').catch(()=>null);
+ const manifestPromise=loadJson('./data/world-manifest.json');
+ const environmentObjectsPromise=fetch('./data/environment-objects.json')
+  .then(async r=>r.ok?{ok:true,bytes:await r.arrayBuffer()}:{ok:false})
+  .catch(error=>({ok:false,error}));
+ const poisPromise=loadPoisJson();
+ const buildingAssetsPromise=loadJson('./data/building-assets.json');
+ const heightEvidencePromise=loadHeightEvidenceJson();
+ const exteriorCatalogPromise=loadBuildingExteriorsJson();
+ const publicAreasPromise=loadJson('./data/public-areas.json');
+ const facadeData=Promise.all([
+  loadOptionalJson('./data/district-boundaries.geojson',data=>Array.isArray(data?.features)),
+  loadOptionalJson('./data/water-bodies.json',data=>Array.isArray(data?.bodies)),
+ ]);
+ const spawnPrefetch=manifestPromise.then(m=>{
+  const size=Number(m?.chunkSize)||1024;
+  return m?.chunks?.['-4_1']?prefetchSpawnChunk({...m,start:{x:-4*size,z:1*size}}):null;
+ }).catch(()=>null);
+ for(const p of [manifestPromise,poisPromise,buildingAssetsPromise,heightEvidencePromise,exteriorCatalogPromise,publicAreasPromise])p.catch(()=>{});
  const currentCityId=buildInfo?.cityDescriptors?.find(item=>!item.demo)?.id??'changsha';
  const launchUrl=new URL(location.href);
  const legacyLanInvite=location.protocol==='http:' && launchUrl.searchParams.getAll('room').length===1 &&
@@ -5265,8 +5325,12 @@ async function boot(){try{
  const syncMapLegend=()=>{$('map-metro-legend').open=!narrowMap.matches;};
  syncMapLegend();
  narrowMap.addEventListener('change',syncMapLegend);
- try { setLocale(readLocale(window.localStorage)); } catch { setLocale(); }
+ let initialLocale;
+ try { initialLocale=readLocale(window.localStorage); } catch { initialLocale=undefined; }
  syncStaticLocale=bindStaticLocale(document);
+ void setLocaleAsync(initialLocale,()=>{
+   if(getLocale()==='en'&&syncStaticLocale)syncLocale();
+ }).catch(()=>{});
  try{
    profileMetadata=await portableLedger('readonly',(_store,record)=>record);
    const local=readProgress();
@@ -5423,33 +5487,18 @@ async function boot(){try{
    serverStatus.textContent=t(invalidLink?'邀请链接无效。':entryIntent.target.type==='invitation'?'已选择邀请中的好友房间。':'请核对社区服域名。');
  }
  startup.mark('start-button-ready');
- // The first visit can exceed the browser's default 250 timing entries
- // before the worker takes control, including the spawn chunk and textures.
- if(isSecureContext&&'serviceWorker' in navigator)performance.setResourceTimingBufferSize?.(1024);
- const manifestPromise=loadJson('./data/world-manifest.json');
- const environmentObjectsPromise=fetch('./data/environment-objects.json')
-  .then(async r=>r.ok?{ok:true,bytes:await r.arrayBuffer()}:{ok:false})
-  .catch(error=>({ok:false,error}));
- const spawnPrefetch=manifestPromise.then(m=>{
-  const size=Number(m?.chunkSize)||1024;
-  return m?.chunks?.['-4_1']?prefetchSpawnChunk({...m,start:{x:-4*size,z:1*size}}):null;
- }).catch(()=>null);
  const fontsPromise=loadCityFonts();
  void fontsPromise.catch(()=>{});
  void loadOptionalJson('./data/pack6-art.json',validPack6Art).then(data=>{
   if(data){pack6Art=data;hud?.setPack6Art(data);}
   return data;
  });
- const facadeData=Promise.all([
-  loadOptionalJson('./data/district-boundaries.geojson',data=>Array.isArray(data?.features)),
-  loadOptionalJson('./data/water-bodies.json',data=>Array.isArray(data?.bodies)),
- ]);
  const [[worldManifest,poiData,buildingAssets,heightEvidence,exteriorCatalog,publicAreas],environmentObjectsPreload,[districtData,waterBodies]]=await Promise.all([
   Promise.all([
-   manifestPromise,loadPoisJson(),
-   loadJson('./data/building-assets.json'),
-   loadHeightEvidenceJson(),
-   loadBuildingExteriorsJson(),loadJson('./data/public-areas.json'),
+   manifestPromise,poisPromise,
+   buildingAssetsPromise,
+   heightEvidencePromise,
+   exteriorCatalogPromise,publicAreasPromise,
   ]),
   environmentObjectsPromise,
   facadeData,
@@ -5473,6 +5522,13 @@ async function boot(){try{
    // Preserve a chunks allowance after a slow render. Metrics retain the full sample.
    renderP95:()=>Math.min(frameMetrics.renderP95(),maxRenderReservation),
  }});
+  if(heightEvidence?.__chunkedHeightEvidenceConfig&&buildingAssets?.sourceSha256&&heightEvidence.index?.sourceSha256!==buildingAssets.sourceSha256){
+   throw new TypeError('建筑高度资料与当前城市源数据版本不一致，请重新导入高度资料。');
+  }
+  const buildingHeightEvidenceResolver=heightEvidence?.__chunkedHeightEvidenceConfig
+   ?createChunkedHeightEvidenceResolver({index:heightEvidence.index,loadChunkHeightEvidence:heightEvidence.loadChunkHeightEvidence})
+   :null;
+  const resolvedHeightEvidence=buildingHeightEvidenceResolver?null:heightEvidence;
   if(exteriorCatalog?.__chunkedExteriorConfig&&buildingAssets?.sourceSha256&&exteriorCatalog.index?.sourceSha256!==buildingAssets.sourceSha256){
    throw new TypeError('Invalid building exterior index identity');
   }
@@ -5480,7 +5536,7 @@ async function boot(){try{
    ?Object.assign(opts=>createChunkedBuildingExteriorResolver({index:exteriorCatalog.index,loadChunkExteriors:exteriorCatalog.loadChunkExteriors},opts),{index:exteriorCatalog.index})
    :null;
   const resolvedExteriorCatalog=buildingExteriorResolver?null:exteriorCatalog;
-  const worldReady=createWorld({canvas:$('world'),manifest,pois,playerAppearance,environmentObjects,waterBodies,streetLifeCatalog,spawnPrefetch,publicAreas:publicAreaCatalog,buildingHeightEvidence:heightEvidence,buildingSourceSha256:buildingAssets.sourceSha256,buildingExteriorCatalog:resolvedExteriorCatalog,buildingExteriorResolver,facadeLookOptions:{districtContext},visualDetails:{streamingRenderDetails:true},budgetNpcCorridorWidths:perfOptions.get('npcCorridorBudget')!=='0',welcomePreview:true,onStreetFind:(kind,id)=>{if(journey?.recordStreetFind(kind,id))saveProgress();},onFootstep:step=>audio?.footstep(step),
+  const worldReady=createWorld({canvas:$('world'),manifest,pois,playerAppearance,environmentObjects,waterBodies,streetLifeCatalog,spawnPrefetch,publicAreas:publicAreaCatalog,buildingHeightEvidence:resolvedHeightEvidence,buildingHeightEvidenceResolver,buildingSourceSha256:buildingAssets.sourceSha256,buildingExteriorCatalog:resolvedExteriorCatalog,buildingExteriorResolver,facadeLookOptions:{districtContext},visualDetails:{streamingRenderDetails:true},budgetNpcCorridorWidths:perfOptions.get('npcCorridorBudget')!=='0',welcomePreview:true,onStreetFind:(kind,id)=>{if(journey?.recordStreetFind(kind,id))saveProgress();},onFootstep:step=>audio?.footstep(step),
   rendererFactory:options=>{
     const renderer=new WebGLRenderer(options),render=renderer.render.bind(renderer);
     renderer.render=(scene,camera)=>{refreshSignTextures(scene);render(scene,camera);startup.mark('first-3d-frame');};
@@ -5501,28 +5557,41 @@ async function boot(){try{
   requestFrame:run=>requestAnimationFrame(run),cancelFrame:id=>cancelAnimationFrame(id),
  });
  if(world.getState().blocked)throw new Error(world.getState().blocked.message||world.getState().blocked.code||'world-blocked');
- await bindEconomy();
- await releaseStaleGarageVehicles();
- taxiReceipt=readPendingTaxiReceipt();
- audio=createCityAudio({foreground:false,preferences:readAudioPreferences(),guidePreferences:readGuideAudioPreferences(),onGuideUnsupported:message=>toast(message)});audio.update(world.getAmbience());const stored=readProgress();journey=createJourney({pois,saved:stored?.journey,legacyVisited:stored?.visited||[],distance:stored?.distanceWalked,distanceRidden:stored?.mobility?.distanceRidden});visited=new Set(stored?.visited||[]);experience=createCityExperience(pois,poiNarratives);
- hud=createGameHud({world,pois,getRoute:()=>route,getTrail:()=>trail,getJourney:()=>journey,experience,onTrack:trackLookout,onPhoto:openPhotoById,onPostcard:openPostcardLightbox,narratives:poiNarratives,narrativesEn:poiNarrativesEn,audioGuides,audioGuidesV2,audioGuidesEn,pack6Art,onGuide:toggleAudioGuide,onVoiceClip:playNpcVoice,getGuideState:()=>audio.guideState(),
-  getDeliveryState:deliveryHudState,onDeliveryAction:deliveryAction,getRideChallenge:rideChallengeHudState,onRideChallengeAction:()=>handleAction('ride-leave'),
- });
- audioEventBridge=createAudioEventBridge({
-  now:()=>performance.now()/1000,
-  play:(cueId,opts,whenSec)=>{
-   if(!audio?.playEventCue)return false;
-   const nowSec=performance.now()/1000;
-   const delaySec=Number.isFinite(whenSec)?Math.max(0,whenSec-nowSec):(Number.isFinite(opts?.delaySec)?Math.max(0,opts.delaySec):0);
-   try{return Boolean(audio.playEventCue(cueId,{...opts,delaySec}));}catch{return false;}
-  },
-  playStall:(cue,opts)=>Boolean(audio?.playStallCue?.(cue,opts)),
- });
- bind();mountV7Overlays();syncLocale();syncWelcomeSave(readProgress());$('start-button').removeAttribute('aria-busy');$('welcome').dataset.bootState='ready';setWelcomeBootStatus('');$('loading').hidden=true;$('welcome').hidden=false;world.setWelcomePreview?.(true);scheduleTick();
+ bind();syncLocale();syncWelcomeSave(readProgress());$('start-button').removeAttribute('aria-busy');$('welcome').dataset.bootState='ready';setWelcomeBootStatus('');$('loading').hidden=true;$('welcome').hidden=false;world.setWelcomePreview?.(true);scheduleTick();
+ backgroundSystemsPromise=(async()=>{
+  await bindEconomy();
+  await releaseStaleGarageVehicles();
+  taxiReceipt=readPendingTaxiReceipt();
+  audio=createCityAudio({foreground:false,preferences:readAudioPreferences(),guidePreferences:readGuideAudioPreferences(),onGuideUnsupported:message=>toast(message)});
+  audio.update(world.getAmbience());
+  const stored=readProgress();
+  journey=createJourney({pois,saved:stored?.journey,legacyVisited:stored?.visited||[],distance:stored?.distanceWalked,distanceRidden:stored?.mobility?.distanceRidden});
+  visited=new Set(stored?.visited||[]);
+  experience=createCityExperience(pois,poiNarratives);
+  hud=createGameHud({world,pois,getRoute:()=>route,getTrail:()=>trail,getJourney:()=>journey,experience,onTrack:trackLookout,onPhoto:openPhotoById,onPostcard:openPostcardLightbox,narratives:poiNarratives,narrativesEn:poiNarrativesEn,audioGuides,audioGuidesV2,audioGuidesEn,pack6Art,onGuide:toggleAudioGuide,onVoiceClip:playNpcVoice,getGuideState:()=>audio.guideState(),
+   getDeliveryState:deliveryHudState,onDeliveryAction:deliveryAction,getRideChallenge:rideChallengeHudState,onRideChallengeAction:()=>handleAction('ride-leave'),
+  });
+  if(poiVisuals)hud.setGuideContent({narratives:poiNarratives,narrativesEn:poiNarrativesEn,audioGuidesV2,audioGuidesEn,poiVisuals});
+  audioEventBridge=createAudioEventBridge({
+   now:()=>performance.now()/1000,
+   play:(cueId,opts,whenSec)=>{
+    if(!audio?.playEventCue)return false;
+    const nowSec=performance.now()/1000;
+    const delaySec=Number.isFinite(whenSec)?Math.max(0,whenSec-nowSec):(Number.isFinite(opts?.delaySec)?Math.max(0,opts.delaySec):0);
+    try{return Boolean(audio.playEventCue(cueId,{...opts,delaySec}));}catch{return false;}
+   },
+   playStall:(cue,opts)=>Boolean(audio?.playStallCue?.(cue,opts)),
+  });
+  attachAudioListeners();
+  mountV7Overlays();
+  syncLocale();
+  syncEntryButton();
+ })();
+ void backgroundSystemsPromise.catch(error=>console.error('后台系统初始化失败',error));
  syncEntryButton();
  let debug=new URLSearchParams(location.search).get('debug')==='1';
  try{debug ||= ['1','true'].includes(localStorage.getItem('debug'));}catch{}
- if(debug)window.__game={world,audio,manifest,pois,get frameMetrics(){return frameMetrics.snapshot();},setTestTime,resetRealtimeClock,get narratives(){return poiNarratives;},get narrativesEn(){return poiNarrativesEn;},get dialogues(){return npcDialogues;},get dialoguesV2(){return npcDialoguesV2;},audioGuides,get audioGuidesV2(){return audioGuidesV2;},get audioGuidesEn(){return audioGuidesEn;},get poiVisuals(){return poiVisuals;},get pack6Art(){return pack6Art;},get walkStories(){return walkStories;},get walkStoriesEn(){return walkStoriesEn;},get poiChronicles(){return poiChronicles;},setManualSimulation(enabled){manualSimulation=Boolean(enabled);world.setClockSuspended(manualSimulation);},get graph(){return graph;},ensureGraph,planRoute,start,get route(){return route;},get pendingRoute(){return pendingRoute?{poiId:pendingRoute.poi.id,name:pendingRoute.poi.name,roadStart:{...pendingRoute.roadStart}}:null;},takePhoto,get photo(){return previewBlob;},get report(){return report;}};
+ if(debug)window.__game={world,get audio(){return audio;},manifest,pois,get frameMetrics(){return frameMetrics.snapshot();},setTestTime,resetRealtimeClock,get narratives(){return poiNarratives;},get narrativesEn(){return poiNarrativesEn;},get dialogues(){return npcDialogues;},get dialoguesV2(){return npcDialoguesV2;},audioGuides,get audioGuidesV2(){return audioGuidesV2;},get audioGuidesEn(){return audioGuidesEn;},get poiVisuals(){return poiVisuals;},get pack6Art(){return pack6Art;},get walkStories(){return walkStories;},get walkStoriesEn(){return walkStoriesEn;},get poiChronicles(){return poiChronicles;},setManualSimulation(enabled){manualSimulation=Boolean(enabled);world.setClockSuspended(manualSimulation);},get graph(){return graph;},ensureGraph,planRoute,start,get route(){return route;},get pendingRoute(){return pendingRoute?{poiId:pendingRoute.poi.id,name:pendingRoute.poi.name,roadStart:{...pendingRoute.roadStart}}:null;},takePhoto,get photo(){return previewBlob;},get report(){return report;}};
  requestAnimationFrame(()=>setTimeout(()=>{
   queueBackgroundCatalogs();
   void initDb().then(opened=>{db=opened;return restoreAlbumProgress();}).catch(()=>{});

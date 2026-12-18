@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="./assets/fonts/city-sans.css">
   <link rel="stylesheet" href="./styles.css">
   <link rel="preload" href="./data/world-manifest.json" as="fetch" crossorigin>
+  <link rel="preload" href="./data/chunks/-4_1.json" as="fetch" crossorigin>
   <script type="importmap">{"imports":{"three":"./vendor/three/three.module.js","three/addons/":"./vendor/three/addons/"}}</script>
 </head>
 <body>
@@ -101,6 +102,7 @@
       <source media="(max-width: 800px)" srcset="./assets/ui/home/portrait.webp">
       <img src="./assets/ui/home/landscape.webp" alt="" decoding="async" fetchpriority="high">
     </picture>
+    <video id="home-backdrop-video" class="home-backdrop-video" autoplay muted loop playsinline preload="auto" poster="./assets/ui/home/landscape.webp" data-src-landscape="./assets/ui/home/hero-landscape.mp4" data-src-portrait="./assets/ui/home/hero-portrait.mp4" aria-hidden="true" tabindex="-1"></video>
     <header class="home-header">
       <div class="home-brand"><i aria-hidden="true">◆</i><b>方块世界</b><span class="home-brand-sep" aria-hidden="true">·</span><span class="home-brand-city">长沙</span></div>
       <nav class="home-tools" aria-label="首页工具">

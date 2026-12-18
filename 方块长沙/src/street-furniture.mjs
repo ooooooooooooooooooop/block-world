@@ -16,6 +16,86 @@ export const FURNITURE_PROFILES=Object.freeze({
 });
 const bafang='https://www.archina.com/index.php?a=show&g=works&id=5230&m=index';
 export const FURNITURE_LIGHT_PROFILE=Object.freeze({candela:130,color:0xffdfb0,minRange:14,rangeFactor:3,basis:'Controlled night-render estimate in candela; not converted from electrical watts or a measured luminaire distribution'});
+const NIGHT_GLOW_WEATHER_SCALE=Object.freeze({
+ clear:1,
+ mist:.86,
+ rain:.82,
+ fog:.78,
+ storm:.72,
+});
+const NIGHT_AMBER_HEX=Object.freeze({
+ day:FURNITURE_LIGHT_PROFILE.color,
+ dusk:0xffc472,
+ blueHour:0xffcf84,
+ night:0xffd99b,
+ wetSoft:0xf2b86b,
+});
+function smoothstep01(edge0,edge1,value){
+ const t=THREE.MathUtils.clamp((value-edge0)/(edge1-edge0),0,1);
+ return t*t*(3-2*t);
+}
+function lerpHexColor(fromHex,toHex,factor){
+ const t=THREE.MathUtils.clamp(factor,0,1);
+ const fr=(fromHex>>16)&0xff,fg=(fromHex>>8)&0xff,fb=fromHex&0xff;
+ const tr=(toHex>>16)&0xff,tg=(toHex>>8)&0xff,tb=toHex&0xff;
+ const r=Math.round(fr+(tr-fr)*t);
+ const g=Math.round(fg+(tg-fg)*t);
+ const b=Math.round(fb+(tb-fb)*t);
+ return ((r&0xff)<<16)|((g&0xff)<<8)|(b&0xff);
+}
+function resolveWeatherAttenuation(weather){
+ if(typeof weather!=='string')return NIGHT_GLOW_WEATHER_SCALE.clear;
+ const key=weather.trim().toLowerCase();
+ if(!key||key==='clear')return NIGHT_GLOW_WEATHER_SCALE.clear;
+ if(key in NIGHT_GLOW_WEATHER_SCALE)return NIGHT_GLOW_WEATHER_SCALE[key];
+ if(key.includes('storm'))return NIGHT_GLOW_WEATHER_SCALE.storm;
+ if(key.includes('fog'))return NIGHT_GLOW_WEATHER_SCALE.fog;
+ if(key.includes('rain'))return NIGHT_GLOW_WEATHER_SCALE.rain;
+ if(key.includes('mist'))return NIGHT_GLOW_WEATHER_SCALE.mist;
+ return NIGHT_GLOW_WEATHER_SCALE.clear;
+}
+export function evaluateStreetFurnitureNightGlow(hour,weather='clear'){
+ if(typeof hour!=='number'||!Number.isFinite(hour)){
+  return {lampGlow:0,shelterPanelGlow:0,bollardGlow:0,amberTintHex:NIGHT_AMBER_HEX.day};
+ }
+ const h=((hour%24)+24)%24;
+ const weatherScale=resolveWeatherAttenuation(weather);
+ let lampFactor=0,shelterFactor=0,bollardFactor=0;
+ if(h>=12){
+  lampFactor=smoothstep01(17.5,19.4,h);
+  shelterFactor=smoothstep01(17.45,19.2,h);
+  bollardFactor=smoothstep01(17.55,19.3,h);
+ }else{
+  const dawn=1-smoothstep01(5.5,7.2,h);
+  lampFactor=dawn;
+  shelterFactor=dawn;
+  bollardFactor=dawn;
+ }
+ const lampGlow=THREE.MathUtils.clamp(lampFactor*.96*weatherScale,0,1);
+ const shelterPanelGlow=THREE.MathUtils.clamp(shelterFactor*.78*weatherScale,0,1);
+ const bollardGlow=THREE.MathUtils.clamp(bollardFactor*.84*weatherScale,0,1);
+ let amberTintHex=NIGHT_AMBER_HEX.day;
+ if(lampGlow>0||shelterPanelGlow>0||bollardGlow>0){
+  if(h>=17.45&&h<19.05){
+   amberTintHex=lerpHexColor(NIGHT_AMBER_HEX.dusk,NIGHT_AMBER_HEX.blueHour,smoothstep01(17.5,19.05,h));
+  }else if(h>=19.05&&h<=20.0){
+   amberTintHex=lerpHexColor(NIGHT_AMBER_HEX.blueHour,NIGHT_AMBER_HEX.night,smoothstep01(19.05,20.0,h));
+  }else if(h>5.5&&h<7.2){
+   amberTintHex=lerpHexColor(NIGHT_AMBER_HEX.night,NIGHT_AMBER_HEX.dusk,smoothstep01(5.5,7.2,h));
+  }else{
+   amberTintHex=NIGHT_AMBER_HEX.night;
+  }
+  if(weatherScale<1){
+   amberTintHex=lerpHexColor(amberTintHex,NIGHT_AMBER_HEX.wetSoft,.22);
+  }
+ }
+ return {
+  lampGlow,
+  shelterPanelGlow,
+  bollardGlow,
+  amberTintHex:THREE.MathUtils.clamp(amberTintHex|0,0,0xffffff),
+ };
+}
 export const FURNITURE_VARIANTS=Object.freeze({
  'slatted-bench':Object.freeze({id:'slatted-bench',kind:'bench',form:'slatted',armrests:false,basis:'Generic editable estimate; no observed frame or material claim'}),
  'park-armrest-bench':Object.freeze({id:'park-armrest-bench',kind:'bench',form:'slatted',armrests:true,source:bafang,basis:'Completed park photo: timber slats, metal frame and armrests; dimensions reconstructed'}),
@@ -192,10 +272,14 @@ export function groundFurniture(object,heightAt){
  if(!samples.length)return object;
  const floor=Math.max(...samples);return{...object,y:floor,support:{basis:'current terrain / surface estimate; level framed seats, terrain-following continuous seat walls',bottomOffsets:Object.fromEntries(Object.entries(bottoms).map(([i,y])=>[i,y-floor])),panelOffsets:Object.fromEntries(Object.entries(panels).map(([i,y])=>[i,y-floor])),range:floor-Math.min(...samples)}};
 }
-export function furnitureEmitters(object){
+export function furnitureEmitters(object,options){
  if(object.kind!=='lamp')return[];const c=Math.cos(object.yaw),s=Math.sin(object.yaw),light={...FURNITURE_LIGHT_PROFILE,...object.photometry};
  if(!Number.isFinite(light.candela)||light.candela<0||!Number.isInteger(light.color)||light.color<0||light.color>0xffffff||![light.minRange,light.rangeFactor].every(v=>Number.isFinite(v)&&v>0))throw new RangeError('Invalid furniture photometry');
- return furnitureParts(object).filter(p=>p.role==='light').map((p,i)=>{const[x,y,z]=p.position;return{id:object.id+':head:'+i,environmentId:object.id,x:object.x+c*x+s*z,y:object.y+y-p.size[1]/2-.015,z:object.z-s*x+c*z,color:light.color,intensity:light.candela,units:'candela',range:Math.max(light.minRange,object.dimensions.height*(object.scale??1)*light.rangeFactor),basis:light.basis+'; position derived from finished emitting face'}});
+ const nightGlow=options&&(options.hour!==undefined||options.weather!==undefined)
+  ?evaluateStreetFurnitureNightGlow(options.hour,options.weather):null;
+ const emitterColor=nightGlow?nightGlow.amberTintHex:light.color;
+ const emitterIntensity=nightGlow?light.candela*nightGlow.lampGlow:light.candela;
+ return furnitureParts(object).filter(p=>p.role==='light').map((p,i)=>{const[x,y,z]=p.position;return{id:object.id+':head:'+i,environmentId:object.id,x:object.x+c*x+s*z,y:object.y+y-p.size[1]/2-.015,z:object.z-s*x+c*z,color:emitterColor,intensity:emitterIntensity,units:'candela',range:Math.max(light.minRange,object.dimensions.height*(object.scale??1)*light.rangeFactor),basis:light.basis+'; position derived from finished emitting face'}});
 }
 
 const designs = {
@@ -368,9 +452,17 @@ export function createStreetCornerBatches(worldRoot,context){
   dirty=true;
  }
  let lastFrame;
+ function applyNightGlow(hour,weather='clear'){
+  const state=evaluateStreetFurnitureNightGlow(hour,weather);
+  const combined=THREE.MathUtils.clamp(state.shelterPanelGlow*.5+state.lampGlow*.35+state.bollardGlow*.15,0,1);
+  window.emissive.setHex(state.amberTintHex);
+  window.emissiveIntensity=combined>0?THREE.MathUtils.lerp(.06,2.65,combined):0;
+  return state;
+ }
  function sync(frame){
   if(disposed)return;
   lastFrame=frame;
+  if(frame&&Number.isFinite(frame.hour))applyNightGlow(frame.hour,frame.weather);
   const {cameraWorld,quality='medium'}=frame;
   const visible=[];
   for(const items of owners.values())for(const item of items){
@@ -410,7 +502,13 @@ export function createStreetCornerBatches(worldRoot,context){
   mount,
   release(owner){if(owners.delete(owner)){dirty=true;if(lastFrame)sync(lastFrame);}},
   sync,
-  setGlow(glow){window.emissiveIntensity=THREE.MathUtils.lerp(.06,3,THREE.MathUtils.clamp(glow,0,1));},
+  setNightGlow:applyNightGlow,
+  setGlow(glow){
+   if(glow&&typeof glow==='object'){applyNightGlow(glow.hour,glow.weather);return;}
+   const level=Number.isFinite(glow)?THREE.MathUtils.clamp(glow,0,1):0;
+   window.emissive.setHex(level>0?NIGHT_AMBER_HEX.night:0xffffff);
+   window.emissiveIntensity=THREE.MathUtils.lerp(.06,3,level);
+  },
   dispose(){
    if(disposed)return;
    disposed=true;owners.clear();lastFrame=null;

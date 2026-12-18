@@ -62,6 +62,163 @@ function toLateNightAxis(hour) {
   return hour < 7.5 ? hour + 24 : hour;
 }
 
+function normalizeScheduleKind(kind) {
+  if (typeof kind !== 'string') return 'residential';
+  const key = kind.trim().toLowerCase();
+  if (key === 'office' || key === 'work' || key === 'tower') return 'office';
+  if (
+    key === 'shop' ||
+    key === 'commercial' ||
+    key === 'retail' ||
+    key === 'store' ||
+    key === 'supper' ||
+    key === 'tea'
+  ) {
+    return 'shop';
+  }
+  return 'residential';
+}
+
+function resolveRainFactor(weatherInput) {
+  if (weatherInput == null) return 0;
+  if (typeof weatherInput === 'number') {
+    return Number.isFinite(weatherInput) ? clamp01(weatherInput) : 0;
+  }
+  if (typeof weatherInput === 'object') {
+    for (const key of ['rainIntensity', 'raininess', 'rain', 'precipitation']) {
+      if (Number.isFinite(weatherInput[key])) {
+        return clamp01(weatherInput[key]);
+      }
+    }
+    for (const key of ['type', 'condition', 'weather', 'label']) {
+      if (typeof weatherInput[key] === 'string') {
+        return resolveRainFactor(weatherInput[key]);
+      }
+    }
+    return 0;
+  }
+  if (typeof weatherInput !== 'string') return 0;
+  const key = weatherInput.trim().toLowerCase().replace(/[\s-]+/g, '_');
+  if (!key || key === 'clear' || key === 'sunny' || key === 'fair') return 0;
+  if (key === 'cloudy' || key === 'overcast') return 0.08;
+  if (key === 'fog' || key === 'mist' || key === 'haze') return 0.18;
+  if (key === 'drizzle' || key === 'light_rain') return 0.45;
+  if (key === 'rain' || key === 'rainy' || key === 'moderate_rain' || key === 'showers') return 0.75;
+  if (key === 'heavy_rain' || key === 'storm' || key === 'thunderstorm' || key === 'downpour') return 1.0;
+  return 0;
+}
+
+const SCHEDULE_STYLE = Object.freeze({
+  residential: Object.freeze({
+    warmth: 0.9,
+    tintLinear: Object.freeze([1.0, 0.72, 0.36]),
+    rainDrop: 0.12,
+  }),
+  office: Object.freeze({
+    warmth: 0.42,
+    tintLinear: Object.freeze([0.98, 0.94, 0.86]),
+    rainDrop: 0.1,
+  }),
+  shop: Object.freeze({
+    warmth: 0.88,
+    tintLinear: Object.freeze([1.0, 0.76, 0.4]),
+    rainDrop: 0.24,
+  }),
+});
+
+/**
+ * Evaluates Changsha urban window-life schedule for residential, office, and street shop buildings.
+ * Returns finite, bounded intensities with daytime [9.0, 17.0] strictly at 0.
+ */
+export function evaluateWindowLifeSchedule(hourInput, weatherInput = 'clear', kindInput = 'residential') {
+  const hour = sanitizeHour(hourInput);
+  const kind = normalizeScheduleKind(kindInput);
+  const rainFactor = resolveRainFactor(weatherInput);
+  const style = SCHEDULE_STYLE[kind];
+
+  let baseIntensity = 0;
+  if (hour >= 7.5 && hour <= 17.0) {
+    baseIntensity = 0;
+  } else {
+    const h = toLateNightAxis(hour);
+    if (kind === 'office') {
+      if (h < 18.0) {
+        baseIntensity = lerp(0, 0.82, smoothstep(17.0, 18.0, h));
+      } else if (h <= 19.5) {
+        baseIntensity = lerp(0.82, 0.96, smoothstep(18.0, 19.5, h));
+      } else if (h <= 21.0) {
+        baseIntensity = lerp(0.96, 0.88, smoothstep(19.5, 21.0, h));
+      } else if (h <= 22.0) {
+        baseIntensity = lerp(0.88, 0.42, smoothstep(21.0, 22.0, h));
+      } else if (h <= 24.0) {
+        baseIntensity = lerp(0.42, 0.08, smoothstep(22.0, 24.0, h));
+      } else if (h <= 26.0) {
+        baseIntensity = lerp(0.08, 0.03, (h - 24.0) / 2.0);
+      } else {
+        baseIntensity = lerp(0.03, 0.0, smoothstep(26.0, 31.5, h));
+      }
+    } else if (kind === 'shop') {
+      if (h < 18.0) {
+        baseIntensity = lerp(0, 0.88, smoothstep(17.0, 18.0, h));
+      } else if (h <= 21.5) {
+        baseIntensity = lerp(0.88, 1.0, smoothstep(18.0, 21.5, h));
+      } else if (h <= 23.5) {
+        baseIntensity = lerp(1.0, 0.9, smoothstep(21.5, 23.5, h));
+      } else if (h <= 26.0) {
+        baseIntensity = lerp(0.9, 0.32, smoothstep(23.5, 26.0, h));
+      } else if (h <= 29.0) {
+        baseIntensity = lerp(0.32, 0.08, smoothstep(26.0, 29.0, h));
+      } else {
+        baseIntensity = lerp(0.08, 0.0, smoothstep(29.0, 31.5, h));
+      }
+    } else {
+      // residential: 18.5h-22.5h warmest amber peak (19.05h blue hour already >= 0.90), 23.0h-02.0h gradual turn-off
+      if (h < 18.5) {
+        baseIntensity = lerp(0, 0.78, smoothstep(17.0, 18.5, h));
+      } else if (h <= 19.05) {
+        baseIntensity = lerp(0.78, 0.92, smoothstep(18.5, 19.05, h));
+      } else if (h <= 20.5) {
+        baseIntensity = lerp(0.92, 1.0, smoothstep(19.05, 20.5, h));
+      } else if (h <= 22.5) {
+        baseIntensity = lerp(1.0, 0.96, (h - 20.5) / 2.0);
+      } else if (h <= 23.0) {
+        baseIntensity = lerp(0.96, 0.78, smoothstep(22.5, 23.0, h));
+      } else if (h <= 26.0) {
+        const t = (h - 23.0) / 3.0;
+        baseIntensity = lerp(0.78, 0.12, 0.35 * t + 0.65 * smoothstep(0, 1, t));
+      } else if (h <= 29.0) {
+        baseIntensity = lerp(0.12, 0.06, (h - 26.0) / 3.0);
+      } else {
+        baseIntensity = lerp(0.06, 0.0, smoothstep(29.0, 31.5, h));
+      }
+    }
+  }
+
+  const weatherAttenuation = Math.round((1 - style.rainDrop * rainFactor) * 1e4) / 1e4;
+  const intensity = clamp01(Math.round(baseIntensity * weatherAttenuation * 1e4) / 1e4);
+  const occupancy = clamp01(Math.round(baseIntensity * (1 - 0.08 * rainFactor) * 1e4) / 1e4);
+
+  let phase = 'day';
+  if (hour >= 7.5 && hour < 17.0) phase = 'day';
+  else if (hour >= 17.0 && hour < 18.75) phase = 'dusk';
+  else if (hour >= 18.75 && hour < 19.75) phase = 'blue-hour';
+  else if (hour >= 19.75 && hour < 23.0) phase = 'prime';
+  else if (hour >= 23.0 || hour < 4.5) phase = 'late-night';
+  else phase = 'dawn';
+
+  return Object.freeze({
+    kind,
+    hour,
+    phase,
+    rainFactor,
+    weatherAttenuation,
+    occupancy,
+    intensity,
+    warmth: style.warmth,
+    tintLinear: style.tintLinear,
+  });
+}
+
 function hashIdUint32(text) {
   let h = 2166136261 >>> 0;
   for (let i = 0; i < text.length; i++) {
@@ -304,6 +461,13 @@ export function sampleWindowLifeVignette(buildingId, options = {}) {
     ? evaluateSupperGroundRetention(hour, family).rateMultiplier
     : evaluateFloorTurnoffWeight(hour, f, totalFloors, family);
 
+  const scheduleKind = isGround || family === 'commercial'
+    ? 'shop'
+    : family === 'office'
+      ? 'office'
+      : 'residential';
+  const schedule = evaluateWindowLifeSchedule(hour, opts.weather, scheduleKind);
+
   const supper = isGround ? evaluateSupperGroundRetention(hour, family) : { active: false, rateMultiplier: 0 };
   const cleaning = family === 'office'
     ? evaluateOfficeCleaningSweep(idText, hour, totalFloors)
@@ -344,9 +508,14 @@ export function sampleWindowLifeVignette(buildingId, options = {}) {
     baseRgb = baseRgb.map((c, i) => lerp(c, swatch.linearTint[i], swatch.opacity));
   }
 
-  const intensity = lit
+  const scheduleGain = schedule.intensity <= 0
+    ? 0
+    : lerp(0.55, 1.08, schedule.intensity) * schedule.weatherAttenuation;
+
+  const intensity = lit && scheduleGain > 0
     ? Math.round(
         profile.emissiveIntensity *
+        scheduleGain *
         (isCleaningFloor ? cleaning.intensityBoost : 1.0) *
         (curtainBlocked ? profile.curtain.translucency : 1.0) *
         1e4,
@@ -397,6 +566,7 @@ export function sampleWindowLifeVignette(buildingId, options = {}) {
       intensityBoost: isCleaningFloor ? cleaning.intensityBoost : 0,
     }),
     rooftopProgram,
+    schedule,
     intensity,
     emissiveLinear,
   });
