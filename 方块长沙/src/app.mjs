@@ -55,7 +55,6 @@ import {applyHudEntryMap} from './hud-entry-map.mjs';
 import {placeBasisCopy,renderBasisDisclosure} from './place-basis-copy.mjs';
 import {buildEmoteWheel} from './emote-wheel-ui.mjs';
 import {buildPisTicker} from './transit-pis-hud.mjs';
-import {buildHomeLivingCard,buildPrecinctActivityCard,buildTransitRideCard} from './expansion-panels-ui.mjs';
 import {expandRuntimePois} from './pois-slim.mjs';
 import {createChunkedBuildingExteriorResolver} from './building-exteriors.mjs';
 import {EMOTES} from './social-emotes.mjs';
@@ -243,7 +242,8 @@ let walletTicker=null,walletTickerLast=0;
 let audioEventBridge=null,audioBridgeLast=0,lastVignetteFeed=0,lastPisFeed=0,lastStallFeed=0,stallFeedSignature='',foodFeedSignature='',foodFeedSeq=0;
 let emoteWheel=null,emoteConsent=null,emotePointer=null;
 let pisTicker=null,pisLastRefresh=0;
-let expansionDrawer=null,expansionPanels=null;
+let expansionDrawer=null,expansionPanels=null,expansionPanelsUiPromise=null;
+function loadExpansionPanelsUi(){return expansionPanelsUiPromise??=import('./expansion-panels-ui.mjs');}
 function silenceToastAria(el){
   if(!el)return;
   if(typeof el.removeAttribute==='function')el.removeAttribute('role');
@@ -1885,7 +1885,18 @@ async function start(){
       setWelcomeEntryDisabled(false);
     }
   }
-  if(!appSuspended){enterWorld();saveProgress();}
+  if(!appSuspended){
+    if(world?.ensureSpawnChunkHydrated){
+      setWelcomeEntryDisabled(true);
+      let hydrated=false;
+      try{hydrated=Boolean(await world.ensureSpawnChunkHydrated());}
+      catch{hydrated=false;}
+      finally{setWelcomeEntryDisabled(false);}
+      if(!hydrated||appSuspended){toast(t('起点地形暂未就绪，请稍后重试。'),{safety:true});return;}
+    }
+    enterWorld();
+    saveProgress();
+  }
 }
 async function continueJourney(){
   if(!activityAllowed('load_save'))return;
@@ -1906,7 +1917,7 @@ async function continueJourney(){
     if(savedVehicle&&ownsVehicle)await scooterSession.select(savedVehicle,{restore:true});
     const resume=changed?{...eligibleState,x:manifest.start.x,z:manifest.start.z,y:undefined,
       yaw:0,pitch:-.12,mobility:{distanceRidden:state.mobility?.distanceRidden}}:eligibleState;
-    world.setWelcomePreview?.(false);
+    world.setWelcomePreview?.(false,{skipSpawnHydrate:true});
     const safeStart=changed?world.getState():null;
     let restored=await world.restore(resume);
     if(changed&&!restored){
@@ -4781,7 +4792,7 @@ function mountV7Overlays(){
       host.appendChild(emoteWheel.el);
     }catch{emoteWheel=null;}
   }
-  if(!expansionPanels&&typeof buildTransitRideCard==='function'&&typeof buildHomeLivingCard==='function'&&typeof buildPrecinctActivityCard==='function'){
+  if(!expansionPanels){
     try{
       const drawer=document.createElement('aside');
       drawer.id='v7-expansion-drawer';
@@ -4812,7 +4823,13 @@ function mountV7Overlays(){
         for(const [k,btn] of tabButtons){
           btn.dataset.active=k===targetKind?'true':'false';
         }
-        const bridges=world?.getExpansionBridges?.()??null;
+        const [uiMod,bridges]=await Promise.all([
+          loadExpansionPanelsUi(),
+          world?.ensureExpansionBridgesLoaded
+            ?world.ensureExpansionBridgesLoaded()
+            :Promise.resolve(world?.getExpansionBridges?.()??null),
+        ]);
+        const {buildTransitRideCard,buildHomeLivingCard,buildPrecinctActivityCard}=uiMod;
         const store=scooterSession?.store??null;
         let card=null;
         if(targetKind==='transit'){
@@ -5413,7 +5430,10 @@ async function boot(){try{
  const environmentObjectsPromise=fetch('./data/environment-objects.json')
   .then(async r=>r.ok?{ok:true,bytes:await r.arrayBuffer()}:{ok:false})
   .catch(error=>({ok:false,error}));
- const spawnPrefetch=manifestPromise.then(prefetchSpawnChunk).catch(()=>null);
+ const spawnPrefetch=manifestPromise.then(m=>{
+  const size=Number(m?.chunkSize)||1024;
+  return m?.chunks?.['-4_1']?prefetchSpawnChunk({...m,start:{x:-4*size,z:1*size}}):null;
+ }).catch(()=>null);
  const fontsPromise=loadCityFonts();
  void fontsPromise.catch(()=>{});
  void loadOptionalJson('./data/pack6-art.json',validPack6Art).then(data=>{

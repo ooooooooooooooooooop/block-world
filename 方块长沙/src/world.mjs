@@ -127,10 +127,6 @@ import {applyEmotePose,createPairConsent,getEmote,sampleEmotePose,sampleFaceFram
 import {buildAnnouncement,computeNextArrivals,describeForScreenReader,layoutPisBoard} from './transit-pis.mjs';
 import {createWorldEmotePisBridge} from './world-emote-pis-bridge.mjs';
 import {createWorldAmbientTransitBridge} from './world-ambient-transit-bridge.mjs';
-import {createTransitRideBridge} from './transit-ride-bridge.mjs';
-import {createHomeLivingBridge} from './home-living-bridge.mjs';
-import {createIntercityRailBridge} from './intercity-rail-bridge.mjs';
-import {createPrecinctLifeBridge} from './precinct-life-bridge.mjs';
 import {COURT_TRANSIT} from './wuyi-transit.mjs';
 import {inPolygon} from './wuyi-site.mjs';
 import {clampCameraPitch,createThirdPersonRig,createPassageCameraClearance,snapshotCameraOccluders,compactDetachedCameraOccluders,nearCameraOccluders,portraitFraming,createWalkingStride,STREET_ORBIT_METRES,PHOTO_ORBIT_METRES} from './camera-rig.mjs';
@@ -2525,28 +2521,67 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   });
   worldRoot.add(oldStreetStalls.root);
   const ambientTransitBridge=createWorldAmbientTransitBridge({parent:worldRoot,quality:qualityMode});
-  const transitRideBridge=createTransitRideBridge({scene:worldRoot,groundAt:fxGroundAt});
-  const homeLivingBridge=createHomeLivingBridge({THREE,parent:worldRoot});
-  let intercityRailBridge=null;
-  function ensureIntercityRailBridge(){
-    if(!intercityRailBridge&&!disposed){
-      intercityRailBridge=createIntercityRailBridge({parent:worldRoot});
-    }
-    return intercityRailBridge;
+  let expansionBridges=null;
+  let expansionBridgesPromise=null;
+  function disposeExpansionBridges(bridges){
+    if(!bridges)return;
+    bridges.transit?.dispose?.();
+    bridges.homeLiving?.dispose?.();
+    bridges.intercity?.dispose?.();
+    bridges.precincts?.dispose?.();
   }
-  const precinctLifeBridge=createPrecinctLifeBridge({THREE,parent:worldRoot,sampleGroundY:fxGroundAt});
+  function ensureExpansionBridgesLoaded(){
+    if(disposed)return Promise.resolve(null);
+    if(expansionBridges)return Promise.resolve(expansionBridges);
+    if(!expansionBridgesPromise){
+      expansionBridgesPromise=Promise.all([
+        import('./transit-ride-bridge.mjs'),
+        import('./home-living-bridge.mjs'),
+        import('./intercity-rail-bridge.mjs'),
+        import('./precinct-life-bridge.mjs'),
+      ]).then(([transitMod,homeLivingMod,intercityMod,precinctsMod])=>{
+        if(disposed){
+          expansionBridgesPromise=null;
+          return null;
+        }
+        const created={
+          transit:transitMod.createTransitRideBridge({scene:worldRoot,groundAt:fxGroundAt}),
+          homeLiving:homeLivingMod.createHomeLivingBridge({THREE,parent:worldRoot}),
+          intercity:intercityMod.createIntercityRailBridge({parent:worldRoot}),
+          precincts:precinctsMod.createPrecinctLifeBridge({THREE,parent:worldRoot,sampleGroundY:fxGroundAt}),
+        };
+        if(disposed){
+          disposeExpansionBridges(created);
+          expansionBridgesPromise=null;
+          return null;
+        }
+        expansionBridges=created;
+        return expansionBridges;
+      }).catch(error=>{
+        expansionBridgesPromise=null;
+        throw error;
+      });
+    }
+    return expansionBridgesPromise;
+  }
   function updateExpansionBridges(dt){
     if(disposed)return;
-    if(transitRideBridge.getActiveMode()!=='none'){
-      transitRideBridge.step(dt);
+    if(!expansionBridges){
+      if(!welcomePreview&&!expansionBridgesPromise){
+        void ensureExpansionBridgesLoaded().catch(()=>{});
+      }
+      return;
     }
-    if(homeLivingBridge.getHomeState().mounted){
-      homeLivingBridge.update(dt);
+    if(expansionBridges.transit.getActiveMode()!=='none'){
+      expansionBridges.transit.step(dt);
+    }
+    if(expansionBridges.homeLiving.getHomeState().mounted){
+      expansionBridges.homeLiving.update(dt);
     }
     if(!welcomePreview){
       const currentHour=Number.isFinite(clockSample?.hour)?clockSample.hour:clock.hour;
-      ensureIntercityRailBridge()?.update(dt,{clockHour:currentHour,weather});
-      precinctLifeBridge.update(player);
+      expansionBridges.intercity?.update(dt,{clockHour:currentHour,weather});
+      expansionBridges.precincts.update(player);
     }
   }
   let activeSocialEmote=null;
@@ -4649,6 +4684,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       console.warn('Venue preparation failed',error);
       return false;
     }
+    spawnChunkHydrated=true;
+    spawnChunkHydratePromise=null;
     travelVersion++;
     for(const point of [position,...getVenue(ticket.venueId).outdoorReturnPoints]){
       for(const key of supportChunkKeys(point.x,point.z))if(entries.has(key))venueSupports.add(key);
@@ -6364,12 +6401,62 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     }
   }
 
+  let spawnChunkHydrated = true;
+  let spawnChunkHydratePromise = null;
+  function hydrateSpawnChunk() {
+    if (spawnChunkHydrated || disposed) return Promise.resolve(true);
+    if (spawnChunkHydratePromise) return spawnChunkHydratePromise;
+    const hydrateVersion = travelVersion;
+    const [ix, iz] = toIndex(player.x, player.z);
+    const key = `${ix}_${iz}`;
+    spawnChunkHydratePromise = loadChunkKey(key, true).then((entry) => {
+      if (disposed || spawnChunkHydrated || travelVersion !== hydrateVersion || keyAt(player.x, player.z) !== key) {
+        spawnChunkHydratePromise = null;
+        return false;
+      }
+      const groundY = sampleTerrain(entry, player.x, player.z);
+      if (groundY == null) {
+        blocked = {
+          code: chunkSources[key] ? 'start-chunk-invalid' : 'start-chunk-missing',
+          key,
+          message: chunkSources[key] ? '起点地形未能加载，无法安全移动。' : `起点分块 ${key} 不在 manifest 中，无法安全移动。`,
+        };
+        emitNotice(blocked.message, blocked);
+        spawnChunkHydratePromise = null;
+        return false;
+      }
+      spawnChunkHydrated = true;
+      blocked = null;
+      player.y = groundY;
+      player.groundY = groundY;
+      player.safe = { x: player.x, y: groundY, z: player.z };
+      playerMade.root.position.set(player.x, player.y, player.z);
+      playerMade.root.rotation.y = -player.yaw;
+      spawnNpcs(entry);
+      requestNeighborhood();
+      streetToyContext();
+      updateCamera(0, true);
+      notifyState(true);
+      return true;
+    }).catch((error) => {
+      spawnChunkHydratePromise = null;
+      throw error;
+    });
+    return spawnChunkHydratePromise;
+  }
+
   function setWelcomePreview(active, options = undefined) {
     const next=Boolean(active);
     const changed=next!==welcomePreview;
     welcomePreview=next;
     if((changed || (next && (!welcomeSavedState || options))) && typeof syncWelcomeDirectorState==='function'){
       syncWelcomeDirectorState(next, options);
+    }
+    if (!next && !disposed) {
+      if (!spawnChunkHydrated && !options?.skipSpawnHydrate) {
+        void hydrateSpawnChunk().catch(()=>{});
+      }
+      void ensureExpansionBridgesLoaded().catch(()=>{});
     }
     syncPlayerVisibility(photoMode?(photoOptions.view||'first'):cameraMode,cameraRig.getEvidence());
   }
@@ -7646,6 +7733,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   function setRoute(route) {
     if (routeLine) { worldRoot.remove(routeLine); disposeTree(routeLine); routeLine = null; }
     routePoints = route?.reachable && Array.isArray(route.points) ? route.points.map(point3).filter((p) => [p.x, p.y, p.z].every(Number.isFinite)) : [];
+    spawnChunkHydrated=true;
+    spawnChunkHydratePromise=null;
     travelVersion++;
     routeSuffix=new Array(routePoints.length).fill(0);
     for(let i=routePoints.length-2;i>=0;i--){
@@ -7866,6 +7955,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     exitStreetPlay();
     holdStreetItem(null);
     streetLineTime=bitePuff=benchBlend=0;
+    spawnChunkHydrated=true;
+    spawnChunkHydratePromise=null;
     travelVersion++;
     streaming.clearStartup();
     vehiclePositionReset();
@@ -8011,10 +8102,12 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     worldRoot.remove(oldStreetStalls.root);oldStreetStalls.dispose();
     emotePisBridge.dispose();
     ambientTransitBridge.dispose();
-    transitRideBridge.dispose();
-    homeLivingBridge.dispose();
-    intercityRailBridge?.dispose();
-    precinctLifeBridge.dispose();
+    if(expansionBridges){
+      disposeExpansionBridges(expansionBridges);
+      expansionBridges=null;
+    }
+    expansionBridgesPromise=null;
+    spawnChunkHydratePromise=null;
     wave6TransitPisLive=null;wave6TransitPisLastRefreshS=-Infinity;
     gradingModels.clear();
     contactShadows.dispose();
@@ -8047,20 +8140,42 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     player.x = Number(start.x); player.z = Number(start.z);
     if(inWuyi(player.x,player.z))player.yaw=wuyiStart.yaw;
     const [ix, iz] = toIndex(player.x, player.z);
-    const entry = await loadChunkKey(`${ix}_${iz}`,true);
-    const groundY = sampleTerrain(entry, player.x, player.z);
-    if (groundY == null) {
-      blocked = { code: chunkSources[`${ix}_${iz}`] ? 'start-chunk-invalid' : 'start-chunk-missing', key: `${ix}_${iz}`,
-        message: chunkSources[`${ix}_${iz}`] ? '起点地形未能加载，无法安全移动。' : `起点分块 ${ix}_${iz} 不在 manifest 中，无法安全移动。` };
-      emitNotice(blocked.message, blocked);
-    } else {
-      player.y = groundY; player.groundY = groundY; player.safe = { x: player.x, y: groundY, z: player.z };
+    const startKey = `${ix}_${iz}`;
+    const welcomeChunkKey = WELCOME_DIRECTOR_CONFIG.requiredChunk;
+    if (welcomePreview && canUseWelcomeDirector() && chunkSources[welcomeChunkKey] && welcomeChunkKey !== startKey) {
+      spawnChunkHydrated = false;
+      const fallbackY = Number.isFinite(manifest?.origin?.y)
+        ? Number(manifest.origin.y)
+        : (Number.isFinite(start.y) ? Number(start.y) : 35);
+      player.y = fallbackY;
+      player.groundY = fallbackY;
+      player.safe = { x: player.x, y: fallbackY, z: player.z };
       playerMade.root.position.set(player.x, player.y, player.z);
-      spawnNpcs(entry);
-    playerMade.root.rotation.y=-player.yaw;
-      if(frameScheduler||typeof startupWindow?.requestAnimationFrame==='function')streaming.beginStartup(entry.key);
+      playerMade.root.rotation.y = -player.yaw;
+      const welcomeEntry = await loadChunkKey(welcomeChunkKey, true);
+      if (welcomeEntry && (frameScheduler || typeof startupWindow?.requestAnimationFrame === 'function')) {
+        streaming.beginStartup(welcomeEntry.key);
+      }
       requestNeighborhood(); streetToyContext(); updateCamera();
+    } else {
+      const entry = await loadChunkKey(startKey,true);
+      const groundY = sampleTerrain(entry, player.x, player.z);
+      if (groundY == null) {
+        blocked = { code: chunkSources[startKey] ? 'start-chunk-invalid' : 'start-chunk-missing', key: startKey,
+          message: chunkSources[startKey] ? '起点地形未能加载，无法安全移动。' : `起点分块 ${startKey} 不在 manifest 中，无法安全移动。` };
+        emitNotice(blocked.message, blocked);
+      } else {
+        player.y = groundY; player.groundY = groundY; player.safe = { x: player.x, y: groundY, z: player.z };
+        playerMade.root.position.set(player.x, player.y, player.z);
+        spawnNpcs(entry);
+        playerMade.root.rotation.y=-player.yaw;
+        if(frameScheduler||typeof startupWindow?.requestAnimationFrame==='function')streaming.beginStartup(entry.key);
+        requestNeighborhood(); streetToyContext(); updateCamera();
+      }
     }
+  }
+  if (!welcomePreview) {
+    void ensureExpansionBridgesLoaded().catch(()=>{});
   }
   syncRealtimeClock(undefined, false);
   syncG4Environment(0);
@@ -8099,12 +8214,15 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   function controls(){
     const api={ update, render, resize, pumpStreaming:pumpStreaming, retryStreaming, setWelcomePreview, hasBuiltNeighborhood:()=>neighborhood.size>0 && [...neighborhood].every(key=>entries.has(key)), quickTravelTo, setClockHour, resetRealtimeClock, setClockPlaying:setTimeFlow, setTimeMode:setTime, planWuyiReturnToSurface, requestBikeToggle, ringBikeBell, requestBikeDismount, planWalkingRoute, planPlaceRoute, stopMovement, setCameraFov, setPhotoAspect, setTime, setTimeFlow, setTimeOfDay, restoreClock:restoreClockState, setClockSuspended(value){clockSuspended=Boolean(value);}, setWeather, setQuality, setCameraMode, setPhotoMode, setPhotoView, setPlayerAppearance, endInteraction, capture, setRoute, setAutoWalk, restore, interact, dispose };
     Object.defineProperty(api,'getExpansionBridges',{
-      value:()=>({
-        transit:transitRideBridge,
-        homeLiving:homeLivingBridge,
-        get intercity(){return ensureIntercityRailBridge();},
-        precincts:precinctLifeBridge,
-      }),
+      value:()=>expansionBridges,
+      enumerable:false,
+    });
+    Object.defineProperty(api,'ensureExpansionBridgesLoaded',{
+      value:ensureExpansionBridgesLoaded,
+      enumerable:false,
+    });
+    Object.defineProperty(api,'ensureSpawnChunkHydrated',{
+      value:hydrateSpawnChunk,
       enumerable:false,
     });
     return api;

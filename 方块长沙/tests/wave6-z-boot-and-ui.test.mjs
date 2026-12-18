@@ -58,9 +58,6 @@ function makeVmContext(overrides = {}) {
     formatCoins: n => `${n} 元`,
     expandRuntimePois,
     createChunkedBuildingExteriorResolver,
-    buildTransitRideCard,
-    buildHomeLivingCard,
-    buildPrecinctActivityCard,
     ...overrides,
   };
 }
@@ -327,6 +324,8 @@ test('mountV7Overlays wires expansion panels on-demand without innerHTML or welc
   const win = {};
   let boardBusCalled = 0;
   let drawDialectCalled = 0;
+  let dynamicImportCount = 0;
+  let bridgesLoadCount = 0;
   const ctx = makeVmContext({
     document: doc,
     window: win,
@@ -336,58 +335,74 @@ test('mountV7Overlays wires expansion panels on-demand without innerHTML or welc
     EMOTES: [],
   });
 
+  const vmBody = bodySource.replace(
+    "import('./expansion-panels-ui.mjs')",
+    '_importExpansionPanelsUi()',
+  );
   runInNewContext(
-    `${bodySource}
+    `${vmBody}
+     const __bridges = {
+       transit: {
+         getSnapshot: () => ({ active: false, mode: 'none' }),
+         boardBus: () => { _boardBusCalled(); return { ok: true }; },
+         boardMetro: () => ({ ok: true }),
+         skipToNextStop: () => ({ ok: true }),
+         alight: async () => ({ ok: true }),
+       },
+       intercity: {
+         getSnapshot: () => ({ activeMode: 'none', maglev: { status: 'idle' } }),
+         startMaglevTrip: async () => ({ ok: true }),
+       },
+       homeLiving: {
+         getHomeState: () => ({ mounted: true, homeId: 'wuyi-studio' }),
+         getToysState: () => ({ dialect: null, chime: {}, spinner: {} }),
+         drawDialectSlip: () => { _drawDialectCalled(); return { phrase: '霸得蛮' }; },
+         pluckChime: () => ({}),
+         spinSnackWheel: () => ({}),
+         syncPlacements: () => {},
+         toggleFurnitureInteraction: () => {},
+       },
+       precincts: {
+         update: () => ({ nearestPrecinct: null }),
+         shootBasketball: () => ({ ok: true }),
+         runTrack400m: () => ({ ok: true }),
+         quoteHospitalSupply: () => ({ ok: true, totalYuan: 5 }),
+         triggerHospitalExperience: () => ({ ok: true }),
+       },
+     };
      world = {
        getState: () => ({ x: 0, z: 0 }),
-       getExpansionBridges: () => ({
-         transit: {
-           getSnapshot: () => ({ active: false, mode: 'none' }),
-           boardBus: () => { _boardBusCalled(); return { ok: true }; },
-           boardMetro: () => ({ ok: true }),
-           skipToNextStop: () => ({ ok: true }),
-           alight: async () => ({ ok: true }),
-         },
-         intercity: {
-           getSnapshot: () => ({ activeMode: 'none', maglev: { status: 'idle' } }),
-           startMaglevTrip: async () => ({ ok: true }),
-         },
-         homeLiving: {
-           getHomeState: () => ({ mounted: true, homeId: 'wuyi-studio' }),
-           getToysState: () => ({ dialect: null, chime: {}, spinner: {} }),
-           drawDialectSlip: () => { _drawDialectCalled(); return { phrase: '霸得蛮' }; },
-           pluckChime: () => ({}),
-           spinSnackWheel: () => ({}),
-           syncPlacements: () => {},
-           toggleFurnitureInteraction: () => {},
-         },
-         precincts: {
-           update: () => ({ nearestPrecinct: null }),
-           shootBasketball: () => ({ ok: true }),
-           runTrack400m: () => ({ ok: true }),
-           quoteHospitalSupply: () => ({ ok: true, totalYuan: 5 }),
-           triggerHospitalExperience: () => ({ ok: true }),
-         },
-       }),
+       ensureExpansionBridgesLoaded: async () => { _bridgesLoaded(); return __bridges; },
+       getExpansionBridges: () => __bridges,
      };
      mountV7Overlays();`,
     {
       ...ctx,
       _boardBusCalled: () => { boardBusCalled += 1; },
       _drawDialectCalled: () => { drawDialectCalled += 1; },
+      _bridgesLoaded: () => { bridgesLoadCount += 1; },
+      _importExpansionPanelsUi: async () => {
+        dynamicImportCount += 1;
+        return { buildHomeLivingCard, buildPrecinctActivityCard, buildTransitRideCard };
+      },
     },
   );
 
   assert.equal(welcome.children.length, 0, '#welcome must remain untouched');
   assert.ok(win.__v7ExpansionPanels, 'window.__v7ExpansionPanels hook should be mounted');
   assert.equal(win.__v7ExpansionPanels.isOpen(), false, 'drawer must start hidden');
+  assert.equal(dynamicImportCount, 0, 'expansion-panels-ui.mjs must not be loaded before opening drawer');
+  assert.equal(bridgesLoadCount, 0, 'expansion bridges must not be loaded before opening drawer');
 
   const transitCard = await win.__v7ExpansionPanels.open('transit');
+  assert.equal(dynamicImportCount, 1, 'opening drawer must dynamically import expansion-panels-ui.mjs once');
+  assert.equal(bridgesLoadCount, 1, 'opening drawer must invoke ensureExpansionBridgesLoaded');
   assert.equal(win.__v7ExpansionPanels.isOpen(), true);
   assert.equal(win.__v7ExpansionPanels.getActiveKind(), 'transit');
   assert.ok(transitCard.className.includes('v7-exp-transit'));
 
   const homeCard = await win.__v7ExpansionPanels.open('home');
+  assert.equal(dynamicImportCount, 1, 'subsequent drawer renders must reuse cached expansionPanelsUiPromise');
   assert.equal(win.__v7ExpansionPanels.getActiveKind(), 'home');
   assert.ok(homeCard.className.includes('v7-exp-home'));
 
@@ -420,4 +435,29 @@ test('static checks: build.mjs writes pois.runtime.json, index.html drops pois.j
   assert.equal(/innerHTML/i.test(overlaySlice), false, 'mountV7Overlays must not use innerHTML');
   assert.equal(/\bPointLight\b/.test(overlaySlice), false, 'mountV7Overlays must not use PointLight');
   assert.equal(/\brequestAnimationFrame\b/.test(overlaySlice), false, 'mountV7Overlays must not call requestAnimationFrame');
+  assert.equal(
+    /^\s*import\b[^;]*expansion-panels-ui\.mjs/m.test(appSource),
+    false,
+    'app.mjs must not statically import expansion-panels-ui.mjs at top level',
+  );
+  assert.match(appSource, /loadExpansionPanelsUi\s*\(\)/);
+  assert.match(appSource, /import\(['"]\.\/expansion-panels-ui\.mjs['"]\)/);
+  assert.match(appSource, /ensureExpansionBridgesLoaded/);
+  assert.equal(
+    /manifestPromise\.then\(prefetchSpawnChunk\)/.test(appSource),
+    false,
+    'boot() must not unconditionally prefetch manifest.start (-3_0.json) during welcome preview',
+  );
+  for (const lazyChunk of [
+    'transit-ride-bridge',
+    'home-living-bridge',
+    'intercity-rail-bridge',
+    'precinct-life-bridge',
+    'expansion-panels-ui',
+  ]) {
+    assert.ok(
+      buildSource.includes(lazyChunk),
+      `scripts/build.mjs must exclude ${lazyChunk} from SW installUrls`,
+    );
+  }
 });
