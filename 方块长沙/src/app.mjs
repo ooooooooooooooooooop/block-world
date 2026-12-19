@@ -19,7 +19,7 @@ import {computeSafeTouchLayout} from './touch-controls.mjs';
 import {copyDiagnosticsReport,createBetaDiagnostics} from './beta-diagnostics.mjs';
 import {createActivityCoordinator} from './activity-coordinator.mjs';
 import {getNightMarketRushWave,isNearNightMarketStall,NIGHT_MARKET_STALL} from './night-market.mjs';
-import {createEasterEggFeed} from './changsha-easter-eggs.mjs';
+// lazy-loaded via dynamic import(): changsha-easter-eggs.mjs
 import {commitCityLifeDebit,commitFoodOrder,commitNoodleShiftPay,createEconomyUi,formatCoins,formatEconomyError,mountVehicleComparison} from './economy-ui.mjs';
 import {isNearMilkTeaShop,MILK_TEA_BRANDS} from './changsha-milktea.mjs';
 import {createNoodleShopShift,isNearNoodleShop,NOODLE_SHOPS} from './noodle-shop.mjs';
@@ -36,8 +36,8 @@ import {BARBER_SERVICES,BARBER_SHOP,FASHION_ITEMS,SERVICE_SHOPS,isNearServiceSho
 import streetLifeCatalog from '../data/street-life.json' with {type:'json'};
 import {quoteTaxiFare} from './taxi-service.mjs';
 import {DELIVERY_ROUTES,getDeliveryRoute} from './delivery-routes.mjs';
-import {qualifyDeliveryPickup} from './delivery.mjs';
-import {FOOD_RECIPES,NOODLE_STYLES} from './food-play.mjs';
+// lazy-loaded via dynamic import(): delivery.mjs
+// lazy-loaded via dynamic import(): food-play.mjs
 import {createFoodPurchaseHandoff} from './food-purchase-handoff.mjs';
 import {prefetchSpawnChunk} from './chunk-streaming.mjs';
 import {createAdaptiveStartupBudget,createStartupStages,driveStartupFrames} from './startup-scheduler.mjs';
@@ -59,7 +59,7 @@ import {buildEmoteWheel} from './emote-wheel-ui.mjs';
 import {buildPisTicker} from './transit-pis-hud.mjs';
 import {expandRuntimePois} from './pois-slim.mjs';
 import {createChunkedBuildingExteriorResolver} from './building-exteriors.mjs';
-import {EMOTES} from './social-emotes.mjs';
+// lazy-loaded via dynamic import(): social-emotes.mjs
 import {buildTaxiRoadGraph,createWorld,planTaxiRoadTrip} from './world.mjs';
 import {runActorFrame} from './actor-motion.mjs';
 import {buildGraphAsync,routeProjections} from './routes.mjs';
@@ -98,7 +98,34 @@ const districts=['芙蓉区','天心区','岳麓区','开福区','雨花区','�
 let journey,hud,hudPresenter=null,bootOrchestrator=null,input,experience,npcConversation,captureRequest=0,encodingRequest=null,audio,lastAudio=0,syncStaticLocale;
 const session=createPlaySession();
 let world,manifest,publicAreaCatalog,buildingHeightEvidence=null,pois=[],poiNarratives=null,poiNarrativesEn=null,npcDialogues=null,npcDialoguesV2=null,audioGuides=null,audioGuidesV2=null,audioGuidesEn=null,poiVisuals=null,pack6Art=null,walkStories=null,walkStoriesEn=null,walkRadioLang=getLocale()==='en'?'en':'zh',poiChronicles=null,dialoguePicker=createDialoguePicker(null,null,{useLocalFallback:true}),sources={},report={},graph,mapData,selectedPoi,route,pendingRoute,auto=false,manualSimulation=false;
-const easterEggFeed=typeof createEasterEggFeed==='function'?createEasterEggFeed({cooldownSeconds:90}):null;
+let easterEggFeed=null;
+let _easterEggLoadPromise=null;
+let _deliveryMod=null,_deliveryLoadPromise=null;
+let _foodPlayMod=null,_foodPlayLoadPromise=null;
+let _socialEmotesMod=null,_socialEmotesLoadPromise=null;
+function loadGameplayModules(){
+  const tasks=[];
+  if(!easterEggFeed&&!_easterEggLoadPromise){
+    _easterEggLoadPromise=import('./changsha-easter-eggs.mjs').then(m=>{
+      if(typeof m.createEasterEggFeed==='function')easterEggFeed=m.createEasterEggFeed({cooldownSeconds:90});
+      return m;
+    }).catch(()=>{_easterEggLoadPromise=null;return null;});
+  }
+  if(_easterEggLoadPromise)tasks.push(_easterEggLoadPromise);
+  if(!_deliveryMod&&!_deliveryLoadPromise){
+    _deliveryLoadPromise=import('./delivery.mjs').then(m=>{_deliveryMod=m;return m;}).catch(()=>{_deliveryLoadPromise=null;return null;});
+  }
+  if(_deliveryLoadPromise)tasks.push(_deliveryLoadPromise);
+  if(!_foodPlayMod&&!_foodPlayLoadPromise){
+    _foodPlayLoadPromise=import('./food-play.mjs').then(m=>{_foodPlayMod=m;return m;}).catch(()=>{_foodPlayLoadPromise=null;return null;});
+  }
+  if(_foodPlayLoadPromise)tasks.push(_foodPlayLoadPromise);
+  if(!_socialEmotesMod&&!_socialEmotesLoadPromise){
+    _socialEmotesLoadPromise=import('./social-emotes.mjs').then(m=>{_socialEmotesMod=m;return m;}).catch(()=>{_socialEmotesLoadPromise=null;return null;});
+  }
+  if(_socialEmotesLoadPromise)tasks.push(_socialEmotesLoadPromise);
+  return Promise.all(tasks);
+}
 let announcedRushWaveId=null;
 let currentWeather='clear';
 let previewBlob,previewMeta,previewUrl,currentTime='day',viewMode='third',toastTimer,db;
@@ -4530,10 +4557,11 @@ function streetControls(state){
     return {line:t(state.candidate.label),buttons:applyStreetActionPriority(merged,{holdingConsumable})};
   }
   if(order?.phase==='cooking'){
-    const recipe=FOOD_RECIPES[order.interactionKind];
+    if(!_foodPlayMod){loadGameplayModules();return {line:t('短单准备中…'),buttons:[{action:'order-cancel',label:t('取消接单')}]};}
+    const recipe=_foodPlayMod.FOOD_RECIPES[order.interactionKind];
     const required=order.order.requiredSelections;
     const choiceLabel=choice=>localizedText({zh:choice.labelZh,en:choice.labelEn});
-    const styles=order.interactionKind==='food-noodles'?NOODLE_STYLES:[];
+    const styles=order.interactionKind==='food-noodles'?_foodPlayMod.NOODLE_STYLES:[];
     const items=recipe.choices.filter(choice=>required.includes(choice.id)).map(choiceLabel);
     const style=styles.find(option=>option.id===order.order.requiredNoodleStyle);
     if(style)items.unshift(choiceLabel(style));
@@ -4937,8 +4965,9 @@ function deliveryHudState(){
   const {run,available,canComplete,advancePending}=scooterSession.view();
   const position=world.getTravelState?.()??world.getState();
   const offers=available?DELIVERY_ROUTES.map(item=>({
-    ...item,canPickup:Boolean(qualifyDeliveryPickup(item,position,'pickup-check')),
+    ...item,canPickup:_deliveryMod?Boolean(_deliveryMod.qualifyDeliveryPickup(item,position,'pickup-check')):false,
   })):[];
+  if(available&&!_deliveryMod)loadGameplayModules();
   return {run,offers,canComplete,advancePending,...deliveryFeedback};
 }
 
@@ -5282,16 +5311,20 @@ function mountV7Overlays(){
     }catch{pisTicker=null;}
   }
   if(!emoteWheel&&typeof buildEmoteWheel==='function'){
-    try{
-      emoteWheel=buildEmoteWheel(document,{
-        emotes:EMOTES,
-        t,
-        requiresConsent:(id,emote)=>Boolean(emote?.pair),
-        onPick:handleEmotePick,
-        onCancel:()=>{},
-      });
-      host.appendChild(emoteWheel.el);
-    }catch{emoteWheel=null;}
+    if(_socialEmotesMod?.EMOTES){
+      try{
+        emoteWheel=buildEmoteWheel(document,{
+          emotes:_socialEmotesMod.EMOTES,
+          t,
+          requiresConsent:(id,emote)=>Boolean(emote?.pair),
+          onPick:handleEmotePick,
+          onCancel:()=>{},
+        });
+        host.appendChild(emoteWheel.el);
+      }catch{emoteWheel=null;}
+    }else{
+      loadGameplayModules().then(()=>{ if(_socialEmotesMod?.EMOTES && !emoteWheel) mountV7Overlays(); });
+    }
   }
   if(!expansionPanels){
     try{
@@ -5542,7 +5575,11 @@ function tick(rafTimestamp){
     if(undergroundMapFocus.isAutoFocused())syncUndergroundMapFocus();
   });
   frameMetrics.recordStage('chunks',0);
-  if(!session.started && welcomeStreaming){
+  const preTickStreaming=world.getBetaRenderState?.();
+  const welcomeAllVisibleReady=preTickStreaming
+    ? Boolean(preTickStreaming.neighborhoodReady && preTickStreaming.welcomeChunksReady)
+    : !welcomeStreaming;
+  if(!session.started && (welcomeStreaming || !welcomeAllVisibleReady)){
     if(bootPrefetchMachine.phase===BOOT_PHASES.BOOTING){
       bootPrefetchMachine.startWelcomeReveal({isMobile:isMobileDevice});
     }
@@ -5595,7 +5632,7 @@ function tick(rafTimestamp){
     if(session.started){
       bootPrefetchMachine.completeEnter({isMobile:isMobileDevice});
       releaseWelcomeBudgetAuth();
-    }else if(hasValidWelcomeNeighborhood){
+    }else if(hasValidWelcomeNeighborhood && streamingStatus?.neighborhoodReady){
       const idleSnap=bootPrefetchMachine.update({
         welcomeChunkReady:true,
         documentHidden:document.hidden,
@@ -6122,6 +6159,7 @@ async function boot(){try{
    dependsOn:['economy-init'],
    critical:true,
    run:()=>{
+    loadGameplayModules();
     const stored=readProgress();
     journey=createJourney({pois,saved:stored?.journey,legacyVisited:stored?.visited||[],distance:stored?.distanceWalked,distanceRidden:stored?.mobility?.distanceRidden});
     visited=new Set(stored?.visited||[]);

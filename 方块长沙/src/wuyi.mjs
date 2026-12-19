@@ -10,7 +10,7 @@ import {createPlantingBed,rectangularPlantingRegion,PLANTING_PROFILES} from './p
 import {ACTOR_BODY} from './actor-motion.mjs';
 import {visibleObjectSubjects} from './scene-subjects.mjs';
 import {canvasFont} from './typography.mjs';
-import {createSceneSignTexture} from './scene-signs.mjs';
+import {createSceneSignTexture,createTightSceneSignTexture} from './scene-signs.mjs';
 import {createImmutableRenderPool} from './immutable-render-pool.mjs';
 import * as THREE from 'three';
 import {applyFacadeUV,createBuildingGeometry,addBuildingFoundation,createFacadeHalos} from './building-facade.mjs';
@@ -480,6 +480,69 @@ function windowLights(){return texture((g,s)=>{
 function uvWorld(geometry,scaleX=12,scaleY=18){const p=geometry.attributes.position,n=geometry.attributes.normal,u=new Float32Array(p.count*2);for(let i=0;i<p.count;i++){u[i*2]=(Math.abs(n.getY(i))>.5?p.getX(i):Math.abs(n.getX(i))>.5?p.getZ(i):p.getX(i))/scaleX;u[i*2+1]=(Math.abs(n.getY(i))>.5?p.getZ(i):p.getY(i))/scaleY;}geometry.setAttribute('uv',new THREE.BufferAttribute(u,2));}
 function box(group,m,x,y,z,sx,sy,sz){const geometry=new THREE.BoxGeometry(sx,sy,sz);if(m.map?.userData.repeatMetres)boxSurfaceUV(geometry,m.map.userData.repeatMetres);const o=new THREE.Mesh(geometry,m);o.position.set(x,y+sy/2,z);o.castShadow=o.receiveShadow=true;group.add(o);return o;}
 function sign(group,text,x,y,z,w,h,rotation=0,bg='#243d46',fg='#fff1cb',illuminated=false,pool=null){
+ const str=String(text??'');
+ if(bg!=null&&h>0&&w/h>2.2&&!str.includes('\n')){
+  const tight=createTightSceneSignTexture(str,{width:w,height:h,background:null,color:fg,pool});
+  const t=tight.texture;
+  const createBoardMat=()=>{
+   const m=illuminated
+    ?new THREE.MeshLambertMaterial({color:bg,side:THREE.FrontSide})
+    :new THREE.MeshBasicMaterial({color:bg,side:THREE.FrontSide,toneMapped:false,transparent:false,depthWrite:true});
+   m.userData.worldShared=false;
+   m.userData.sign={...t.userData.sign};
+   return m;
+  };
+  const boardMat=pool
+   ?pool.acquireMaterial({
+    model:illuminated?'diffuse':'basic',
+    color:bg,
+    map:null,
+    side:THREE.FrontSide,
+    toneMapped:illuminated,
+    transparent:false,
+    depthWrite:true,
+    environmentScope:'none',
+   },createBoardMat,{immutable:true}).material
+   :createBoardMat();
+  const createLabelMat=()=>{
+   const m=illuminated
+    ?new THREE.MeshLambertMaterial({map:t,emissive:0xffffff,emissiveMap:t,emissiveIntensity:.72,side:THREE.FrontSide,transparent:true,alphaTest:.05,depthWrite:false})
+    :new THREE.MeshBasicMaterial({map:t,side:THREE.FrontSide,toneMapped:false,transparent:true,alphaTest:.05,depthWrite:false});
+   if(illuminated)m.userData.bloomRole='sign';
+   m.userData.worldShared=false;
+   m.userData.sign={...t.userData.sign};
+   return m;
+  };
+  const labelMat=pool
+   ?pool.acquireMaterial({
+    model:illuminated?'diffuse':'basic',
+    map:t,
+    emissive:illuminated?0xffffff:null,
+    emissiveMap:illuminated?t:null,
+    emissiveIntensity:illuminated?.72:1,
+    side:THREE.FrontSide,
+    toneMapped:illuminated,
+    transparent:true,
+    alphaTest:.05,
+    depthWrite:false,
+    bloomRole:illuminated?'sign':null,
+    environmentScope:'none',
+   },createLabelMat,{immutable:true}).material
+   :createLabelMat();
+  const o=new THREE.Mesh(new THREE.PlaneGeometry(w,h),boardMat);
+  const tightMeta={...t.userData.tightSign,canvasWidth:tight.canvasWidth,canvasHeight:tight.canvasHeight,patchWidthMeters:tight.patchWidthMeters,patchHeightMeters:tight.patchHeightMeters};
+  o.userData.referenceLabel=true;
+  o.userData.sign={...t.userData.sign};
+  o.userData.tightSign=tightMeta;
+  const patchW=Math.min(w,tight.patchWidthMeters),patchH=Math.min(h,tight.patchHeightMeters);
+  const labelMesh=new THREE.Mesh(new THREE.PlaneGeometry(patchW,patchH),labelMat);
+  labelMesh.position.z=.005;
+  labelMesh.userData.referenceLabel=true;
+  labelMesh.userData.sign={...t.userData.sign};
+  labelMesh.userData.tightSign=tightMeta;
+  o.add(labelMesh);
+  o.position.set(x,y,z);o.rotation.y=rotation;group.add(o);return o;
+ }
  const t=createSceneSignTexture(text,{width:w,height:h,background:bg,color:fg,pool});
  const createMat=()=>{
   const m=illuminated

@@ -107,14 +107,14 @@ import {createG4SimplifiedGI} from './g4-simplified-gi.mjs';
 import {createG4VolumetricAtmosphere} from './g4-volumetric-atmosphere.mjs';
 import {createG4CloudShadows} from './g4-cloud-shadows.mjs';
 import {createG4TaaTiltShift} from './g4-taa-tiltshift.mjs';
-import {createG4WaterMicroDetail} from './g4-water-micro-detail.mjs';
+// lazy-loaded via dynamic import(): g4-water-micro-detail.mjs
 import {createG4CityLifeMicro} from './g4-city-life-micro.mjs';
 import {createG4CinemaHud} from './g4-cinema-hud.mjs';
 import {createVoxelEdgeShaderPatch} from './voxel-grammar.mjs';
 import {createBridgeVoxelDetailLayer} from './bridge-voxel-detail.mjs';
 import {createStreetSemanticsLayer} from './street-semantics.mjs';
 import {createBuildingCrownPodiumBatch} from './building-crown-podium.mjs';
-import {createAmbientCityLifeLayer} from './ambient-city-life.mjs';
+// lazy-loaded via dynamic import(): ambient-city-life.mjs
 import {createVoxelEmbankmentSkin} from './voxel-embankment.mjs';
 import {createHillsideFoliageDetailLayer} from './hillside-foliage-detail.mjs';
 import {createHlodProxyManager} from './hlod-proxy.mjs';
@@ -126,9 +126,9 @@ import {citizenAppearance} from './shared-people-visuals.mjs';
 import {CHARACTER_BODY,makeBlockPerson,setStreetProp} from './character.mjs';
 import {applyCharacterV2Decorations, sameCharacterVisual, normalizeCharacterIdentityV2} from './character-creator-v2.mjs';
 import {NAMED_NPCS,isStoryPassage,namedNpcStoryKey} from './story-quests.mjs';
-import {createJuzizhouFireworks,JUZIZHOU_LAUNCH_ESTIMATE,resolveFireworksWindow} from './juzizhou-fireworks.mjs';
+// lazy-loaded via dynamic import(): juzizhou-fireworks.mjs
 import {createSeasonalEcology,sampleCanopySeason} from './seasonal-ecology.mjs';
-import {createOldStreetVignettes,QUALITY_PROFILES as VIGNETTE_QUALITY_PROFILES} from './old-street-vignettes.mjs';
+// lazy-loaded via dynamic import(): old-street-vignettes.mjs
 import {applyEmotePose,createPairConsent,getEmote,sampleEmotePose,sampleFaceFrame} from './social-emotes.mjs';
 import {buildAnnouncement,computeNextArrivals,describeForScreenReader,layoutPisBoard} from './transit-pis.mjs';
 import {createWorldEmotePisBridge} from './world-emote-pis-bridge.mjs';
@@ -1287,6 +1287,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   const g4ContactShadows = createG4ContactShadows(selectiveBloom, { quality: qualityMode, enabled: false });
   const g4TaaTiltShift = createG4TaaTiltShift(selectiveBloom, { quality: qualityMode, taaEnabled: false, tiltShiftEnabled: false });
   let g4WaterMicroDetail = null;
+let g4WaterMicroDetailLoading = null;
   let g4WaterMicroRoot = null;
   let g4CityLifeMicro = null;
   const g4Toggles = {
@@ -1806,6 +1807,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     });
 
     let ambientCityLife = null;
+    let ambientCityLifeModule = null;
+    let ambientCityLifeLoadPromise = null;
     let ambientCityDirty = true;
     const ambientChunkRoads = new Map();
     const FALLBACK_AMBIENT_PLAZAS = [
@@ -1834,8 +1837,18 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         ambientCityDirty = false;
         return;
       }
+      if (!ambientCityLifeModule) {
+        if (!ambientCityLifeLoadPromise) {
+          ambientCityLifeLoadPromise = import('./ambient-city-life.mjs').then((mod) => {
+            ambientCityLifeModule = mod;
+            ambientCityDirty = true;
+            return mod;
+          }).catch(() => { ambientCityLifeLoadPromise = null; return null; });
+        }
+        return;
+      }
       const tier = ctx.getProfileConfig().qualityTier;
-      ambientCityLife = createAmbientCityLifeLayer({
+      ambientCityLife = ambientCityLifeModule.createAmbientCityLifeLayer({
         roadPolylines,
         bridgeLanes,
         plazaZones: FALLBACK_AMBIENT_PLAZAS,
@@ -2828,14 +2841,37 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   let wave6TransitPisLastRefreshS=-Infinity;
   let wave6CanopySeasonLastS=-Infinity;
   let lastNpcFaceUpdateS=-Infinity;
-  const juzizhouFireworks=createJuzizhouFireworks({
-    launchSite:JUZIZHOU_LAUNCH_ESTIMATE.position,
-    waterLevelY:JUZIZHOU_LAUNCH_ESTIMATE.waterLevelY,
-    quality:qualityMode,
-    reducedMotion:lastWave6ReducedMotion,
-  });
-  juzizhouFireworks.root.visible=false;
-  worldRoot.add(juzizhouFireworks.root);
+  let juzizhouFireworksMod=null;
+  let juzizhouFireworksPromise=null;
+  let juzizhouFireworksReal=null;
+  const juzizhouFireworksFallbackRoot=new THREE.Group();
+  juzizhouFireworksFallbackRoot.visible=false;
+  const ensureJuzizhouFireworks=()=>{
+    if(juzizhouFireworksReal)return juzizhouFireworksReal;
+    if(!juzizhouFireworksPromise){
+      juzizhouFireworksPromise=import('./juzizhou-fireworks.mjs').then(mod=>{
+        if(disposed)return null;
+        juzizhouFireworksMod=mod;
+        juzizhouFireworksReal=mod.createJuzizhouFireworks({
+          launchSite:mod.JUZIZHOU_LAUNCH_ESTIMATE.position,
+          waterLevelY:mod.JUZIZHOU_LAUNCH_ESTIMATE.waterLevelY,
+          quality:qualityMode,
+          reducedMotion:lastWave6ReducedMotion,
+        });
+        juzizhouFireworksReal.root.visible=false;
+        worldRoot.add(juzizhouFireworksReal.root);
+        return juzizhouFireworksReal;
+      }).catch(()=>{juzizhouFireworksPromise=null;return null;});
+    }
+    return null;
+  };
+  const juzizhouFireworks={
+    get root(){return juzizhouFireworksReal?juzizhouFireworksReal.root:juzizhouFireworksFallbackRoot;},
+    update:(...args)=>juzizhouFireworksReal?.update?.(...args),
+    setQuality:(...args)=>juzizhouFireworksReal?.setQuality?.(...args),
+    setReducedMotion:(...args)=>juzizhouFireworksReal?.setReducedMotion?.(...args),
+    dispose:()=>juzizhouFireworksReal?.dispose?.(),
+  };
   const seasonalEcology=createSeasonalEcology({
     quality:qualityMode,
     reducedMotion:lastWave6ReducedMotion,
@@ -2843,16 +2879,40 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   const isSeasonalEcologyEnabled=()=>seasonalEcologyExplicit===true||(seasonalEcologyExplicit!==false&&(qualityMode==='high'||qualityMode==='ultra'));
   seasonalEcology.root.visible=isSeasonalEcologyEnabled();
   worldRoot.add(seasonalEcology.root);
-  const oldStreetVignettes=createOldStreetVignettes({
-    sites:OLD_STREET_VIGNETTE_SITES,
-    quality:qualityMode,
-    reducedMotion:lastWave6ReducedMotion,
-  });
-  oldStreetVignettes.root.visible=false;
-  const vignetteSmokeMesh=oldStreetVignettes.root.getObjectByName('vignette-smoke-pool');
-  const vignetteGlowMesh=oldStreetVignettes.root.getObjectByName('vignette-emissive-glow-pool');
-  const vignetteSparkMesh=oldStreetVignettes.root.getObjectByName('vignette-spark-pool');
-  worldRoot.add(oldStreetVignettes.root);
+  let oldStreetVignettesMod=null;
+  let oldStreetVignettesPromise=null;
+  let oldStreetVignettesReal=null;
+  let vignetteSmokeMesh=null,vignetteGlowMesh=null,vignetteSparkMesh=null;
+  const oldStreetVignettesFallbackRoot=new THREE.Group();
+  oldStreetVignettesFallbackRoot.visible=false;
+  const ensureOldStreetVignettes=()=>{
+    if(oldStreetVignettesReal)return oldStreetVignettesReal;
+    if(!oldStreetVignettesPromise){
+      oldStreetVignettesPromise=import('./old-street-vignettes.mjs').then(mod=>{
+        if(disposed)return null;
+        oldStreetVignettesMod=mod;
+        oldStreetVignettesReal=mod.createOldStreetVignettes({
+          sites:OLD_STREET_VIGNETTE_SITES,
+          quality:qualityMode,
+          reducedMotion:lastWave6ReducedMotion,
+        });
+        oldStreetVignettesReal.root.visible=false;
+        vignetteSmokeMesh=oldStreetVignettesReal.root.getObjectByName('vignette-smoke-pool');
+        vignetteGlowMesh=oldStreetVignettesReal.root.getObjectByName('vignette-emissive-glow-pool');
+        vignetteSparkMesh=oldStreetVignettesReal.root.getObjectByName('vignette-spark-pool');
+        worldRoot.add(oldStreetVignettesReal.root);
+        return oldStreetVignettesReal;
+      }).catch(()=>{oldStreetVignettesPromise=null;return null;});
+    }
+    return null;
+  };
+  const oldStreetVignettes={
+    get root(){return oldStreetVignettesReal?oldStreetVignettesReal.root:oldStreetVignettesFallbackRoot;},
+    update:(...args)=>oldStreetVignettesReal?.update?.(...args),
+    setQuality:(...args)=>oldStreetVignettesReal?.setQuality?.(...args),
+    setReducedMotion:(...args)=>oldStreetVignettesReal?.setReducedMotion?.(...args),
+    dispose:()=>oldStreetVignettesReal?.dispose?.(),
+  };
   const oldStreetStalls=createOldStreetStalls({
     sites:OLD_STREET_VIGNETTE_SITES,
     quality:qualityMode,
@@ -3096,20 +3156,22 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       canopyFoliage?.setSeason?.(sampleCanopySeason(date));
     }
     const wind=weather==='rain'?{x:2.6,y:0,z:1.1}:weather==='mist'?{x:0.9,y:0,z:0.4}:{x:1.4,y:0,z:0.5};
-    const fwWin=resolveFireworksWindow(date,{weather});
-    if(fwWin.active){
-      juzizhouFireworks.update(dt,{date,weather,cameraPosition:cameraWorld,wind});
-      juzizhouFireworks.root.visible=true;
-    }else{
-      juzizhouFireworks.root.visible=false;
+    const fwActiveMod=juzizhouFireworksMod??(ensureJuzizhouFireworks(),null);
+    const fwWin=fwActiveMod?fwActiveMod.resolveFireworksWindow(date,{weather}):{active:false};
+    if(fwWin.active&&juzizhouFireworksReal){
+      juzizhouFireworksReal.update(dt,{date,weather,cameraPosition:cameraWorld,wind});
+      juzizhouFireworksReal.root.visible=true;
+    }else if(juzizhouFireworksReal){
+      juzizhouFireworksReal.root.visible=false;
     }
     const ecoEnabled=isSeasonalEcologyEnabled();
     seasonalEcology.root.visible=ecoEnabled;
     if(ecoEnabled){
       seasonalEcology.update(dt,{date,hour,weather,wind,cameraPosition:cameraWorld,groundAt:fxGroundAt});
     }
-    const vigProfile=VIGNETTE_QUALITY_PROFILES[qualityMode]??VIGNETTE_QUALITY_PROFILES.high;
-    const wakeRadiusSq=(vigProfile.activationRadius+20)**2;
+    const vigProfiles=oldStreetVignettesMod?.QUALITY_PROFILES;
+    const vigRadius=vigProfiles?(vigProfiles[qualityMode]??vigProfiles.high).activationRadius:120;
+    const wakeRadiusSq=(vigRadius+20)**2;
     let nearOldStreet=false;
     for(let i=0;i<OLD_STREET_VIGNETTE_SITES.length;i++){
       const p=OLD_STREET_VIGNETTE_SITES[i].position;
@@ -3117,10 +3179,13 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       if(dx*dx+dy*dy+dz*dz<=wakeRadiusSq){nearOldStreet=true;break;}
     }
     if(nearOldStreet){
-      oldStreetVignettes.update(dt,{hour,weather,wind,cameraPosition:cameraWorld});
-      oldStreetVignettes.root.visible=(vignetteSmokeMesh?.count??0)>0||(vignetteGlowMesh?.count??0)>0||(vignetteSparkMesh?.count??0)>0;
-    }else{
-      oldStreetVignettes.root.visible=false;
+      const vig=ensureOldStreetVignettes();
+      if(vig){
+        vig.update(dt,{hour,weather,wind,cameraPosition:cameraWorld});
+        vig.root.visible=(vignetteSmokeMesh?.count??0)>0||(vignetteGlowMesh?.count??0)>0||(vignetteSparkMesh?.count??0)>0;
+      }
+    }else if(oldStreetVignettesReal){
+      oldStreetVignettesReal.root.visible=false;
     }
     oldStreetStalls.update(dt,{hour,weather,cameraPosition:cameraWorld});
     emotePisBridge.update(dt,{hour,pisSummary:wave6TransitPisLive,activeEmote:activeSocialEmote});
@@ -4221,16 +4286,20 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   function commitChunk(key,data){
     // A speculative owner may finish after the working set has filled the cache.
     if(!canCommitChunk(key))return null;
+    let workerGeometryPayload=null;
     if(data instanceof ArrayBuffer){
-      const decoder=createChunkDecodeStepper(data,{key});
+      const useWorkerGeo=typeof Worker!=='undefined';
+      const decoder=createChunkDecodeStepper(data,{key,buildGeometry:useWorkerGeo});
       let decoded;
       while(!(decoded=decoder.step())){}
       if(!decoded.ok)throw new Error(decoded.error);
       data=decoded.parsed;
+      if(decoded.geometryPayload)workerGeometryPayload=decoded.geometryPayload;
     }
     retireDepartingChunks(key);
     evictChunks(key,true,1);
     const [ix,iz]=key.split('_').map(Number),entry=makeEntry(data,ix,iz,key);
+    if(workerGeometryPayload)entry.workerGeometryPayload=workerGeometryPayload;
     publishChunk(key,entry);
     evictChunks(key);
     return entry;
@@ -8094,13 +8163,20 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     });
     selectiveBloom.setTaaActive(g4TaaTiltShift.wantsMsaaDisabled());
 
-    // 5) D1 Xiangjiang Water Micro-Detail (lazy mount/dispose so route-b/legacy = 0 DC, 0 bytes)
+    // 5) D1 Xiangjiang Water Micro-Detail (lazy dynamic import so route-b/legacy = 0 DC, 0 bytes)
     const waterActive = Boolean(isGen4 && tier !== 'low' && g4Toggles.xiangjiangMicroDetail);
     if (waterActive) {
       if (!g4WaterMicroDetail) {
-        g4WaterMicroDetail = createG4WaterMicroDetail({ quality: tier });
-        g4WaterMicroDetail.attach(worldRoot);
-        g4WaterMicroRoot = worldRoot.getObjectByName('g4-water-micro-detail');
+        if (!g4WaterMicroDetailLoading) {
+          g4WaterMicroDetailLoading = import('./g4-water-micro-detail.mjs').then((mod) => {
+            g4WaterMicroDetailLoading = null;
+            if (!disposed && isGen4 && tier !== 'low' && g4Toggles.xiangjiangMicroDetail && !g4WaterMicroDetail) {
+              g4WaterMicroDetail = mod.createG4WaterMicroDetail({ quality: tier });
+              g4WaterMicroDetail.attach(worldRoot);
+              g4WaterMicroRoot = worldRoot.getObjectByName('g4-water-micro-detail');
+            }
+          }).catch(() => { g4WaterMicroDetailLoading = null; });
+        }
       } else {
         g4WaterMicroDetail.setQuality(tier);
       }
