@@ -20,17 +20,17 @@ import {copyDiagnosticsReport,createBetaDiagnostics} from './beta-diagnostics.mj
 import {createActivityCoordinator} from './activity-coordinator.mjs';
 // lazy-loaded via gameplay-runtime-loader.mjs: night-market.mjs
 // lazy-loaded via dynamic import(): changsha-easter-eggs.mjs
-import {commitCityLifeDebit,commitFoodOrder,commitNoodleShiftPay,createEconomyUi,formatCoins,formatEconomyError,mountVehicleComparison} from './economy-ui.mjs';
+// lazy-loaded via gameplay-runtime-loader.mjs: economy-ui.mjs
 // lazy-loaded via gameplay-runtime-loader.mjs: changsha-milktea.mjs
 // lazy-loaded via gameplay-runtime-loader.mjs: noodle-shop.mjs
 import {MOVE_SPEED,RUN_SPEED} from './motion.mjs';
-import {ECONOMY_CODES as economyCodes,economyResult,readEconomyState} from './economy-core.mjs';
+// lazy-loaded via gameplay-runtime-loader.mjs: economy-core.mjs
 import {DEFAULT_FISHING_LOADOUT,PRODUCTS} from './economy-catalog.mjs';
-import {createScooterSession} from './scooter-session.mjs';
+// lazy-loaded via gameplay-runtime-loader.mjs: scooter-session.mjs
 import {PHONE_CATALOG,STARTER_PHONE_ID,getPhoneModel} from './phone-catalog.mjs';
 import {createSmartphoneOS,PHONE_APPS} from './smartphone-os.mjs';
 // lazy-loaded via gameplay-runtime-loader.mjs: phone-app-features.mjs
-import {driverJobLine,paintPhoneMap} from './game-hud.mjs';
+// lazy-loaded via gameplay-runtime-loader.mjs: game-hud.mjs (phone map & driver line)
 import {RENTAL_SHOPS} from './rental-shop.mjs';
 // lazy-loaded via gameplay-runtime-loader.mjs: fashion-barber.mjs
 import streetLifeCatalog from '../data/street-life.json' with {type:'json'};
@@ -70,7 +70,7 @@ import {evaluatePhotoShot} from './photo-scoring.mjs';
 import {planCurrentRoute,resumeDestination} from './route-resume.mjs';
 import {CITY_ITINERARIES,createPassportLedger,UNKNOWN_DISTRICT,DISTRICTS} from './itineraries.mjs';
 import {createBreadcrumbTrail} from './map-navigation.mjs';
-import {MAP_MAX_SCALE,MAP_MIN_SCALE,MAP_PLACE_CLUSTER_SCALE,bindAudioControls,classifyPostcardSeries,completionReceiptText,createGameHud,createUndergroundMapFocusState,formatWorldTimeText,isUndergroundMapActive,itineraryChapter,itineraryFinale,postcardSeriesLabel,renderPassport,routeProgressText,pickMapMarker,streetPlayControls,syncAudioControlElements,taxiRideControls,updateFishingMeter} from './game-hud.mjs';
+// lazy-loaded via gameplay-runtime-loader.mjs: game-hud.mjs
 import {createPlaySession} from './play-session.mjs';
 import {isWeatherMode} from './city-weather.mjs';
 import {bindGameInput,focusModal,restoreModalFocus} from './game-input.mjs';
@@ -88,7 +88,7 @@ import {createCityExperience,bearingTo,canQuickTravel,filterPlacesForVisit,hasMa
 import {isPoiStampUnlocked,loadPoiVisuals,resolvePoiPostcard,resolvePoiSilhouette,resolvePoiStamp} from './poi-visuals.mjs';
 import {resolveScenicStopGuide,resolveScenicStopGuideEn,validAudioGuidesEn,validAudioGuidesV2} from './audio-guide-v2.mjs';
 import {resolveNpcPortrait,resolvePoiChronicle,resolveRouteBanner,validNpcDialoguesV2,validPack6Art,validPoiChronicles,validPoiNarrativesEn,validWalkStories,validWalkStoriesEn} from './city-stories.mjs';
-import {computeScaledLayout,createHudMotion,createLiveAnnouncer,haptic,resolveMotionPreference,safeAreaInsets} from './hud-motion-a11y.mjs';
+// lazy-loaded via gameplay-runtime-loader.mjs: hud-motion-a11y.mjs
 import {createBootOrchestrator} from './app/boot-orchestrator.mjs';
 import {createHudPresenter} from './app/hud-presenter.mjs';
 import {prefetchExternalTextureManifest} from './pixel-surfaces.mjs';
@@ -114,6 +114,12 @@ let _foodPurchaseHandoffMod=null;
 let _phoneAppFeaturesMod=null;
 let _npcDialogueMod=null,DIALOGUE_ZONE_LABELS={};
 let _economyStoreMod=null;
+let _gameHudMod=null,MAP_MAX_SCALE=3,MAP_MIN_SCALE=0.0002,MAP_PLACE_CLUSTER_SCALE=0.04;
+let _economyUiMod=null;
+let _economyCoreMod=null,economyCodes={};
+let _scooterSessionMod=null;
+let _hudMotionA11yMod=null;
+let _hudInitPromise=null;
 const buildSharedRideSheet=(...args)=>_mobilitySheetUiMod?.buildSharedRideSheet?.(...args)??'';
 const buildTaxiSheet=(...args)=>_mobilitySheetUiMod?.buildTaxiSheet?.(...args)??'';
 const isNearServiceShop=(...args)=>_fashionBarberMod?.isNearServiceShop?.(...args)??false;
@@ -136,6 +142,41 @@ const resolveNpcPersona=(...args)=>_npcDialogueMod?.resolveNpcPersona?.(...args)
 const commitDriverOrderSettlement=(...args)=>_economyStoreMod?.commitDriverOrderSettlement?.(...args);
 const commitNightMarketPickup=(...args)=>_economyStoreMod?.commitNightMarketPickup?.(...args);
 const openEconomyStore=(...args)=>_economyStoreMod?.openEconomyStore?.(...args);
+const commitCityLifeDebit=(...args)=>_economyUiMod?.commitCityLifeDebit?.(...args);
+const commitFoodOrder=(...args)=>_economyUiMod?.commitFoodOrder?.(...args);
+const commitNoodleShiftPay=(...args)=>_economyUiMod?.commitNoodleShiftPay?.(...args);
+const createEconomyUi=(...args)=>_economyUiMod?.createEconomyUi?.(...args)??null;
+const formatCoins=(...args)=>_economyUiMod?.formatCoins?.(...args)??'0';
+const formatEconomyError=(...args)=>_economyUiMod?.formatEconomyError?.(...args)??'';
+const mountVehicleComparison=(...args)=>_economyUiMod?.mountVehicleComparison?.(...args);
+const economyResult=(code,snapshot=null,effects=[])=>_economyCoreMod?.economyResult?_economyCoreMod.economyResult(code,snapshot,effects):{ok:code==='ok',code:code??null,snapshot,effects:Array.isArray(effects)?effects:[]};
+const readEconomyState=(...args)=>_economyCoreMod?.readEconomyState?.(...args)??null;
+const createScooterSession=(...args)=>_scooterSessionMod?.createScooterSession?.(...args)??null;
+const driverJobLine=(...args)=>_gameHudMod?.driverJobLine?.(...args)??'';
+const paintPhoneMap=(...args)=>_gameHudMod?.paintPhoneMap?.(...args);
+const bindAudioControls=(...args)=>_gameHudMod?.bindAudioControls?.(...args);
+const classifyPostcardSeries=(...args)=>_gameHudMod?.classifyPostcardSeries?.(...args)??'';
+const completionReceiptText=(...args)=>_gameHudMod?.completionReceiptText?.(...args)??'';
+const createGameHud=(...args)=>_gameHudMod?.createGameHud?.(...args)??null;
+const createUndergroundMapFocusState=(...args)=>_gameHudMod?.createUndergroundMapFocusState?.(...args)??{__stub:true,active:false,stationId:null,sync:()=>false,shouldAutoFocus:()=>false,markFocused:()=>{},hasSavedSurfaceView:()=>false,isAutoFocused:()=>false,reset:()=>{}};
+const formatWorldTimeText=(...args)=>_gameHudMod?.formatWorldTimeText?.(...args)??'';
+const isUndergroundMapActive=(...args)=>_gameHudMod?.isUndergroundMapActive?.(...args)??false;
+const itineraryChapter=(...args)=>_gameHudMod?.itineraryChapter?.(...args)??null;
+const itineraryFinale=(...args)=>_gameHudMod?.itineraryFinale?.(...args)??null;
+const postcardSeriesLabel=(...args)=>_gameHudMod?.postcardSeriesLabel?.(...args)??'';
+const renderPassport=(...args)=>_gameHudMod?.renderPassport?.(...args)??'';
+const routeProgressText=(...args)=>_gameHudMod?.routeProgressText?.(...args)??'';
+const pickMapMarker=(...args)=>_gameHudMod?.pickMapMarker?.(...args)??null;
+const streetPlayControls=(...args)=>_gameHudMod?.streetPlayControls?.(...args)??'';
+const syncAudioControlElements=(...args)=>_gameHudMod?.syncAudioControlElements?.(...args);
+const taxiRideControls=(...args)=>_gameHudMod?.taxiRideControls?.(...args)??'';
+const updateFishingMeter=(...args)=>_gameHudMod?.updateFishingMeter?.(...args);
+const computeScaledLayout=(...args)=>_hudMotionA11yMod?.computeScaledLayout?.(...args)??{scale:1,width:0,height:0,hudMaxWidth:1000};
+const createHudMotion=(...args)=>_hudMotionA11yMod?.createHudMotion?.(...args)??{__stub:true,reduced:false,observe:()=>{},dispose:()=>{},trigger:()=>{},animateCounter:()=>{},pushToast:()=>{},dismissToast:()=>{},flush:()=>{}};
+const createLiveAnnouncer=(...args)=>_hudMotionA11yMod?.createLiveAnnouncer?.(...args)??{__stub:true,announce:()=>{},dispose:()=>{}};
+const haptic=(...args)=>_hudMotionA11yMod?.haptic?.(...args);
+const resolveMotionPreference=(...args)=>_hudMotionA11yMod?.resolveMotionPreference?.(...args)??{reducedMotion:false,source:'default'};
+const safeAreaInsets=(...args)=>_hudMotionA11yMod?.safeAreaInsets?.(...args)??{top:0,right:0,bottom:0,left:0};
 function hydrateGameplayRuntime(rt){
   if(!rt)return null;
   _mobilitySheetUiMod=rt.mobilitySheetUi;mobilitySheetUi=rt.mobilitySheetUi??{};
@@ -155,7 +196,57 @@ function hydrateGameplayRuntime(rt){
   _npcDialogueMod=rt.npcDialogue;DIALOGUE_ZONE_LABELS=rt.npcDialogue?.DIALOGUE_ZONE_LABELS??{};
   if(!dialoguePicker&&_npcDialogueMod?.createDialoguePicker){dialoguePicker=_npcDialogueMod.createDialoguePicker(npcDialoguesV2,npcDialogues,{useLocalFallback:true});}
   _economyStoreMod=rt.economyStore;
+  _gameHudMod=rt.gameHud;
+  if(Number.isFinite(rt.gameHud?.MAP_MAX_SCALE))MAP_MAX_SCALE=rt.gameHud.MAP_MAX_SCALE;
+  if(Number.isFinite(rt.gameHud?.MAP_MIN_SCALE))MAP_MIN_SCALE=rt.gameHud.MAP_MIN_SCALE;
+  if(Number.isFinite(rt.gameHud?.MAP_PLACE_CLUSTER_SCALE))MAP_PLACE_CLUSTER_SCALE=rt.gameHud.MAP_PLACE_CLUSTER_SCALE;
+  if(undergroundMapFocus?.__stub&&rt.gameHud?.createUndergroundMapFocusState){undergroundMapFocus=rt.gameHud.createUndergroundMapFocusState();}
+  if(audio&&!audioControls&&rt.gameHud?.bindAudioControls){attachAudioListeners();}
+  _economyUiMod=rt.economyUi;
+  _economyCoreMod=rt.economyCore;
+  if(rt.economyCore?.ECONOMY_CODES)economyCodes=rt.economyCore.ECONOMY_CODES;
+  _scooterSessionMod=rt.scooterSession;
+  _hudMotionA11yMod=rt.hudMotionA11y;
+  if(hudMotion?.__stub)hudMotion=null;
+  if(liveAnnouncer?.__stub)liveAnnouncer=null;
+  if(typeof syncHudAccessibility==='function')syncHudAccessibility();
   return rt;
+}
+async function ensureGameplayHud(){
+  if(hud)return hud;
+  if(!_hudInitPromise){
+    _hudInitPromise=(async()=>{
+      await ensureGameplayRuntime();
+      if(!journey){
+        const stored=readProgress();
+        journey=createJourney({pois,saved:stored?.journey,legacyVisited:stored?.visited||[],distance:stored?.distanceWalked,distanceRidden:stored?.mobility?.distanceRidden});
+        visited=new Set(stored?.visited||[]);
+        experience=createCityExperience(pois,poiNarratives);
+      }
+      if(!hud&&_gameHudMod?.createGameHud){
+        hud=createGameHud({world,pois,getRoute:()=>route,getTrail:()=>trail,getJourney:()=>journey,experience,onTrack:trackLookout,onPhoto:openPhotoById,onPostcard:openPostcardLightbox,narratives:poiNarratives,narrativesEn:poiNarrativesEn,audioGuides,audioGuidesV2,audioGuidesEn,pack6Art,onGuide:toggleAudioGuide,onVoiceClip:playNpcVoice,getGuideState:()=>audio?.guideState?.()??{id:null,status:'idle'},
+          getDeliveryState:deliveryHudState,onDeliveryAction:deliveryAction,getRideChallenge:rideChallengeHudState,onRideChallengeAction:()=>handleAction('ride-leave'),
+        });
+        if(poiVisuals)hud.setGuideContent({narratives:poiNarratives,narrativesEn:poiNarrativesEn,audioGuidesV2,audioGuidesEn,poiVisuals});
+        try{hudPresenter?.dispose?.();}catch{}
+        hudPresenter=createHudPresenter({minIntervalMs:500});
+        hudPresenter.registerSlot('building-plate',{
+          signature:snap=>({building:snap?.building??null,locale:snap?.locale??''}),
+          render:snap=>{
+            if(typeof hud?.updateBuildingPlate==='function'){
+              hud.updateBuildingPlate(snap?.building??null);
+            }
+          },
+          clear:()=>{
+            hud?.updateBuildingPlate?.(null);
+          },
+        });
+      }
+      if(!hud)_hudInitPromise=null;
+      return hud;
+    })().catch((err)=>{_hudInitPromise=null;throw err;});
+  }
+  return _hudInitPromise;
 }
 function ensureGameplayRuntime(){
   if(!_runtimeLoadPromise){
@@ -257,7 +348,7 @@ let routePostcardPending=false,manualTimeOrWeatherSwitch=false;
 
 const mapView={cx:0,cz:0,scale:1,drag:false,lastX:0,lastY:0};
 let mapMarkers=[],selectedMetro=null;
-const undergroundMapFocus=createUndergroundMapFocusState();
+let undergroundMapFocus=createUndergroundMapFocusState();
 const visible=id=>!$(id).hidden;
 const economyPanels={'shop-panel':'shop','inventory-panel':'inventory'};
 const panelIds=['home-network','server-panel','map-panel','album-panel','settings-panel','photo-preview','npc-dialog','journey-panel','guide-panel','tasks-panel','help-panel','album-viewer','lan-panel','account-panel','online-panel','place-panel','friends-panel',...Object.keys(economyPanels)];
@@ -2254,11 +2345,12 @@ async function enterWorld(){
   announcedDiscoveries=new Set(Object.keys(journey?.snapshot().discoveries??{}));
   session.start();syncAudioActivity();$('welcome').hidden=true;world.setWelcomePreview?.(false);
   const runtimeReady=ensureGameplayRuntime();
+  await runtimeReady;
+  if(!hud)await ensureGameplayHud();
   loadGameplayModules();mountV7Overlays();
   last=performance.now();scheduleTick();
   for(const id of hudIds)$(id).hidden=false;
   hud?.update(world.getState());
-  await runtimeReady;
   if(!economyUi){
     await bindEconomy();
     await releaseStaleGarageVehicles();
@@ -2273,6 +2365,14 @@ async function start(){
     setWelcomeEntryDisabled(true);
     setWelcomeBootStatus(t('正在准备基础系统…'));
     try{await (hudReadyPromise||backgroundSystemsPromise);}
+    catch(error){console.error('后台系统初始化失败',error);setWelcomeBootStatus(t('基础系统加载失败，请重试。'));}
+    finally{resumingJourney=false;setWelcomeEntryDisabled(false);}
+  }
+  if(!hud||!journey){
+    resumingJourney=true;
+    setWelcomeEntryDisabled(true);
+    setWelcomeBootStatus(t('正在准备基础系统…'));
+    try{await ensureGameplayRuntime();await ensureGameplayHud();}
     catch(error){console.error('后台系统初始化失败',error);setWelcomeBootStatus(t('基础系统加载失败，请重试。'));}
     finally{resumingJourney=false;setWelcomeEntryDisabled(false);}
   }
@@ -2336,6 +2436,14 @@ async function continueJourney(){
     setWelcomeEntryDisabled(true);
     setWelcomeBootStatus(t('正在准备基础系统…'));
     try{await (hudReadyPromise||backgroundSystemsPromise);}
+    catch(error){console.error('后台系统初始化失败',error);setWelcomeBootStatus(t('基础系统加载失败，请重试。'));}
+    finally{resumingJourney=false;setWelcomeEntryDisabled(false);}
+  }
+  if(!hud||!journey){
+    resumingJourney=true;
+    setWelcomeEntryDisabled(true);
+    setWelcomeBootStatus(t('正在准备基础系统…'));
+    try{await ensureGameplayRuntime();await ensureGameplayHud();}
     catch(error){console.error('后台系统初始化失败',error);setWelcomeBootStatus(t('基础系统加载失败，请重试。'));}
     finally{resumingJourney=false;setWelcomeEntryDisabled(false);}
   }
@@ -6264,29 +6372,13 @@ async function boot(){try{
   bootOrchestrator.registerStage('hud-and-overlays',{
    dependsOn:['economy-init'],
    critical:true,
-   run:()=>{
-    if(session.started)loadGameplayModules();
+   run:async()=>{
     const stored=readProgress();
     journey=createJourney({pois,saved:stored?.journey,legacyVisited:stored?.visited||[],distance:stored?.distanceWalked,distanceRidden:stored?.mobility?.distanceRidden});
     visited=new Set(stored?.visited||[]);
     experience=createCityExperience(pois,poiNarratives);
-    hud=createGameHud({world,pois,getRoute:()=>route,getTrail:()=>trail,getJourney:()=>journey,experience,onTrack:trackLookout,onPhoto:openPhotoById,onPostcard:openPostcardLightbox,narratives:poiNarratives,narrativesEn:poiNarrativesEn,audioGuides,audioGuidesV2,audioGuidesEn,pack6Art,onGuide:toggleAudioGuide,onVoiceClip:playNpcVoice,getGuideState:()=>audio?.guideState?.()??{id:null,status:'idle'},
-     getDeliveryState:deliveryHudState,onDeliveryAction:deliveryAction,getRideChallenge:rideChallengeHudState,onRideChallengeAction:()=>handleAction('ride-leave'),
-    });
-    if(poiVisuals)hud.setGuideContent({narratives:poiNarratives,narrativesEn:poiNarrativesEn,audioGuidesV2,audioGuidesEn,poiVisuals});
-    try{hudPresenter?.dispose?.();}catch{}
-    hudPresenter=createHudPresenter({minIntervalMs:500});
-    hudPresenter.registerSlot('building-plate',{
-     signature:snap=>({building:snap?.building??null,locale:snap?.locale??''}),
-     render:snap=>{
-      if(typeof hud?.updateBuildingPlate==='function'){
-       hud.updateBuildingPlate(snap?.building??null);
-      }
-     },
-     clear:()=>{
-      hud?.updateBuildingPlate?.(null);
-     },
-    });
+    if(session.started)loadGameplayModules();
+    if(session.started)await ensureGameplayHud();
     if(session.started)mountV7Overlays();
     syncLocale();
     syncEntryButton();
@@ -6297,7 +6389,7 @@ async function boot(){try{
      setWelcomeEntryDisabled(false);
      if(queued==='continue')void continueJourney();else void start();
     }
-    return {ready:true};
+    return session.started?{ready:Boolean(hud)}:{ready:false,deferred:true};
    },
   });
   const bootSummary=await bootOrchestrator.runAll();

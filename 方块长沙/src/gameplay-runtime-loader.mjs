@@ -85,6 +85,26 @@ export function loadEconomyStore() {
   return loadOnce('economy-store', () => import('./economy-store.mjs'));
 }
 
+export function loadGameHud() {
+  return loadOnce('game-hud', () => import('./game-hud.mjs'));
+}
+
+export function loadEconomyUi() {
+  return loadOnce('economy-ui', () => import('./economy-ui.mjs'));
+}
+
+export function loadEconomyCore() {
+  return loadOnce('economy-core', () => import('./economy-core.mjs'));
+}
+
+export function loadScooterSession() {
+  return loadOnce('scooter-session', () => import('./scooter-session.mjs'));
+}
+
+export function loadHudMotionA11y() {
+  return loadOnce('hud-motion-a11y', () => import('./hud-motion-a11y.mjs'));
+}
+
 export function loadGameplayRuntime() {
   return Promise.all([
     loadMobilitySheetUi(),
@@ -96,6 +116,11 @@ export function loadGameplayRuntime() {
     loadPhoneAppFeatures(),
     loadNpcDialogue(),
     loadEconomyStore(),
+    loadGameHud(),
+    loadEconomyUi(),
+    loadEconomyCore(),
+    loadScooterSession(),
+    loadHudMotionA11y(),
   ]).then(([
     mobilitySheetUi,
     fashionBarber,
@@ -106,6 +131,11 @@ export function loadGameplayRuntime() {
     phoneAppFeatures,
     npcDialogue,
     economyStore,
+    gameHud,
+    economyUi,
+    economyCore,
+    scooterSession,
+    hudMotionA11y,
   ]) => ({
     mobilitySheetUi,
     fashionBarber,
@@ -116,5 +146,10 @@ export function loadGameplayRuntime() {
     phoneAppFeatures,
     npcDialogue,
     economyStore,
+    gameHud,
+    economyUi,
+    economyCore,
+    scooterSession,
+    hudMotionA11y,
   }));
 }

@@ -11,9 +11,9 @@ import {createStreetLife,streetLifePlacement,streetLifeStoolAnchors} from './str
 import {createPlacementIndex} from './placement-index.mjs';
 import {compactRenderGeometry} from './exact-index.mjs';
 import {createFoodPlay,FOOD_PLAY_RADIUS} from './food-play.mjs';
-import {createStreetOrders} from './street-orders.mjs';
-import {createStreetTricks} from './street-tricks.mjs';
-import {createStreetHorn,createStreetToys} from './street-toys.mjs';
+import {ensureWorldGameplayModules,getWorldGameplayModules,FISHING_ACTIVE_PHASES} from './world-gameplay-loader.mjs';
+// lazy-loaded via world-gameplay-loader.mjs: street-tricks.mjs
+// lazy-loaded via world-gameplay-loader.mjs: street-toys.mjs
 import {createRiverPlay,RIVER_FISHING_RANGE_M} from './river-play.mjs';
 import {VENUES,getVenue,createOsmBuildingVenueSpec} from './venue-registry.mjs';
 import {createVenueInstance,createVenueTransitionController} from './venue-runtime.mjs';
@@ -39,7 +39,7 @@ import {createFacadeReliefChunk} from './facade-relief.mjs';
 import {roofHeightAt} from './building-roofs.mjs';
 import {actorReachability,ACTOR_INTERACTION_RULES} from './actor-interaction.mjs';
 import {createSeatOccupancy,findPlaceInteraction,loadedInteractionPlaces,wuyiTransitRoomForPath,WUYI_TRANSIT_EXITS} from './place-interactions.mjs';
-import {representativePlaceAt} from './npc-dialogue.mjs';
+// lazy-loaded via world-gameplay-loader.mjs: npc-dialogue.mjs
 import {LOCAL_PLACES,LOCAL_PLACE_SOURCES,wuyiUndergroundSoundscape} from './place-soundscapes.mjs';
 import {ITINERARIES} from './itineraries.mjs';
 
@@ -90,7 +90,7 @@ import {createHeightRiverFog,resolveSceneFogRange} from './height-river-fog.mjs'
 import {createCanopyFoliage} from './canopy-foliage.mjs';
 import {createCityWater} from './city-water.mjs';
 import {VEHICLE_MODELS} from './voxel-vehicles.mjs';
-import {createFishingVisuals,FISHING_ACTIVE_PHASES} from './fishing-visuals.mjs';
+// lazy-loaded via world-gameplay-loader.mjs: fishing-visuals.mjs
 import {DEFAULT_FISHING_LOADOUT,FISHING_RODS,FISHING_BAITS} from './economy-catalog.mjs';
 import {isHistoricAlley,poleSiteClear} from './eye-level-streetscape.mjs';
 import {createStreetscapeKit} from './streetscape-details.mjs';
@@ -173,7 +173,7 @@ import {contactGrade,createContactShadows} from './contact-shadows.mjs';
 import {createG4ContactShadows} from './g4-contact-shadows.mjs';
 import {createMaterialGrain,grainKindForSurface} from './material-grain.mjs';
 import {applyWaterGlint} from './water-glint.mjs';
-import {createOldStreetStalls} from './old-street-stalls.mjs';
+// lazy-loaded via world-gameplay-loader.mjs: old-street-stalls.mjs
 import {PHOTO_LOOKOUTS,registeredPlacesForMap} from './city-experience.mjs';
 import {resolveVisibleSurfaces} from './surface-ownership.mjs';
 
@@ -2764,29 +2764,54 @@ let g4WaterMicroDetailLoading = null;
     if(event.bubble)showStreetLine(event.bubble);
   }});
   const streetSession=globalThis.crypto?.randomUUID?.()??`${Date.now()}-${Math.random().toString(36).slice(2)}`;
-  const streetOrders=createStreetOrders({idPrefix:`street-order:${streetSession}`,onChange(state,event){
-    if(event.type==='plate')holdStreetItem(state.interactionKind==='food-noodles'?'noodle-bowl':'tofu-cup','order');
-    else if(state.phase==='idle'&&streetHeld?.kind==='order')holdStreetItem(null);
-    if(event.type==='complete')onStreetActivityComplete?.(event.completedActivity);
-  }});
-  const streetTricks=createStreetTricks({idPrefix:`street-trick:${streetSession}`,onChange(_state,event){
-    if(event.type==='complete')onStreetActivityComplete?.(event.completedActivity);
-  }});
+  let streetOrdersReal=null,streetTricksReal=null,streetHornReal=null,streetToysReal=null,fishingVisualsReal=null,oldStreetStallsReal=null;
+  let pendingStreetToyEffects=[],pendingStreetToyView=null,pendingStreetToyEquipment=null,pendingStreetToyPeers=new Map();
+  let lastStallQuality=qualityMode,lastStallReducedMotion=false;
+  const oldStreetStallsFallbackRoot=new THREE.Group();
+  oldStreetStallsFallbackRoot.name='old-street-stalls-lazy-root';
+  oldStreetStallsFallbackRoot.visible=false;
+  const IDLE_STREET_ORDER_STATE=Object.freeze({phase:'idle',active:false,order:null,completedCount:0});
+  const IDLE_STREET_TRICK_STATE=Object.freeze({phase:'idle',active:false,combo:0,bestScore:0});
+  const IDLE_STREET_TOY_STATE=Object.freeze({equipment:{},held:null,status:null,statusRemainingMs:0,action:null,blocked:false,hornReady:true,particles:0});
+  const streetOrders={
+    getState:()=>streetOrdersReal?streetOrdersReal.getState():IDLE_STREET_ORDER_STATE,
+    cancel:(...args)=>streetOrdersReal?.cancel?.(...args),
+    accept:(...args)=>streetOrdersReal?.accept?.(...args),
+    select:(...args)=>streetOrdersReal?.select?.(...args),
+    setNoodleStyle:(...args)=>streetOrdersReal?.setNoodleStyle?.(...args),
+    plate:(...args)=>streetOrdersReal?.plate?.(...args),
+    deliver:(...args)=>streetOrdersReal?.deliver?.(...args),
+    update:(...args)=>streetOrdersReal?.update?.(...args),
+  };
+  const streetTricks={
+    getState:()=>streetTricksReal?streetTricksReal.getState():IDLE_STREET_TRICK_STATE,
+    cancel:(...args)=>streetTricksReal?.cancel?.(...args),
+    start:(...args)=>streetTricksReal?.start?.(...args),
+    input:(...args)=>streetTricksReal?.input?.(...args),
+    update:(...args)=>streetTricksReal?.update?.(...args),
+  };
   const seats=createSeatOccupancy();
-  const streetHorn=createStreetHorn();
+  const streetHorn={
+    play:(...args)=>streetHornReal?.play?.(...args),
+    dispose:()=>streetHornReal?.dispose?.(),
+  };
   const toyHandView=new THREE.Group();
   toyHandView.position.copy(streetHandView.position);
   camera.add(toyHandView);
-  const streetToys=createStreetToys({parent:worldRoot,playerRoot:playerMade.root,firstPersonMount:toyHandView,
-    keyAt:(x,z)=>chunkKey(x,z,size),onEvent:event=>{
-      if(event.type==='presentation')publishStreetPresentation(event.state);
-      else onStreetToyEvent?.(event);
-    },
-    resolveRecipient:id=>{
-      const npc=npcs.find(candidate=>npcId(candidate)===id);
-      return npc?{id,position:npc.root.position}:null;
-    },
-    onSound:(sound,position)=>onStreetToySound?onStreetToySound(sound,position):streetHorn.play()});
+  const streetToys={
+    getState:()=>streetToysReal?streetToysReal.getState():IDLE_STREET_TOY_STATE,
+    releaseChunk:(...args)=>streetToysReal?.releaseChunk?.(...args),
+    setView:(...args)=>{pendingStreetToyView=args;return streetToysReal?.setView?.(...args);},
+    applyEffects:(effects)=>{if(streetToysReal)return streetToysReal.applyEffects?.(effects)??false;pendingStreetToyEffects.push(effects);return false;},
+    setPeer:(id,...rest)=>{pendingStreetToyPeers.set(id,rest);return streetToysReal?.setPeer?.(id,...rest)??false;},
+    removePeer:(id)=>{pendingStreetToyPeers.delete(id);return streetToysReal?.removePeer?.(id);},
+    exit:(...args)=>streetToysReal?.exit?.(...args),
+    act:(...args)=>streetToysReal?.act?.(...args),
+    update:(...args)=>streetToysReal?.update?.(...args),
+    restoreEquipment:(eq)=>{if(streetToysReal)return streetToysReal.restoreEquipment?.(eq)??false;pendingStreetToyEquipment=eq;return false;},
+    applyPeerAction:(...args)=>streetToysReal?.applyPeerAction?.(...args),
+    dispose:()=>streetToysReal?.dispose?.(),
+  };
   const streetPeers=new Set();
   const streetPeerPosition=new THREE.Vector3();
   const fishingV2=fishingRuleVersion===2;
@@ -2814,7 +2839,11 @@ let g4WaterMicroDetailLoading = null;
   let venueYaw=0,venuePitch=0;
   const venues=createVenueTransitionController({checkOutdoorSafe:checkVenueLanding,canUsePortal:canUseVenuePortal});
   const streetFx=new THREE.Group();
-  const fishingVisuals=createFishingVisuals({parent:worldRoot,maxActors:1});
+  const fishingVisuals={
+    hide:(...args)=>fishingVisualsReal?.hide?.(...args),
+    update:(...args)=>fishingVisualsReal?.update?.(...args),
+    dispose:()=>fishingVisualsReal?.dispose?.(),
+  };
   const steam=new THREE.InstancedMesh(new THREE.BoxGeometry(),new THREE.MeshBasicMaterial({
     color:0xece1c2,transparent:true,opacity:.55,depthWrite:false,
   }),12);
@@ -2919,13 +2948,74 @@ let g4WaterMicroDetailLoading = null;
     setReducedMotion:(...args)=>oldStreetVignettesReal?.setReducedMotion?.(...args),
     dispose:()=>oldStreetVignettesReal?.dispose?.(),
   };
-  const oldStreetStalls=createOldStreetStalls({
-    sites:OLD_STREET_VIGNETTE_SITES,
-    quality:qualityMode,
-    reducedMotion:lastWave6ReducedMotion,
-    groundAt:fxGroundAt,
-  });
-  worldRoot.add(oldStreetStalls.root);
+  const oldStreetStalls={
+    get root(){return oldStreetStallsReal?oldStreetStallsReal.root:oldStreetStallsFallbackRoot;},
+    update:(...args)=>oldStreetStallsReal?.update?.(...args),
+    setQuality:(q)=>{lastStallQuality=q;oldStreetStallsReal?.setQuality?.(q);},
+    setReducedMotion:(m)=>{lastStallReducedMotion=m;oldStreetStallsReal?.setReducedMotion?.(m);},
+    dispose:()=>oldStreetStallsReal?.dispose?.(),
+  };
+  let worldGameplayHydratePromise=null;
+  function hydrateWorldGameplayModules(){
+    if(disposed)return Promise.resolve(null);
+    if(streetOrdersReal)return Promise.resolve(getWorldGameplayModules());
+    if(!worldGameplayHydratePromise){
+      worldGameplayHydratePromise=ensureWorldGameplayModules().then(mod=>{
+        if(disposed)return null;
+        if(!streetOrdersReal){
+          streetOrdersReal=mod.createStreetOrders({idPrefix:`street-order:${streetSession}`,onChange(state,event){
+            if(event.type==='plate')holdStreetItem(state.interactionKind==='food-noodles'?'noodle-bowl':'tofu-cup','order');
+            else if(state.phase==='idle'&&streetHeld?.kind==='order')holdStreetItem(null);
+            if(event.type==='complete')onStreetActivityComplete?.(event.completedActivity);
+          }});
+        }
+        if(!streetTricksReal){
+          streetTricksReal=mod.createStreetTricks({idPrefix:`street-trick:${streetSession}`,onChange(_state,event){
+            if(event.type==='complete')onStreetActivityComplete?.(event.completedActivity);
+          }});
+        }
+        if(!streetHornReal){
+          streetHornReal=mod.createStreetHorn();
+        }
+        if(!streetToysReal){
+          streetToysReal=mod.createStreetToys({parent:worldRoot,playerRoot:playerMade.root,firstPersonMount:toyHandView,
+            keyAt:(x,z)=>chunkKey(x,z,size),onEvent:event=>{
+              if(event.type==='presentation')publishStreetPresentation(event.state);
+              else onStreetToyEvent?.(event);
+            },
+            resolveRecipient:id=>{
+              const npc=npcs.find(candidate=>npcId(candidate)===id);
+              return npc?{id,position:npc.root.position}:null;
+            },
+            onSound:(sound,position)=>onStreetToySound?onStreetToySound(sound,position):streetHorn.play()});
+          if(pendingStreetToyView!==null)streetToysReal.setView?.(...pendingStreetToyView);
+          if(pendingStreetToyEffects.length){
+            for(const eff of pendingStreetToyEffects)streetToysReal.applyEffects?.(eff);
+            pendingStreetToyEffects.length=0;
+          }
+          if(pendingStreetToyEquipment!==null)streetToysReal.restoreEquipment?.(pendingStreetToyEquipment);
+          for(const [id,rest] of pendingStreetToyPeers)streetToysReal.setPeer?.(id,...rest);
+        }
+        if(!fishingVisualsReal){
+          fishingVisualsReal=mod.createFishingVisuals({parent:worldRoot,maxActors:1});
+        }
+        if(!oldStreetStallsReal){
+          oldStreetStallsReal=mod.createOldStreetStalls({
+            sites:OLD_STREET_VIGNETTE_SITES,
+            quality:lastStallQuality,
+            reducedMotion:lastStallReducedMotion||lastWave6ReducedMotion,
+            groundAt:fxGroundAt,
+          });
+          worldRoot.add(oldStreetStallsReal.root);
+        }
+        return mod;
+      }).catch(err=>{
+        worldGameplayHydratePromise=null;
+        throw err;
+      });
+    }
+    return worldGameplayHydratePromise;
+  }
   const ambientTransitBridge=createWorldAmbientTransitBridge({parent:worldRoot,quality:qualityMode});
   let expansionBridges=null;
   let expansionBridgesPromise=null;
@@ -2975,6 +3065,7 @@ let g4WaterMicroDetailLoading = null;
     if(!expansionBridges){
       if(!welcomePreview&&!expansionBridgesPromise){
         void ensureExpansionBridgesLoaded().catch(()=>{});
+      void hydrateWorldGameplayModules().catch(()=>{});
       }
       return;
     }
@@ -3263,7 +3354,7 @@ let g4WaterMicroDetailLoading = null;
         if(anchor?.public&&placeId)representativeAnchors.push({...anchor.world,placeId});
       }
     }
-    return representativePlaceAt(position,representativeAnchors);
+    return getWorldGameplayModules()?.representativePlaceAt?.(position,representativeAnchors)??null;
   }
   function strideGround(position){
     const support=authoredSurface(position.x,position.z,position.y);
@@ -7457,7 +7548,7 @@ let g4WaterMicroDetailLoading = null;
     const hydrateVersion = travelVersion;
     const [ix, iz] = toIndex(player.x, player.z);
     const key = `${ix}_${iz}`;
-    spawnChunkHydratePromise = loadChunkKey(key, true).then((entry) => {
+    spawnChunkHydratePromise = Promise.all([loadChunkKey(key, true), hydrateWorldGameplayModules().catch(()=>null)]).then(([entry]) => {
       if (disposed || spawnChunkHydrated || travelVersion !== hydrateVersion || keyAt(player.x, player.z) !== key) {
         spawnChunkHydratePromise = null;
         return false;
@@ -7556,6 +7647,7 @@ let g4WaterMicroDetailLoading = null;
         }
       }).catch(()=>{});
       void ensureExpansionBridgesLoaded().catch(()=>{});
+      void hydrateWorldGameplayModules().catch(()=>{});
     }
     syncPlayerVisibility(photoMode?(photoOptions.view||'first'):cameraMode,cameraRig.getEvidence());
   }
@@ -9002,6 +9094,7 @@ let g4WaterMicroDetailLoading = null;
     const version=++travelVersion,current=()=>!disposed&&travelVersion===version&&!signal?.aborted&&isCurrent();
     const poi=pois.find(p=>p.id===(target?.id??target));
     if(!poi)return {ok:false,reason:'unknown-place'};
+    await hydrateWorldGameplayModules().catch(()=>null);
     const requested=target.itineraryStopKey??target.destinationAnchorId;
     const place=requested?{...poi,destinationAnchorId:requested}:poi;
     try{return await destinationReadiness.run(place,async retain=>{
@@ -9038,6 +9131,7 @@ let g4WaterMicroDetailLoading = null;
   }
   async function restore(state,{alternativeSpawns=[]}={}) {
     if(venues.instance)return false;
+    await hydrateWorldGameplayModules().catch(()=>null);
     exitStreetPlay();
     holdStreetItem(null);
     streetLineTime=bitePuff=benchBlend=0;
