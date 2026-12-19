@@ -2213,6 +2213,7 @@ async function start(){
   if(firstSpawn?.target.kind==='anchor'&&!readProgress()){
     resumingJourney=true;
     setWelcomeEntryDisabled(true);
+    world.setWelcomePreview?.(false,{skipSpawnHydrate:true});
     try{
       const {poiId,anchorId}=firstSpawn.target;
       const result=await world.quickTravelTo({id:poiId,destinationAnchorId:anchorId});
@@ -2224,6 +2225,7 @@ async function start(){
   }else if(home){
     resumingJourney=true;
     setWelcomeEntryDisabled(true);
+    world.setWelcomePreview?.(false,{skipSpawnHydrate:true});
     try{
       const refreshed=await scooterSession.commit(store=>store.refreshHousingLeases());
       if(refreshed.ok&&refreshed.snapshot.homeSpawnId===home.id)await world.restoreHomeSpawn(home.id);

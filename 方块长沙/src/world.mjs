@@ -2481,7 +2481,7 @@ let g4WaterMicroDetailLoading = null;
     stageSteps:[startChunkBuild,advanceChunkBuild,prepareChunkPublication],
     onPublish(key,staged){
       const {entry,trackResource}=staged;
-      if(!canCommitChunk(key)){
+      if(!canCommitChunk(key)||(entry.welcomeLite&&!welcomePreview)){
         throw new DOMException('Chunk no longer fits working set','AbortError');
       }
       retireDepartingChunks(key);
@@ -3403,7 +3403,7 @@ let g4WaterMicroDetailLoading = null;
     const box=[p.x-dx-pad,p.z-dz-pad,p.x+dx+pad,p.z+dz+pad];
     const owners=[];
     for(const entry of entries.values()){
-      const walkSurfaceIndex=entry.walkSurfaceIndex.within(...box);
+      const walkSurfaceIndex=entry.walkSurfaceIndex?.within(...box)??null;
       const buildingIndex=entry.buildingIndex?.within(...box);
       const scopedFurniture=entry.furnitureIndex?.within(...box);
       const furnitureIndex=scopedFurniture??(entry.furnitureIndex&&!entry.furnitureIndex.isCurrent(entry.furniture)?{
@@ -3925,6 +3925,14 @@ let g4WaterMicroDetailLoading = null;
       if(deck&&!surface.rideBand)surface.rideBand=classifyRideBand({...deck,outdoorPublicArea:true});
     });
     if(sliced)yield;
+    if(welcomePreview&&entry.key!==keyAt(player.x,player.z)){
+      entry.welcomeLite=true;
+      entry.walkSurfaceIndex=null;
+      entry.walkBounds=new THREE.Box3();
+      entry.furniture??=[];
+      return;
+    }
+    entry.welcomeLite=false;
     entry.walkSurfaceIndex=createWalkSurfaceIndex(entry.group,{fastWalkExtraction:visualDetails.fastWalkExtraction,compactWalkContacts:visualDetails.compactWalkContacts});
     entry.walkBounds=new THREE.Box3();
     const supportBounds=new THREE.Box3(),localSize=new THREE.Vector3();
@@ -4574,13 +4582,15 @@ let g4WaterMicroDetailLoading = null;
         if (geometry?.hasAttribute('instanceCrown')) canopyFoliage.apply(material);
       });
       if(!entry.preparedBindings)heightRiverFog.attach(entry.group);
-      spawnNpcs(entry);
-      contactShadows.register(key,entry.group,[...entry.staticContacts,...entry.streetscape.treeContacts]);
-      if(trafficEnabled)traffic.register(key,entry.trafficRoads,streetPresence?entry.streetscape.eyeLevel.signals:[]);
+      if(!entry.welcomeLite){
+        spawnNpcs(entry);
+        contactShadows.register(key,entry.group,[...entry.staticContacts,...entry.streetscape.treeContacts]);
+        if(trafficEnabled)traffic.register(key,entry.trafficRoads,streetPresence?entry.streetscape.eyeLevel.signals:[]);
+      }
       if(!entry.preparedBindings&&(mobile||entry.pageSourceGeometries?.size))entry.group.traverse(chunkResourceVisitor(entry));
       entry.preparedBindings=null;
       entry.heritageRoots=null;
-      if(entry.streetCorners?.length)streetCorners.mount(entry,entry.streetCorners);
+      if(!entry.welcomeLite&&entry.streetCorners?.length)streetCorners.mount(entry,entry.streetCorners);
       artLayerHost.onChunkLoaded({ key, entry });
     }catch(error){
       if(gradingModels.get(key)!==previousGrading){
@@ -7498,6 +7508,20 @@ let g4WaterMicroDetailLoading = null;
     if (!next && !disposed) {
       if (!spawnChunkHydrated && !options?.skipSpawnHydrate) {
         void hydrateSpawnChunk().catch(()=>{});
+      }
+      for (const entry of [...entries.values()]) {
+        if (entry.welcomeLite) {
+          const key = entry.key;
+          const retired = frameScheduler
+            ? Promise.resolve(inflight.retire(key)).catch(()=>{})
+            : (detachChunk(entry), Promise.resolve());
+          void retired.then(() => {
+            if (disposed || welcomePreview || entries.has(key)) return;
+            if (neighborhood.has(key) || key === keyAt(player.x, player.z)) {
+              void loadChunkKey(key, false);
+            }
+          });
+        }
       }
       void ensureScenicCompoundsLoaded({ force: true }).then(() => {
         if (disposed || welcomePreview) return;

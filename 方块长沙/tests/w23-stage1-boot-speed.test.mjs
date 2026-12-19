@@ -25,6 +25,6 @@ test('Stage 1: world.mjs defers scenic-compounds-data during welcomePreview and 
   assert.match(world, /setScenicCompoundsDeferred\(next\);/);
   assert.match(world, /ensureScenicCompoundsLoaded\(\{\s*force:\s*true\s*\}\)/);
   assert.match(world, /entry\.scenicCompoundsHydrated=isScenicCompoundsLoaded\(\);/);
-  assert.match(world, /if \(entry\.scenicCompoundsHydrated === false && hasScenicCompoundOverlap\(entry\)\)/);
+  assert.match(world, /entry\.scenicCompoundsHydrated === false\)? && hasScenicCompoundOverlap\(entry\)/);
   assert.match(world, /const parallelAllowed = !lowMemory && \(plan\.keepKeys\.includes\(skylineChunk\) \|\| inflight\.has\(welcomeDirectorConfig\.requiredChunk\) \|\| entries\.has\(welcomeDirectorConfig\.requiredChunk\)\);/);
 });

@@ -121,6 +121,7 @@ export async function bundlePublic(out) {
     for (const edge of files[path].imports) if (edge.kind === 'import-statement') visit(edge.path);
   }
   pageEntries.forEach(visit);
+  if (entries['src/app.mjs']) visit(entries['src/app.mjs']);
   const preloads = [...critical].filter(path => !pageEntries.includes(path) && !isLazyBundleChunk('./' + path) && !isLazyBundleChunk(path));
   // An independent menu may have no static dependencies. Preload its own entry and core app bundle so they download in parallel.
   if (!preloads.length) preloads.push(...pageEntries);
