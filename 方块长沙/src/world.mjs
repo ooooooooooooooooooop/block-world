@@ -4991,7 +4991,7 @@ let g4WaterMicroDetailLoading = null;
     const requestGen = ++mobileWelcomeSkylineState.generation;
     const directorGen = welcomeDirector.getReadinessSnapshot().generation;
     mobileWelcomeSkylineState.status = 'inflight';
-    void Promise.resolve(loadChunkKey(skylineChunk, false)).then((entry) => {
+    void Promise.resolve(loadChunkKey(skylineChunk, true)).then((entry) => {
       if (disposed || requestGen !== mobileWelcomeSkylineState.generation) return;
       if (entry || entries.has(skylineChunk)) {
         mobileWelcomeSkylineState.status = 'loaded';
@@ -9239,7 +9239,7 @@ let g4WaterMicroDetailLoading = null;
         const skylineChunk = welcomeDirectorConfig.mobileSkylineChunk;
         const lowMemory = Boolean(memoryGovernor?.getSnapshot().stopPrefetch);
         const hasSkylineAsset = Boolean(skylineChunk && chunkSources[skylineChunk]);
-        if (lowMemory || mobileWelcomeSkylineState.status === 'exhausted' || !hasSkylineAsset) {
+        if ((lowMemory && mobileWelcomeSkylineState.status !== 'inflight') || mobileWelcomeSkylineState.status === 'exhausted' || !hasSkylineAsset) {
           welcomeHeroReady = Boolean(welcomeSnapshot.requiredReady);
         } else {
           welcomeHeroReady = Boolean(welcomeSnapshot.requiredReady && entries.has(skylineChunk));

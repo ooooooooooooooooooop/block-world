@@ -109,4 +109,6 @@ test('world evictChunks keeps mobile welcome skyline chunk pinned while only wel
   const worldSource = readFileSync(join(rootDir, 'src', 'world.mjs'), 'utf8');
   const matches = worldSource.match(/mobile&&welcomePreview&&canUseWelcomeDirector\(\)&&key===welcomeDirectorConfig\.mobileSkylineChunk&&entries\.size<=2/g);
   assert.ok(matches && matches.length >= 2, 'both memoryGovernor pins and fallback eviction loop must protect -4_0 on mobile welcome');
+  assert.match(worldSource, /loadChunkKey\(skylineChunk,\s*true\)/);
+  assert.match(worldSource, /\(lowMemory\s*&&\s*mobileWelcomeSkylineState\.status\s*!==\s*'inflight'\)/);
 });
