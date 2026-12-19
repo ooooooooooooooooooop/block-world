@@ -1245,6 +1245,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   let npcShadowDirty = false;
   const renderer = rendererFactory({ canvas, antialias: mobileProfile.antialias??true, alpha: false,
     preserveDrawingBuffer: false, powerPreference: mobile?'low-power':'high-performance' });
+  if (renderer.debug) renderer.debug.checkShaderErrors = false;
   let pixelRatio = Math.min(win.devicePixelRatio || 1,mobileProfile.maxDpr??QUALITY_PRESETS[qualityMode].maxDpr);
   let lastMobileRender, appliedMobileDprCap, lastTextureSample=-Infinity, fixedTextureBytes=0;
   const ownedTextureBytes=new Map();

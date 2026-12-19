@@ -122,8 +122,11 @@ export async function bundlePublic(out) {
   }
   pageEntries.forEach(visit);
   const preloads = [...critical].filter(path => !pageEntries.includes(path) && !isLazyBundleChunk('./' + path) && !isLazyBundleChunk(path));
-  // An independent menu may have no static dependencies. Preload its own entry then.
+  // An independent menu may have no static dependencies. Preload its own entry and core app bundle so they download in parallel.
   if (!preloads.length) preloads.push(...pageEntries);
+  if (entries['src/app.mjs'] && !preloads.includes(entries['src/app.mjs'])) {
+    preloads.push(entries['src/app.mjs']);
+  }
   for (const [index, [tag]] of scripts.entries()) {
     html = html.replace(tag, tag.replace('./' + sources[index], './' + pageEntries[index]));
   }
