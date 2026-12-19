@@ -505,9 +505,12 @@ export function boxSurfaceUV(geometry,repeatMetres,scale) {
 // This is the only shader adaptation: standard Lambert lighting/map/color output remain.
 export function useInstancedSurfaceUV(material,repeatMetres) {
   const clean=isCleanGround(material.map?.userData.pixelSurface);
-  const uv=`facePosition*faceSize/${Number(repeatMetres).toFixed(6)}`;
+  const repeatUniform={value:Number(repeatMetres)};
+  material.userData={...material.userData,uCityPartRepeat:repeatUniform};
+  const uv='facePosition*faceSize/uCityPartRepeat';
   material.onBeforeCompile=shader=>{
-    shader.vertexShader='attribute vec3 instancePartSize;\n'+shader.vertexShader;
+    shader.uniforms.uCityPartRepeat=repeatUniform;
+    shader.vertexShader='uniform float uCityPartRepeat;\nattribute vec3 instancePartSize;\n'+shader.vertexShader;
     shader.vertexShader=shader.vertexShader.replace('#include <uv_vertex>',`#include <uv_vertex>
       #ifdef USE_MAP
         vec2 faceSize=abs(normal.x)>.5?instancePartSize.zy:(abs(normal.y)>.5?instancePartSize.xz:instancePartSize.xy);
@@ -515,6 +518,6 @@ export function useInstancedSurfaceUV(material,repeatMetres) {
         vMapUv=${clean?`(mapTransform*vec3(${uv},1.0)).xy`:uv};
       #endif`);
   };
-  material.customProgramCacheKey=()=>`city-part-uv-${repeatMetres}${clean?'-ground':''}`;
+  material.customProgramCacheKey=()=>`city-part-uv${clean?'-ground':''}`;
   return material;
 }

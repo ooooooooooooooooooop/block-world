@@ -11,34 +11,34 @@ import {prepareEntryConnection} from './online-client.mjs';
 import {createCityContext} from './city-context.mjs';
 import {normalizePortableProfile} from './profile-portable.mjs';
 import {resolveUniversalVehicleEntitlement,vehicleSpec} from './vehicle-contract.mjs';
-import {commitDriverOrderSettlement,commitNightMarketPickup,openEconomyStore} from './economy-store.mjs';
+// lazy-loaded via gameplay-runtime-loader.mjs: economy-store.mjs
 import {createDriverSession,getDriverVehicleEligibility} from './driver-session.mjs';
 import {HOUSING_CATALOG,housingSpec} from './housing-catalog.mjs';
 import {createOverlayManager,resolvePhoneLayoutMode} from './overlay-manager.mjs';
 import {computeSafeTouchLayout} from './touch-controls.mjs';
 import {copyDiagnosticsReport,createBetaDiagnostics} from './beta-diagnostics.mjs';
 import {createActivityCoordinator} from './activity-coordinator.mjs';
-import {getNightMarketRushWave,isNearNightMarketStall,NIGHT_MARKET_STALL} from './night-market.mjs';
+// lazy-loaded via gameplay-runtime-loader.mjs: night-market.mjs
 // lazy-loaded via dynamic import(): changsha-easter-eggs.mjs
 import {commitCityLifeDebit,commitFoodOrder,commitNoodleShiftPay,createEconomyUi,formatCoins,formatEconomyError,mountVehicleComparison} from './economy-ui.mjs';
-import {isNearMilkTeaShop,MILK_TEA_BRANDS} from './changsha-milktea.mjs';
-import {createNoodleShopShift,isNearNoodleShop,NOODLE_SHOPS} from './noodle-shop.mjs';
+// lazy-loaded via gameplay-runtime-loader.mjs: changsha-milktea.mjs
+// lazy-loaded via gameplay-runtime-loader.mjs: noodle-shop.mjs
 import {MOVE_SPEED,RUN_SPEED} from './motion.mjs';
 import {ECONOMY_CODES as economyCodes,economyResult,readEconomyState} from './economy-core.mjs';
 import {DEFAULT_FISHING_LOADOUT,PRODUCTS} from './economy-catalog.mjs';
 import {createScooterSession} from './scooter-session.mjs';
 import {PHONE_CATALOG,STARTER_PHONE_ID,getPhoneModel} from './phone-catalog.mjs';
 import {createSmartphoneOS,PHONE_APPS} from './smartphone-os.mjs';
-import {applyCameraFilterToImageData,cameraFilterLabel,getAvailableCameraFilters,resolveSplitViewState} from './phone-app-features.mjs';
+// lazy-loaded via gameplay-runtime-loader.mjs: phone-app-features.mjs
 import {driverJobLine,paintPhoneMap} from './game-hud.mjs';
 import {RENTAL_SHOPS} from './rental-shop.mjs';
-import {BARBER_SERVICES,BARBER_SHOP,FASHION_ITEMS,SERVICE_SHOPS,isNearServiceShop,quoteServiceTransaction} from './fashion-barber.mjs';
+// lazy-loaded via gameplay-runtime-loader.mjs: fashion-barber.mjs
 import streetLifeCatalog from '../data/street-life.json' with {type:'json'};
 import {quoteTaxiFare} from './taxi-service.mjs';
 import {DELIVERY_ROUTES,getDeliveryRoute} from './delivery-routes.mjs';
 // lazy-loaded via dynamic import(): delivery.mjs
 // lazy-loaded via dynamic import(): food-play.mjs
-import {createFoodPurchaseHandoff} from './food-purchase-handoff.mjs';
+// lazy-loaded via gameplay-runtime-loader.mjs: food-purchase-handoff.mjs
 import {prefetchSpawnChunk} from './chunk-streaming.mjs';
 import {createAdaptiveStartupBudget,createStartupStages,driveStartupFrames} from './startup-scheduler.mjs';
 import {BOOT_PHASES,createBootPrefetchStateMachine} from './world/welcome-director.mjs';
@@ -50,8 +50,8 @@ import {WebGLRenderer} from 'three';
 import {allowSignFonts,loadCityFonts,refreshSignTextures} from './typography.mjs';
 import {withCompoundPlaces} from './scenic-compounds.mjs';
 import {createWalletTicker} from './wallet-ticker.mjs';
-import {buildSharedRideSheet,buildTaxiSheet} from './mobility-sheet-ui.mjs';
-import * as mobilitySheetUi from './mobility-sheet-ui.mjs';
+// lazy-loaded via gameplay-runtime-loader.mjs: mobility-sheet-ui.mjs
+// lazy-loaded via gameplay-runtime-loader.mjs: mobility-sheet-ui.mjs (namespace)
 import {applyStreetActionPriority,pickPrimaryStreetAction} from './street-action-priority.mjs';
 import {applyHudEntryMap} from './hud-entry-map.mjs';
 import {placeBasisCopy,renderBasisDisclosure} from './place-basis-copy.mjs';
@@ -84,7 +84,7 @@ import {createChunkedHeightEvidenceResolver,expandRuntimeHeightEvidence} from '.
 import {normalizePhotoFilter} from './photo-filters.mjs';
 import {sha256} from './browser-crypto.mjs';
 import {createCityExperience,bearingTo,canQuickTravel,filterPlacesForVisit,hasMapPosition,placeComponents,playerDistrict,productionPlaces} from './city-experience.mjs';
-import {createDialoguePicker,DIALOGUE_ZONE_LABELS,representativeDialogue,resolveDialogueZone,resolveDialogueZoneV2,resolveNpcPersona} from './npc-dialogue.mjs';
+// lazy-loaded via gameplay-runtime-loader.mjs: npc-dialogue.mjs
 import {isPoiStampUnlocked,loadPoiVisuals,resolvePoiPostcard,resolvePoiSilhouette,resolvePoiStamp} from './poi-visuals.mjs';
 import {resolveScenicStopGuide,resolveScenicStopGuideEn,validAudioGuidesEn,validAudioGuidesV2} from './audio-guide-v2.mjs';
 import {resolveNpcPortrait,resolvePoiChronicle,resolveRouteBanner,validNpcDialoguesV2,validPack6Art,validPoiChronicles,validPoiNarrativesEn,validWalkStories,validWalkStoriesEn} from './city-stories.mjs';
@@ -92,19 +92,79 @@ import {computeScaledLayout,createHudMotion,createLiveAnnouncer,haptic,resolveMo
 import {createBootOrchestrator} from './app/boot-orchestrator.mjs';
 import {createHudPresenter} from './app/hud-presenter.mjs';
 import {prefetchExternalTextureManifest} from './pixel-surfaces.mjs';
+import {loadGameplayRuntime} from './gameplay-runtime-loader.mjs';
 
 const $=id=>document.getElementById(id);
 const districts=['芙蓉区','天心区','岳麓区','开福区','雨花区','望城区'];
 let journey,hud,hudPresenter=null,bootOrchestrator=null,input,experience,npcConversation,captureRequest=0,encodingRequest=null,audio,lastAudio=0,syncStaticLocale;
 const session=createPlaySession();
-let world,manifest,publicAreaCatalog,buildingHeightEvidence=null,pois=[],poiNarratives=null,poiNarrativesEn=null,npcDialogues=null,npcDialoguesV2=null,audioGuides=null,audioGuidesV2=null,audioGuidesEn=null,poiVisuals=null,pack6Art=null,walkStories=null,walkStoriesEn=null,walkRadioLang=getLocale()==='en'?'en':'zh',poiChronicles=null,dialoguePicker=createDialoguePicker(null,null,{useLocalFallback:true}),sources={},report={},graph,mapData,selectedPoi,route,pendingRoute,auto=false,manualSimulation=false;
+let world,manifest,publicAreaCatalog,buildingHeightEvidence=null,pois=[],poiNarratives=null,poiNarrativesEn=null,npcDialogues=null,npcDialoguesV2=null,audioGuides=null,audioGuidesV2=null,audioGuidesEn=null,poiVisuals=null,pack6Art=null,walkStories=null,walkStoriesEn=null,walkRadioLang=getLocale()==='en'?'en':'zh',poiChronicles=null,dialoguePicker=null,sources={},report={},graph,mapData,selectedPoi,route,pendingRoute,auto=false,manualSimulation=false;
 let easterEggFeed=null;
 let _easterEggLoadPromise=null;
 let _deliveryMod=null,_deliveryLoadPromise=null;
 let _foodPlayMod=null,_foodPlayLoadPromise=null;
 let _socialEmotesMod=null,_socialEmotesLoadPromise=null;
+let _runtimeLoadPromise=null;
+let _mobilitySheetUiMod=null,mobilitySheetUi={};
+let _fashionBarberMod=null,BARBER_SERVICES=[],BARBER_SHOP=null,FASHION_ITEMS=[],SERVICE_SHOPS=[];
+let _nightMarketMod=null,NIGHT_MARKET_STALL=null;
+let _noodleShopMod=null,NOODLE_SHOPS=[];
+let _milkTeaMod=null,MILK_TEA_BRANDS=[];
+let _foodPurchaseHandoffMod=null;
+let _phoneAppFeaturesMod=null;
+let _npcDialogueMod=null,DIALOGUE_ZONE_LABELS={};
+let _economyStoreMod=null;
+const buildSharedRideSheet=(...args)=>_mobilitySheetUiMod?.buildSharedRideSheet?.(...args)??'';
+const buildTaxiSheet=(...args)=>_mobilitySheetUiMod?.buildTaxiSheet?.(...args)??'';
+const isNearServiceShop=(...args)=>_fashionBarberMod?.isNearServiceShop?.(...args)??false;
+const quoteServiceTransaction=(...args)=>_fashionBarberMod?.quoteServiceTransaction?.(...args)??{ok:false};
+const getNightMarketRushWave=(...args)=>_nightMarketMod?.getNightMarketRushWave?.(...args)??null;
+const isNearNightMarketStall=(...args)=>_nightMarketMod?.isNearNightMarketStall?.(...args)??false;
+const createNoodleShopShift=(...args)=>_noodleShopMod?.createNoodleShopShift?.(...args);
+const isNearNoodleShop=(...args)=>_noodleShopMod?.isNearNoodleShop?.(...args)??false;
+const isNearMilkTeaShop=(...args)=>_milkTeaMod?.isNearMilkTeaShop?.(...args)??false;
+const createFoodPurchaseHandoff=(...args)=>_foodPurchaseHandoffMod?.createFoodPurchaseHandoff?.(...args);
+const applyCameraFilterToImageData=(...args)=>_phoneAppFeaturesMod?.applyCameraFilterToImageData?.(...args);
+const cameraFilterLabel=(...args)=>_phoneAppFeaturesMod?.cameraFilterLabel?.(...args)??'';
+const getAvailableCameraFilters=(...args)=>_phoneAppFeaturesMod?.getAvailableCameraFilters?.(...args)??[];
+const resolveSplitViewState=(...args)=>_phoneAppFeaturesMod?.resolveSplitViewState?.(...args)??{ok:false,splitView:null};
+const createDialoguePicker=(...args)=>_npcDialogueMod?.createDialoguePicker?.(...args)??null;
+const representativeDialogue=(...args)=>_npcDialogueMod?.representativeDialogue?.(...args)??null;
+const resolveDialogueZone=(...args)=>_npcDialogueMod?.resolveDialogueZone?.(...args)??'';
+const resolveDialogueZoneV2=(...args)=>_npcDialogueMod?.resolveDialogueZoneV2?.(...args)??'';
+const resolveNpcPersona=(...args)=>_npcDialogueMod?.resolveNpcPersona?.(...args)??{role:'',roleKey:''};
+const commitDriverOrderSettlement=(...args)=>_economyStoreMod?.commitDriverOrderSettlement?.(...args);
+const commitNightMarketPickup=(...args)=>_economyStoreMod?.commitNightMarketPickup?.(...args);
+const openEconomyStore=(...args)=>_economyStoreMod?.openEconomyStore?.(...args);
+function hydrateGameplayRuntime(rt){
+  if(!rt)return null;
+  _mobilitySheetUiMod=rt.mobilitySheetUi;mobilitySheetUi=rt.mobilitySheetUi??{};
+  _fashionBarberMod=rt.fashionBarber;BARBER_SERVICES=rt.fashionBarber?.BARBER_SERVICES??[];BARBER_SHOP=rt.fashionBarber?.BARBER_SHOP??null;FASHION_ITEMS=rt.fashionBarber?.FASHION_ITEMS??[];SERVICE_SHOPS=rt.fashionBarber?.SERVICE_SHOPS??[];
+  _nightMarketMod=rt.nightMarket;NIGHT_MARKET_STALL=rt.nightMarket?.NIGHT_MARKET_STALL??null;
+  _noodleShopMod=rt.noodleShop;NOODLE_SHOPS=rt.noodleShop?.NOODLE_SHOPS??[];
+  _milkTeaMod=rt.changshaMilkTea;MILK_TEA_BRANDS=rt.changshaMilkTea?.MILK_TEA_BRANDS??[];
+  if(Array.isArray(teaCounters))teaCounters.splice(0,teaCounters.length,...MILK_TEA_BRANDS);
+  if(Array.isArray(noodleCounters))noodleCounters.splice(0,noodleCounters.length,...NOODLE_SHOPS);
+  if(Array.isArray(foodCounters))foodCounters.splice(0,foodCounters.length,...teaCounters,...noodleCounters);
+  if(Array.isArray(shopLocations)){
+    const baseShops=shopLocations.filter(s=>!s.anchorId);
+    shopLocations.splice(0,shopLocations.length,...baseShops,...foodCounters.map(({id,anchorId,name})=>({id,anchorId,name})));
+  }
+  _foodPurchaseHandoffMod=rt.foodPurchaseHandoff;
+  _phoneAppFeaturesMod=rt.phoneAppFeatures;
+  _npcDialogueMod=rt.npcDialogue;DIALOGUE_ZONE_LABELS=rt.npcDialogue?.DIALOGUE_ZONE_LABELS??{};
+  if(!dialoguePicker&&_npcDialogueMod?.createDialoguePicker){dialoguePicker=_npcDialogueMod.createDialoguePicker(npcDialoguesV2,npcDialogues,{useLocalFallback:true});}
+  _economyStoreMod=rt.economyStore;
+  return rt;
+}
+function ensureGameplayRuntime(){
+  if(!_runtimeLoadPromise){
+    _runtimeLoadPromise=loadGameplayRuntime().then(hydrateGameplayRuntime).catch(()=>{_runtimeLoadPromise=null;return null;});
+  }
+  return _runtimeLoadPromise;
+}
 function loadGameplayModules(){
-  const tasks=[];
+  const tasks=[ensureGameplayRuntime()];
   if(!easterEggFeed&&!_easterEggLoadPromise){
     _easterEggLoadPromise=import('./changsha-easter-eggs.mjs').then(m=>{
       if(typeof m.createEasterEggFeed==='function')easterEggFeed=m.createEasterEggFeed({cooldownSeconds:90});
@@ -625,7 +685,7 @@ function economyLocationContext(){
 }
 
 function nightMarketPosition(){
-  if(typeof NIGHT_MARKET_STALL==='undefined'||world?.getVenueInteraction?.()?.inside)return null;
+  if(!NIGHT_MARKET_STALL||world?.getVenueInteraction?.()?.inside)return null;
   const position=world?.getTravelState?.();
   if(position?.mobility?.mode!=='walk'||taxiPassenger||friendsPanel?.isPassenger()||
      !isNearNightMarketStall(position))return null;
@@ -705,7 +765,8 @@ async function operateGarage(action,id,slotId,selectedPurchase){
   return result;
 }
 
-function bindEconomy(){
+async function bindEconomy(){
+  await ensureGameplayRuntime();
   economyUi=createEconomyUi({
     available:false,
     onPurchase:request=>commitEconomyAction('purchase',request),
@@ -1029,7 +1090,7 @@ function syncPhoneStatus(){
 }
 
 function purchaseAppearanceService({shopId,itemId,changes}){
-  const catalog=shopId===BARBER_SHOP.id?BARBER_SERVICES:FASHION_ITEMS;
+  const catalog=shopId===BARBER_SHOP?.id?BARBER_SERVICES:FASHION_ITEMS;
   const token=venueServiceToken;
   return scooterSession.commit(store=>commitCityLifeDebit(store,{
     operationId:newEconomyOperationId(),kind:'appearance-service',intent:{shopId,itemId,changes},quote:state=>{
@@ -2186,16 +2247,23 @@ function queueWelcomeEntry(action){
   setWelcomeEntryDisabled(true);
   setWelcomeBootStatus(t('正在加载长沙…'));
 }
-function enterWorld(){
+async function enterWorld(){
   characterCreator?.close({restoreFocus:false});
   world.setPlayerAppearance?.(playerAppearance);
   trail?.reset();lastWalkPosition=null;arrivalBanner.reset();
   announcedDiscoveries=new Set(Object.keys(journey?.snapshot().discoveries??{}));
   session.start();syncAudioActivity();$('welcome').hidden=true;world.setWelcomePreview?.(false);
+  const runtimeReady=ensureGameplayRuntime();
   loadGameplayModules();mountV7Overlays();
   last=performance.now();scheduleTick();
   for(const id of hudIds)$(id).hidden=false;
   hud?.update(world.getState());
+  await runtimeReady;
+  if(!economyUi){
+    await bindEconomy();
+    await releaseStaleGarageVehicles();
+    taxiReceipt=readPendingTaxiReceipt();
+  }
 }
 async function start(){
   if(session.started||resumingJourney||pendingStart)return;
@@ -2209,6 +2277,13 @@ async function start(){
     finally{resumingJourney=false;setWelcomeEntryDisabled(false);}
   }
   if(!hud||!journey){queueWelcomeEntry('start');return;}
+  if(!economyUi){
+    resumingJourney=true;
+    setWelcomeEntryDisabled(true);
+    try{await bindEconomy();await releaseStaleGarageVehicles();taxiReceipt=readPendingTaxiReceipt();}
+    catch(error){console.error('经济系统初始化失败',error);}
+    finally{resumingJourney=false;setWelcomeEntryDisabled(false);}
+  }
   const home=phoneEconomy?.homeSpawnId&&housingSpec(phoneEconomy.homeSpawnId);
   if(firstSpawn?.target.kind==='anchor'&&!readProgress()){
     resumingJourney=true;
@@ -2248,7 +2323,7 @@ async function start(){
       world.scheduleSpawnCameraWarmup?.();
     }
     setWelcomeBootStatus(t('已就绪，正在进入长沙…'));
-    enterWorld();
+    await enterWorld();
     saveProgress();
   }
 }
@@ -2271,6 +2346,7 @@ async function continueJourney(){
   setWelcomeEntryDisabled(true);
   try{
     const changed=state.worldVersion!=null&&state.worldVersion!==worldVersion();
+    if(!economyUi)await bindEconomy();
     await economyReady;
     await releaseStaleGarageVehicles();
     const savedVehicle=state.mobility?.vehicleKind;
@@ -2313,7 +2389,7 @@ async function continueJourney(){
       }else appearance=normalizePlayerAppearance(undefined);
     }
     playerAppearance=normalizeCharacterIdentityV2(appearance);
-    enterWorld();
+    await enterWorld();
     if(state.helpOpen===true)showPanel('help-panel');
     const destination=resumeDestination(state,journey.exploration,pois);
     if(destination)void planRoute(destination,{track:false,closePanel:false});
@@ -2617,7 +2693,7 @@ function openNpc(result){
   const state=world.getState(),poiMap=new Map(pois.map(p=>[p.id,p])),zoneOpts={inWuyi:result.inWuyi,ambience:world.getAmbience()};
   const zoneId=npcDialoguesV2?resolveDialogueZoneV2(state,poiMap,zoneOpts):resolveDialogueZone(state,poiMap,zoneOpts);
   const persona=resolveNpcPersona(result.npcSeed,result.role,zoneId),pickOptions={zoneId,role:persona,time:currentTime,weather:state.weather,npcSeed:result.npcSeed};
-  const dialogue=dialoguePicker.pick(pickOptions);
+  const dialogue=dialoguePicker?.pick(pickOptions)??null;
   const roleLabel=dialogue?.role||persona.role||result.name;
   const roleKey=dialogue?.roleKey||persona.roleKey;
   const portrait=syncNpcPortrait(roleKey,result.npcSeed);
@@ -2666,7 +2742,7 @@ function moreNpc(){
     if(storyTurnAudioPath)void playNpcVoice(storyTurnAudioPath);else audio?.stopVoiceClip();
     return;
   }
-  const next=dialoguePicker.pick(npcConversation.pickOptions);if(!next)return;
+  const next=dialoguePicker?.pick(npcConversation.pickOptions)??null;if(!next)return;
   npcConversation.dialogue=next;npcConversation.turn=0;
   npcConversation.activeVoicePath=next.greetingAudioPath||next.audioPath||null;
   npcConversation.portrait=syncNpcPortrait(next.roleKey||npcConversation.persona.roleKey,npcConversation.npcSeed);
@@ -3457,6 +3533,7 @@ function portableProgress(){
     {...point,worldVersion:session.started?worldVersion():saved.worldVersion??'portable'}:null;
 }
 async function readLocalPortableProfile(){
+  await ensureGameplayRuntime();
   const store=openEconomyStore();
   try{
     const saved=await store.snapshot();
@@ -5808,7 +5885,7 @@ function queueBackgroundCatalogs(){
    const data=await loadOptionalJson('./data/'+id+'.json',validate);
    if(data){apply(data);refreshGuideContent();}
  });
- const dialogue=()=>{dialoguePicker=createDialoguePicker(npcDialoguesV2,npcDialogues,{useLocalFallback:true});};
+ const dialogue=()=>{if(_npcDialogueMod?.createDialoguePicker)dialoguePicker=createDialoguePicker(npcDialoguesV2,npcDialogues,{useLocalFallback:true});};
  function refreshGuideContent(){
    hud?.setGuideContent({narratives:poiNarratives,narrativesEn:poiNarrativesEn,audioGuidesV2,audioGuidesEn,poiVisuals});
    if(session.panel)syncLocale();
@@ -6157,6 +6234,7 @@ async function boot(){try{
   bootOrchestrator.registerStage('economy-init',{
    critical:false,
    run:async()=>{
+    if(!session.started)return {ready:false,deferred:true};
     await bindEconomy();
     await releaseStaleGarageVehicles();
     taxiReceipt=readPendingTaxiReceipt();

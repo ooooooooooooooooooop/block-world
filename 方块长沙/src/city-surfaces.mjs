@@ -403,10 +403,13 @@ export function createRoadWetness({quality='low', mobile=false}={}){
         reflectionMaterials.add(material);
         configureReflection(material);
       }
-      material.customProgramCacheKey=()=> ground?`ground-wetness-lambert:${baseKey}:${grass?'grass':earth?'mineral':'plain'}`:'road-wetness-lambert-v1';
+      const groundUniforms=ground?{uGroundGrass:{value:grass?1:0},uGroundEarth:{value:earth?1:0}}:null;
+      if(groundUniforms)material.userData={...material.userData,groundWetnessUniforms:groundUniforms};
+      material.customProgramCacheKey=()=> ground?`ground-wetness-lambert:${baseKey}${terrainCover?':cover':''}`:'road-wetness-lambert-v1';
       material.onBeforeCompile=(shader,renderer)=>{
         compileBase.call(material,shader,renderer);
         Object.assign(shader.uniforms,uniforms);
+        if(groundUniforms)Object.assign(shader.uniforms,groundUniforms);
         if(relief){
           const {uCitySunDirection,uCityNight}=surface;
           Object.assign(shader.uniforms,{uCitySunDirection,uCityNight});
@@ -438,6 +441,7 @@ export function createRoadWetness({quality='low', mobile=false}={}){
             varying vec2 vWetRoadXZ;
             ${coloredReflection?`uniform vec2 uRenderOrigin; ${roadReflectionGLSL}`:''}
             ${skyReflection?'uniform vec3 uFacadeSkyTop, uFacadeSkyHorizon;':''}
+            ${ground?'uniform float uGroundGrass, uGroundEarth;':''}
             ${relief?`uniform vec3 uCitySunDirection;
             uniform float uCityNight;
             ${cityMicroReliefGLSL}`:''}
@@ -480,11 +484,16 @@ export function createRoadWetness({quality='low', mobile=false}={}){
             float wetFilm = 0.0;
             float skyPuddle = 0.0;
             float wetMicroSheen = 0.0;
-            ${grass?`float vegetation = smoothstep(-0.025, 0.10, diffuseColor.g - diffuseColor.r);
-            ${terrainCover?'vegetation *= 1.0 - smoothstep(3.5, 4.0, coverLayer);':''}
-            diffuseColor.rgb *= mix(vec3(1.0), vec3(0.79, 1.27, 1.10), vegetation);
-            diffuseColor.rgb += vegetation * vec3(0.005, 0.022, 0.009);`:''}
-            ${earth?'diffuseColor.rgb *= vec3(1.00, 1.07, 1.16);':''}
+            ${ground?`float vegetation = 0.0;
+            if (uGroundGrass > 0.5) {
+              vegetation = smoothstep(-0.025, 0.10, diffuseColor.g - diffuseColor.r);
+              ${terrainCover?'vegetation *= 1.0 - smoothstep(3.5, 4.0, coverLayer);':''}
+              diffuseColor.rgb *= mix(vec3(1.0), vec3(0.79, 1.27, 1.10), vegetation);
+              diffuseColor.rgb += vegetation * vec3(0.005, 0.022, 0.009);
+            }
+            if (uGroundEarth > 0.5) {
+              diffuseColor.rgb *= vec3(1.00, 1.07, 1.16);
+            }`:''}
             ${relief?`// Shade the mineral surface before applying the weather layer.
             vec2 roadCell = vWetRoadXZ * ${paving?'vec2(2.0, 2.6)':'vec2(15.0, 17.0)'};
             vec2 roadFootprint = abs(dFdx(roadCell)) + abs(dFdy(roadCell));
@@ -551,7 +560,7 @@ export function createRoadWetness({quality='low', mobile=false}={}){
               // Broad sky highlights remain visible under overcast lighting without a direct sun glint.
               vec3 puddleSky = reflectedSky * vec3(0.85, 0.95, 1.06);
               sheen += puddleSky * skyPuddle * wetDistFade * (0.27 + 0.48 * wetFresnel)
-                ${grass?'* mix(1.0, 0.12, vegetation)':''};
+                ${ground?'* mix(1.0, 0.12, vegetation)':''};
               outgoingLight += uRainWetness * min(sheen, vec3(${ground?'0.09':'0.38'}) + 0.24 * skyPuddle);`}
               ${coloredReflection?`
               float reflectionFilm = smoothstep(0.06, 0.62, wetFilm);
