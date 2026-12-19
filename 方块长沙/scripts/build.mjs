@@ -496,10 +496,11 @@ const swVersionedAssets={
 for(const assetPath of Object.keys(swVersionedAssets)){
  if(template.split(`'${assetPath}'`).length!==3)throw Error(`Expected two sw.js injection points for ${assetPath}`);
 }
+const {isLazyBundleChunk}=await import('./lib/public-esm.mjs');
 const lazyBundleChunkPattern=/\/chunk-(scenic-compounds-data|wuyi-circulation-plan|wuyi-indoor-retail|app-album|app-character-creator|app-guide|app-map|custom-postcard|postcard-zip)-[^/]+\.js$/;
 const expansionLazyBundleChunkPattern=/\/chunk-(transit-ride-bridge|home-living-bridge|intercity-rail-bridge|precinct-life-bridge|expansion-panels-ui)-[^/]+\.js$/;
 const publicInstallEntries=(bundles?.manifest.pageEntries.map(path=>'./'+path)??[])
- .filter(path=>!lazyBundleChunkPattern.test(path)&&!expansionLazyBundleChunkPattern.test(path));
+ .filter(path=>!lazyBundleChunkPattern.test(path)&&!expansionLazyBundleChunkPattern.test(path)&&!isLazyBundleChunk(path));
 let worker=template.replace("const VERSION = 'development'", "const VERSION = '"+version+"'")
  .replace(/\/\* buildModules \*\/ \[[^\]]*\]/,()=>JSON.stringify(bundles?Object.keys(bundles.manifest.files).map(path=>'./'+path):modules))
  .replace('/* publicEntries */ []',()=>JSON.stringify(publicInstallEntries))

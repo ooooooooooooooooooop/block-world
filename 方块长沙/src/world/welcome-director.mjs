@@ -354,3 +354,205 @@ export function createWelcomeDirector(options = {}) {
     reportChunkStates,
   });
 }
+
+export const BOOT_PHASES = Object.freeze({
+  BOOTING: 'BOOTING',
+  WELCOME_REVEALING: 'WELCOME_REVEALING',
+  WELCOME_IDLE_PREFETCH: 'WELCOME_IDLE_PREFETCH',
+  ENTERING: 'ENTERING',
+  PLAYING: 'PLAYING',
+});
+
+export function createBootPrefetchStateMachine({
+  spawnChunkKey = '-3_0',
+  welcomeChunkKey = WELCOME_DIRECTOR_DEFAULTS.requiredChunk,
+  desktopBurstMs = 10,
+  mobileBurstMs = 7,
+  idlePrefetchBudgetMs = 2.5,
+  mobileIdlePrefetchBudgetMs = 1.5,
+  minBudgetMs = 2,
+  frameBudgetMs = 16.6,
+  isMobile = false,
+} = {}) {
+  const safeDesktopBurstMs = Math.min(10, Math.max(minBudgetMs, Number.isFinite(desktopBurstMs) ? desktopBurstMs : 10));
+  const safeMobileBurstMs = Math.min(7, Math.max(minBudgetMs, Number.isFinite(mobileBurstMs) ? mobileBurstMs : 7));
+  const safeDesktopIdleMs = Math.max(0.5, Math.min(3, Number.isFinite(idlePrefetchBudgetMs) ? idlePrefetchBudgetMs : 2.5));
+  const safeMobileIdleMs = Math.max(0.5, Math.min(2, Number.isFinite(mobileIdlePrefetchBudgetMs) ? mobileIdlePrefetchBudgetMs : 1.5));
+  const emptyTargets = Object.freeze([]);
+
+  let phase = BOOT_PHASES.BOOTING;
+  let paused = false;
+  let pauseReason = null;
+  let welcomeReady = false;
+  let spawnReady = false;
+  let spawnInflight = false;
+  let promoteChunkKey = null;
+  let promotePriority = null;
+  let generation = 0;
+
+  function computeAdaptiveBurst(mobile = isMobile, recentFrameMs = null) {
+    const cap = mobile ? safeMobileBurstMs : safeDesktopBurstMs;
+    if (!Number.isFinite(recentFrameMs) || recentFrameMs <= frameBudgetMs) {
+      return cap;
+    }
+    const overage = recentFrameMs - frameBudgetMs;
+    return Math.max(minBudgetMs, Math.min(cap, cap - overage));
+  }
+
+  function computeIdlePrefetchBudget(mobile = isMobile, recentFrameMs = null) {
+    const cap = mobile ? safeMobileIdleMs : safeDesktopIdleMs;
+    if (!Number.isFinite(recentFrameMs) || recentFrameMs <= frameBudgetMs) {
+      return cap;
+    }
+    return Math.max(0.5, cap - (recentFrameMs - frameBudgetMs) * 0.5);
+  }
+
+  function getSnapshot(options = {}) {
+    const mobile = typeof options.isMobile === 'boolean' ? options.isMobile : isMobile;
+    const recentFrameMs = options.recentFrameMs ?? null;
+
+    let burstBudgetMs = null;
+    let prefetchTargets = emptyTargets;
+    let priority = null;
+
+    if (phase === BOOT_PHASES.WELCOME_REVEALING) {
+      burstBudgetMs = computeAdaptiveBurst(mobile, recentFrameMs);
+      priority = 'underfoot';
+    } else if (phase === BOOT_PHASES.WELCOME_IDLE_PREFETCH) {
+      if (!paused && !spawnReady) {
+        prefetchTargets = Object.freeze([spawnChunkKey]);
+        burstBudgetMs = computeIdlePrefetchBudget(mobile, recentFrameMs);
+        priority = 'prefetch';
+      }
+    } else if (phase === BOOT_PHASES.ENTERING) {
+      burstBudgetMs = computeAdaptiveBurst(mobile, recentFrameMs);
+      priority = promotePriority ?? 'underfoot';
+    } else if (phase === BOOT_PHASES.PLAYING) {
+      burstBudgetMs = null;
+    }
+
+    return Object.freeze({
+      phase,
+      generation,
+      spawnChunkKey,
+      welcomeChunkKey,
+      welcomeReady,
+      spawnReady,
+      spawnInflight,
+      paused,
+      pauseReason,
+      prefetchTargets,
+      promoteChunkKey,
+      priority,
+      burstBudgetMs,
+    });
+  }
+
+  function startWelcomeReveal(options = {}) {
+    if (phase !== BOOT_PHASES.BOOTING) {
+      return getSnapshot(options);
+    }
+    phase = BOOT_PHASES.WELCOME_REVEALING;
+    generation += 1;
+    paused = false;
+    pauseReason = null;
+    return getSnapshot(options);
+  }
+
+  function update({
+    welcomeChunkReady = undefined,
+    spawnChunkReady = undefined,
+    spawnChunkInflight = undefined,
+    memoryPressure = false,
+    documentHidden = false,
+    recentFrameMs = null,
+    isMobile: mobileOverride = undefined,
+  } = {}) {
+    if (typeof welcomeChunkReady === 'boolean') welcomeReady = welcomeChunkReady;
+    if (typeof spawnChunkReady === 'boolean') {
+      spawnReady = spawnChunkReady;
+      if (spawnReady) spawnInflight = false;
+    }
+    if (typeof spawnChunkInflight === 'boolean') {
+      spawnInflight = spawnReady ? false : spawnChunkInflight;
+    }
+
+    const shouldPause = Boolean(memoryPressure || documentHidden);
+    if (shouldPause) {
+      paused = true;
+      pauseReason = memoryPressure ? 'memoryPressure' : 'documentHidden';
+    } else {
+      paused = false;
+      pauseReason = null;
+    }
+
+    if (phase === BOOT_PHASES.WELCOME_REVEALING && welcomeReady) {
+      phase = BOOT_PHASES.WELCOME_IDLE_PREFETCH;
+      generation += 1;
+    } else if (phase === BOOT_PHASES.ENTERING && spawnReady) {
+      phase = BOOT_PHASES.PLAYING;
+      promoteChunkKey = null;
+      promotePriority = null;
+      generation += 1;
+    }
+
+    return getSnapshot({ recentFrameMs, isMobile: mobileOverride });
+  }
+
+  function enterWorld({
+    spawnChunkReady = undefined,
+    spawnChunkInflight = undefined,
+    recentFrameMs = null,
+    isMobile: mobileOverride = undefined,
+  } = {}) {
+    if (typeof spawnChunkReady === 'boolean') spawnReady = spawnChunkReady;
+    if (typeof spawnChunkInflight === 'boolean') {
+      spawnInflight = spawnReady ? false : spawnChunkInflight;
+    }
+
+    if (phase === BOOT_PHASES.PLAYING || spawnReady) {
+      phase = BOOT_PHASES.PLAYING;
+      promoteChunkKey = null;
+      promotePriority = null;
+      generation += 1;
+      const snap = getSnapshot({ recentFrameMs, isMobile: mobileOverride });
+      return Object.freeze({
+        ...snap,
+        instantReady: true,
+      });
+    }
+
+    phase = BOOT_PHASES.ENTERING;
+    paused = false;
+    pauseReason = null;
+    promoteChunkKey = spawnChunkKey;
+    promotePriority = 'underfoot';
+    generation += 1;
+    const snap = getSnapshot({ recentFrameMs, isMobile: mobileOverride });
+    return Object.freeze({
+      ...snap,
+      instantReady: false,
+      discardProgress: false,
+    });
+  }
+
+  function completeEnter(options = {}) {
+    spawnReady = true;
+    spawnInflight = false;
+    phase = BOOT_PHASES.PLAYING;
+    promoteChunkKey = null;
+    promotePriority = null;
+    generation += 1;
+    return getSnapshot(options);
+  }
+
+  return Object.freeze({
+    getSnapshot,
+    startWelcomeReveal,
+    update,
+    enterWorld,
+    completeEnter,
+    get phase() { return phase; },
+    get generation() { return generation; },
+  });
+}

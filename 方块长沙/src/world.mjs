@@ -2490,7 +2490,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         if(welcomePreview&&canUseWelcomeDirector()){
           const plan=getWelcomeChunkPlan();
           if(Number.isFinite(plan.burstBudgetMs)){
-            return frameScheduler.drainBudget('chunks',{budgetMs:Math.min(3.5,plan.burstBudgetMs)});
+            return frameScheduler.drainBudget('chunks',{budgetMs:plan.burstBudgetMs});
           }
         }else if([...neighborhood].some(key=>inflight.has(key))){
           return frameScheduler.drainBudget('chunks',{budgetMs:3.5});
@@ -7320,6 +7320,23 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     return true;
   }
 
+  function prefetchChunk(key, { priority = 'prefetch' } = {}) {
+    if (disposed || typeof key !== 'string' || !chunkSources[key]) return Promise.resolve(null);
+    if (entries.has(key)) return Promise.resolve(entries.get(key));
+    return loadChunkKey(key, priority === 'underfoot' || priority === 'explicit');
+  }
+  function requestWuyiInteriorHydrate(reason = 'manual') {
+    if (disposed) return Promise.resolve(null);
+    const result = wuyiKit.requestInteriorHydrate?.(reason) ?? wuyiKit.hydrateInterior?.(reason) ?? null;
+    return Promise.resolve(result);
+  }
+  let lastIndoorResidencyCheckMs = -Infinity;
+  function updateIndoorResidencyThrottled(nowMs = performance.now()) {
+    if (typeof wuyiKit.updateIndoorResidency !== 'function') return;
+    if (nowMs - lastIndoorResidencyCheckMs < 250) return;
+    lastIndoorResidencyCheckMs = nowMs;
+    wuyiKit.updateIndoorResidency({ x: player.x, y: player.y, z: player.z }, nowMs);
+  }
   let spawnChunkHydrated = true;
   let spawnChunkHydratePromise = null;
   function hydrateSpawnChunk() {
@@ -7640,6 +7657,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       return;
     }
     canopyFoliage?.update(dt);
+    updateIndoorResidencyThrottled(typeof frame?.now === 'number' ? frame.now : performance.now());
     if (clock.kind === 'realtime') syncRealtimeClock(frame);
     else if (dt && clockTransition) {
       const move = clockTransition;
@@ -9151,6 +9169,14 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     });
     Object.defineProperty(api,'ensureSpawnChunkHydrated',{
       value:hydrateSpawnChunk,
+      enumerable:false,
+    });
+    Object.defineProperty(api,'prefetchChunk',{
+      value:prefetchChunk,
+      enumerable:false,
+    });
+    Object.defineProperty(api,'requestWuyiInteriorHydrate',{
+      value:requestWuyiInteriorHydrate,
       enumerable:false,
     });
     return api;

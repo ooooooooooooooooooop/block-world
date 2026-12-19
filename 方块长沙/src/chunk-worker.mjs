@@ -1,3 +1,5 @@
+import { buildChunkGeometryPayload } from './chunk-geometry-kernel.mjs';
+
 const decoder = new TextDecoder('utf-8', { fatal: true });
 const encoder = new TextEncoder();
 
@@ -189,13 +191,60 @@ export function decodeChunkPayload(raw, meta) {
 
 if (typeof self !== 'undefined' && typeof self.postMessage === 'function' && typeof window === 'undefined') {
   self.onmessage = ({ data }) => {
-    if (data?.type !== 'decode') return;
-    const result = decodeChunkPayload(data.payload, data);
-    const transfer = result.ok ? [
-      result.stats.terrain.positions.buffer,
-      result.stats.terrain.indices.buffer,
-      result.stats.buildingBounds.buffer,
-    ] : [];
-    self.postMessage(result, transfer);
+    const type = data?.type;
+    if (type === 'build-geometry') {
+      try {
+        const built = buildChunkGeometryPayload(data.payload, data.options);
+        const { transferables, ...geometry } = built;
+        self.postMessage({
+          ok: true,
+          type: 'build-geometry',
+          key: data.key,
+          worldGen: data.worldGen,
+          requestGen: data.requestGen,
+          geometry,
+        }, transferables);
+      } catch (error) {
+        self.postMessage({
+          ok: false,
+          type: 'error',
+          key: data?.key,
+          worldGen: data?.worldGen,
+          requestGen: data?.requestGen,
+          message: error?.message ?? String(error),
+        });
+      }
+      return;
+    }
+    if (type !== 'decode') return;
+    try {
+      const result = decodeChunkPayload(data.payload, data);
+      const transfer = [];
+      if (result.ok) {
+        transfer.push(
+          result.stats.terrain.positions.buffer,
+          result.stats.terrain.indices.buffer,
+          result.stats.buildingBounds.buffer,
+        );
+        if (data.includeGeometry) {
+          const built = buildChunkGeometryPayload(result, data.geometryOptions);
+          const { transferables, ...geometry } = built;
+          result.geometry = geometry;
+          for (const ab of transferables) {
+            if (!transfer.includes(ab)) transfer.push(ab);
+          }
+        }
+      }
+      self.postMessage(result, transfer);
+    } catch (error) {
+      self.postMessage({
+        ok: false,
+        type: 'error',
+        key: data?.key,
+        worldGen: data?.worldGen,
+        requestGen: data?.requestGen,
+        message: error?.message ?? String(error),
+      });
+    }
   };
 }

@@ -41,6 +41,7 @@ import {FOOD_RECIPES,NOODLE_STYLES} from './food-play.mjs';
 import {createFoodPurchaseHandoff} from './food-purchase-handoff.mjs';
 import {prefetchSpawnChunk} from './chunk-streaming.mjs';
 import {createAdaptiveStartupBudget,createStartupStages,driveStartupFrames} from './startup-scheduler.mjs';
+import {BOOT_PHASES,createBootPrefetchStateMachine} from './world/welcome-director.mjs';
 import {createFrameBudgetScheduler,DEFAULT_FRAME_BUDGET_MS,DEFAULT_STAGE_QUOTAS_MS} from './frame-budget.mjs';
 import {createFrameMetrics} from './frame-metrics.mjs';
 import {bindStaticLocale,getLocale,html,localizedText,LOCALE_KEY,message,PROGRESS_KEY,TIME_EASTER_EGG_NOTICE,readLocale,registerPlaceNames,setLocale,setLocaleAsync,t} from './i18n.mjs';
@@ -2067,13 +2068,51 @@ function setWelcomeBootStatus(messageText){
   status.style.opacity=messageText?'1':'0';
 }
 const startupBudgetController=createAdaptiveStartupBudget();
+const isMobileDevice=/Mobi|Android|iPhone|iPad|iPod/i.test(globalThis.navigator?.userAgent??'');
+const bootPrefetchMachine=createBootPrefetchStateMachine({
+  spawnChunkKey:'-3_0',
+  isMobile:isMobileDevice,
+});
+let welcomeBudgetAuth=null;
+let spawnPrefetchTriggered=false;
+function releaseWelcomeBudgetAuth(){
+  if(welcomeBudgetAuth!==null){
+    startupBudgetController.release(welcomeBudgetAuth);
+    welcomeBudgetAuth=null;
+  }
+}
+function ensureWelcomeBudgetAuth(phase){
+  if(welcomeBudgetAuth===null){
+    welcomeBudgetAuth=startupBudgetController.authorize('welcome',{phase,isMobile:isMobileDevice});
+  }
+}
+function driveWelcomeIdlePrefetch(snap){
+  if(snap.phase!==BOOT_PHASES.WELCOME_IDLE_PREFETCH||snap.paused||snap.spawnReady||spawnPrefetchTriggered)return;
+  if(!world?.prefetchChunk)return;
+  spawnPrefetchTriggered=true;
+  void Promise.resolve().then(()=>world.prefetchChunk(snap.spawnChunkKey,{priority:'prefetch'})).catch(()=>{
+    spawnPrefetchTriggered=false;
+  });
+}
+if(typeof document!=='undefined'&&document.addEventListener){
+  document.addEventListener('visibilitychange',()=>{
+    const snap=bootPrefetchMachine.update({documentHidden:document.hidden});
+    if(snap.phase===BOOT_PHASES.WELCOME_IDLE_PREFETCH&&!snap.paused)driveWelcomeIdlePrefetch(snap);
+  });
+}
 let spawnHydrationPromise=null;
 function hydrateSpawnChunkCoalesced(){
   if(!world?.ensureSpawnChunkHydrated)return Promise.resolve(false);
   if(spawnHydrationPromise)return spawnHydrationPromise;
-  const auth=startupBudgetController.authorize('spawn');
+  const enterSnap=bootPrefetchMachine.enterWorld({isMobile:isMobileDevice});
+  const auth=startupBudgetController.authorize('spawn',{phase:enterSnap.phase,isMobile:isMobileDevice});
   spawnHydrationPromise=Promise.resolve()
     .then(()=>world.ensureSpawnChunkHydrated())
+    .then(result=>{
+      bootPrefetchMachine.completeEnter({isMobile:isMobileDevice});
+      releaseWelcomeBudgetAuth();
+      return result;
+    })
     .finally(()=>{
       startupBudgetController.release(auth);
       spawnHydrationPromise=null;
@@ -5503,11 +5542,28 @@ function tick(rafTimestamp){
     if(undergroundMapFocus.isAutoFocused())syncUndergroundMapFocus();
   });
   frameMetrics.recordStage('chunks',0);
-  if(!session.started && welcomeStreaming && startupBudgetController.active){
+  if(!session.started && welcomeStreaming){
+    if(bootPrefetchMachine.phase===BOOT_PHASES.BOOTING){
+      bootPrefetchMachine.startWelcomeReveal({isMobile:isMobileDevice});
+    }
+    ensureWelcomeBudgetAuth(bootPrefetchMachine.phase);
     const recentFrameMs=frameMetrics.getSnapshot?.().lastFrameMs;
     const budgetMs=startupBudgetController.computeBudgetMs(frameScheduler,{recentFrameMs});
     frameScheduler.drainBudget('chunks',{forceUrgent:true,budgetMs});
+  }else if(session.started){
+    if(bootPrefetchMachine.phase!==BOOT_PHASES.PLAYING){
+      bootPrefetchMachine.completeEnter({isMobile:isMobileDevice});
+    }
+    releaseWelcomeBudgetAuth();
+    world.pumpStreaming();
   }else{
+    const prefetchSnap=bootPrefetchMachine.update({
+      welcomeChunkReady:true,
+      documentHidden:document.hidden,
+      recentFrameMs:frameMetrics.getSnapshot?.().lastFrameMs,
+      isMobile:isMobileDevice,
+    });
+    driveWelcomeIdlePrefetch(prefetchSnap);
     world.pumpStreaming();
   }
   // The map and passport own navigation input during route planning.
@@ -5534,7 +5590,21 @@ function tick(rafTimestamp){
     ?(welcomeChunksReady && loadedChunks>0)
     :(world.hasBuiltNeighborhood() && !world.getTravelState().loading);
   const welcomeNeighborhoodReady=waitingForWelcomeNeighborhood && hasValidWelcomeNeighborhood;
-  if(hasValidWelcomeNeighborhood||session.started)welcomeStreaming=false;
+  if(hasValidWelcomeNeighborhood||session.started){
+    welcomeStreaming=false;
+    if(session.started){
+      bootPrefetchMachine.completeEnter({isMobile:isMobileDevice});
+      releaseWelcomeBudgetAuth();
+    }else if(hasValidWelcomeNeighborhood){
+      const idleSnap=bootPrefetchMachine.update({
+        welcomeChunkReady:true,
+        documentHidden:document.hidden,
+        isMobile:isMobileDevice,
+      });
+      releaseWelcomeBudgetAuth();
+      driveWelcomeIdlePrefetch(idleSnap);
+    }
+  }
   const welcomeSceneReady=!welcomeStreaming && hasValidWelcomeNeighborhood && !welcomeStaticCover;
   frameScheduler.runStage('render',()=>{
     const shouldRenderWelcome=!welcomeStaticCover || lastRender===0;

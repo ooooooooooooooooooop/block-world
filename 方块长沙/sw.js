@@ -24,7 +24,8 @@ const shellPaths = [
   // Unbuilt development server fallback; build replaces the entire array.
   .../* buildModules */ ['./src/app.mjs','./src/pwa.mjs','./src/city-context.mjs','./src/spawn-presets.mjs','./src/entry-intent.mjs','./src/room-invitation.mjs','./src/profile-portable.mjs','./src/core/character-profile-contract.mjs','./src/online-client.mjs',
   './src/chunk-streaming.mjs',
-  './src/chunk-worker.mjs', './src/chunk-pipeline.mjs',
+  './src/chunk-worker.mjs', './src/chunk-pipeline.mjs', './src/chunk-geometry-kernel.mjs',
+  './src/indoor-residency.mjs', './src/district-registry.mjs',
   './src/frame-budget.mjs', './src/frame-metrics.mjs',
   './src/spatial-grid.mjs', './src/frame-context.mjs',
   './src/render-pages.mjs', './src/render-batches.mjs', './src/resource-pool.mjs', './src/shadow-pass.mjs',

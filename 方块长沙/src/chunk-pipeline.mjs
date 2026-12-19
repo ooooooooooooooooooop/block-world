@@ -1,6 +1,7 @@
 import { createFrameBudgetScheduler } from './frame-budget.mjs';
 import { createResourceRegistry } from './frame-metrics.mjs';
 import { createChunkDecodeStepper } from './chunk-worker.mjs';
+import { buildChunkGeometryPayload } from './chunk-geometry-kernel.mjs';
 
 export const DEFAULT_PIPELINE_LIMITS = Object.freeze({
   useWorker: true,
@@ -114,6 +115,8 @@ export function createChunkPipeline({
   sliceTargetMs = DEFAULT_PIPELINE_LIMITS.sliceTargetMs,
   createWorker = () => new Worker(new URL('./chunk-worker.mjs', import.meta.url), { type: 'module' }),
   workerTimeoutMs = 10000,
+  buildGeometry = false,
+  geometryOptions = undefined,
   stageSteps = [],
   canStart = () => true,
   onStage,
@@ -186,7 +189,11 @@ export function createChunkPipeline({
             data.worldGen !== entry.worldGen || data.requestGen !== entry.requestGen) return;
         clearTimeout(workerTimer);
         workerJob = undefined;
-        if (current(entry)) entry.decoded = data;
+        if (current(entry)) {
+          entry.decoded = data?.type === 'error'
+            ? { ok: false, key: data.key, worldGen: data.worldGen, requestGen: data.requestGen, error: data.message ?? 'Worker error' }
+            : data;
+        }
         pumpImmediately();
       };
       instance.onerror = instance.onmessageerror = () => {
@@ -214,7 +221,12 @@ export function createChunkPipeline({
       if (worker === instance && workerJob === entry) instance.onerror();
     }, workerTimeoutMs);
     try {
-      instance.postMessage({ type: 'decode', payload, ...entry.identity }, transfer);
+      const msg = { type: 'decode', payload, ...entry.identity };
+      if (buildGeometry) {
+        msg.includeGeometry = true;
+        if (geometryOptions) msg.geometryOptions = geometryOptions;
+      }
+      instance.postMessage(msg, transfer);
       return workerJob === entry;
     } catch {
       if (worker === instance) fallbackWorker();
@@ -302,6 +314,11 @@ export function createChunkPipeline({
     }
     entry.raw = undefined;
     if (!entry.decoded.ok) throw new Error(entry.decoded.error);
+    if (buildGeometry && !entry.decoded.geometry) {
+      const built = buildChunkGeometryPayload(entry.decoded, geometryOptions);
+      const { transferables: _t, ...geometry } = built;
+      entry.decoded.geometry = geometry;
+    }
     entry.state = 'staging';
     ctx.setKind('chunk-stage');
     return 'continue';

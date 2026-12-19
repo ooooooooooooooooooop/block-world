@@ -53,23 +53,43 @@ export function resolveIndoorRetail(plan,{levels,baseElevation,floors}){
 // each window is a shallow display pocket, with physical glazing at its front;
 // tenant identity is never inferred from a random facade colour or old name.
 export function addIndoorSignBatches(signs,doc=globalThis.document,{pool=null}={}) {
- const columns=4,tileWidth=512,tileHeight=64,pageSize=128;
+ const tileWidth=512,tileHeight=64,maxAtlasWidth=2048,gap=2;
  if(!signs.length)return;
  const renderPool=pool??getDefaultIndoorSignPool();
  const family=fontStack(doc);
- for(let start=0;start<signs.length;start+=pageSize){
-  const page=signs.slice(start,start+pageSize);
-  const cw=columns*tileWidth,ch=Math.ceil(page.length/columns)*tileHeight;
-  const pageKey=page.map(({front:f})=>`${f.tenant}|${Math.min(f.width-.5,9)}`).join(';');
+ const byLevel=new Map();
+ for(const item of signs){
+  if(!byLevel.has(item.level))byLevel.set(item.level,[]);
+  byLevel.get(item.level).push(item);
+ }
+ for(const [level,levelSigns] of byLevel){
+  let cursorX=0,cursorY=0,usedW=0;
+  const placements=[];
+  for(const item of levelSigns){
+   const f=item.front;
+   const w=Math.min(f.width-.5,9),h=.40;
+   const scale=Math.min((tileWidth-8)/w,(tileHeight-8)/h);
+   const drawW=Math.max(1,Math.ceil(w*scale));
+   const drawH=Math.max(1,Math.ceil(h*scale));
+   const cellW=Math.min(maxAtlasWidth,drawW+gap*2);
+   if(cursorX>0&&cursorX+cellW>maxAtlasWidth){
+    cursorX=0;
+    cursorY+=tileHeight;
+   }
+   const x=cursorX+Math.floor((cellW-drawW)/2);
+   const y=cursorY+(tileHeight-drawH)/2;
+   placements.push({front:f,w,h,x,y,width:drawW,height:drawH,cellW});
+   cursorX+=cellW;
+   if(cursorX>usedW)usedW=cursorX;
+  }
+  const cw=Math.max(1,usedW),ch=Math.max(tileHeight,cursorY+tileHeight);
+  const pageKey=placements.map(p=>`${p.front.tenant}|${p.w}`).join(';');
   const buildAtlas=()=>{
    const canvas=doc.createElement('canvas');
    canvas.width=cw;canvas.height=ch;
    const context=canvas.getContext('2d');
-   for(const [index,{front:f}] of page.entries()){
-    const w=Math.min(f.width-.5,9),h=.40;
-    const scale=Math.min((tileWidth-8)/w,(tileHeight-8)/h),width=w*scale,height=h*scale;
-    const x=index%columns*tileWidth+(tileWidth-width)/2,y=Math.floor(index/columns)*tileHeight+(tileHeight-height)/2;
-    drawFittedText(context,f.tenant,{width,height,x,y,color:'#fff5df',family});
+   for(const p of placements){
+    drawFittedText(context,p.front.tenant,{width:p.width,height:p.height,x:p.x,y:p.y,color:'#fff5df',family});
    }
    const texture=new THREE.CanvasTexture(canvas);
    texture.colorSpace=THREE.SRGBColorSpace;texture.anisotropy=4;
@@ -80,30 +100,25 @@ export function addIndoorSignBatches(signs,doc=globalThis.document,{pool=null}={
   const buildMat=()=>new THREE.MeshBasicMaterial({map:texture,toneMapped:false,alphaTest:.35,alphaToCoverage:true});
   const material=renderPool
    .acquireMaterial({model:'basic',map:texture,toneMapped:false,alphaTest:.35,alphaToCoverage:true,environmentScope:'none'},buildMat,{immutable:true}).material;
-  const batches=new Map();
-  for(const [index,{level,front:f}] of page.entries()){
-   if(!batches.has(level))batches.set(level,{vertices:[],uv:[],indices:[]});
-   const {vertices,uv,indices}=batches.get(level),w=Math.min(f.width-.5,9),h=.40;
-   const scale=Math.min((tileWidth-8)/w,(tileHeight-8)/h),width=w*scale,height=h*scale;
-   const x=index%columns*tileWidth+(tileWidth-width)/2,y=Math.floor(index/columns)*tileHeight+(tileHeight-height)/2;
+  const vertices=[],uv=[],indices=[];
+  for(const p of placements){
+   const f=p.front;
    const vertex=vertices.length/3;
    for(const [across,up] of [[0,1],[1,1],[0,0],[1,0]]){
-    const offset=(across-.5)*w;
-    vertices.push(f.localX+f.nz*offset+f.nx*.12,f.floorY+f.height-.34+(up-.5)*h,f.localZ-f.nx*offset+f.nz*.12);
-    uv.push((x+across*width)/cw,1-(y+(1-up)*height)/ch);
+    const offset=(across-.5)*p.w;
+    vertices.push(f.localX+f.nz*offset+f.nx*.12,f.floorY+f.height-.34+(up-.5)*p.h,f.localZ-f.nx*offset+f.nz*.12);
+    uv.push((p.x+across*p.width)/cw,1-(p.y+(1-up)*p.height)/ch);
    }
    indices.push(vertex,vertex+2,vertex+1,vertex+2,vertex+3,vertex+1);
   }
-  for(const [level,{vertices,uv,indices}] of batches){
-   const geometry=new THREE.BufferGeometry();
-   geometry.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));
-   geometry.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
-   geometry.setIndex(indices);
-   const mesh=new THREE.Mesh(geometry,material);
-   mesh.userData.decorativeVisual=true;
-   mesh.userData.referenceLabel=true;
-   level.add(mesh);
-  }
+  const geometry=new THREE.BufferGeometry();
+  geometry.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));
+  geometry.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
+  geometry.setIndex(indices);
+  const mesh=new THREE.Mesh(geometry,material);
+  mesh.userData.decorativeVisual=true;
+  mesh.userData.referenceLabel=true;
+  level.add(mesh);
  }
 }
 

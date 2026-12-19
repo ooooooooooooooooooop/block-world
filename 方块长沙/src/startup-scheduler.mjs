@@ -49,6 +49,10 @@ export function createStartupScheduler({pump, hasNeighborhoodInflight, currentCh
 export function createAdaptiveStartupBudget({
   minBudgetMs = 2,
   maxBudgetMs = 12,
+  desktopPhaseCapMs = 10,
+  mobilePhaseCapMs = 7,
+  idlePrefetchCapMs = 2.5,
+  mobileIdlePrefetchCapMs = 1.5,
   safetyMarginMs = 2.5,
   defaultRenderMs = 5,
   defaultFrameBudgetMs = 16.6,
@@ -56,8 +60,8 @@ export function createAdaptiveStartupBudget({
   let generation = 0;
   let activeAuth = null;
 
-  function authorize(targetKey = null) {
-    const token = { targetKey, generation: ++generation, active: true };
+  function authorize(targetKey = null, { phase = null, isMobile = false } = {}) {
+    const token = { targetKey, phase, isMobile: Boolean(isMobile), generation: ++generation, active: true };
     activeAuth = token;
     return token;
   }
@@ -79,14 +83,36 @@ export function createAdaptiveStartupBudget({
     return true;
   }
 
-  function computeBudgetMs(scheduler, { recentFrameMs = null } = {}) {
+  function computeBudgetMs(scheduler, {
+    recentFrameMs = null,
+    phase = activeAuth?.phase ?? null,
+    isMobile = activeAuth?.isMobile ?? false,
+    memoryPressure = false,
+    documentHidden = false,
+  } = {}) {
+    if (phase === 'PLAYING') {
+      return null;
+    }
+    if (phase === 'WELCOME_IDLE_PREFETCH') {
+      if (memoryPressure || documentHidden) return 0;
+      const cap = isMobile ? mobileIdlePrefetchCapMs : idlePrefetchCapMs;
+      const frameBudget = Number.isFinite(scheduler?.frameBudgetMs) ? scheduler.frameBudgetMs : defaultFrameBudgetMs;
+      if (Number.isFinite(recentFrameMs) && recentFrameMs > frameBudget) {
+        return Math.max(0.5, cap - (recentFrameMs - frameBudget) * 0.5);
+      }
+      return cap;
+    }
     const frameBudget = Number.isFinite(scheduler?.frameBudgetMs) ? scheduler.frameBudgetMs : defaultFrameBudgetMs;
     const renderReserve = Number.isFinite(scheduler?.reserveRenderMs?.()) ? scheduler.reserveRenderMs() : defaultRenderMs;
     let available = frameBudget - renderReserve - safetyMarginMs;
     if (Number.isFinite(recentFrameMs) && recentFrameMs > frameBudget) {
       available -= Math.min(available - minBudgetMs, recentFrameMs - frameBudget);
     }
-    return Math.max(minBudgetMs, Math.min(maxBudgetMs, available));
+    let effectiveMax = maxBudgetMs;
+    if (phase === 'WELCOME_REVEALING' || phase === 'ENTERING') {
+      effectiveMax = Math.min(maxBudgetMs, isMobile ? mobilePhaseCapMs : desktopPhaseCapMs);
+    }
+    return Math.max(minBudgetMs, Math.min(effectiveMax, available));
   }
 
   return {
@@ -97,6 +123,7 @@ export function createAdaptiveStartupBudget({
     get active() { return Boolean(activeAuth?.active); },
     get generation() { return generation; },
     get targetKey() { return activeAuth?.targetKey ?? null; },
+    get phase() { return activeAuth?.phase ?? null; },
   };
 }
 
@@ -125,7 +152,7 @@ export async function driveStartupFrames(ready, { scheduler, requestFrame, cance
     lastTimestamp = timestamp;
     scheduler.beginFrame(timestamp);
     const budgetMs = controller.computeBudgetMs(scheduler, { recentFrameMs });
-    const slices = scheduler.drainBudget('chunks', { forceUrgent: idleFrames >= 1, budgetMs });
+    const slices = budgetMs === 0 ? 0 : scheduler.drainBudget('chunks', { forceUrgent: idleFrames >= 1, budgetMs });
     idleFrames = slices > 0 ? 0 : idleFrames + 1;
     if (cancelled || !controller.isAuthorized(token, targetKey)) return;
     frame = requestFrame(advance);

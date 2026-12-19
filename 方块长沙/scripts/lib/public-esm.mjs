@@ -7,6 +7,53 @@ const bundleDir = 'assets/bundles';
 const workerSource = 'src/chunk-worker.mjs';
 export const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 
+export const LAZY_BUNDLE_MODULES = Object.freeze([
+  // 区域专精模块
+  'wuyi',
+  'juzizhou-fireworks',
+  'old-street-vignettes',
+  'ambient-city-life',
+  'g4-water-micro-detail',
+  'wuyi-circulation-plan',
+  'wuyi-indoor-retail',
+  'scenic-compounds-data',
+  // 非欢迎页 UI / 玩法模块
+  'economy-ui',
+  'npc-dialogue',
+  'social-emotes',
+  'food-play',
+  'changsha-building-interiors',
+  'city-stories',
+  'audio-guide-v2',
+  // 既有按需工具模块
+  'app-album',
+  'app-character-creator',
+  'app-guide',
+  'app-map',
+  'custom-postcard',
+  'postcard-zip',
+]);
+
+export const EXPANSION_LAZY_BUNDLE_MODULES = Object.freeze([
+  'transit-ride-bridge',
+  'home-living-bridge',
+  'intercity-rail-bridge',
+  'precinct-life-bridge',
+  'expansion-panels-ui',
+]);
+
+export const lazyBundleChunkPattern = new RegExp(
+  `/chunk-(${LAZY_BUNDLE_MODULES.join('|')})-[^/]+\\.js$`,
+);
+export const expansionLazyBundleChunkPattern = new RegExp(
+  `/chunk-(${EXPANSION_LAZY_BUNDLE_MODULES.join('|')})-[^/]+\\.js$`,
+);
+
+export function isLazyBundleChunk(path) {
+  if (typeof path !== 'string') return false;
+  return lazyBundleChunkPattern.test(path) || expansionLazyBundleChunkPattern.test(path);
+}
+
 // Runtime URLs are relative to the emitting module, including inside a Worker.
 // All emitted chunks live at the same depth, independent of the deployment URL.
 function runtimeUrls(out, worker) {
@@ -74,7 +121,7 @@ export async function bundlePublic(out) {
     for (const edge of files[path].imports) if (edge.kind === 'import-statement') visit(edge.path);
   }
   pageEntries.forEach(visit);
-  const preloads = [...critical].filter(path => !pageEntries.includes(path));
+  const preloads = [...critical].filter(path => !pageEntries.includes(path) && !isLazyBundleChunk('./' + path) && !isLazyBundleChunk(path));
   // An independent menu may have no static dependencies. Preload its own entry then.
   if (!preloads.length) preloads.push(...pageEntries);
   for (const [index, [tag]] of scripts.entries()) {
