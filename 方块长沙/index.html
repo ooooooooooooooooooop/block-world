@@ -7,18 +7,16 @@
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%23425f3e' d='M4 8 16 2 28 8v16l-12 6L4 24z'/%3E%3C/svg%3E">
 <title>方块世界 · 方块长沙</title>
   <meta name="description" content="在真实地理街区过长沙日子：逛街、骑车、做配送、到江边钓鱼，和街坊朋友打交道。">
-  <link rel="stylesheet" href="./assets/fonts/city-sans.css">
+  <link rel="stylesheet" href="./assets/fonts/city-sans.css" media="print" onload="this.media='all'">
+  <noscript><link rel="stylesheet" href="./assets/fonts/city-sans.css"></noscript>
   <link rel="stylesheet" href="./styles.css">
   <link rel="preload" href="./data/world-manifest.json" as="fetch" crossorigin>
   <link rel="preload" href="./data/chunks/-4_1.json" as="fetch" crossorigin>
   <link rel="preload" href="./data/chunks/-4_0.json" as="fetch" crossorigin>
   <link rel="preload" href="./data/building-exteriors-chunks/-4_1.json" as="fetch" crossorigin>
-  <link rel="preload" href="./data/building-exteriors-chunks/-4_0.json" as="fetch" crossorigin>
+  <link rel="preload" href="./data/building-exteriors-chunks/-4_0.json" as="fetch" crossorigin fetchpriority="low">
   <link rel="preload" href="./data/far-skyline.json" as="fetch" crossorigin>
   <link rel="preload" href="./data/water-bodies.json" as="fetch" crossorigin>
-  <link rel="preload" href="./data/pois.runtime.json" as="fetch" crossorigin>
-  <link rel="preload" href="./data/environment-objects.json" as="fetch" crossorigin>
-  <link rel="preload" href="./data/texture-manifest.json" as="fetch" crossorigin>
   <link rel="preload" href="./data/district-boundaries.geojson" as="fetch" crossorigin>
   <script type="importmap">{"imports":{"three":"./vendor/three/three.module.js","three/addons/":"./vendor/three/addons/"}}</script>
 </head>

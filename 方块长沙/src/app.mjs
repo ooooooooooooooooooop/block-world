@@ -5857,7 +5857,6 @@ async function boot(){try{
  const textureManifestPrefetchPromise=typeof prefetchExternalTextureManifest==='function'
   ?prefetchExternalTextureManifest('./data/texture-manifest.json').catch(()=>null)
   :fetch('./data/texture-manifest.json').catch(()=>null);
- void fetch('./data/far-skyline.json').catch(()=>null);
  const manifestPromise=loadJson('./data/world-manifest.json');
  const environmentObjectsPromise=fetch('./data/environment-objects.json')
   .then(async r=>r.ok?{ok:true,bytes:await r.arrayBuffer()}:{ok:false})
@@ -6139,6 +6138,7 @@ async function boot(){try{
     trail.breakSegment();lastWalkPosition=null;input?.clear();scooterSession?.resetPosition();
   },onNotice:message=>{const text=typeof message==='string'?message:message?.message;const safety=Boolean(message&&typeof message==='object'&&(message.safety===true||message.category==='safety'||message.severity==='safety'||message.code==='unsafe-landing'||message.code==='safety-boundary'));if(text)toast(text,safety?{safety:true}:undefined);}});
  world=await driveStartupFrames(worldReady,{scheduler:frameScheduler,
+  budgetController:createAdaptiveStartupBudget({minBudgetMs:40,maxBudgetMs:60,defaultRenderMs:0,safetyMarginMs:0}),
   requestFrame:run=>requestAnimationFrame(run),cancelFrame:id=>cancelAnimationFrame(id),
  });
  if(world.getState().blocked)throw new Error(world.getState().blocked.message||world.getState().blocked.code||'world-blocked');
@@ -6236,20 +6236,31 @@ async function boot(){try{
  let debug=new URLSearchParams(location.search).get('debug')==='1';
  try{debug ||= ['1','true'].includes(localStorage.getItem('debug'));}catch{}
  if(debug)window.__game={world,get audio(){return audio;},get bootSnapshot(){return bootOrchestrator?.getSnapshot?.()??null;},get hudPresenterSnapshot(){return hudPresenter?.getSnapshot?.()??null;},manifest,pois,get frameMetrics(){return frameMetrics.snapshot();},setTestTime,resetRealtimeClock,get narratives(){return poiNarratives;},get narrativesEn(){return poiNarrativesEn;},get dialogues(){return npcDialogues;},get dialoguesV2(){return npcDialoguesV2;},audioGuides,get audioGuidesV2(){return audioGuidesV2;},get audioGuidesEn(){return audioGuidesEn;},get poiVisuals(){return poiVisuals;},get pack6Art(){return pack6Art;},get walkStories(){return walkStories;},get walkStoriesEn(){return walkStoriesEn;},get poiChronicles(){return poiChronicles;},setManualSimulation(enabled){manualSimulation=Boolean(enabled);world.setClockSuspended(manualSimulation);},get graph(){return graph;},ensureGraph,planRoute,start,get route(){return route;},get pendingRoute(){return pendingRoute?{poiId:pendingRoute.poi.id,name:pendingRoute.poi.name,roadStart:{...pendingRoute.roadStart}}:null;},takePhoto,get photo(){return previewBlob;},get report(){return report;}};
+ const runAfterWelcomeReady=(fn)=>{
+  const welcomeEl=$('welcome');
+  if(!welcomeEl||welcomeEl.hidden||welcomeEl.dataset.sceneReady==='true'||session.started){fn();return;}
+  const check=()=>{
+   if(!welcomeEl||welcomeEl.hidden||welcomeEl.dataset.sceneReady==='true'||session.started){fn();return;}
+   setTimeout(check,250);
+  };
+  setTimeout(check,250);
+ };
  requestAnimationFrame(()=>setTimeout(()=>{
-  queueBackgroundCatalogs();
-  void initDb().then(opened=>{db=opened;return restoreAlbumProgress();}).catch(()=>{});
   const entry=pendingStart;
   pendingStart=null;
   if(entry){
    setWelcomeEntryDisabled(false);
    if(entry==='continue')void continueJourney();else start();
   }
+  runAfterWelcomeReady(()=>{
+   queueBackgroundCatalogs();
+   void initDb().then(opened=>{db=opened;return restoreAlbumProgress();}).catch(()=>{});
+  });
  },0));
  console.info('方块长沙 ready',{pois:pois.length,chunks:Object.keys(manifest.chunks).length});
  if(isSecureContext&&'serviceWorker' in navigator){
   const prepareOffline=()=>void import('./pwa.mjs').then(({registerOffline})=>registerOffline()).catch(()=>{});
-  requestAnimationFrame(()=>{
+  runAfterWelcomeReady(()=>{
    if(typeof requestIdleCallback==='function')requestIdleCallback(prepareOffline,{timeout:4000});
    else setTimeout(prepareOffline,1500);
   });

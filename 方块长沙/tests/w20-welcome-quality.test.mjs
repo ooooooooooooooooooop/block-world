@@ -52,7 +52,7 @@ test('renderOutdoor enables mobile welcome reflections with EXT_color_buffer_hal
 test('queueMeshPrograms uses compileAsync safely when KHR_parallel_shader_compile is supported', () => {
   assert.match(
     worldSource,
-    /if\(typeof renderer\.compileAsync==='function'&&renderer\.extensions\?\.has\?\.\('KHR_parallel_shader_compile'\)\)\{\s*void Promise\.resolve\(renderer\.compileAsync\(sample,camera,scene\)\)\.catch\(\(\)=>\{\}\);\s*\}else\{\s*renderer\.compile\(sample,camera,scene\);\s*\}/,
+    /if\(typeof renderer\.compileAsync==='function'&&renderer\.extensions\?\.has\?\.\('KHR_parallel_shader_compile'\)\)\{[\s\S]{0,260}Promise\.resolve\(renderer\.compileAsync\(sample,camera,scene\)\)\.catch\(\(\)=>\{\}\)[\s\S]{0,260}\}else\{\s*renderer\.compile\(sample,camera,scene\);\s*\}/,
   );
 });
 

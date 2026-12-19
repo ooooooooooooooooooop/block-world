@@ -24,7 +24,7 @@ export function neighborPriority(key, { cx, cz, fx, fz, pinned, ahead, nearby })
 export function createBudgetedChunkStreaming({
   scheduler, resourceRegistry, useWorker, createWorker, sources, keep, priority, prepare,
   fetchChunk, onChange, onError, stageSteps, onPublish, onDetach, onRollback,
-  maxBackgroundChunks = 2, maxUploadBytesPerFrame, maxMaterialVariantsPerFrame,
+  maxBackgroundChunks = 2, maxUploadBytesPerFrame, maxMaterialVariantsPerFrame, isCoverHidden = null,
 }) {
   const tasks = new Map();
   const active = new Set();
@@ -32,6 +32,7 @@ export function createBudgetedChunkStreaming({
   const critical = rank => rank === 'explicit' || rank === 'underfoot';
   function canStart(key, rank) {
     if (rank === 'underfoot') return true;
+    if (typeof isCoverHidden === 'function' ? isCoverHidden() : Boolean(isCoverHidden)) return true;
     let background = 0, destinations = 0;
     for (const task of active) {
       if (!critical(task.priority)) background++;
@@ -42,7 +43,7 @@ export function createBudgetedChunkStreaming({
   }
   const pipeline = createChunkPipeline({
     scheduler, resourceRegistry, useWorker, createWorker, stageSteps, onPublish, onDetach, onRollback,
-    canStart, maxUploadBytesPerFrame, maxMaterialVariantsPerFrame,
+    canStart, maxUploadBytesPerFrame, maxMaterialVariantsPerFrame, isCoverHidden,
     onError: (error, key) => onError?.(key, error, 'building'),
   });
   function rankFor(key, explicit) {

@@ -132,9 +132,13 @@ export async function bundlePublic(out) {
     html = html.replace(tag, tag.replace('./' + sources[index], './' + pageEntries[index]));
   }
   const cssHash = sha256(await readFile(resolve(out, 'styles.css'))).slice(0, 8);
+  const preloadTags = preloads.map(path => `<link rel="modulepreload" href="./${path}">`).join('\n');
   html = html.replace(stylesheetHref, `href="./styles.css?v=${cssHash}"`)
-    .replace(/<script type="importmap">[^<]*<\/script>/, '')
-    .replace('</head>', preloads.map(path => `<link rel="modulepreload" href="./${path}">`).join('\n') + '\n</head>');
+    .replace(/<script type="importmap">[^<]*<\/script>/, '');
+  const styleTag = `<link rel="stylesheet" href="./styles.css?v=${cssHash}">`;
+  html = html.includes(styleTag)
+    ? html.replace(styleTag, `${styleTag}\n${preloadTags}`)
+    : html.replace('</head>', preloadTags + '\n</head>');
   const manifest = { schemaVersion: 1, cssHash, entries, pageEntries, preloads, worker, files };
   const json = JSON.stringify(manifest, null, 2);
   await writeFile(resolve(out, 'bundle-manifest.json'), json);

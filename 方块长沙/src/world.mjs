@@ -2384,12 +2384,13 @@ let g4WaterMicroDetailLoading = null;
     const reqChunk = welcomeDirectorConfig.requiredChunk;
     const requiredReady = entries.has(reqChunk) && !failed.has(reqChunk);
     const lowMemory = Boolean(memoryGovernor?.getSnapshot().stopPrefetch);
-    return welcomeDirector.getChunkPlan({
+    const plan = welcomeDirector.getChunkPlan({
       isMobile: mobile,
       requiredReady,
       lowMemory,
       loadedKeys: entries,
     });
+    return !welcomeCoverRevealed ? { ...plan, burstBudgetMs: 60 } : plan;
   }
   const pinned=key=>{
     if(restorePins.has(key)||venueSupportRefs.has(key)||destinationReadiness.isPinned(key))return true;
@@ -2478,6 +2479,7 @@ let g4WaterMicroDetailLoading = null;
     maxBackgroundChunks:mobile?1:undefined,
     maxUploadBytesPerFrame:visualDetails.maxUploadBytesPerFrame??(mobile?256*1024:undefined),
     maxMaterialVariantsPerFrame:visualDetails.maxMaterialVariantsPerFrame,
+    isCoverHidden:()=>Boolean(welcomePreview&&!welcomeCoverRevealed),
     stageSteps:[startChunkBuild,advanceChunkBuild,prepareChunkPublication],
     onPublish(key,staged){
       const {entry,trackResource}=staged;
@@ -2850,6 +2852,7 @@ let g4WaterMicroDetailLoading = null;
   const juzizhouFireworksFallbackRoot=new THREE.Group();
   juzizhouFireworksFallbackRoot.visible=false;
   const ensureJuzizhouFireworks=()=>{
+    if(welcomePreview)return null;
     if(juzizhouFireworksReal)return juzizhouFireworksReal;
     if(!juzizhouFireworksPromise){
       juzizhouFireworksPromise=import('./juzizhou-fireworks.mjs').then(mod=>{
@@ -4434,6 +4437,7 @@ let g4WaterMicroDetailLoading = null;
 
   function queueMeshPrograms(mesh,queueUpload,seen){
     if(!renderer.compile)return;
+    if(welcomePreview&&!welcomeCoverRevealed)return;
     for(const material of Array.isArray(mesh.material)?mesh.material:[mesh.material]){
       if(!material||material.visible===false)continue;
       const shape=[material.version,mesh.type,Boolean(mesh.isInstancedMesh),Boolean(mesh.instanceColor),

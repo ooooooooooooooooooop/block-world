@@ -117,6 +117,7 @@ export function createChunkPipeline({
   workerTimeoutMs = 10000,
   buildGeometry = false,
   geometryOptions = undefined,
+  isCoverHidden = null,
   stageSteps = [],
   canStart = () => true,
   onStage,
@@ -364,12 +365,13 @@ export function createChunkPipeline({
 
   function uploadStep(entry, ctx) {
     if (!entry.uploads[entry.uploadIndex]) return publish(entry);
-    const urgent = entry.priority === 'underfoot' || entry.priority === 'explicit';
-    const deadline = Math.min(ctx.deadline, ctx.now() + sliceTargetMs);
+    const coverHidden = typeof isCoverHidden === 'function' ? Boolean(isCoverHidden()) : Boolean(isCoverHidden);
+    const urgent = coverHidden || entry.priority === 'underfoot' || entry.priority === 'explicit';
+    const deadline = coverHidden ? ctx.deadline : Math.min(ctx.deadline, ctx.now() + sliceTargetMs);
     const maxDescriptors = urgent ? Infinity : 32;
     let processed = 0;
     while (processed < maxDescriptors && ctx.now() < deadline && current(entry) && !entry.controller.signal.aborted) {
-      if (!advanceUpload(entry.uploads[entry.uploadIndex], ctx, entry.identity, urgent)) break;
+      if (!advanceUpload(entry.uploads[entry.uploadIndex], ctx, entry.identity, urgent, coverHidden)) break;
       processed++;
       if (++entry.uploadIndex === entry.uploads.length) {
         ctx.setKind('chunk-publish');
@@ -379,7 +381,7 @@ export function createChunkPipeline({
     return 'continue';
   }
 
-  function advanceUpload(part, ctx, identity, urgent = false) {
+  function advanceUpload(part, ctx, identity, urgent = false, coverHidden = false) {
     if (uploadFrame !== ctx.frameId) {
       uploadFrame = ctx.frameId;
       backgroundUpload.bytes = backgroundUpload.variants = urgentUpload.bytes = urgentUpload.variants = 0;
@@ -389,11 +391,11 @@ export function createChunkPipeline({
     // Waiting destinations share a larger allowance. Page rebuilds and all
     // speculative chunks continue to share the ordinary roaming allowance.
     const ledger = urgent ? urgentUpload : backgroundUpload;
-    const multiplier = urgent ? 64 : 1;
-    const materialVariants = useSlicedPipeline ?
+    const multiplier = coverHidden ? Infinity : (urgent ? 64 : 1);
+    const materialVariants = useSlicedPipeline && !coverHidden ?
       Math.min(remainingVariants, maxMaterialVariantsPerFrame * multiplier - ledger.variants) : remainingVariants;
-    const availableBytes = !urgent && remainingVariants > materialVariants ? 0 : maxUploadBytesPerFrame * multiplier - ledger.bytes;
-    const bytes = useSlicedPipeline ? Math.min(remainingBytes, availableBytes) : remainingBytes;
+    const availableBytes = coverHidden ? remainingBytes : (!urgent && remainingVariants > materialVariants ? 0 : maxUploadBytesPerFrame * multiplier - ledger.bytes);
+    const bytes = useSlicedPipeline && !coverHidden ? Math.min(remainingBytes, availableBytes) : remainingBytes;
     if (!bytes && !materialVariants) {
       ctx.defer();
       return false;
