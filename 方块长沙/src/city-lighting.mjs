@@ -159,7 +159,7 @@ export function snapShadowTarget(position, shadow, out = new THREE.Vector3(), ba
   return out;
 }
 
-export function createCityLighting(scene, sun, { renderer, materials, cascades, artProfile = null }) {
+export function createCityLighting(scene, sun, { renderer, materials, cascades, artProfile = null, initialHour = null, initialWeather = 'clear' }) {
   const hemi = new THREE.HemisphereLight();
   const fill = new THREE.AmbientLight(0xffffff);
   scene.add(hemi, fill, sun.target);
@@ -414,7 +414,6 @@ export function createCityLighting(scene, sun, { renderer, materials, cascades, 
   function setTimeOfDay(hour, weather = 'clear') {
     if (disposed || !Number.isFinite(hour)) return;
     lastHour = ((hour % 24) + 24) % 24;
-    if (!continuousBasis) for (const preset of Object.keys(CITY_LIGHTING)) getEnvironment(preset);
     const sample = sampleTimeOfDay(hour, weather, resolveCityLighting);
     const p = sample.palette;
     mode = sample.time;
@@ -422,7 +421,9 @@ export function createCityLighting(scene, sun, { renderer, materials, cascades, 
     continuousBasis = createShadowBasis(setCelestialDirection(p.azimuthDeg, Math.max(p.elevationDeg, 12)));
     applyPalette(p, continuousBasis, true, sample.keyScale * (weather === 'rain' ? 0.04 : 1), skyDirection, weather);
     const { a, b, weight } = sample.pmrem;
-    materials.setEnvironmentBlend(environments.get(a).texture, environments.get(b).texture, weight);
+    const envA = getEnvironment(a);
+    const envB = getEnvironment(b);
+    materials.setEnvironmentBlend(envA, envB, weight);
     boundEnvironment = undefined;
     return sample;
   }
@@ -436,7 +437,8 @@ export function createCityLighting(scene, sun, { renderer, materials, cascades, 
     }
   }
 
-  setTime(mode);
+  if (Number.isFinite(initialHour)) setTimeOfDay(initialHour, initialWeather);
+  else setTime(mode);
 
   return {
     setTime,

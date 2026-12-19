@@ -2010,6 +2010,7 @@ let g4WaterMicroDetailLoading = null;
   cascades.setMode(QUALITY_PRESETS[qualityMode].shadows?'full':'off');
 
   const materials=createCityMaterialLibrary(),colorMaterial=materials.create;
+  materials.prepareContinuous?.();
   // Explicit source and bank-node identities; upper entrances remain unverified.
   const spanningDeckConfig=[{sourceId:'708297569',shoreRoads:['389257508','638722035'],shoreNodes:[[6655624706,6655624707],[6655624714,6655624713]],minimumSpan:180,maximumSpan:350,baySpacing:5,pierFractions:[49.54/224,(49.54+120)/224],levelProfile:{lowerDepth:1.5,rise:[[0,0],[49.54/224,6],[(49.54+120)/224,6],[1,0]],plantingBands:[{left:.17,right:.28,start:.03,spacing:.105,length:.09,count:9},{left:.59,right:.7,start:.03,spacing:.105,length:.09,count:9}],approaches:[{road:'389257508',hint:[3560.4,-691.68],via:[[3562.5,-699],[3569,-706],[3574,-711]],t:.1},{road:'638722035',hint:[3781.59,-748.06],via:[[3774,-746],[3768,-748],[3763,-753]],t:.9}]}}];
   const bridgeReference={state:'reference-estimate',source:'https://www.icswb.com/h/160/20210224/700075.html'};
@@ -2017,7 +2018,7 @@ let g4WaterMicroDetailLoading = null;
   for(const material of Object.values(bridgeStructureMaterials))material.userData.worldShared=true;
   const archStructureMaterial=ARCH_BRIDGES.length?colorMaterial(0xa2a398,{colourSource:{state:'reference-estimate',source:ARCH_BRIDGES[0].source}}):null;
   const archLighting=archStructureMaterial?createArchBridgeLighting(archStructureMaterial):null;
-  const lighting=createCityLighting(scene,sun,{renderer,materials,cascades,artProfile:activeArtProfileConfig()});
+  const lighting=createCityLighting(scene,sun,{renderer,materials,cascades,artProfile:activeArtProfileConfig(),initialHour:initialWelcomePreview?19.05:null,initialWeather:'clear'});
   const heightRiverFog=createHeightRiverFog(waterBodies,lighting.atmosphereUniforms);
   const farAtmosphere=createFarAtmospherePass(scene,camera,lighting.sky);
   const cityClouds=createCityClouds(farAtmosphere.scene);
@@ -6976,6 +6977,10 @@ let g4WaterMicroDetailLoading = null;
   let welcomeSavedState = null;
   let welcomeDirectorOverride = null;
   let welcomeDirectorElapsedSec = 0;
+  let welcomeCoverRevealed = false;
+  function setWelcomeCoverRevealed(revealed = true) {
+    welcomeCoverRevealed = Boolean(revealed);
+  }
 
   function canUseWelcomeDirector() {
     if (welcomeDirectorOverride?.position && welcomeDirectorOverride?.target) return true;
@@ -7162,7 +7167,11 @@ let g4WaterMicroDetailLoading = null;
 
   function updateCamera(dt=0,forceShelter=true) {
     if (welcomePreview && typeof applyWelcomeDirectorCamera === 'function') {
-      if (Number.isFinite(dt) && dt > 0) welcomeDirectorElapsedSec += dt;
+      if (!welcomeCoverRevealed) {
+        welcomeDirectorElapsedSec = 0;
+      } else if (Number.isFinite(dt) && dt > 0) {
+        welcomeDirectorElapsedSec += dt;
+      }
       if (applyWelcomeDirectorCamera(welcomeDirectorElapsedSec)) {
         syncPlayerVisibility(photoMode?(photoOptions.view||'first'):cameraMode,null);
         syncWeatherShelter(forceShelter);
@@ -9215,12 +9224,28 @@ let g4WaterMicroDetailLoading = null;
           ? welcomeSnapshot.requiredReady
           : (entries.has(reqChunk) && !failed.has(reqChunk)))
       : neighborhoodReady;
+    let welcomeHeroReady = neighborhoodReady;
+    if (canUseWelcomeDirector() && welcomeSnapshot?.mode === 'welcome') {
+      if (mobile) {
+        const skylineChunk = welcomeDirectorConfig.mobileSkylineChunk;
+        const lowMemory = (typeof isAppleMobile !== 'undefined' && isAppleMobile) || Boolean(memoryGovernor?.getSnapshot().stopPrefetch);
+        const hasSkylineAsset = Boolean(skylineChunk && chunkSources[skylineChunk]);
+        if (lowMemory || mobileWelcomeSkylineState.status === 'exhausted' || !hasSkylineAsset) {
+          welcomeHeroReady = Boolean(welcomeSnapshot.requiredReady);
+        } else {
+          welcomeHeroReady = Boolean(welcomeSnapshot.requiredReady && entries.has(skylineChunk));
+        }
+      } else {
+        welcomeHeroReady = Boolean(welcomeSnapshot.requiredReady && neighborhoodReady);
+      }
+    }
     return {
       loadedChunks: entries.size,
       inflightChunks: inflight.size,
       failedChunks: failed.size,
       neighborhoodReady,
       welcomeChunksReady,
+      welcomeHeroReady,
     };
   }
 
@@ -9254,6 +9279,10 @@ let g4WaterMicroDetailLoading = null;
     });
     Object.defineProperty(api,'requestWuyiInteriorHydrate',{
       value:requestWuyiInteriorHydrate,
+      enumerable:false,
+    });
+    Object.defineProperty(api,'setWelcomeCoverRevealed',{
+      value:setWelcomeCoverRevealed,
       enumerable:false,
     });
     return api;

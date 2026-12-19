@@ -294,13 +294,31 @@ export function createRoadWetness({quality='low', mobile=false}={}){
   const emitterLimit=()=>tier[mobile?'mobile':'desktop'];
   const signRange=()=>mobile?tier.range:tier.signRange;
   function configureReflection(material){
-    const limit=emitterLimit();
+    const limit=uniforms.uRainWetness.value>0?emitterLimit():0;
+    const previous=material.defines.CITY_ROAD_EMITTER_LIMIT;
     if(limit)material.defines.CITY_ROAD_EMITTER_LIMIT=limit;
     else delete material.defines.CITY_ROAD_EMITTER_LIMIT;
+    return previous!==material.defines.CITY_ROAD_EMITTER_LIMIT;
+  }
+  function syncReflectionMaterials(previousWet){
+    const wet=uniforms.uRainWetness.value>0;
+    if(wet===previousWet)return;
+    if(!wet)reflectionUniforms.uRoadEmitterCount.value=0;
+    for(const material of reflectionMaterials){
+      if(configureReflection(material))material.needsUpdate=true;
+    }
   }
   return {
-    setWeather(mode){uniforms.uRainWetness.value=Number(mode==='rain');},
-    setWetness(value){uniforms.uRainWetness.value=value;},
+    setWeather(mode){
+      const previousWet=uniforms.uRainWetness.value>0;
+      uniforms.uRainWetness.value=Number(mode==='rain');
+      syncReflectionMaterials(previousWet);
+    },
+    setWetness(value){
+      const previousWet=uniforms.uRainWetness.value>0;
+      uniforms.uRainWetness.value=value;
+      syncReflectionMaterials(previousWet);
+    },
     setScreenReflections(enabled){uniforms.uRoadSSR.value=Number(enabled);},
     get wetness(){return uniforms.uRainWetness.value;},
     get emitterLimit(){return emitterLimit();},
@@ -398,7 +416,7 @@ export function createRoadWetness({quality='low', mobile=false}={}){
           Object.assign(shader.uniforms,{uFacadeSkyTop,uFacadeSkyHorizon});
         }
         const coloredReflection=Boolean(material.defines?.CITY_ROAD_EMITTER_LIMIT);
-        if(coloredReflection)Object.assign(shader.uniforms,reflectionUniforms);
+        if(surface?.reflections&&!ground)Object.assign(shader.uniforms,reflectionUniforms);
         shader.vertexShader=shader.vertexShader
           .replace('#include <common>',`#include <common>
             uniform vec2 uRenderOrigin;

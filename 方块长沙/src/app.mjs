@@ -5626,6 +5626,17 @@ function tick(rafTimestamp){
   const hasValidWelcomeNeighborhood=streamingStatus
     ?(welcomeChunksReady && loadedChunks>0)
     :(world.hasBuiltNeighborhood() && !world.getTravelState().loading);
+  const welcomeHeroReady=streamingStatus
+    ?(loadedChunks>0 && (typeof streamingStatus.welcomeHeroReady==='boolean'
+      ? streamingStatus.welcomeHeroReady
+      : (streamingStatus.welcomeChunksReady && streamingStatus.neighborhoodReady)))
+    :hasValidWelcomeNeighborhood;
+  const welcomeHeroFallbackReady=Boolean(
+    streamingStatus?.failedChunks>0
+    && welcomeChunksReady
+    && loadedChunks>0
+    && now>=12000
+  );
   const welcomeNeighborhoodReady=waitingForWelcomeNeighborhood && hasValidWelcomeNeighborhood;
   if(hasValidWelcomeNeighborhood||session.started){
     welcomeStreaming=false;
@@ -5642,7 +5653,7 @@ function tick(rafTimestamp){
       driveWelcomeIdlePrefetch(idleSnap);
     }
   }
-  const welcomeSceneReady=!welcomeStreaming && hasValidWelcomeNeighborhood && !welcomeStaticCover;
+  const welcomeSceneReady=!welcomeStreaming && (welcomeHeroReady || welcomeHeroFallbackReady) && !welcomeStaticCover;
   frameScheduler.runStage('render',()=>{
     const shouldRenderWelcome=!welcomeStaticCover || lastRender===0;
     if(!document.hidden && !routePanel && shouldRenderWelcome &&
@@ -5650,6 +5661,7 @@ function tick(rafTimestamp){
       world.render(now);
       if(!session.started && !welcomeStaticCover)welcomeFrames++;
       if(welcomeSceneReady && welcomeFrames>=2 && $('welcome').dataset.sceneReady!=='true'){
+        world.setWelcomeCoverRevealed?.(true);
         $('welcome').dataset.sceneReady='true';
       }
       lastRender=now;

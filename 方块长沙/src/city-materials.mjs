@@ -107,7 +107,16 @@ export function createCityMaterialLibrary({pool=null}={}){
   trackedReleases.push(entry.release);
   return entry.material;
  }
- return {create,setEnvironment(texture){
+ return {create,prepareContinuous(){
+   if(continuous)return;
+   if(environment&&!uniforms.cityEnvironmentA.value){
+    uniforms.cityEnvironmentA.value=environment;
+    uniforms.cityEnvironmentB.value=environment;
+    uniforms.cityEnvironmentBlend.value=0;
+   }
+   continuous=true;
+   for(const m of materials)if(managed(m))m.needsUpdate=true;
+  },setEnvironment(texture){
    validateEnvironment(texture);
    continuous=false;environment=texture;for(const m of materials)if(managed(m)){m.envMap=texture;m.needsUpdate=true;}
   },setEnvironmentBlend(a,b,weight){
