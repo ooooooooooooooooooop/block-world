@@ -183,6 +183,7 @@ export function createPlanarReflection({uniforms, staticMaterials = new Set()}) 
       uniforms.uPlanarHeight.value=waterY;
       lastY=waterY;
       valid=true;
+      enabled.value=1;
       skipNext=shouldSkipHalfRate;
     } finally {
       for (const [object,mask] of changed) object.layers.mask=mask;

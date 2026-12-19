@@ -235,9 +235,10 @@ uniform int uSourceBankCount;
 uniform vec4 uSourceBanks[${BANK_SEGMENT_LIMIT}];
 uniform int uWakeCount;
 uniform vec4 uBoatWakes[${WATER_WAKE_LIMIT}];
-${config.waveLayers >= 3 ? `uniform sampler2D uPlanarTexture;
+uniform sampler2D uPlanarTexture;
 uniform mat4 uPlanarMatrix;
-uniform float uPlanarEnabled, uPlanarHeight, uWaterSSR;` : ''}
+uniform float uPlanarEnabled, uPlanarHeight;
+${config.waveLayers >= 3 ? 'uniform float uWaterSSR;' : ''}
 uniform vec2 uBankAnchors[${config.bankLights ? BANK_ANCHOR_COUNT : LOW_SHORE_ANCHOR_COUNT}];
 uniform float uBankWeights[${config.bankLights ? BANK_ANCHOR_COUNT : LOW_SHORE_ANCHOR_COUNT}];
 ${config.bankLights ? `uniform int uArchRibbonCount;
@@ -368,7 +369,6 @@ function buildWaterFragmentBody(config) {
     wReflDir.y = max(wReflDir.y, 0.01);
     vec3 wSkyRefl = sampleCitySky(wReflDir, uSunDir, uSkyTop, uHorizon, uSkyBottom, uHaloColor, uHaloStrength * 0.42, uSunsetBand);
     float planarWeight = 0.0;
-    ${config.waveLayers >= 3 ? `
     if (uPlanarEnabled > 0.0 && abs(vWaterPosition.y-uPlanarHeight) < 0.12) {
       vec4 projected = uPlanarMatrix * vec4(vWaterPosition,1.0);
       if (projected.w > 0.0) {
@@ -385,7 +385,7 @@ function buildWaterFragmentBody(config) {
           wSkyRefl = mix(wSkyRefl,planarColor,planarWeight);
         }
       }
-    }` : ''}
+    }
     vec3 wColor = mix(wLitBase, wSkyRefl, wFresnel);
     ${config.waveLayers >= 3 ? 'diffuseColor.a = 1.0 - uWaterSSR * wFresnel * (1.0-planarWeight);' : ''}
 

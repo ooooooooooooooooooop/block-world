@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const worldSource = readFileSync(join(__dirname, '..', 'src', 'world.mjs'), 'utf8');
 
-test('WELCOME_DIRECTOR_CONFIG preserves landscape exactly and aligns portrait to the same axis', () => {
+test('WELCOME_DIRECTOR_CONFIG preserves landscape exactly and frames portrait skyline plus Dufu Pavilion', () => {
   const landscapeMatch = worldSource.match(
     /landscape:\s*\{\s*position:\s*\{\s*x:\s*(-?\d+(?:\.\d+)?),\s*y:\s*(-?\d+(?:\.\d+)?),\s*z:\s*(-?\d+(?:\.\d+)?)\s*\},\s*target:\s*\{\s*x:\s*(-?\d+(?:\.\d+)?),\s*y:\s*(-?\d+(?:\.\d+)?),\s*z:\s*(-?\d+(?:\.\d+)?)\s*\},\s*fov:\s*(-?\d+(?:\.\d+)?),?\s*\}/,
   );
@@ -24,8 +24,8 @@ test('WELCOME_DIRECTOR_CONFIG preserves landscape exactly and aligns portrait to
   assert.ok(portraitMatch, 'portrait config should exist');
   assert.deepEqual(
     portraitMatch.slice(1).map(Number),
-    [-3762, 46.5, 1408, -3670, 50, 1222, 62],
-    'portrait shot should match landscape horizontal axis with portrait-adapted pitch and FOV',
+    [-3852, 46.5, 1465, -3640, 38, 1262, 74],
+    'portrait shot should frame both -4_0 skyline towers and Dufu Pavilion cleanly inside 390x844',
   );
 });
 

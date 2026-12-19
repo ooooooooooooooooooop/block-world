@@ -4895,7 +4895,7 @@ let g4WaterMicroDetailLoading = null;
       if(currentKey)for(const key of supportChunkKeys(player.x,player.z))pins.add(key);
       const ridePoints=riding()?rideBodyPoints(player,mobility.heading,mobility.vehicleKind):[];
       for(const {key} of entries.values()){
-        if(pinned(key)||ridePoints.some(point=>playerChunkTouches(point,key)))pins.add(key);
+        if(pinned(key)||isMobileWelcomeSkylineRetained(key)||(mobile&&welcomePreview&&canUseWelcomeDirector()&&key===welcomeDirectorConfig.mobileSkylineChunk&&entries.size<=2)||ridePoints.some(point=>playerChunkTouches(point,key)))pins.add(key);
       }
       const {coldBytes,pendingBytes}=resourcePool.getStats();
       const plan=memoryGovernor.planEviction({
@@ -4917,7 +4917,7 @@ let g4WaterMicroDetailLoading = null;
     const ridePoints=riding()?rideBodyPoints(player,mobility.heading,mobility.vehicleKind):null;
     for(const entry of entries.values()){
       const {key}=entry;
-      if(neighborhood.has(key)||key===currentKey||key===protectedKey||pinned(key)||bikeAhead.has(key)||isMobileWelcomeSkylineRetained(key))continue;
+      if(neighborhood.has(key)||key===currentKey||key===protectedKey||pinned(key)||bikeAhead.has(key)||isMobileWelcomeSkylineRetained(key)||(mobile&&welcomePreview&&canUseWelcomeDirector()&&key===welcomeDirectorConfig.mobileSkylineChunk&&entries.size<=2))continue;
       if(ridePoints?.some(p=>playerChunkTouches(p,key)))continue;
       candidates.push(entry);
     }
@@ -6973,9 +6973,9 @@ let g4WaterMicroDetailLoading = null;
       fov: 45,
     },
     portrait: {
-      position: { x: -3762, y: 46.5, z: 1408 },
-      target: { x: -3670, y: 50, z: 1222 },
-      fov: 62,
+      position: { x: -3852, y: 46.5, z: 1465 },
+      target: { x: -3640, y: 38, z: 1262 },
+      fov: 74,
     },
   };
   let welcomeSavedState = null;

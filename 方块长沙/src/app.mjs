@@ -2114,6 +2114,7 @@ function ensureWelcomeBudgetAuth(phase){
   }
 }
 function driveWelcomeIdlePrefetch(snap){
+  if(isMobileDevice)return;
   if(snap.phase!==BOOT_PHASES.WELCOME_IDLE_PREFETCH||snap.paused||snap.spawnReady||spawnPrefetchTriggered)return;
   if(!world?.prefetchChunk)return;
   spawnPrefetchTriggered=true;
@@ -5643,7 +5644,7 @@ function tick(rafTimestamp){
     if(session.started){
       bootPrefetchMachine.completeEnter({isMobile:isMobileDevice});
       releaseWelcomeBudgetAuth();
-    }else if(hasValidWelcomeNeighborhood && streamingStatus?.neighborhoodReady){
+    }else if(hasValidWelcomeNeighborhood && welcomeHeroReady && streamingStatus?.neighborhoodReady){
       const idleSnap=bootPrefetchMachine.update({
         welcomeChunkReady:true,
         documentHidden:document.hidden,
