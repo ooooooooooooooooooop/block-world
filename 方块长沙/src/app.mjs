@@ -40,7 +40,7 @@ import {qualifyDeliveryPickup} from './delivery.mjs';
 import {FOOD_RECIPES,NOODLE_STYLES} from './food-play.mjs';
 import {createFoodPurchaseHandoff} from './food-purchase-handoff.mjs';
 import {prefetchSpawnChunk} from './chunk-streaming.mjs';
-import {createStartupStages,driveStartupFrames} from './startup-scheduler.mjs';
+import {createAdaptiveStartupBudget,createStartupStages,driveStartupFrames} from './startup-scheduler.mjs';
 import {createFrameBudgetScheduler,DEFAULT_FRAME_BUDGET_MS,DEFAULT_STAGE_QUOTAS_MS} from './frame-budget.mjs';
 import {createFrameMetrics} from './frame-metrics.mjs';
 import {bindStaticLocale,getLocale,html,localizedText,LOCALE_KEY,message,PROGRESS_KEY,TIME_EASTER_EGG_NOTICE,readLocale,registerPlaceNames,setLocale,setLocaleAsync,t} from './i18n.mjs';
@@ -2066,13 +2066,27 @@ function setWelcomeBootStatus(messageText){
   if(messageText)status.textContent=messageText;
   status.style.opacity=messageText?'1':'0';
 }
+const startupBudgetController=createAdaptiveStartupBudget();
+let spawnHydrationPromise=null;
+function hydrateSpawnChunkCoalesced(){
+  if(!world?.ensureSpawnChunkHydrated)return Promise.resolve(false);
+  if(spawnHydrationPromise)return spawnHydrationPromise;
+  const auth=startupBudgetController.authorize('spawn');
+  spawnHydrationPromise=Promise.resolve()
+    .then(()=>world.ensureSpawnChunkHydrated())
+    .finally(()=>{
+      startupBudgetController.release(auth);
+      spawnHydrationPromise=null;
+    });
+  return spawnHydrationPromise;
+}
 function bindWelcomeStarts(requireAccount){
   function enterSinglePlayer(){
     startup?.mark('entry-click');
     if(savedCharacter)return continueJourney();
     if(newCharacterConfirmed)return start();
     // Pre-hydrate spawn chunk while player customizes avatar/name so confirming enters immediately.
-    if(world?.ensureSpawnChunkHydrated)void world.ensureSpawnChunkHydrated().catch(()=>{});
+    if(world?.ensureSpawnChunkHydrated)void hydrateSpawnChunkCoalesced().catch(()=>{});
     void openCharacterCreator({enter:true});
   }
   const button=$('start-button');
@@ -2149,7 +2163,7 @@ async function start(){
       // Exit welcome preview before hydrating spawn chunk so chunk pipeline prioritizes Wuyi Square.
       world.setWelcomePreview?.(false);
       let hydrated=false;
-      try{hydrated=Boolean(await world.ensureSpawnChunkHydrated());}
+      try{hydrated=Boolean(await hydrateSpawnChunkCoalesced());}
       catch{hydrated=false;}
       finally{setWelcomeEntryDisabled(false);}
       if(!hydrated||appSuspended){world.setWelcomePreview?.(true);setWelcomeBootStatus(t('起点地形暂未就绪，请稍后重试。'));toast(t('起点地形暂未就绪，请稍后重试。'),{safety:true});return;}
@@ -5489,8 +5503,10 @@ function tick(rafTimestamp){
     if(undergroundMapFocus.isAutoFocused())syncUndergroundMapFocus();
   });
   frameMetrics.recordStage('chunks',0);
-  if(!session.started && welcomeStreaming){
-    frameScheduler.drainBudget('chunks',{forceUrgent:true,budgetMs:6});
+  if(!session.started && welcomeStreaming && startupBudgetController.active){
+    const recentFrameMs=frameMetrics.getSnapshot?.().lastFrameMs;
+    const budgetMs=startupBudgetController.computeBudgetMs(frameScheduler,{recentFrameMs});
+    frameScheduler.drainBudget('chunks',{forceUrgent:true,budgetMs});
   }else{
     world.pumpStreaming();
   }

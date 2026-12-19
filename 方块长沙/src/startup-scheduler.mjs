@@ -46,20 +46,100 @@ export function createStartupScheduler({pump, hasNeighborhoodInflight, currentCh
   };
 }
 
-export async function driveStartupFrames(ready, { scheduler, requestFrame, cancelFrame }) {
-  let frame;
+export function createAdaptiveStartupBudget({
+  minBudgetMs = 2,
+  maxBudgetMs = 12,
+  safetyMarginMs = 2.5,
+  defaultRenderMs = 5,
+  defaultFrameBudgetMs = 16.6,
+} = {}) {
+  let generation = 0;
+  let activeAuth = null;
+
+  function authorize(targetKey = null) {
+    const token = { targetKey, generation: ++generation, active: true };
+    activeAuth = token;
+    return token;
+  }
+
+  function release(token) {
+    if (!token) return false;
+    if (activeAuth && activeAuth.generation === token.generation) {
+      activeAuth.active = false;
+      activeAuth = null;
+      return true;
+    }
+    return false;
+  }
+
+  function isAuthorized(token, targetKey = undefined) {
+    if (!token || !activeAuth || !activeAuth.active) return false;
+    if (activeAuth.generation !== token.generation) return false;
+    if (targetKey !== undefined && activeAuth.targetKey !== null && activeAuth.targetKey !== targetKey) return false;
+    return true;
+  }
+
+  function computeBudgetMs(scheduler, { recentFrameMs = null } = {}) {
+    const frameBudget = Number.isFinite(scheduler?.frameBudgetMs) ? scheduler.frameBudgetMs : defaultFrameBudgetMs;
+    const renderReserve = Number.isFinite(scheduler?.reserveRenderMs?.()) ? scheduler.reserveRenderMs() : defaultRenderMs;
+    let available = frameBudget - renderReserve - safetyMarginMs;
+    if (Number.isFinite(recentFrameMs) && recentFrameMs > frameBudget) {
+      available -= Math.min(available - minBudgetMs, recentFrameMs - frameBudget);
+    }
+    return Math.max(minBudgetMs, Math.min(maxBudgetMs, available));
+  }
+
+  return {
+    authorize,
+    release,
+    isAuthorized,
+    computeBudgetMs,
+    get active() { return Boolean(activeAuth?.active); },
+    get generation() { return generation; },
+    get targetKey() { return activeAuth?.targetKey ?? null; },
+  };
+}
+
+export async function driveStartupFrames(ready, { scheduler, requestFrame, cancelFrame, targetKey = null, budgetController = null, signal = null, contextLost = false }) {
+  const controller = budgetController ?? createAdaptiveStartupBudget();
+  const token = controller.authorize(targetKey);
+  let frame = null;
   let idleFrames = 0;
+  let lastTimestamp = null;
+  let cancelled = false;
+  const onAbort = () => {
+    cancelled = true;
+    controller.release(token);
+    if (frame != null) cancelFrame(frame);
+  };
+  if (signal) {
+    if (signal.aborted) onAbort();
+    else signal.addEventListener('abort', onAbort, { once: true });
+  }
+  if (contextLost) {
+    controller.release(token);
+  }
   function advance(timestamp) {
+    if (cancelled || !controller.isAuthorized(token, targetKey)) return;
+    const recentFrameMs = lastTimestamp != null && Number.isFinite(timestamp) ? Math.max(0, timestamp - lastTimestamp) : null;
+    lastTimestamp = timestamp;
     scheduler.beginFrame(timestamp);
-    const slices = scheduler.drainBudget('chunks', { forceUrgent: idleFrames >= 1, budgetMs: 6 });
+    const budgetMs = controller.computeBudgetMs(scheduler, { recentFrameMs });
+    const slices = scheduler.drainBudget('chunks', { forceUrgent: idleFrames >= 1, budgetMs });
     idleFrames = slices > 0 ? 0 : idleFrames + 1;
+    if (cancelled || !controller.isAuthorized(token, targetKey)) return;
     frame = requestFrame(advance);
   }
-  frame = requestFrame(advance);
+  if (!cancelled && controller.isAuthorized(token, targetKey)) {
+    frame = requestFrame(advance);
+  }
   try {
     return await ready;
   } finally {
-    cancelFrame(frame);
+    cancelled = true;
+    controller.release(token);
+    if (frame != null) cancelFrame(frame);
+    if (signal) signal.removeEventListener('abort', onAbort);
   }
 }
 

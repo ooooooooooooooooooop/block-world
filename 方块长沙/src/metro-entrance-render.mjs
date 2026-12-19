@@ -293,9 +293,9 @@ function addOneExit(group, entry, sample, m, sign, exit) {
     walkSurface(mesh,{id:`metro:${exit.stationName??''}:${exit.id}`,kind:'stairs',priority:0,solid:true,placeName:exit.stationName,level:exit.id+'出入口',source:exit.source});
     if(tread.kind!=='landing')addBox(group,entry,exit,heading,m.trim,0,baseY+tread.top,tread.kind==='approach'?tread.end-.025:tread.start+.025,profile.width,.018,.05);
   }
-  const tactile = new THREE.MeshLambertMaterial({
+  const tactile = m.tactile ?? (m.tactile = new THREE.MeshLambertMaterial({
     color: '#e4c14f'
-  });
+  }));
   for (const along of [0.18, profile.landingLength - 0.22]) {
     addBox(group, entry, exit, heading, tactile, 0,
       baseY + profile.topRise + 0.008, along,

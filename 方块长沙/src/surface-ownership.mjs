@@ -239,9 +239,66 @@ function clipTriangle(poly,cutters,arena){
  return pieces;
 }
 
+const GRID_CELL_SIZE=8,GRID_THRESHOLD=64,GRID_MAX_CELLS=16;
+let queryStamp=0;
+function buildLevelGrid(triangles){
+ const cells=new Map(),large=[];
+ for(let i=0;i<triangles.length;i++){
+  const t=triangles[i];
+  const x0=Math.floor(t.minX/GRID_CELL_SIZE),x1=Math.floor(t.maxX/GRID_CELL_SIZE);
+  const z0=Math.floor(t.minZ/GRID_CELL_SIZE),z1=Math.floor(t.maxZ/GRID_CELL_SIZE);
+  const span=(x1-x0+1)*(z1-z0+1);
+  if(!Number.isFinite(span)||span<=0||span>GRID_MAX_CELLS){large.push(t);continue;}
+  for(let cx=x0;cx<=x1;cx++){
+   for(let cz=z0;cz<=z1;cz++){
+    const key=cx+','+cz;
+    let list=cells.get(key);
+    if(!list){list=[];cells.set(key,list);}
+    list.push(t);
+   }
+  }
+ }
+ return {kind:'grid',cells,large:large.length?buildBoundsTree(large):null};
+}
+function testCutter(c,t,out){
+ const epsilon=1e-7,legacyCell=8;
+ if(c.row.rank>=t.row.rank||c.maxX<t.minX-epsilon||c.minX>t.maxX+epsilon||
+    c.maxZ<t.minZ-epsilon||c.minZ>t.maxZ+epsilon||
+    Math.abs(c.y-t.y)>Math.max(c.tolerance,t.tolerance))return;
+ if(c.maxX<t.minX&&Math.floor(c.maxX/legacyCell)!==Math.floor(t.minX/legacyCell)||
+    c.minX>t.maxX&&Math.floor(c.minX/legacyCell)!==Math.floor(t.maxX/legacyCell)||
+    c.maxZ<t.minZ&&Math.floor(c.maxZ/legacyCell)!==Math.floor(t.minZ/legacyCell)||
+    c.minZ>t.maxZ&&Math.floor(c.minZ/legacyCell)!==Math.floor(t.maxZ/legacyCell))return;
+ out.push(c);
+}
+function queryLevelGrid(grid,t,out){
+ const epsilon=1e-7;
+ if(grid.large)queryCutters(grid.large,t,out);
+ const x0=Math.floor((t.minX-epsilon)/GRID_CELL_SIZE),x1=Math.floor((t.maxX+epsilon)/GRID_CELL_SIZE);
+ const z0=Math.floor((t.minZ-epsilon)/GRID_CELL_SIZE),z1=Math.floor((t.maxZ+epsilon)/GRID_CELL_SIZE);
+ if(x0===x1&&z0===z1){
+  const list=grid.cells.get(x0+','+z0);
+  if(list)for(let i=0;i<list.length;i++)testCutter(list[i],t,out);
+  return;
+ }
+ const stamp=++queryStamp;
+ for(let cx=x0;cx<=x1;cx++){
+  for(let cz=z0;cz<=z1;cz++){
+   const list=grid.cells.get(cx+','+cz);
+   if(!list)continue;
+   for(let i=0;i<list.length;i++){
+    const c=list[i];
+    if(c._qStamp===stamp)continue;
+    c._qStamp=stamp;
+    testCutter(c,t,out);
+   }
+  }
+ }
+}
 // Match the original candidate bounds and cell-seam behavior. Keep candidates
 // for the receiver-level morph check even if the tighter clip bound rejects them.
 function queryCutters(node,t,out){
+ if(node.kind==='grid'){queryLevelGrid(node,t,out);return;}
  const epsilon=1e-7,legacyCell=8;
  if(node.minRank>=t.row.rank||node.maxX<t.minX-epsilon||node.minX>t.maxX+epsilon||
     node.maxZ<t.minZ-epsilon||node.minZ>t.maxZ+epsilon)return;
@@ -340,7 +397,7 @@ export function resolveVisibleSurfaces(root){
  }
  const heightIndexes=new Map();
  const fallback=maxTolerance/heightCell>10?buildBoundsTree(claims):null;
- if(!fallback)for(const [level,triangles] of levels)heightIndexes.set(level,buildBoundsTree(triangles));
+ if(!fallback)for(const [level,triangles] of levels)heightIndexes.set(level,triangles.length>GRID_THRESHOLD?buildLevelGrid(triangles):buildBoundsTree(triangles));
  const tops=createPlanarIndex(meshes.filter(r=>r.triangles.length),r=>r,{cellSize:32});
  const receivers=[];
  for(const row of meshes){

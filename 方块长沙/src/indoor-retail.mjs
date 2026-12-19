@@ -2,6 +2,13 @@ import * as THREE from 'three';
 import {levelElevation} from './building-levels.mjs';
 import {ownVisibleSurface} from './surface-ownership.mjs';
 import {drawFittedText,fontStack} from './typography.mjs';
+import {createImmutableRenderPool} from './immutable-render-pool.mjs';
+
+let defaultIndoorSignPool=null;
+function getDefaultIndoorSignPool(){
+ if(!defaultIndoorSignPool)defaultIndoorSignPool=createImmutableRenderPool();
+ return defaultIndoorSignPool;
+}
 
 const polygonKey=(polygon,holes=[])=>JSON.stringify([polygon,holes]);
 const heightFor=(plan,front,levels,{baseElevation,floors}={})=>{
@@ -45,28 +52,45 @@ export function resolveIndoorRetail(plan,{levels,baseElevation,floors}){
 // Source-backed storefront instances use one modelling recipe. The room behind
 // each window is a shallow display pocket, with physical glazing at its front;
 // tenant identity is never inferred from a random facade colour or old name.
-export function addIndoorSignBatches(signs,doc=globalThis.document) {
+export function addIndoorSignBatches(signs,doc=globalThis.document,{pool=null}={}) {
  const columns=4,tileWidth=512,tileHeight=64,pageSize=128;
  if(!signs.length)return;
+ const renderPool=pool??getDefaultIndoorSignPool();
  const family=fontStack(doc);
  for(let start=0;start<signs.length;start+=pageSize){
-  const page=signs.slice(start,start+pageSize),canvas=doc.createElement('canvas');
-  canvas.width=columns*tileWidth;canvas.height=Math.ceil(page.length/columns)*tileHeight;
-  const context=canvas.getContext('2d'),texture=new THREE.CanvasTexture(canvas);
-  texture.colorSpace=THREE.SRGBColorSpace;texture.anisotropy=4;
-  const material=new THREE.MeshBasicMaterial({map:texture,toneMapped:false,alphaTest:.35,alphaToCoverage:true});
+  const page=signs.slice(start,start+pageSize);
+  const cw=columns*tileWidth,ch=Math.ceil(page.length/columns)*tileHeight;
+  const pageKey=page.map(({front:f})=>`${f.tenant}|${Math.min(f.width-.5,9)}`).join(';');
+  const buildAtlas=()=>{
+   const canvas=doc.createElement('canvas');
+   canvas.width=cw;canvas.height=ch;
+   const context=canvas.getContext('2d');
+   for(const [index,{front:f}] of page.entries()){
+    const w=Math.min(f.width-.5,9),h=.40;
+    const scale=Math.min((tileWidth-8)/w,(tileHeight-8)/h),width=w*scale,height=h*scale;
+    const x=index%columns*tileWidth+(tileWidth-width)/2,y=Math.floor(index/columns)*tileHeight+(tileHeight-height)/2;
+    drawFittedText(context,f.tenant,{width,height,x,y,color:'#fff5df',family});
+   }
+   const texture=new THREE.CanvasTexture(canvas);
+   texture.colorSpace=THREE.SRGBColorSpace;texture.anisotropy=4;
+   return texture;
+  };
+  const texture=renderPool
+   .acquireTexture({type:'indoor-sign-atlas',text:pageKey,style:{color:'#fff5df',family},width:cw,height:ch,colorSpace:THREE.SRGBColorSpace,anisotropy:4},buildAtlas).texture;
+  const buildMat=()=>new THREE.MeshBasicMaterial({map:texture,toneMapped:false,alphaTest:.35,alphaToCoverage:true});
+  const material=renderPool
+   .acquireMaterial({model:'basic',map:texture,toneMapped:false,alphaTest:.35,alphaToCoverage:true,environmentScope:'none'},buildMat,{immutable:true}).material;
   const batches=new Map();
   for(const [index,{level,front:f}] of page.entries()){
    if(!batches.has(level))batches.set(level,{vertices:[],uv:[],indices:[]});
    const {vertices,uv,indices}=batches.get(level),w=Math.min(f.width-.5,9),h=.40;
    const scale=Math.min((tileWidth-8)/w,(tileHeight-8)/h),width=w*scale,height=h*scale;
    const x=index%columns*tileWidth+(tileWidth-width)/2,y=Math.floor(index/columns)*tileHeight+(tileHeight-height)/2;
-   drawFittedText(context,f.tenant,{width,height,x,y,color:'#fff5df',family});
    const vertex=vertices.length/3;
    for(const [across,up] of [[0,1],[1,1],[0,0],[1,0]]){
     const offset=(across-.5)*w;
     vertices.push(f.localX+f.nz*offset+f.nx*.12,f.floorY+f.height-.34+(up-.5)*h,f.localZ-f.nx*offset+f.nz*.12);
-    uv.push((x+across*width)/canvas.width,1-(y+(1-up)*height)/canvas.height);
+    uv.push((x+across*width)/cw,1-(y+(1-up)*height)/ch);
    }
    indices.push(vertex,vertex+2,vertex+1,vertex+2,vertex+3,vertex+1);
   }
@@ -83,7 +107,7 @@ export function addIndoorSignBatches(signs,doc=globalThis.document) {
  }
 }
 
-export function renderIndoorRetail(fronts,entry,{materials:m,box:buildBox,sign,visibility}){
+export function renderIndoorRetail(fronts,entry,{materials:m,box:buildBox,sign,visibility,pool=null}){
  const root=new THREE.Group();root.name='source-indoor-retail';entry.indoorRetail??=[];entry.furniture??=[];
  const levels=new Map(),signs=[],instances=new Map();
  const transform=new THREE.Object3D();
@@ -171,6 +195,6 @@ export function renderIndoorRetail(fronts,entry,{materials:m,box:buildBox,sign,v
   mesh.computeBoundingSphere();
   level.add(mesh);
  }
- if(signs.length)addIndoorSignBatches(signs);
+ if(signs.length)addIndoorSignBatches(signs,globalThis.document,{pool});
  return root;
 }

@@ -11,6 +11,7 @@ import {ACTOR_BODY} from './actor-motion.mjs';
 import {visibleObjectSubjects} from './scene-subjects.mjs';
 import {canvasFont} from './typography.mjs';
 import {createSceneSignTexture} from './scene-signs.mjs';
+import {createImmutableRenderPool} from './immutable-render-pool.mjs';
 import * as THREE from 'three';
 import {applyFacadeUV,createBuildingGeometry,addBuildingFoundation,createFacadeHalos} from './building-facade.mjs';
 import {createBuildingVolumeSet,volumeSpansAt} from './building-volumes.mjs';
@@ -70,6 +71,7 @@ function disposeOwnedSubtree(root){
   if(o.geometry)o.geometry.dispose();
   const materials=Array.isArray(o.material)?o.material:o.material?[o.material]:[];
   for(const m of materials){
+   if(m?.userData?.immutablePooled)continue;
    if(m?.userData?.worldShared===false){
     if(!m.map?.userData?.sharedSurface)m.map?.dispose();
     if(m.emissiveMap&&m.emissiveMap!==m.map)m.emissiveMap.dispose();
@@ -476,19 +478,40 @@ function windowLights(){return texture((g,s)=>{
 });}
 function uvWorld(geometry,scaleX=12,scaleY=18){const p=geometry.attributes.position,n=geometry.attributes.normal,u=new Float32Array(p.count*2);for(let i=0;i<p.count;i++){u[i*2]=(Math.abs(n.getY(i))>.5?p.getX(i):Math.abs(n.getX(i))>.5?p.getZ(i):p.getX(i))/scaleX;u[i*2+1]=(Math.abs(n.getY(i))>.5?p.getZ(i):p.getY(i))/scaleY;}geometry.setAttribute('uv',new THREE.BufferAttribute(u,2));}
 function box(group,m,x,y,z,sx,sy,sz){const geometry=new THREE.BoxGeometry(sx,sy,sz);if(m.map?.userData.repeatMetres)boxSurfaceUV(geometry,m.map.userData.repeatMetres);const o=new THREE.Mesh(geometry,m);o.position.set(x,y+sy/2,z);o.castShadow=o.receiveShadow=true;group.add(o);return o;}
-function sign(group,text,x,y,z,w,h,rotation=0,bg='#243d46',fg='#fff1cb',illuminated=false){
- const t=createSceneSignTexture(text,{width:w,height:h,background:bg,color:fg});
- const m=illuminated
-  ?new THREE.MeshLambertMaterial({map:t,emissive:0xffffff,emissiveMap:t,emissiveIntensity:.72})
-  :new THREE.MeshBasicMaterial({map:t,side:THREE.FrontSide,toneMapped:false,transparent:bg==null,depthWrite:bg!=null});
- if(illuminated)m.userData.bloomRole='sign';
- m.userData.worldShared=false;m.userData.sign={...t.userData.sign};
+function sign(group,text,x,y,z,w,h,rotation=0,bg='#243d46',fg='#fff1cb',illuminated=false,pool=null){
+ const t=createSceneSignTexture(text,{width:w,height:h,background:bg,color:fg,pool});
+ const createMat=()=>{
+  const m=illuminated
+   ?new THREE.MeshLambertMaterial({map:t,emissive:0xffffff,emissiveMap:t,emissiveIntensity:.72})
+   :new THREE.MeshBasicMaterial({map:t,side:THREE.FrontSide,toneMapped:false,transparent:bg==null,depthWrite:bg!=null});
+  if(illuminated)m.userData.bloomRole='sign';
+  m.userData.worldShared=false;m.userData.sign={...t.userData.sign};
+  return m;
+ };
+ const m=pool
+  ?pool.acquireMaterial({
+   model:illuminated?'diffuse':'basic',
+   map:t,
+   emissive:illuminated?0xffffff:null,
+   emissiveMap:illuminated?t:null,
+   emissiveIntensity:illuminated?.72:1,
+   side:THREE.FrontSide,
+   toneMapped:illuminated,
+   transparent:!illuminated&&bg==null,
+   depthWrite:illuminated||bg!=null,
+   bloomRole:illuminated?'sign':null,
+   environmentScope:'none',
+  },createMat,{immutable:true}).material
+  :createMat();
  const o=new THREE.Mesh(new THREE.PlaneGeometry(w,h),m);o.userData.referenceLabel=true;o.position.set(x,y,z);o.rotation.y=rotation;group.add(o);return o;
 }
 function footprintSurface(polygon,m,y,holes=[]){const s=new THREE.Shape();polygon.forEach(([x,z],i)=>i?s.lineTo(x,-z):s.moveTo(x,-z));s.closePath();for(const ring of holes){const h=new THREE.Path();ring.forEach(([x,z],i)=>i?h.lineTo(x,-z):h.moveTo(x,-z));h.closePath();s.holes.push(h);}const g=new THREE.ShapeGeometry(s);g.rotateX(-Math.PI/2);uvWorld(g,8,8);const o=new THREE.Mesh(g,m);o.position.y=y;o.receiveShadow=true;return o;}
 // Keep authored surfaces inside their owning tile before sampling its terrain.
 export function clipTilePolygon(poly,size=1024){for(const[axis,bound,greater]of[[0,0,true],[0,size,false],[1,0,true],[1,size,false]]){const out=[];for(let i=0;i<poly.length;i++){const a=poly[i],b=poly[(i+1)%poly.length],ai=greater?a[axis]>=bound:a[axis]<=bound,bi=greater?b[axis]>=bound:b[axis]<=bound;if(ai)out.push(a);if(ai!==bi){const t=(bound-a[axis])/(b[axis]-a[axis]);out.push([a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t]);}}poly=out;if(poly.length<3)return[];}return poly;}
-export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LEVELS,createMaterial=createCityMaterial,environmentSource=null,plantingProfiles=PLANTING_PROFILES,outdoorPavement=null,outdoorGrass=null,prepareOutdoorRoad=null,streamingRenderDetails=false,onInteriorHydrated=null}={}){
+export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LEVELS,createMaterial=createCityMaterial,environmentSource=null,plantingProfiles=PLANTING_PROFILES,outdoorPavement=null,outdoorGrass=null,prepareOutdoorRoad=null,streamingRenderDetails=false,onInteriorHydrated=null,pool=null}={}){
+ const renderPool=pool??createImmutableRenderPool();
+ const ownsPool=!pool;
+ const kitSign=(group,text,x,y,z,w,h,rotation=0,bg='#243d46',fg='#fff1cb',illuminated=false)=>sign(group,text,x,y,z,w,h,rotation,bg,fg,illuminated,renderPool);
  const mat=(color,extra={})=>{const m=createMaterial(color,extra);m.userData.worldShared=true;return m;};
  const ownsSurfaces=!surfaces;surfaces??=createPixelPalette({anisotropy});
  const facadeHalos=createFacadeHalos();
@@ -583,7 +606,7 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
    const facadeLabels=[];
    for(const r of set.userData.facadeRegions)for(const label of r.labels??[]){
     const along=r.minAlong+(r.maxAlong-r.minAlong)*label.alongFraction;
-    const object=sign(group,label.text,r.a[0]+r.tx*along+r.nx*.12,y+label.atHeight,r.a[1]+r.tz*along+r.nz*.12,label.width,label.height,Math.atan2(r.nx,r.nz),null);
+    const object=kitSign(group,label.text,r.a[0]+r.tx*along+r.nx*.12,y+label.atHeight,r.a[1]+r.tz*along+r.nz*.12,label.width,label.height,Math.atan2(r.nx,r.nz),null);
     object.userData.facadeLabel={region:r.id,...label};
     facadeLabels.push(object);
    }
@@ -661,7 +684,7 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
    const signY=y+Math.min(height-4,17),signWidth=Math.min(w*.82,88);
    box(group,dark,cx,signY-3.15,minZ-.84,signWidth+.6,6.3,.28);
    const cyan=id==='273260769',signColor=cyan?'#3ee4ff':'#f05ccf';
-   const lightbox=sign(group,title,cx,signY,minZ-1,signWidth,6,Math.PI,'#172430',signColor,true);
+   const lightbox=kitSign(group,title,cx,signY,minZ-1,signWidth,6,Math.PI,'#172430',signColor,true);
    lightbox.userData.referenceLabel=false;
    if(!signsByEntry.has(entry))signsByEntry.set(entry,new Set());
    signsByEntry.get(entry).add(lightbox.material);
@@ -687,7 +710,7 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
     group.add(circGroup);
     const approaches=bindPublicApproaches(circulation,entry,{heightAt:sampleGround});
     const retailGroup=renderIndoorRetail(resolveIndoorRetail(IFS_INDOOR_RETAIL,{levels,...floorBindings}),entry,{
-     materials:indoorMaterials,box,sign,visibility:streamingRenderDetails?front=>({
+     materials:indoorMaterials,box,sign:kitSign,pool:renderPool,visibility:streamingRenderDetails?front=>({
       volume:{polygon:ps,holes:building.holes},minY:front.floorY-.25,
       maxY:y+levelElevation(levels,front.nextLevel)+.25,
       portals:approaches.filter(path=>path.supportDomain.level===front.level)
@@ -714,7 +737,7 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
    group.userData.massing={...massing.reference,levelScheduleId:levels.id,heightBasis:levels.metricBasis,lowerWingTopMeters:lowerTop,roofDeckMeters:deckTop,roofRoomsTopMeters:height,roofPlantingCount:massing.plantings.length,roofSolidCount:massing.roofSolids.length};
    group.userData.roofAccess=massing.reference.roofAccess;
    for(const retail of shell.frontages){
-    const store=createRetailFrontage({retail,entry,baseElevation:retail.floorElevation,materials:retailMaterials,box,beam,sign,sampleGround});group.add(store.group);
+    const store=createRetailFrontage({retail,entry,baseElevation:retail.floorElevation,materials:retailMaterials,box,beam,sign:kitSign,sampleGround});group.add(store.group);
     if(retail.record.id===APPLE_RETAIL.id){group.userData.retail=retail;group.userData.retailFrontage=store.frame;}
    }
    group.userData.retailInstances=shell.frontages.map(f=>({id:f.record.id,unit:f.record.unit??null,tenant:f.record.tenant,source:f.record.source,facadeVersion:f.record.facadeVersion??null}));
@@ -747,7 +770,7 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
    group.userData.facadeBasis='curved NW podium; post-2025-09-26 three-storey UNIQLO north storefront, official photograph; plan/dimensions estimated';
    addCladVolumes([{id:'street-with-uniqlo-opening',polygon:retail.polygon,canonical:curved,minHeight:0,maxHeight:split},
     {id:'curved-podium',polygon:curved,canonical:curved,minHeight:split,maxHeight:height}],true,wuyiFacadeRegions({id,polygon:curved,entry,heightMeters:height,levels}));
-   const store=createRetailFrontage({retail,entry,baseElevation:floorY,materials:retailMaterials,box,beam,sign,sampleGround});group.add(store.group);group.userData.retailFrontage=store.frame;
+   const store=createRetailFrontage({retail,entry,baseElevation:floorY,materials:retailMaterials,box,beam,sign:kitSign,sampleGround});group.add(store.group);group.userData.retailFrontage=store.frame;
    const {nx,nz,tx:frontageX,tz:frontageZ,width}=store.frame;
    for(const logo of retail.record.upperLogos??[]){
     const along=width*logo.xFraction;
@@ -755,7 +778,7 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
      z:store.group.position.z+frontageZ*along+nz*.26,yaw:store.group.rotation.y,width:logo.width*1.36,height:logo.height*1.58,tint:0xff6c55});
    }
    const edges=heiwadoFascias(lp);
-   function fascia(text,edge,yy,width,h,bg,fg){if(!edge)return;const{a,b,length,nx,nz}=edge;return sign(group,text,(a[0]+b[0])/2+nx*.35,yy,(a[1]+b[1])/2+nz*.35,Math.min(width,length-.6),h,Math.atan2(nx,nz),bg,fg);}
+   function fascia(text,edge,yy,width,h,bg,fg){if(!edge)return;const{a,b,length,nx,nz}=edge;return kitSign(group,text,(a[0]+b[0])/2+nx*.35,yy,(a[1]+b[1])/2+nz*.35,Math.min(width,length-.6),h,Math.atan2(nx,nz),bg,fg);}
    heiwadoBrand(group,-2818.6-entry.originX,y+height*.67,186.8-entry.originZ,16,2.9,-Math.PI*.75);
    heiwadoBrand(group,minX-.4,y+height*.67,cz,18,3.4,-Math.PI/2);
    // The old July-2025 advertisement is superseded on this north frontage by the opened flagship.
@@ -850,7 +873,7 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
   if(hospital){
    mesh.material=cream;
    for(let i=0;i<5;i++)box(group,red,cx,y+height+i*.55,cz,w-i*2,.6,Math.max(1,d-i*4));
-   sign(group,'长沙口腔医院',cx,y+height*.6,minZ-.7,w*.7,2.4,Math.PI,'#e6e3d5','#395552');
+   kitSign(group,'长沙口腔医院',cx,y+height*.6,minZ-.7,w*.7,2.4,Math.PI,'#e6e3d5','#395552');
   }
   facadeHalos.add(group,halos);
   for(const source of [...wetSigns,...halos]){
@@ -957,7 +980,7 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
     const[lx,lz]=local(x,z),y=ground(entry,sample,lx,lz);environmentRows.push({id:`wuyi-path-light:${x}:${z}`,kind:'lamp',profile:'path-light',x,z,y,source:{state:'authored-estimate',basis:'existing path-distance lighting estimate',observedAt:null}});
    }lengthSoFar+=len;
   }}
-  if(eligible(-2835,98)){const[lx,lz]=local(-2835,98),y=ground(entry,sample,lx,lz);box(group,cream,lx,y,lz,6,1.15,.45);sign(group,'五一广场  Wuyi Square',lx,y+.65,lz-.24,5.7,.6,Math.PI,'#d9d7cb','#3c4d46');}
+  if(eligible(-2835,98)){const[lx,lz]=local(-2835,98),y=ground(entry,sample,lx,lz);box(group,cream,lx,y,lz,6,1.15,.45);kitSign(group,'五一广场  Wuyi Square',lx,y+.65,lz-.24,5.7,.6,Math.PI,'#d9d7cb','#3c4d46');}
   // Paving, people and public navigation share the same source controls. Tile
   // crossings retain real boundary knots instead of joining filtered vertices.
   for(const path of WUYI_PATHS){const parts=clipGroundWalkPath(path.points.map(([x,z])=>({x,z})),{minX:entry.originX,maxX:entry.originX+1024,minZ:entry.originZ,maxZ:entry.originZ+1024},(x,z)=>sample(entry,x,z));
@@ -997,9 +1020,9 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
    }
   }}
   const courtGroup=new THREE.Group();courtGroup.name='wuyi-sunken-commercial-assembly';courtGroup.userData.ownerKey=entry.key;group.add(courtGroup);
-  decorateWuyiEntrances(courtGroup,entry,sample,{pavement,cream,dark,trim,clearGlass,orange,glow,leaf,hedge},sign);
+  decorateWuyiEntrances(courtGroup,entry,sample,{pavement,cream,dark,trim,clearGlass,orange,glow,leaf,hedge},kitSign);
   const binding=courtGroup.userData.subjectBinding;if(binding){if(!objects.has(binding.objectId))objects.set(binding.objectId,new Set());objects.get(binding.objectId).add(courtGroup);}
-  decorateSurfaceMetroExits(group,entry,sample,{pavement,cream,dark,trim,clearGlass,orange,glow,leaf,hedge},sign);
+  decorateSurfaceMetroExits(group,entry,sample,{pavement,cream,dark,trim,clearGlass,orange,glow,leaf,hedge},kitSign);
   const allowed=environmentRows.filter(r=>furniturePlacementAllowed(r)),excluded=environmentRows.filter(r=>!furniturePlacementAllowed(r));for(const r of allowed)if(r.kind==='lamp')lampPositions.push([r.x,r.z,entry.key]);
   const environment=environmentKit.build(entry,allowed,{heightAt:(x,z)=>sample(entry,x,z)});entry.wuyiEnvironment={version:2,objects:environment.objects,batches:environment.batches,excluded,exclusionRules:FURNITURE_EXCLUSIONS};if(!clockLighting)setTime(currentEnvironmentTime);
   return group;
@@ -1019,7 +1042,7 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
    if(roots.size){if(buildings.has(id))buildings.set(id,[...roots].at(-1).userData);}else{objects.delete(id);buildings.delete(id);}
   }
  }
- function dispose(){disposed=true;fallbackReliefUnitBox?.dispose();fallbackReliefUnitBox=null;crownTrim.dispose();facadeHalos.dispose();environmentKit.dispose();signsByEntry.clear();siteRoots.length=lampPositions.length=0;objects.clear();buildings.clear();for(const m of pooled){if(!m.map?.userData.sharedSurface)m.map?.dispose();if(m.emissiveMap!==m.map)m.emissiveMap?.dispose();m.dispose();}if(ownsSurfaces)surfaces.dispose();}
+ function dispose(){disposed=true;fallbackReliefUnitBox?.dispose();fallbackReliefUnitBox=null;crownTrim.dispose();facadeHalos.dispose();environmentKit.dispose();signsByEntry.clear();siteRoots.length=lampPositions.length=0;objects.clear();buildings.clear();for(const m of pooled){if(!m.map?.userData.sharedSurface)m.map?.dispose();if(m.emissiveMap!==m.map)m.emissiveMap?.dispose();m.dispose();}if(ownsSurfaces)surfaces.dispose();if(ownsPool)renderPool.dispose();}
  function setLightingSample(sample){
   clockLighting=true;currentEnvironmentTime=sample.time;
   environmentKit.setLightingSample(sample);
@@ -1035,5 +1058,5 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
   glow.emissiveIntensity=THREE.MathUtils.lerp(.15,2.35,sample.glow.lamp);
  }
  function setLabelsVisible(visible){labelsVisible=visible;for(const root of [...[...objects.values()].flatMap(roots=>[...roots]),...siteRoots])root.traverse(o=>{if(o.userData.referenceLabel)o.visible=visible;});}
- return{surfaceOpenings:WUYI_SURFACE_OPENINGS,ensureLoaded:loadWuyiInteriorData,isInteriorLoaded:isWuyiInteriorLoaded,releaseEntry,environmentEvidence:()=>({...environmentKit.evidence(),sceneRoots:siteRoots.length,subjectRoots:[...objects.values()].reduce((n,roots)=>n+roots.size,0),sourceSubjects:objects.size,subjectOwners:[...objects].map(([sourceId,roots])=>({sourceId,instances:roots.size,owners:[...new Set([...roots].map(root=>root.userData.ownerKey))]})),lightSlots:lampPositions.length,pointLights:0,dynamicLighting:'world shared emitter pool'}),setLabelsVisible,detailBuilding,decorate,subjectObjects,photoSubjects,setTime,setLightingSample,setScreenBloom:facadeHalos.setScreenBloom,dispose,pavement,asphalt,buildings,WUYI};
+ return{surfaceOpenings:WUYI_SURFACE_OPENINGS,ensureLoaded:loadWuyiInteriorData,isInteriorLoaded:isWuyiInteriorLoaded,releaseEntry,poolStats:()=>renderPool.stats(),environmentEvidence:()=>({...environmentKit.evidence(),sceneRoots:siteRoots.length,subjectRoots:[...objects.values()].reduce((n,roots)=>n+roots.size,0),sourceSubjects:objects.size,subjectOwners:[...objects].map(([sourceId,roots])=>({sourceId,instances:roots.size,owners:[...new Set([...roots].map(root=>root.userData.ownerKey))]})),lightSlots:lampPositions.length,pointLights:0,dynamicLighting:'world shared emitter pool'}),setLabelsVisible,detailBuilding,decorate,subjectObjects,photoSubjects,setTime,setLightingSample,setScreenBloom:facadeHalos.setScreenBloom,dispose,pavement,asphalt,buildings,WUYI};
 }

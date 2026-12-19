@@ -262,6 +262,7 @@ export function createFrameBudgetScheduler({
   return {
     beginFrame, runStage, enqueueTask, cancelTask, setTaskPriority, drainBudget, metrics,
     reserveRenderMs: () => renderReservation,
+    get frameBudgetMs() { return frameBudgetMs; },
     setMemoryPressure: high => { memoryPressure = Boolean(high); },
     get frameId() { return frame?.id; },
     get optionalCancelled() { return frame?.optionalCancelled ?? false; },

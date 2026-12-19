@@ -65,34 +65,63 @@ const polygonHits=(spot,polygon)=>regionContains({polygon},spot.x,spot.z)
   ||polygon.some(([x,z])=>crosses(spot,[x,z],[x,z],.45));
 const sourceKey=road=>road.sourceKey??'way/'+road.id;
 
-export function streetLifePlacement(spot,{roads,areas,water,paths=[],heightAt,blocked=()=>false}) {
+export function streetLifePlacement(spot,{roads,areas,water,paths=[],heightAt,blocked=()=>false,placementIndex=null}) {
   const samples=footprintSamples(spot);
   const reach=Math.hypot(spot.width,spot.depth)/2+1.3;
+  let minX=Infinity,maxX=-Infinity,minZ=Infinity,maxZ=-Infinity;
+  for(let i=0;i<samples.length;i++){
+    const sx=samples[i][0],sz=samples[i][1];
+    if(sx<minX)minX=sx;
+    if(sx>maxX)maxX=sx;
+    if(sz<minZ)minZ=sz;
+    if(sz>maxZ)maxZ=sz;
+  }
   if(WUYI_SURFACE_OPENINGS.overlaps({
-    minX:Math.min(...samples.map(p=>p[0]))-.45,maxX:Math.max(...samples.map(p=>p[0]))+.45,
-    minZ:Math.min(...samples.map(p=>p[1]))-.45,maxZ:Math.max(...samples.map(p=>p[1]))+.45,
+    minX:minX-.45,maxX:maxX+.45,
+    minZ:minZ-.45,maxZ:maxZ+.45,
   },'ground')||COURT_TRANSIT.rooms.some(room=>polygonHits(spot,room.polygon))
     ||COURT_TRANSIT.paths.some(path=>lineHits(spot,path.points,path.width/2+.45))
     ||WUYI_PATHS.some(path=>lineHits(spot,path.points,path.width/2+.25)))return null;
 
-  const area=areas.find(item=>item.sourceKey===spot.surface);
-  const road=roads.find(item=>sourceKey(item)===spot.surface);
-  for(const other of roads){
-    if(other.tunnel||other.areaSpine)continue;
-    const bounds=other.sectionBounds;
-    if(bounds&&(spot.x<bounds.minX-reach||spot.x>bounds.maxX+reach
-      ||spot.z<bounds.minZ-reach||spot.z>bounds.maxZ+reach))continue;
-    const section=other.crossSection??roadCrossSection(other);
-    const lane=section.bands.find(band=>band.role==='carriageway');
-    const width=other.kind==='steps'?section.width/2+1.2:lane?section.width/2+.35
-      :other===road?Math.min(1.45,section.width/2):section.width/2+.25;
-    if(lineHits(spot,other.points.map(({x,z})=>[x,z]),width))return null;
+  const area=placementIndex?placementIndex.findArea(spot.surface):areas.find(item=>item.sourceKey===spot.surface);
+  const road=placementIndex?placementIndex.findRoad(spot.surface):roads.find(item=>sourceKey(item)===spot.surface);
+  if(placementIndex){
+    const roadCandidates=placementIndex.queryRoads(minX,maxX,minZ,maxZ);
+    for(let i=0;i<roadCandidates.length;i++){
+      const entry=roadCandidates[i];
+      const bounds=entry.bounds;
+      if(bounds&&(spot.x<bounds.minX-reach||spot.x>bounds.maxX+reach
+        ||spot.z<bounds.minZ-reach||spot.z>bounds.maxZ+reach))continue;
+      const width=entry.road===road?entry.selfWidth:entry.baseWidth;
+      if(lineHits(spot,entry.points,width))return null;
+    }
+    const pathCandidates=placementIndex.queryPaths(minX,maxX,minZ,maxZ);
+    for(let i=0;i<pathCandidates.length;i++){
+      const entry=pathCandidates[i];
+      if(lineHits(spot,entry.points,entry.width))return null;
+    }
+  }else{
+    for(const other of roads){
+      if(other.tunnel||other.areaSpine)continue;
+      const bounds=other.sectionBounds;
+      if(bounds&&(spot.x<bounds.minX-reach||spot.x>bounds.maxX+reach
+        ||spot.z<bounds.minZ-reach||spot.z>bounds.maxZ+reach))continue;
+      const section=other.crossSection??roadCrossSection(other);
+      const lane=section.bands.find(band=>band.role==='carriageway');
+      const width=other.kind==='steps'?section.width/2+1.2:lane?section.width/2+.35
+        :other===road?Math.min(1.45,section.width/2):section.width/2+.25;
+      if(lineHits(spot,other.points.map(({x,z})=>[x,z]),width))return null;
+    }
+    if(paths.some(path=>lineHits(spot,path.points.map(({x,z})=>[x,z]),(path.width??1.6)/2+.3)))return null;
   }
-  if(paths.some(path=>lineHits(spot,path.points.map(({x,z})=>[x,z]),(path.width??1.6)/2+.3)))return null;
 
   const heights=[];
   for(const [x,z] of samples){
-    if(water.some(region=>regionContains(region,x,z)))return null;
+    if(placementIndex){
+      const waterCandidates=placementIndex.queryWaterPoint(x,z);
+      for(let i=0;i<waterCandidates.length;i++)
+        if(regionContains(waterCandidates[i].region,x,z))return null;
+    }else if(water.some(region=>regionContains(region,x,z)))return null;
     const ground=heightAt(x,z);
     if(!Number.isFinite(ground))return null;
     let height;

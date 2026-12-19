@@ -372,7 +372,7 @@ export function createChunkPipeline({
     // Waiting destinations share a larger allowance. Page rebuilds and all
     // speculative chunks continue to share the ordinary roaming allowance.
     const ledger = urgent ? urgentUpload : backgroundUpload;
-    const multiplier = urgent ? 32 : 1;
+    const multiplier = urgent ? 64 : 1;
     const materialVariants = useSlicedPipeline ?
       Math.min(remainingVariants, maxMaterialVariantsPerFrame * multiplier - ledger.variants) : remainingVariants;
     const availableBytes = !urgent && remainingVariants > materialVariants ? 0 : maxUploadBytesPerFrame * multiplier - ledger.bytes;

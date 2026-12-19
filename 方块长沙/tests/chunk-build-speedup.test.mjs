@@ -602,7 +602,10 @@ test('partitioned static batches preserve mixed channels, index widths and guard
     assert.deepEqual(releases,[1,1,0]);
     for(const mesh of root.children.slice(1)){
       assert.equal(mesh.material,material);
-      assert.equal(mesh.geometry.index,null);
+      if(fastStaticBatching&&variant!=='interleaved'&&variant!=='non-finite'){
+        assert.ok(mesh.geometry.index,'batched geometry should be losslessly indexed');
+        assert.equal(mesh.geometry.userData.__exactIndexed,true);
+      }
       assert.equal(mesh.geometry.attributes.color.itemSize,4);
       assert.ok(mesh.geometry.userData.renderCell);
     }

@@ -13,6 +13,7 @@ import {createSceneSignTexture} from './scene-signs.mjs';
 import {drawFittedText} from './typography.mjs';
 import {boxSurfaceUV} from './pixel-surfaces.mjs';
 import {gradingTargetHeight} from './site-grading.mjs';
+import {compactRenderGeometry} from './exact-index.mjs';
 
 const version='source-compounds-r117';
 // Metre members use matched upper/lower XZ stations. This closed, sheared
@@ -305,6 +306,7 @@ export function assembleSourceArchitecture(site,entry,{material:siteMaterial,hei
    const p=r.profile;if(p.kind!=='hip-gable'||!p.frame)throw new RangeError('Invalid source roof profile');
    const sections=roofProfileSections(p,r.from,r.to,profile),f=p.frame,matrix=new THREE.Matrix4().makeBasis(new THREE.Vector3(f.u[0],0,f.u[1]),new THREE.Vector3(0,1,0),new THREE.Vector3(f.v[0],0,f.v[1])),place=g=>g.applyMatrix4(matrix).translate(f.centre[0]-entry.originX,0,f.centre[1]-entry.originZ),role=r.role??'roof';
    const geometry=place(curvedRoofGeometry(sections,{segments:profile.roofSegments,cornerPower:profile.cornerPower,thickness:profile.roofThickness,repeatMetres:4,undersideRepeatMetres:2,materialFaces:true})),mesh=addRoofPart(geometry,role,'source-roof-'+i);mesh.material=[material(site,role),undersideMaterial(geometry,p.soffitRole??'wood')];
+   const compacted=compactRenderGeometry(mesh.geometry);if(compacted!==mesh.geometry){mesh.geometry.dispose();mesh.geometry=compacted;}
    if(p.gable)for(const side of[-1,1])addRoofPart(place(gablePanelGeometry({along:side*p.innerU,halfV:p.halfV*.66,shoulderY:r.from+(r.to-r.from)*.36,ridgeY:r.to-.55})),p.gableRole??'wall','source-gable-'+i+'-'+side);
    if(p.gable)addRoofPart(place(gableRidgeGeometry(p.innerU,r.to)),role,'source-ridge-'+i);
    continue;
@@ -325,6 +327,7 @@ export function assembleSourceArchitecture(site,entry,{material:siteMaterial,hei
   const finishedHeight=r.heightPlane?(_,x,z)=>gradingTargetHeight({targetY:r.from,targetPlane:r.heightPlane},x,z):isAcademyGateRoof?gateHeight:roofHeight;
   const conformed=r.radialCentre?radialRoofCap(r,entry):conformGroundGeometry(cap,virtual,finishedHeight,0);if(!r.radialCentre)conformed.translate(minX-entry.originX,0,minZ-entry.originZ);cap.dispose();
   const role=r.role??'roof',underside=r.undersideRole??'wood',sameMaterial=material(site,role)===material(site,underside),mesh=addRoofPart(roofSlabFromCap(conformed,{thickness:r.thickness??profile.roofThickness,repeatMetres:4,undersideRepeatMetres:2,materialFaces:!sameMaterial}),role,'source-roof-'+i);if(!sameMaterial)mesh.material=[material(site,role),undersideMaterial(mesh.geometry,underside)];conformed.dispose();
+  const compacted=compactRenderGeometry(mesh.geometry);if(compacted!==mesh.geometry){mesh.geometry.dispose();mesh.geometry=compacted;}
   if(r.gableFrame){const f=r.gableFrame,role=r.gableRole??'brick',matrix=new THREE.Matrix4().makeBasis(new THREE.Vector3(f.u[0],0,f.u[1]),new THREE.Vector3(0,1,0),new THREE.Vector3(f.v[0],0,f.v[1]));for(const side of[-1,1]){const geometry=gablePanelGeometry({along:side*f.halfU,halfV:f.halfV,shoulderY:r.from,ridgeY:r.to}).applyMatrix4(matrix).translate(f.centre[0]-entry.originX,0,f.centre[1]-entry.originZ);boxSurfaceUV(geometry,material(site,role).map?.userData.repeatMetres??2);addRoofPart(geometry,role,'source-gable-'+i+'-'+side);}}
  }
  // Close to the exact finished plane, with one visible unioned cap below.

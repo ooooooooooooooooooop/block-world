@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import {createImmutableRenderPool} from './immutable-render-pool.mjs';
 
 export const cityMicroReliefGLSL = /* glsl */`
 vec3 citySafeDirection(vec3 v) {
@@ -55,8 +56,11 @@ function validateEnvironment(texture) {
  if(!texture?.isTexture||texture.mapping!==THREE.CubeUVReflectionMapping)throw new TypeError('City environment needs a PMREM colour texture');
 }
 
-export function createCityMaterialLibrary(){
+export function createCityMaterialLibrary({pool=null}={}){
  const materials=new Set();let environment=null;
+ const trackedReleases=[];
+ const ownedPool=!pool;
+ const renderPool=pool??createImmutableRenderPool();
  const managed=m=>m.userData.cityMaterial.environmentManaged;
  let continuous=false;
  const uniforms={cityEnvironmentA:{value:null},cityEnvironmentB:{value:null},cityEnvironmentBlend:{value:0}};
@@ -80,9 +84,28 @@ export function createCityMaterialLibrary(){
   });
  }
  function create(color,options={}){
-  const m=createCityMaterial(color,options);m.userData.cityMaterial.environmentManaged=m.isMeshStandardMaterial&&!options.envMap;
-  if(managed(m)){m.envMap=environment;bindShaderHooks(m);}materials.add(m);
-  m.addEventListener('dispose',()=>materials.delete(m));return m;
+  const {immutable=false,...rest}=options;
+  const isManaged=(rest.model==='standard'||['roughness','metalness'].some(k=>k in rest))&&!rest.envMap;
+  const createFn=()=>{
+   const m=createCityMaterial(color,rest);m.userData.cityMaterial.environmentManaged=m.isMeshStandardMaterial&&!rest.envMap;
+   if(managed(m)){m.envMap=environment;bindShaderHooks(m);}materials.add(m);
+   m.addEventListener('dispose',()=>materials.delete(m));return m;
+  };
+  if(!immutable){
+   const m=createFn();
+   trackedReleases.push(()=>{if(materials.has(m))m.dispose();});
+   return m;
+  }
+  const entry=renderPool.acquireMaterial({
+   ...rest,
+   color:typeof color==='number'?color:String(color),
+   model:rest.model??(['roughness','metalness'].some(k=>k in rest)?'standard':'diffuse'),
+   environmentScope:isManaged?'city-library-managed':'none',
+   bloomRole:rest.bloomRole??null,
+  },createFn,{immutable:true});
+  materials.add(entry.material);
+  trackedReleases.push(entry.release);
+  return entry.material;
  }
  return {create,setEnvironment(texture){
    validateEnvironment(texture);
@@ -100,8 +123,10 @@ export function createCityMaterialLibrary(){
    const counts={diffuse:0,standard:0};const physical=[];
    for(const m of materials){const c=m.userData.cityMaterial;counts[c.model]++;if(m.isMeshStandardMaterial)physical.push({name:m.name,baseColour:c.baseColour,roughness:m.roughness,metalness:m.metalness,opacity:m.opacity,environmentManaged:c.environmentManaged,environmentBound:Boolean(m.envMap),colourSource:c.colourSource});}
    return{version:CITY_MATERIAL_VERSION,counts,physical,environment:'shared authored sky; no building reflection capture'};
-  },dispose(){
-   for(const m of [...materials])m.dispose();
+  },poolStats:()=>renderPool.stats(),dispose(){
+   for(const release of trackedReleases.splice(0))release();
+   materials.clear();
+   if(ownedPool)renderPool.dispose();
    environment=null;
    continuous=false;
    uniforms.cityEnvironmentA.value=null;

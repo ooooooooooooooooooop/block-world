@@ -8,6 +8,8 @@ import {createWorldNpc} from './world-npc.mjs';
 import {createWorldBike} from './world-bike.mjs';
 import {createWorldPhoto} from './world-photo.mjs';
 import {createStreetLife,streetLifePlacement,streetLifeStoolAnchors} from './street-life.mjs';
+import {createPlacementIndex} from './placement-index.mjs';
+import {compactRenderGeometry} from './exact-index.mjs';
 import {createFoodPlay,FOOD_PLAY_RADIUS} from './food-play.mjs';
 import {createStreetOrders} from './street-orders.mjs';
 import {createStreetTricks} from './street-tricks.mjs';
@@ -543,7 +545,7 @@ function resourceVisitor(visitResource) {
     }
     const materials = Array.isArray(obj.material) ? obj.material : [obj.material];
     for (const material of materials) {
-      if (!material || material.userData?.worldShared || disposedMaterials.has(material)) continue;
+      if (!material || material.userData?.worldShared || material.userData?.immutablePooled || disposedMaterials.has(material)) continue;
       disposedMaterials.add(material);
       for (const texture of Object.values(material)) {
         if (!texture?.isTexture || texture.userData.sharedSurface || texture.userData.worldShared || disposedTextures.has(texture)) continue;
@@ -836,7 +838,9 @@ export function mergeStaticMeshes(group, material, {volumeTriangles,fastStaticBa
     const staticShell=renderPageDomains&&meshes.every(isStaticShell);
     for(const part of parts){
       if(!part.boundingSphere)part.computeBoundingSphere();
-      const merged=new THREE.Mesh(part,material),source=meshes[0];merged.castShadow=source.castShadow;merged.receiveShadow=source.receiveShadow;merged.layers.mask=source.layers.mask;merged.renderOrder=source.renderOrder;merged.frustumCulled=source.frustumCulled;merged.customDepthMaterial=source.customDepthMaterial;merged.customDistanceMaterial=source.customDistanceMaterial;
+      const compacted=compactRenderGeometry(part);
+      const finalPart=compacted!==part?(part.dispose(),compacted):part;
+      const merged=new THREE.Mesh(finalPart,material),source=meshes[0];merged.castShadow=source.castShadow;merged.receiveShadow=source.receiveShadow;merged.layers.mask=source.layers.mask;merged.renderOrder=source.renderOrder;merged.frustumCulled=source.frustumCulled;merged.customDepthMaterial=source.customDepthMaterial;merged.customDistanceMaterial=source.customDistanceMaterial;
       if(staticShell)merged.userData.renderDomain='static-shell';
       group.add(merged);
     }
@@ -892,6 +896,30 @@ function* mergeChunkStaticMeshes(root,options){
 
 // Every key has one promise across fetching, queued builds and promotion.
 import { message as localizedNotice } from './i18n.mjs';
+
+function compactChunkUnbatchedMeshes(root) {
+  const references = new Map();
+  const candidates = [];
+  root.traverse(o => {
+    if (!o.isMesh || !o.geometry) return;
+    references.set(o.geometry, (references.get(o.geometry) ?? 0) + 1);
+    if (!o.isInstancedMesh && !o.isSkinnedMesh) candidates.push(o);
+  });
+  for (let i = 0; i < candidates.length; i++) {
+    const mesh = candidates[i];
+    const g = mesh.geometry;
+    if (references.get(g) !== 1) continue;
+    if (g.userData?.__exactIndexed) continue;
+    if (mesh.userData?.sharedGeometry || mesh.userData?.worldShared || mesh.userData?.sharedSurface) continue;
+    if (g.userData?.sharedGeometry || g.userData?.worldShared || g.userData?.sharedSurface) continue;
+    if (hasAnyEventListener(g, 'dispose') || g.dispose !== THREE.BufferGeometry.prototype.dispose) continue;
+    const compacted = compactRenderGeometry(g);
+    if (compacted !== g) {
+      g.dispose();
+      mesh.geometry = compacted;
+    }
+  }
+}
 
 export function createChunkFailures(notify, now=()=>performance.now()){
   const records=new Map();
@@ -3640,6 +3668,15 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       }
       return upper+.08;
     }
+    const terrainSampleCache=new Map();
+    const cachedSampleTerrain=(e,x,z)=>{
+      if(e!==entry)return sampleTerrain(e,x,z);
+      const k=x+','+z;
+      if(terrainSampleCache.has(k))return terrainSampleCache.get(k);
+      const v=sampleTerrain(e,x,z);
+      terrainSampleCache.set(k,v);
+      return v;
+    };
     const refinedLandmarkRoots=[];
     for (const building of data.buildings ?? []) {
       if(sliced)yield;
@@ -3709,11 +3746,12 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       }
     }
     for (const poi of pois) {
+      if(sliced)yield;
       if(refinedPoiIds.has(poi.id)||heritageKit.ownsPoi(poi)||sourceModelKit.ownsPoi(poi)||scenicOwnsPoi(poi))continue;
       if (!poi?.world || !finite(poi.world.x) || !finite(poi.world.z)) continue;
       const x = Number(poi.world.x), z = Number(poi.world.z);
       if (x < entry.originX || x >= entry.originX + size || z < entry.originZ || z >= entry.originZ + size) continue;
-      const y = sampleTerrain(entry, x, z);
+      const y = cachedSampleTerrain(entry, x, z);
       if (y == null) continue;
       const landmark = createLandmark(poi, {time:timeMode, refineTianxin:visualDetails.refineTianxin !== false});
       if (!landmark) continue;
@@ -3841,9 +3879,11 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     entry.furnitureIndex=createPlanarIndex(priorFurniture,furnitureBounds);
     entry.buildingIndex=createPlanarIndex(entry.buildings,outlineBounds);
     const streetLifePlacements=[];
+    const placementIndex=createPlacementIndex({roads:entry.roads,areas:entry.publicAreas,water:entry.water,paths:entry.walkConnections});
     for(const spot of streetLife.forChunk(entry,size)){
       const y=streetLifePlacement(spot,{
         roads:entry.roads,areas:entry.publicAreas,water:entry.water,heightAt,paths:entry.walkConnections,
+        placementIndex,
         blocked:(x,z,height)=>buildingAt(entry,x,z,height,ACTOR_BODY)||hitsFurniture(entry,x,z,height,ACTOR_BODY),
       });
       if(y==null)continue;
@@ -3928,6 +3968,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       yield* mergeChunkStaticMeshes(entry.group,{volumeTriangles:8192,sliced,fastStaticBatching:visualDetails.fastStaticBatching,
         linearBatchRemoval:visualDetails.linearBatchRemoval,renderPageDomains:renderPagesEnabled});
       compactDetachedCameraOccluders(entry.cameraOccluders);
+      compactChunkUnbatchedMeshes(entry.group);
     }finally{if(hasDecorations)entry.group.add(decorationRoot);}
     if(entry.facadeReliefPlans?.length){
       // Preserve lightweight relief edge metadata for Route-B RB-6A crown/podium clearance.
@@ -3948,6 +3989,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     }
     const stoolSurface={
       roads:entry.roads,areas:entry.publicAreas,water:entry.water,heightAt,paths:entry.walkConnections,
+      placementIndex,
       blocked:(x,z,y)=>buildingAt(entry,x,z,y,ACTOR_BODY)||hitsFurniture(entry,x,z,y),
     };
     const seatClearance=ACTOR_BODY.radius+ACTOR_BODY.gap/2+.025;

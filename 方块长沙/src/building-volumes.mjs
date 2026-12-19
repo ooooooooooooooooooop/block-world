@@ -5,6 +5,7 @@ import {BUILDING_SURFACE as SURFACE} from './building-roofs.mjs';
 import {boxSurfaceUV} from './pixel-surfaces.mjs';
 import {verticalSurfaceUV} from './city-surfaces.mjs';
 import {regionContains} from './surface-openings.mjs';
+import {compactRenderGeometry} from './exact-index.mjs';
 
 // Child cladding must follow the final solid too, rather than fill a new void
 // with full-height trim. Merge touching storey intervals before instantiation.
@@ -150,6 +151,11 @@ export function createBuildingVolumeSet({building,entry,heightMeters,levels,base
       !material.isShaderMaterial&&originalFogCompileHook(material)===THREE.Material.prototype.onBeforeCompile){
     mesh.geometry.deleteAttribute('surfaceRole');
    }
+  }
+  for(const mesh of group.children){
+   if(!mesh.userData.buildingVolume)continue;
+   const compacted=compactRenderGeometry(mesh.geometry);
+   if(compacted!==mesh.geometry){mesh.geometry.dispose();mesh.geometry=compacted;}
   }
   group.userData={volumes:records,collisionFootprints,sourceHeightMeters:heightMeters,frame:'metres above common base elevation',baseElevation,facadeRegions:regions,facadeRelief,
    appearance:{version:Math.max(0,...(bands??[]).map(b=>b.appearanceVersion??0),...regions.map(r=>r.appearanceVersion??0)),projectionVersion:2,bands:bands??[],regions:regions.length,patternRegions:regions.filter(r=>r.module).map(r=>({id:r.id,module:r.module,repeatWidth:r.repeatWidth,repeatHeight:r.repeatHeight,uOriginMeters:r.uOriginMeters,vOriginMeters:r.vOriginMeters,source:r.source}))}};
