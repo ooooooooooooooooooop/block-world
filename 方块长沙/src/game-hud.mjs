@@ -179,7 +179,9 @@ function applyButtonProps(doc, button, item) {
   else button.removeAttribute?.('aria-keyshortcuts');
 
   const labelEl = button.querySelector?.('[data-button-label]');
-  if (labelEl) {
+  const hasLabelEl = Boolean(labelEl);
+  const hasKbd = Boolean(button.querySelector?.('kbd'));
+  if (hasLabelEl && hasKbd === Boolean(item.key)) {
     if (labelEl.textContent !== item.label) labelEl.textContent = item.label;
   } else if (typeof doc?.createElement === 'function' && typeof button.replaceChildren === 'function') {
     const nodes = [];
@@ -213,17 +215,26 @@ export function syncFishingHud(doc, state) {
   }
 
   const actionsEl = doc.getElementById?.('street-life-actions');
+  let primarySeen = false;
+  const normalizedButtons = controls.buttons.map(item => {
+    if (item.key && !primarySeen) {
+      primarySeen = true;
+      return item;
+    }
+    if (item.key) return { ...item, key: false };
+    return item;
+  });
   if (actionsEl) {
     const existing = Array.from(actionsEl.children ?? []);
-    const sameShape = existing.length === controls.buttons.length
-      && controls.buttons.every((item, index) => (
+    const sameShape = existing.length === normalizedButtons.length
+      && normalizedButtons.every((item, index) => (
         existing[index]?.dataset?.streetAction === item.action
         && (existing[index]?.dataset?.value ?? '') === (item.value ?? '')
       ));
     if (sameShape) {
-      controls.buttons.forEach((item, index) => applyButtonProps(doc, existing[index], item));
+      normalizedButtons.forEach((item, index) => applyButtonProps(doc, existing[index], item));
     } else if (typeof doc.createElement === 'function' && typeof actionsEl.replaceChildren === 'function') {
-      const nextButtons = controls.buttons.map(item => {
+      const nextButtons = normalizedButtons.map(item => {
         const button = doc.createElement('button');
         button.type = 'button';
         applyButtonProps(doc, button, item);
@@ -232,7 +243,18 @@ export function syncFishingHud(doc, state) {
       actionsEl.replaceChildren(...nextButtons);
     }
   }
-  return { ...controls, meter };
+  const rootStyle = doc.documentElement?.style;
+  if (typeof rootStyle?.setProperty === 'function') {
+    if (hasVisible) {
+      const barH = Math.max(0, Math.round(bar.getBoundingClientRect?.().height ?? bar.offsetHeight ?? 0));
+      rootStyle.setProperty('--hud-action-clearance', `${Math.max(168, barH + 108)}px`);
+    } else if (typeof rootStyle.removeProperty === 'function') {
+      rootStyle.removeProperty('--hud-action-clearance');
+    } else {
+      rootStyle.setProperty('--hud-action-clearance', '168px');
+    }
+  }
+  return { ...controls, buttons: normalizedButtons, meter };
 }
 
 export function taxiRideControls(ride){
@@ -530,22 +552,48 @@ function bindPhone(listeners, refreshDelivery) {
     view.hidden = true;
     home.hidden = false;
   }
+  let openedViaKeyboardNav = false;
+  let pointerOnToggle = false;
+  let lastShortcutOpenAt = -Infinity;
+  toggle.addEventListener('pointerdown', () => { pointerOnToggle = true; }, options);
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('keydown', event => {
+      if (event.code === 'KeyU' && !shell.open && !event.ctrlKey && !event.altKey && !event.metaKey && !event.isComposing) {
+        lastShortcutOpenAt = Date.now();
+      }
+    }, { ...options, capture: true });
+  }
   function resetPhone() {
     toggle.setAttribute('aria-expanded', 'false');
     if (!view.hidden) showHome();
+    if (!openedViaKeyboardNav) {
+      if (document.activeElement === toggle) toggle.blur?.();
+      const canvas = $('game-canvas') ?? document.querySelector?.('canvas');
+      if (canvas && typeof canvas.focus === 'function' && document.activeElement !== canvas) {
+        canvas.focus({ preventScroll: true });
+      }
+    }
+    openedViaKeyboardNav = false;
+    pointerOnToggle = false;
+    phoneActive = false;
   }
+  let phoneActive = false;
   function closePhone() {
     if (shell.open) shell.close();
-    resetPhone();
+    if (phoneActive) resetPhone();
   }
-  toggle.addEventListener('click', () => {
+  toggle.addEventListener('click', event => {
     if (shell.open) return;
+    const viaShortcut = Date.now() - lastShortcutOpenAt < 250;
+    openedViaKeyboardNav = !pointerOnToggle && !viaShortcut && event.detail === 0 && document.activeElement === toggle;
+    pointerOnToggle = false;
+    phoneActive = true;
     if (document.pointerLockElement) document.exitPointerLock();
     shell.showModal();
     toggle.setAttribute('aria-expanded', 'true');
   }, options);
   shell.addEventListener('close', () => {
-    if (!shell.open) resetPhone();
+    if (!shell.open && phoneActive) resetPhone();
   }, options);
   shell.addEventListener('click', event => {
     if (event.target === shell) closePhone();
@@ -574,7 +622,14 @@ function bindPhone(listeners, refreshDelivery) {
       home.querySelector('button').focus();
     }
   }, options);
-  shell.addEventListener('keydown', event => event.stopPropagation(), options);
+  shell.addEventListener('keydown', event => {
+    const target = event.target;
+    const isEditable = target?.isContentEditable || target?.matches?.('input, textarea, select, [contenteditable="true"], [contenteditable=""]');
+    if (!isEditable && !event.isComposing && !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey && !event.repeat && (event.code === 'KeyU' || event.code === 'KeyO')) {
+      return;
+    }
+    event.stopPropagation();
+  }, options);
   return { closePhone, placePhoneDelivery };
 }
 
@@ -2038,7 +2093,12 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
     }
     let chaptersSig='';
     for(const [k,v] of selectedChapters)chaptersSig+=`${k}\x1f${v}\x1e`;
-    const next=`${nearbySig}\x1d${data.trackedTarget??''}\x1d${trackedRow?.id??''}\x1d${keysSig(data.photos)}\x1d${data.photoStamps?.join('\x1f')??''}\x1d${keysSig(data.discoveries)}\x1d${keysSig(data.encounters)}\x1d${timeMode}\x1d${guideState?.id??''}\x1d${guideState?.status??''}\x1d${chaptersSig}\x1d${poiVisuals?.postcards?.length??0}`;
+    const trackedWorld = trackedRow?.world;
+    const trackedSig = trackedRow
+      ? `${trackedRow.id}\x1f${Math.round(trackedRow.distance ?? 0)}\x1f${Math.round(trackedWorld?.x ?? 0)}\x1f${Math.round(trackedWorld?.z ?? 0)}`
+      : '';
+    const playerPosSig = `${Math.round(state.x ?? 0)}\x1f${Math.round(state.z ?? 0)}`;
+    const next=`${nearbySig}\x1d${data.trackedTarget??''}\x1d${trackedSig}\x1d${playerPosSig}\x1d${keysSig(data.photos)}\x1d${data.photoStamps?.join('\x1f')??''}\x1d${keysSig(data.discoveries)}\x1d${keysSig(data.encounters)}\x1d${timeMode}\x1d${guideState?.id??''}\x1d${guideState?.status??''}\x1d${chaptersSig}\x1d${poiVisuals?.postcards?.length??0}`;
     const stats=html`<div><strong>${formatDistance(data.distance)}</strong><span>步行里程</span></div><div><strong>${formatDistance(data.distanceRidden??0)}</strong><span>骑行里程</span></div><div><strong>${message`${Object.keys(data.photos).length} 张`}</strong><span>留下的照片</span></div><div><strong>${message`${Object.keys(data.discoveries).length} 处`}</strong><span>到访地点</span></div><div><strong>${message`${Object.keys(data.encounters).length} 位`}</strong><span>街角相遇</span></div>`;
     if(stats!==statsSignature){statsSignature=stats;$('journey-stats').innerHTML=stats;}
     if(next!==signature){signature=next;

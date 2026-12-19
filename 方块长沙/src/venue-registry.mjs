@@ -144,7 +144,7 @@ export function createOsmBuildingVenueSpec({
   const entrySpan = entry.edge === 'north' || entry.edge === 'south'
     ? entryRoom.bounds.depth
     : entryRoom.bounds.width;
-  const inset = Math.min(0.85, Math.max(0.42, entrySpan * 0.38));
+  const inset = Math.min(0.85, Math.max(entrySpan >= 1.1 ? 0.55 : 0.42, entrySpan * 0.38));
 
   let ex = entry.x;
   let ez = entry.z;

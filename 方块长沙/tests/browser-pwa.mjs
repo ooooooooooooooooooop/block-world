@@ -127,7 +127,7 @@ try {
     }
     throw new Error(`Timed out waiting for ${label}: ${JSON.stringify(await readDiag())}`);
   };
-  const world = async () => {
+  const world = async ({expectEntered = false} = {}) => {
     const start = Date.now();
     const deadline = start + 90_000;
     await waitWithDiagnostics(() => {
@@ -139,21 +139,25 @@ try {
     if (failedBoot) {
       throw new Error(`World boot failed: ${JSON.stringify(await readDiag())}`);
     }
-    const standingStart = Date.now();
-    await waitWithDiagnostics(() => {
-      const world = window.__game?.world;
-      const state = world?.getState();
-      return Boolean(state && state.activeChunks > 0 && !state.blocked && world.getStandingSupport(state));
-    }, 'local standing ready', deadline);
-    const standingReadyMs = Date.now() - standingStart;
-    const queueStart = Date.now();
-    await waitWithDiagnostics(() => {
-      const world = window.__game?.world;
-      const state = world?.getState();
-      return Boolean(state && state.activeChunks > 0 && !state.blocked && world.getStandingSupport(state) && !state.loading);
-    }, 'background queue clear (!loading)', deadline);
-    const queueClearMs = Date.now() - queueStart;
-    console.log(`QA: readiness timings boot=${bootReadyMs}ms standing=${standingReadyMs}ms queueClear=${queueClearMs}ms`);
+    if (expectEntered) {
+      const standingStart = Date.now();
+      await waitWithDiagnostics(() => {
+        const world = window.__game?.world;
+        const state = world?.getState();
+        return Boolean(state && state.activeChunks > 0 && !state.blocked && world.getStandingSupport(state));
+      }, 'local standing ready', deadline);
+      const standingReadyMs = Date.now() - standingStart;
+      const queueStart = Date.now();
+      await waitWithDiagnostics(() => {
+        const world = window.__game?.world;
+        const state = world?.getState();
+        return Boolean(state && state.activeChunks > 0 && !state.blocked && world.getStandingSupport(state) && !state.loading);
+      }, 'background queue clear (!loading)', deadline);
+      const queueClearMs = Date.now() - queueStart;
+      console.log(`QA: readiness timings boot=${bootReadyMs}ms standing=${standingReadyMs}ms queueClear=${queueClearMs}ms`);
+    } else {
+      console.log(`QA: readiness timings boot=${bootReadyMs}ms (welcome ready)`);
+    }
     assert.ok(await page.evaluate(() => window.__game !== undefined));
     await page.locator('#welcome').waitFor();
   };
@@ -521,6 +525,7 @@ try {
   assert.deepEqual(await ledger(page), afterFishing);
   await page.locator('#start-button').click();
   await page.locator('#welcome').waitFor({state: 'hidden'});
+  await assertStandingSupport();
   console.log('PASS: actual dist offline cast, land, sell, buy rod and reload with identical IndexedDB ledger');
 
   const offlineAfterEconomy = await saved();

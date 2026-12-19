@@ -15,6 +15,7 @@ import {createStreetHorn,createStreetToys} from './street-toys.mjs';
 import {createRiverPlay,RIVER_FISHING_RANGE_M} from './river-play.mjs';
 import {VENUES,getVenue,createOsmBuildingVenueSpec} from './venue-registry.mjs';
 import {createVenueInstance,createVenueTransitionController} from './venue-runtime.mjs';
+import {canUseFastIndex,getOrBuildMeshBvh,hasOpaqueMaterial} from './camera-ray-index.mjs';
 import {exposeWorldDebug} from './world-debug.mjs';
 import {bikeBodyPoints,classifyRideBand,stepBike,stepScooter} from './bike-motion.mjs';
 import {createBikeModel} from './bike-model.mjs';
@@ -4659,7 +4660,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     });
     residentGeometryBytes-=entry.geometryBytes??0;
     ownedTextureBytes.delete(entry.key);
-    entries.delete(entry.key);atmosphereController.removeChunkWaterBounds(entry.key);spatialRevision++;walkingGraphCache=null;lightEmittersDirty=true;shadowDirty=true;
+    entries.delete(entry.key);if(entry.key===spawnCameraWarmupKey)cancelSpawnCameraWarmup();atmosphereController.removeChunkWaterBounds(entry.key);spatialRevision++;walkingGraphCache=null;lightEmittersDirty=true;shadowDirty=true;
     if(entry.key===welcomeDirectorConfig.mobileSkylineChunk&&!disposed&&mobileWelcomeSkylineState.status==='loaded'){
       mobileWelcomeSkylineState.status='idle';
       mobileWelcomeSkylineState.nextRetryAt=0;
@@ -5282,6 +5283,70 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     venueCamera.rotation.set(venuePitch,-venueYaw,0,'YXZ');
   }
 
+  function computeVenueEntryYaw(venue,pos){
+    const layout=venue?.roomLayout;
+    const width=layout?.footprint?.widthM??venue?.interior?.width??0;
+    const depth=layout?.footprint?.depthM??venue?.interior?.depth??0;
+    const halfW=width/2,halfD=depth/2;
+    const px=finite(pos?.x)?pos.x:0;
+    const pz=finite(pos?.z)?pos.z:0;
+    const rooms=Array.isArray(layout?.rooms)?layout.rooms:[];
+    const pointInBounds=(x,z,b)=>b&&x>=b.x-0.05&&x<=b.x+b.width+0.05&&z>=b.z-0.05&&z<=b.z+b.depth+0.05;
+    const isInteriorLocal=(lx,lz)=>{
+      if(rooms.length&&!rooms.some(room=>pointInBounds(lx+halfW,lz+halfD,room?.bounds)))return false;
+      if(typeof venues?.containsLocalPoint==='function'&&!venues.containsLocalPoint(lx,lz))return false;
+      return true;
+    };
+    const isTargetValid=(lx,lz)=>isInteriorLocal(lx,lz)&&isInteriorLocal((px+lx)/2,(pz+lz)/2);
+    let tx=0,tz=0;
+    if(rooms.length&&!isTargetValid(0,0)){
+      let best=null,bestScore=-Infinity;
+      let bestFallback=null,bestFallbackScore=-Infinity;
+      for(const room of rooms){
+        const b=room?.bounds;
+        if(!b)continue;
+        const area=Math.max(0,b.width)*Math.max(0,b.depth);
+        const cx=b.x+b.width/2-halfW;
+        const cz=b.z+b.depth/2-halfD;
+        if(area>bestFallbackScore){bestFallbackScore=area;bestFallback={cx,cz};}
+        if(isTargetValid(cx,cz)&&area>bestScore){bestScore=area;best={cx,cz};}
+      }
+      if(best){
+        tx=best.cx;
+        tz=best.cz;
+      }else{
+        const edge=layout?.entryPoint?.edge;
+        const nx=edge==='west'?1:edge==='east'?-1:0;
+        const nz=edge==='north'?1:edge==='south'?-1:0;
+        let stepped=false;
+        if(nx||nz){
+          for(const d of [1.2,0.8,0.5]){
+            const sx=px+nx*d,sz=pz+nz*d;
+            if(isTargetValid(sx,sz)){tx=sx;tz=sz;stepped=true;break;}
+          }
+        }
+        if(!stepped&&bestFallback&&isInteriorLocal(bestFallback.cx,bestFallback.cz)){
+          tx=bestFallback.cx;
+          tz=bestFallback.cz;
+        }else if(!stepped){
+          tx=px;
+          tz=pz;
+        }
+      }
+    }
+    let dx=tx-px,dz=tz-pz;
+    if(Math.hypot(dx,dz)<0.05){
+      const edge=layout?.entryPoint?.edge;
+      if(edge==='north'){dx=0;dz=1;}
+      else if(edge==='south'){dx=0;dz=-1;}
+      else if(edge==='west'){dx=1;dz=0;}
+      else if(edge==='east'){dx=-1;dz=0;}
+      else{dx=0;dz=-1;}
+    }
+    const yaw=Math.atan2(dx,-dz);
+    return Number.isFinite(yaw)?yaw:0;
+  }
+
   function enterVenue(portalIdOrVenue,building=null){
     const position={x:player.x,y:player.groundY,z:player.z};
     let dynamicVenue=portalIdOrVenue&&typeof portalIdOrVenue==='object'?portalIdOrVenue:null;
@@ -5311,6 +5376,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     spawnChunkHydrated=true;
     spawnChunkHydratePromise=null;
     travelVersion++;
+    cancelSpawnCameraWarmup();
     activeVenueLease?.release();
     const supportChunks=collectVenueSupportChunks(resolvedVenue,position);
     activeVenueLease=acquireLocalVenueLease(supportChunks);
@@ -5327,9 +5393,11 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     }).catch(()=>{});
     stopMovement();
     setAutoWalk(false);
+    cancelSpawnCameraWarmup();
     venueEntryYaw=finite(player.yaw)?player.yaw:0;
     osmVenueCache=null;
-    venueYaw=venuePitch=0;
+    venueYaw=computeVenueEntryYaw(resolvedVenue,venues.position);
+    venuePitch=0;
     syncVenueCamera();
     return true;
   }
@@ -6602,7 +6670,6 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     if(action==='trick-start')return Boolean(value&&typeof value==='object'&&streetTricks.start(player,value));
     if(action==='trick-input'){const res=streetTricks.input(value,player);return Boolean(res?.ok);}
     if(action==='trick-cancel')return streetTricks.cancel(value||'manual');
-    if(action==='interact'&&streetSeat)return standStreetSeat();
     if(action==='interact'&&streetOrders.getState().phase!=='idle')return false;
     if(action==='stow'&&(streetHeld||foodPlay.getState().held)){
       if(foodPlay.getState().held)foodPlay.stow();
@@ -6615,7 +6682,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       const spot=streetCandidate();
       if(action!=='interact'&&(streetSeat||streetKind(spot)!=='river-fishing'
         ||streetOrders.getState().phase!=='idle'))return false;
-      if(!spot)return sitStreetSeat();
+      if(!spot)return streetSeat?false:sitStreetSeat();
       if(spot.vehicleKind)return requestVehicleMount(spot.vehicleKind).accepted;
       streetSpot=spot;
       streetEntryYaw=player.yaw;
@@ -7118,6 +7185,99 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     }
   }
 
+  let spawnCameraWarmupHandle = null;
+  let spawnCameraWarmupKind = null;
+  let spawnCameraWarmupVersion = -1;
+  let spawnCameraWarmupKey = null;
+  let spawnCameraWarmupGeneration = 0;
+
+  function cancelSpawnCameraWarmup() {
+    spawnCameraWarmupGeneration++;
+    if (spawnCameraWarmupHandle != null) {
+      if (spawnCameraWarmupKind === 'idle' && typeof globalThis.cancelIdleCallback === 'function') {
+        globalThis.cancelIdleCallback(spawnCameraWarmupHandle);
+      } else {
+        globalThis.clearTimeout(spawnCameraWarmupHandle);
+      }
+    }
+    spawnCameraWarmupHandle = null;
+    spawnCameraWarmupKind = null;
+    spawnCameraWarmupVersion = -1;
+    spawnCameraWarmupKey = null;
+  }
+
+  function scheduleSpawnCameraWarmup() {
+    if (disposed || venues.instance) return false;
+    const key = keyAt(player.x, player.z);
+    if (spawnCameraWarmupHandle != null && spawnCameraWarmupVersion === travelVersion && spawnCameraWarmupKey === key) {
+      return true;
+    }
+    cancelSpawnCameraWarmup();
+    const entry = entries.get(key);
+    if (!entry) return false;
+    const seen = new Set();
+    const queue = [];
+    const occluders = Array.isArray(entry.cameraOccluders) ? entry.cameraOccluders : [];
+    for (const record of occluders) {
+      const obj = record?.mesh;
+      if (!obj || !canUseFastIndex(obj) || !hasOpaqueMaterial(obj)) continue;
+      const geometry = obj.geometry;
+      if (!geometry || seen.has(geometry)) continue;
+      seen.add(geometry);
+      queue.push({ geometry, isArrayMat: Array.isArray(obj.material) });
+    }
+    if (!queue.length) return false;
+    const scheduledVersion = travelVersion;
+    const scheduledEntry = entry;
+    const scheduledGeneration = spawnCameraWarmupGeneration;
+    spawnCameraWarmupVersion = scheduledVersion;
+    spawnCameraWarmupKey = key;
+
+    const scheduleNext = (fn) => {
+      if (typeof globalThis.requestIdleCallback === 'function') {
+        spawnCameraWarmupKind = 'idle';
+        spawnCameraWarmupHandle = globalThis.requestIdleCallback(fn, { timeout: 200 });
+      } else {
+        spawnCameraWarmupKind = 'timeout';
+        spawnCameraWarmupHandle = globalThis.setTimeout(() => fn({ timeRemaining: () => 4 }), 16);
+      }
+    };
+
+    const runSlice = (deadline) => {
+      spawnCameraWarmupHandle = null;
+      spawnCameraWarmupKind = null;
+      if (
+        disposed ||
+        spawnCameraWarmupGeneration !== scheduledGeneration ||
+        travelVersion !== scheduledVersion ||
+        entries.get(key) !== scheduledEntry ||
+        venues.instance
+      ) {
+        cancelSpawnCameraWarmup();
+        return;
+      }
+      let steps = 0;
+      while (queue.length && steps < 4) {
+        if (deadline && typeof deadline.timeRemaining === 'function' && deadline.timeRemaining() <= 1 && steps > 0) {
+          break;
+        }
+        const item = queue[0];
+        const state = getOrBuildMeshBvh(item.geometry, 1024, item.isArrayMat);
+        if (state.ready) queue.shift();
+        steps++;
+      }
+      if (queue.length) {
+        scheduleNext(runSlice);
+      } else {
+        spawnCameraWarmupVersion = -1;
+        spawnCameraWarmupKey = null;
+      }
+    };
+
+    scheduleNext(runSlice);
+    return true;
+  }
+
   let spawnChunkHydrated = true;
   let spawnChunkHydratePromise = null;
   function hydrateSpawnChunk() {
@@ -7153,6 +7313,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       requestNeighborhood();
       streetToyContext();
       updateCamera(0, true);
+      scheduleSpawnCameraWarmup();
       notifyState(true);
       return true;
     }).catch((error) => {
@@ -8438,6 +8599,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     spawnChunkHydrated=true;
     spawnChunkHydratePromise=null;
     travelVersion++;
+    cancelSpawnCameraWarmup();
     routeSuffix=new Array(routePoints.length).fill(0);
     for(let i=routePoints.length-2;i>=0;i--){
       const a=routePoints[i],b=routePoints[i+1];
@@ -8666,6 +8828,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     spawnChunkHydrated=true;
     spawnChunkHydratePromise=null;
     travelVersion++;
+    cancelSpawnCameraWarmup();
     streaming.clearStartup();
     vehiclePositionReset();
     const saved=state?.mobility;
@@ -8763,6 +8926,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     doorPanel.dispose();
     doorSign.dispose();
     disposed = true;
+    cancelSpawnCameraWarmup();
     taxiSession?.dispose();
     for(const showcase of dealerships.values())showcase.dispose();
     for(const delivery of dealerDeliveries.values())delivery.dispose();
@@ -9089,5 +9253,6 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     getSocialEmoteState:{value:getSocialEmoteState},
     createPairEmoteConsent:{value:createPairConsent},
     getTransitPisSummary:{value:getTransitPisSummary},
+    scheduleSpawnCameraWarmup:{value:scheduleSpawnCameraWarmup},
   });
 }

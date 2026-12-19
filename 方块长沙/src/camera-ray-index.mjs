@@ -135,7 +135,7 @@ function isSignatureValid(sig, geometry, isArrayMat) {
   return true;
 }
 
-function canUseFastIndex(mesh) {
+export function canUseFastIndex(mesh) {
   if (!mesh || !mesh.isMesh) return false;
   if (mesh.isInstancedMesh || mesh.isSkinnedMesh) return false;
   if (mesh.raycast !== THREE.Mesh.prototype.raycast) return false;

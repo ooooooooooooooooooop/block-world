@@ -50,6 +50,8 @@ import {allowSignFonts,loadCityFonts,refreshSignTextures} from './typography.mjs
 import {withCompoundPlaces} from './scenic-compounds.mjs';
 import {createWalletTicker} from './wallet-ticker.mjs';
 import {buildSharedRideSheet,buildTaxiSheet} from './mobility-sheet-ui.mjs';
+import * as mobilitySheetUi from './mobility-sheet-ui.mjs';
+import {applyStreetActionPriority,pickPrimaryStreetAction} from './street-action-priority.mjs';
 import {applyHudEntryMap} from './hud-entry-map.mjs';
 import {placeBasisCopy,renderBasisDisclosure} from './place-basis-copy.mjs';
 import {buildEmoteWheel} from './emote-wheel-ui.mjs';
@@ -123,7 +125,10 @@ let diagnostics;
 const TAXI_RECEIPT_PREFIX='block-changsha-pending-taxi-v1:';
 const TAXI_PHONE_TIERS={taxi:'巡游出租车',comfort:'舒适快车',luxury:'行政专车'};
 let taxiSession,taxiPlanning=false,taxiError,taxiReceipt,taxiPhoneRefresh,taxiPassenger=false,taxiBumpPhase=0,taxiLandingSample=-1;
-let sharedTransition,sharedEndAt;
+let sharedTransition,sharedEndAt,sharedRideMeterTimer=null;
+function clearSharedRideMeterTimer(){
+  if(sharedRideMeterTimer!==null){clearInterval(sharedRideMeterTimer);sharedRideMeterTimer=null;}
+}
 let fishingLoadout,fishingPress=null;
 const activities=typeof createActivityCoordinator==='function'?createActivityCoordinator({
   onChange:()=>overlays?.resetAllInputs('activity-change'),
@@ -1473,6 +1478,7 @@ function bindSmartphone(listen){
     if(shell.open&&shell.hasAttribute('data-phone-split')&&next!==layoutMode)renderPhonePanes();
   });
   listen($('phone-home-button'),'click',()=>{
+    clearSharedRideMeterTimer();
     phoneOS.goHome();
     phoneOS.setUnfolded(false);
     shell.removeAttribute('data-phone-split');
@@ -1492,6 +1498,7 @@ function bindSmartphone(listen){
     const {appId,content,closePhone}=event.detail;
     if(!Object.hasOwn(PHONE_APPS,appId))return;
     phoneOS.openApp(appId);
+    clearSharedRideMeterTimer();
     renderPhoneModels=undefined;
     taxiPhoneRefresh=undefined;
     if(splitApps.includes(appId)||appId==='album'){
@@ -1512,16 +1519,53 @@ function bindSmartphone(listen){
     $('phone-app-title').focus();
 
     if(appId==='shared-ride'){
-      const candidate=world.getStreetPlayState?.().candidate;
+      const candidate=world.getStreetPlayState?.().candidate??null;
+      const mobility=world.getState?.().mobility??world.getTravelState?.()?.mobility??null;
+      const sharedRide=phoneEconomy?.sharedRide??null;
+      const activeRideId=sharedRide?.rideId??null;
+      const nowMs=Date.now();
+      const onPark=()=>{
+        const liveMobility=world.getState?.().mobility??world.getTravelState?.()?.mobility;
+        const liveRide=phoneEconomy?.sharedRide;
+        if(!liveRide||!activeRideId||liveRide.rideId!==activeRideId){
+          toast(t('当前没有进行中的共享骑行订单。'));
+          return;
+        }
+        if(sharedTransition)return;
+        if(liveMobility?.mode&&liveMobility.mode!=='walk'){
+          clearSharedRideMeterTimer();
+          closePhone();
+          void toggleRide();
+          return;
+        }
+        if(sharedEndAt===undefined)sharedEndAt=Date.now();
+        clearSharedRideMeterTimer();
+        closePhone();
+        sharedTransition=reportScooterResult(settleSharedScooter(liveRide,sharedEndAt))
+          .finally(()=>{sharedTransition=undefined;});
+      };
       const sheet=buildSharedRideSheet(document,{
         candidate,
         nearShop:nearVehicleShop(),
         selected:scooterSession?.view().selected,
+        mobility,
+        sharedRide,
+        nowMs,
+        busy:Boolean(sharedTransition),
+        onPark,
         t,
-        onRide:()=>{closePhone();void toggleRide();},
-        onDealerPickup:()=>{closePhone();void dealerPickup();},
+        onRide:()=>{clearSharedRideMeterTimer();closePhone();void toggleRide();},
+        onDealerPickup:()=>{clearSharedRideMeterTimer();closePhone();void dealerPickup();},
       });
       content.replaceChildren(sheet);
+      if(activeRideId&&typeof mobilitySheetUi.updateSharedRideMeter==='function'){
+        sharedRideMeterTimer=setInterval(()=>{
+          if(!shell.open||!sheet.isConnected){clearSharedRideMeterTimer();return;}
+          const current=phoneEconomy?.sharedRide;
+          if(!current||current.rideId!==activeRideId){clearSharedRideMeterTimer();return;}
+          mobilitySheetUi.updateSharedRideMeter(sheet,{sharedRide:current,nowMs:Date.now()});
+        },1000);
+      }
       return;
     }
 
@@ -2067,8 +2111,9 @@ async function start(){
   if(backgroundSystemsPromise&&(!hud||!journey||!audio)){
     resumingJourney=true;
     setWelcomeEntryDisabled(true);
+    setWelcomeBootStatus(t('正在准备基础系统…'));
     try{await backgroundSystemsPromise;}
-    catch(error){console.error('后台系统初始化失败',error);}
+    catch(error){console.error('后台系统初始化失败',error);setWelcomeBootStatus(t('基础系统加载失败，请重试。'));}
     finally{resumingJourney=false;setWelcomeEntryDisabled(false);}
   }
   if(!hud||!journey){queueWelcomeEntry('start');return;}
@@ -2098,12 +2143,15 @@ async function start(){
   if(!appSuspended){
     if(world?.ensureSpawnChunkHydrated){
       setWelcomeEntryDisabled(true);
+      setWelcomeBootStatus(t('正在加载出生区块…'));
       let hydrated=false;
       try{hydrated=Boolean(await world.ensureSpawnChunkHydrated());}
       catch{hydrated=false;}
       finally{setWelcomeEntryDisabled(false);}
-      if(!hydrated||appSuspended){toast(t('起点地形暂未就绪，请稍后重试。'),{safety:true});return;}
+      if(!hydrated||appSuspended){setWelcomeBootStatus(t('起点地形暂未就绪，请稍后重试。'));toast(t('起点地形暂未就绪，请稍后重试。'),{safety:true});return;}
+      world.scheduleSpawnCameraWarmup?.();
     }
+    setWelcomeBootStatus(t('已就绪，正在进入长沙…'));
     enterWorld();
     saveProgress();
   }
@@ -2115,8 +2163,9 @@ async function continueJourney(){
   if(backgroundSystemsPromise&&(!hud||!journey||!audio)){
     resumingJourney=true;
     setWelcomeEntryDisabled(true);
+    setWelcomeBootStatus(t('正在准备基础系统…'));
     try{await backgroundSystemsPromise;}
-    catch(error){console.error('后台系统初始化失败',error);}
+    catch(error){console.error('后台系统初始化失败',error);setWelcomeBootStatus(t('基础系统加载失败，请重试。'));}
     finally{resumingJourney=false;setWelcomeEntryDisabled(false);}
   }
   if(!hud||!journey){queueWelcomeEntry('continue');return;}
@@ -2136,11 +2185,13 @@ async function continueJourney(){
     const resume=changed?{...eligibleState,x:manifest.start.x,z:manifest.start.z,y:undefined,
       yaw:0,pitch:-.12,mobility:{distanceRidden:state.mobility?.distanceRidden}}:eligibleState;
     world.setWelcomePreview?.(false,{skipSpawnHydrate:true});
+    setWelcomeBootStatus(t('正在加载出生区块…'));
     const safeStart=changed?world.getState():null;
     let restored=await world.restore(resume);
     if(changed&&!restored){
       restored=await world.restore({...resume,x:safeStart.x,z:safeStart.z,y:safeStart.y});
     }
+    if(restored)world.scheduleSpawnCameraWarmup?.();
     if(changed)toast(localizedText({zh:'地图已更新，已保留生活进度并返回安全起点。',en:'The map changed. Your progress was kept and you returned to a safe starting point.'}),{safety:true});
     else if(!restored)toast(t('原位置暂不可用，将从当前安全起点继续。'),{safety:true});
     manualTimeOrWeatherSwitch=Boolean(state.manualTimeOrWeatherSwitch);
@@ -3153,10 +3204,14 @@ async function quickTravel(p,target){
     return;
   }
   visitSince.clear();
-  journey.track(experience.registerPlace(p).id);
+  const registered=experience.registerPlace(p);
+  journey.track(registered.id);
   closePanels();syncUndergroundMapFocus();
-  const state=world.getState();
-  hud.update(state);syncBikeControls(state.mobility);saveProgress();
+  const latest=world.getState();
+  const travel=world.getTravelState?.()??latest;
+  const syncedState={...latest,x:travel.x??latest.x,y:travel.y??latest.y,z:travel.z??latest.z,
+    ...(travel.mobility?{mobility:travel.mobility}:{})};
+  hud.update(syncedState);syncBikeControls(syncedState.mobility);saveProgress();
   toast(message`已抵达 ${t(p.name)}。`);
 }
 function startRouteWalk(){
@@ -4374,12 +4429,15 @@ function streetControls(state){
   }
   const heldTicket=phoneEconomy?.nightMarketTickets?.[phoneEconomy.nightMarketHeldTicketId];
   const holdingFood=state.held?.kind==='food'||Boolean(state.food?.held);
+  let hasPickedTicket=false;
   if(heldTicket?.status==='picked_up'&&!state.spot&&!holdingFood){
+    hasPickedTicket=true;
     foodButtons.push({action:'night-eat',value:heldTicket.operationId,label:t('趁热吃')});
   }
+  const holdingConsumable=holdingFood||hasPickedTicket;
   if(state.venue&&!state.spot){
     const controls=streetPlayControls(state);
-    return {...controls,buttons:[...controls.buttons,...foodButtons]};
+    return {...controls,buttons:applyStreetActionPriority([...controls.buttons,...foodButtons],{holdingConsumable})};
   }
   const sitButtons=()=>{
     if(state.seat||state.spot)return [];
@@ -4390,11 +4448,14 @@ function streetControls(state){
   if(service&&!state.spot&&!state.seat&&(!state.order||state.order.phase==='idle')){
     const shop=SERVICE_SHOPS.find(({id})=>id===service);
     const controls=streetPlayControls(state);
-    return {...controls,buttons:[{action:'service-shop',label:t(shop.name),value:service,key:true},...foodButtons,...controls.buttons,...sitButtons()]};
+    const merged=[{action:'service-shop',label:t(shop.name),value:service,key:true},...foodButtons,...controls.buttons,...sitButtons()];
+    return {...controls,buttons:applyStreetActionPriority(merged,{holdingConsumable})};
   }
   const {order,seat,toys}=state;
-  if(state.candidate?.vehicleKind&&!seat&&order?.phase==='idle'){
-    return {line:t(state.candidate.label),buttons:[{action:'interact',label:t('扫码骑走'),key:true}]};
+  if(state.candidate?.vehicleKind&&!seat&&(!order||order.phase==='idle')){
+    const controls=streetPlayControls(state);
+    const merged=[{action:'interact',label:t('扫码骑走'),key:true},...foodButtons,...controls.buttons];
+    return {line:t(state.candidate.label),buttons:applyStreetActionPriority(merged,{holdingConsumable})};
   }
   if(order?.phase==='cooking'){
     const recipe=FOOD_RECIPES[order.interactionKind];
@@ -4420,16 +4481,12 @@ function streetControls(state){
   };
   if(toys?.blocked)return {buttons:[],line:''};
   const {buttons,line}=seat
-    ?{buttons:[{action:'stand',label:t('起身'),key:true}],line:''}
+    ?{buttons:[{action:'stand',label:t('起身'),key:true},...(holdingFood?streetPlayControls(state).buttons.filter(b=>b.action==='bite'||b.action==='stow'):[])],line:''}
     :streetPlayControls(state);
   buttons.push(...sitButtons());
   const mergedButtons=[...buttons,...foodButtons].filter(button=>button.action!=='share'&&button.action!=='use-toy')
     .map(button=>button.action==='accept-order'?{...button,action:'order-start'}:button);
-  if(!mergedButtons.some(button=>button.key)){
-    const eatButton=mergedButtons.find(button=>button.action==='night-eat');
-    if(eatButton)eatButton.key=true;
-  }
-  return {line,buttons:mergedButtons};
+  return {line,buttons:applyStreetActionPriority(mergedButtons,{holdingConsumable})};
 }
 function fishingInput(state=world?.getStreetPlayState?.()){
   if(!state||state.seat||state.toys?.blocked||
@@ -4646,6 +4703,12 @@ function streetAction(action,value){
         else if(fishing.phase==='biting')action='hook';
         else if(fishing.phase==='caught'&&state.river.catch?.kind!=='souvenir')action='keep';
         else return true;
+      }
+      if(!fishing&&state){
+        const primary=pickPrimaryStreetAction(streetControls(state).buttons);
+        if(primary?.action==='bite'||primary?.action==='night-eat'||primary?.action==='service-shop'){
+          return streetAction(primary.action,primary.value);
+        }
       }
       if(state?.candidate?.vehicleKind){void toggleRide();return true;}
       if(!state?.spot&&!state?.seat&&!state?.candidate&&(!state?.order||state.order.phase==='idle')){

@@ -183,8 +183,7 @@ async function checkDesktop(browser, baseUrl, errors) {
     await page.waitForFunction(() => !window.__game.world.getState().loading);
 
     await openPhoneApp(page, 'delivery');
-    const toggle = page.locator('#delivery-toggle');
-    if (!await page.locator('#delivery-details').isVisible()) await toggle.click();
+    await page.locator('#delivery-details').waitFor();
     const offers = page.locator('#delivery-offers [data-delivery-route]');
     assert.equal(await offers.count(), DELIVERY_ROUTES.length);
     const offer = page.locator(`[data-delivery-route="${pickupRoute.routeId}"]`);
@@ -199,7 +198,7 @@ async function checkDesktop(browser, baseUrl, errors) {
     const active = (await ledger(page)).delivery;
     assert.equal(active.status, 'active');
     assert.equal(active.routeId, pickupRoute.routeId);
-    if (!await page.locator('#delivery-details').isVisible()) await toggle.click();
+    await page.locator('#delivery-details').waitFor();
     await assertNoHan(page, '#delivery-board');
     await page.locator('#delivery-cancel').click();
     await status.waitFor({state: 'hidden'});
@@ -207,7 +206,7 @@ async function checkDesktop(browser, baseUrl, errors) {
     assert.deepEqual(after.delivery, {...active, status: 'cancelled'});
     assert.equal(after.balance, before.balance);
     assert.deepEqual(after.settlements, before.settlements);
-    if (!await page.locator('#delivery-details').isVisible()) await toggle.click();
+    await page.locator('#delivery-details').waitFor();
     await offer.waitFor();
     assert.ok(await offer.isEnabled(), 'the cancelled order should be available again');
     await checkPhoneHudAvoidance(page, {label: 'desktop 1100x740', shortLandscape: false, tap: false});
@@ -345,7 +344,7 @@ async function checkLandscapeLayout(page, insets, maxArea, {phoneOpen = false} =
       ? ['#topbar', '#hud-balance', '#hud-sound-button', '#smartphone-shell']
       : ['#topbar', '#hud-balance', '#hud-sound-button', '#phone-toggle', '#touch-move', '#touch-actions'];
     const bounds = selector => document.querySelector(selector).getBoundingClientRect().toJSON();
-    const controlSelectors = phoneOpen ? ['#delivery-toggle'] : ['#touch-brake', '#touch-wheelie', '#phone-toggle'];
+    const controlSelectors = phoneOpen ? ['#delivery-offers [data-delivery-route]'] : ['#touch-brake', '#touch-wheelie', '#phone-toggle'];
     const controls = controlSelectors.map(selector => {
       const rect = bounds(selector);
       const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
@@ -430,8 +429,8 @@ async function checkMobile(browser, baseUrl, errors) {
     await page.locator('#touch-wheelie').waitFor();
     const collapsed = await checkLandscapeLayout(page, insets, 0.25);
     await openPhoneApp(page, 'delivery', {tap: true});
-    if (!await page.locator('#delivery-details').isVisible()) await page.locator('#delivery-toggle').tap();
     await page.locator('#delivery-details').waitFor();
+    await page.locator('#delivery-offers [data-delivery-route]').first().waitFor();
     const expanded = await checkLandscapeLayout(page, insets, 0.45, {phoneOpen: true});
     const zeroInsets = {top: 0, right: 0, bottom: 0, left: 0};
     await checkPhoneHudAvoidance(page, {label: 'mobile 844x390 insets', insets, cdp, shortLandscape: true, tap: true});

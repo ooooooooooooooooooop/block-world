@@ -28,12 +28,16 @@ export function bindHomeMenu({document,buildInfo,showPanel}) {
     if (startButton) startButton.textContent = saved ? (en?'Continue playing':'继续游玩') : (en?'Enter world':'进入世界');
     const title = $('home-title');
     if (title) title.textContent = en ? 'Block World' : '方块世界';
+    const brandName = document.querySelector('.home-brand b');
+    if (brandName) brandName.textContent = en ? 'Block World' : '方块世界';
     const subtitle = document.querySelector('.home-subtitle');
     if (subtitle) subtitle.textContent = en ? 'A life sandbox in a full-scale open city' : '真实比例开放城市生活沙盒';
     const multiplayer = $('home-multiplayer');
     if (multiplayer) multiplayer.textContent = en?'Servers / Host':'服务器 / 开服';
     if(!current)return;
     const city = cities.find(item => item.id === picker?.value) ?? current;
+    const brandCity = document.querySelector('.home-brand-city');
+    if (brandCity) brandCity.textContent = cityLabel(city);
     if(picker){
       cities.forEach((item,index)=>{picker.options[index].textContent=cityLabel(item);});
     }else if(badge){

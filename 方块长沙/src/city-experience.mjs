@@ -64,7 +64,16 @@ export function createCityExperience(pois=[],narratives=null) {
     return byId.get(goal.id);
   }
   for(const p of pois.filter(p=>p.visitPoiId))registerPlace(p);
-  const resolved=(goal,state)=>{const target=goal.type==='visit'?state?.visitTargets?.[goal.poiId]:null;if(!target)return goal;const accessHint=target.pointRole==='entrance'?'沿开放步道至入口停留':'至公共观景点停留';return goal.hasNarrative?{...goal,...target,accessHint,detail:`${goal.detail}（${accessHint}）`}:{...goal,...target,detail:target.pointRole==='entrance'?'沿开放步道到达入口，停留片刻留下足迹。':'走到公共观景点，停留片刻留下足迹。'};};
+  const resolved=(goal,state)=>{
+    if(goal.type!=='visit')return goal;
+    const target=state?.visitTargets?.[goal.poiId]
+      ?? state?.arrivals?.find(a=>a.poiId===goal.poiId&&Number.isFinite(a.world?.x)&&Number.isFinite(a.world?.z));
+    if(!target)return goal;
+    const accessHint=target.pointRole==='entrance'?'沿开放步道至入口停留':'至公共观景点停留';
+    return goal.hasNarrative
+      ? {...goal,...target,accessHint,detail:`${goal.detail}（${accessHint}）`}
+      : {...goal,...target,detail:target.pointRole==='entrance'?'沿开放步道到达入口，停留片刻留下足迹。':'走到公共观景点，停留片刻留下足迹。'};
+  };
   return {
     setNarratives(value){
       narrativeById=value?.byId??value;

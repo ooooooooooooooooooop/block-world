@@ -1,7 +1,10 @@
 import { localizedText } from './i18n.mjs';
+import { SHARED_MOBILITY_RATES, quoteSharedRideFee } from './economy-catalog.mjs';
+import { vehicleSpec } from './vehicle-contract.mjs';
 
 const ACTIVE_TAXI_STATUSES = new Set(['dispatching', 'arriving', 'boarding', 'riding']);
 const CANCELLABLE_TAXI_STATUSES = new Set(['dispatching', 'arriving', 'boarding']);
+const SHARED_RIDE_METERS = new WeakMap();
 
 function tr(zh, en, tFn) {
   if (typeof tFn === 'function') {
@@ -111,6 +114,88 @@ export function describeBilling(quote, t) {
   return tr('按实际计费规则结算', 'Billed at standard rate', t);
 }
 
+function resolveSharedRateKind(candidate) {
+  if (!candidate || candidate.shared === false) return null;
+  const direct = candidate.sharedKind ?? candidate.rateKind ?? candidate.vehicleKind;
+  if (typeof direct === 'string' && Object.hasOwn(SHARED_MOBILITY_RATES, direct)) {
+    return direct;
+  }
+  const kind = candidate.vehicleKind;
+  if (kind === 'bike' || kind === 'bicycle') return 'shared-bike';
+  if (kind === 'scooter' || kind === 'ebike') return 'shared-ebike';
+  if (kind === 'car') return 'shared-car';
+  return null;
+}
+
+function formatElapsedDuration(durationMs) {
+  const totalSeconds = Math.max(0, Math.floor(durationMs / 1000));
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  const pad = n => String(n).padStart(2, '0');
+  return hours > 0 ? `${hours}:${pad(minutes)}:${pad(seconds)}` : `${pad(minutes)}:${pad(seconds)}`;
+}
+
+function computeSharedRideMeterData(sharedRide, nowMs) {
+  if (!sharedRide || typeof sharedRide.kind !== 'string' || !Object.hasOwn(SHARED_MOBILITY_RATES, sharedRide.kind)) {
+    return null;
+  }
+  const startedAt = Number(sharedRide.startedAt);
+  const effectiveNow = Number.isFinite(nowMs) ? nowMs : Date.now();
+  if (!Number.isFinite(startedAt) || !Number.isFinite(effectiveNow)) return null;
+  const durationMs = Math.max(0, Math.trunc(effectiveNow - startedAt));
+  const distanceKm = Number.isFinite(sharedRide.distanceKm) && sharedRide.distanceKm >= 0
+    ? sharedRide.distanceKm
+    : 0;
+  const fee = quoteSharedRideFee(sharedRide.kind, durationMs, distanceKm);
+  if (fee === null) return null;
+  return { durationMs, fee, distanceKm };
+}
+
+function applyMeterText(durationEl, feeEl, meter, { t, formatCoins }) {
+  durationEl.textContent = `${tr('已用时长', 'Elapsed', t)} ${formatElapsedDuration(meter.durationMs)}`;
+  feeEl.textContent = `${tr('预计费用', 'Est. fare', t)} ${formatCoins(meter.fee)}`;
+}
+
+function describeSharedRateRule(kind, { t, formatCoins = defaultFormatCoins } = {}) {
+  if (typeof kind !== 'string' || !Object.hasOwn(SHARED_MOBILITY_RATES, kind)) return '';
+  const rate = SHARED_MOBILITY_RATES[kind];
+  const intervalMin = Math.round(rate.intervalMs / 60_000);
+  const startFare = quoteSharedRideFee(kind, 1);
+  if (startFare === null) return '';
+
+  const parts = [];
+  if (rate.minimumFee > 0) {
+    parts.push(`${tr('最低', 'Min', t)} ${formatCoins(startFare)}`);
+    parts.push(`${tr('每', 'Every', t)} ${intervalMin} ${tr('分钟', 'min', t)} ${formatCoins(rate.intervalFee)}`);
+  } else {
+    parts.push(`${tr('起步', 'Start', t)} ${formatCoins(startFare)} (${tr('含', 'incl.', t)} ${intervalMin} ${tr('分钟', 'min', t)})`);
+    parts.push(`${tr('续费', 'Then', t)} ${formatCoins(rate.intervalFee)}/${intervalMin}${tr('分钟', ' min', t)}`);
+  }
+  if (rate.perKm > 0) {
+    parts.push(`${tr('里程费', 'Mileage', t)} ${formatCoins(rate.perKm)}/km`);
+  }
+  return parts.join(' · ');
+}
+
+/**
+ * Updates elapsed duration and estimated fare in-place without rebuilding the sheet.
+ */
+export function updateSharedRideMeter(sheet, { sharedRide = null, nowMs } = {}) {
+  if (!sheet || !sharedRide || sharedRide.rideId == null) return false;
+  const binding = SHARED_RIDE_METERS.get(sheet);
+  if (!binding) return false;
+  const incomingId = String(sharedRide.rideId);
+  if (!binding.rideId || binding.rideId !== incomingId) return false;
+  const meter = computeSharedRideMeterData(sharedRide, nowMs);
+  if (!meter) return false;
+  applyMeterText(binding.durationEl, binding.feeEl, meter, {
+    t: binding.t,
+    formatCoins: binding.formatCoins,
+  });
+  return true;
+}
+
 /**
  * Builds the shared-ride & dealership pickup sheet element using pure DOM APIs.
  */
@@ -118,11 +203,106 @@ export function buildSharedRideSheet(doc, {
   candidate = null,
   nearShop = false,
   selected,
+  mobility = null,
+  sharedRide = null,
+  nowMs,
+  busy = false,
   t,
   formatCoins = defaultFormatCoins,
   onRide,
   onDealerPickup,
+  onPark,
 } = {}) {
+  const isRiding = Boolean(
+    mobility && ((typeof mobility.mode === 'string' && mobility.mode !== 'walk') || mobility.riding === true)
+  );
+  if (isRiding) {
+    const hasSharedRide = Boolean(
+      sharedRide &&
+      typeof sharedRide.kind === 'string' &&
+      Object.hasOwn(SHARED_MOBILITY_RATES, sharedRide.kind)
+    );
+    const card = createEl(doc, 'section', 'v7-mobility-card v7-mobility-shared');
+    card.dataset.sheet = 'shared-ride';
+    card.dataset.mode = hasSharedRide ? 'riding-shared' : 'riding-owned';
+    if (hasSharedRide && sharedRide.rideId != null) {
+      card.dataset.rideId = String(sharedRide.rideId);
+    }
+
+    const activeKind = hasSharedRide ? sharedRide.kind : (mobility.vehicleKind || 'bike');
+    const head = createEl(doc, 'header', 'v7-mobility-head');
+    const icon = createVehicleIcon(doc, activeKind);
+    const titleText = hasSharedRide
+      ? translateExisting(sharedRide.label ?? sharedRide.name ?? SHARED_MOBILITY_RATES[sharedRide.kind]?.name ?? '共享车辆', t)
+      : translateExisting(mobility.label ?? mobility.name ?? vehicleSpec(mobility.vehicleKind)?.name ?? '自有车辆', t);
+    const title = createEl(doc, 'h3', 'v7-mobility-title', titleText);
+    const statusPill = createEl(doc, 'span', 'v7-mobility-pill', tr('骑行中', 'Riding', t));
+    statusPill.dataset.status = 'riding';
+    head.append(icon, title, statusPill);
+    card.append(head);
+
+    const meta = createEl(doc, 'div', 'v7-mobility-meta');
+    if (hasSharedRide) {
+      const meter = computeSharedRideMeterData(sharedRide, nowMs);
+      const meterEl = createEl(doc, 'p', 'v7-mobility-stats v7-mobility-num');
+      meterEl.dataset.sharedRideMeter = 'true';
+      const durationEl = createEl(doc, 'span', 'v7-mobility-duration');
+      durationEl.dataset.rideDuration = 'true';
+      const sepEl = createEl(doc, 'span', '', ' · ');
+      const feeEl = createEl(doc, 'span', 'v7-mobility-fee');
+      feeEl.dataset.rideFee = 'true';
+      if (meter) {
+        applyMeterText(durationEl, feeEl, meter, { t, formatCoins });
+      }
+      meterEl.append(durationEl, sepEl, feeEl);
+      meta.append(meterEl);
+
+      const rateRule = describeSharedRateRule(sharedRide.kind, { t, formatCoins });
+      if (rateRule) {
+        meta.append(createEl(doc, 'p', 'v7-mobility-billing v7-mobility-num', rateRule));
+      }
+
+      if (sharedRide.rideId != null) {
+        SHARED_RIDE_METERS.set(card, {
+          rideId: String(sharedRide.rideId),
+          durationEl,
+          feeEl,
+          t,
+          formatCoins,
+        });
+      }
+    } else {
+      meta.append(createEl(
+        doc,
+        'p',
+        'v7-mobility-billing v7-mobility-num',
+        tr('自有车辆 · 免费骑行', 'Owned · Free ride', t)
+      ));
+    }
+    card.append(meta);
+
+    const actions = createEl(doc, 'div', 'v7-mobility-actions');
+    const parkLabel = hasSharedRide
+      ? (busy ? tr('正在还车…', 'Returning…', t) : tr('停车还车', 'Park & Return', t))
+      : (busy ? tr('正在停车…', 'Parking…', t) : tr('停车', 'Park', t));
+    const parkBtn = createEl(doc, 'button', 'v7-mobility-primary', parkLabel);
+    parkBtn.type = 'button';
+    parkBtn.dataset.mobilityAction = 'park';
+    parkBtn.disabled = Boolean(busy);
+    if (busy) {
+      parkBtn.setAttribute('aria-busy', 'true');
+    }
+    if (typeof onPark === 'function') {
+      parkBtn.onclick = () => {
+        if (busy) return;
+        onPark();
+      };
+    }
+    actions.append(parkBtn);
+    card.append(actions);
+    return card;
+  }
+
   const hasVehicle = Boolean(candidate?.vehicleKind);
   const card = createEl(doc, 'section', 'v7-mobility-card v7-mobility-shared');
   card.dataset.sheet = 'shared-ride';
@@ -157,13 +337,16 @@ export function buildSharedRideSheet(doc, {
       meta.append(createEl(doc, 'p', 'v7-mobility-stats v7-mobility-num', details.join(' · ')));
     }
     const billingSource = candidate.quote ?? candidate.billing;
-    const billingText = billingSource
-      ? describeBilling(billingSource, t)
-      : candidate.shared === false
-        ? tr('自有车辆 · 免费骑行', 'Owned · Free ride', t)
-        : Number.isFinite(candidate.hourlyRate)
-          ? `${formatCoins(candidate.hourlyRate)}/${tr('小时', 'hr', t)}`
-          : tr('按平台计费规则结算', 'Standard shared rate', t);
+    const sharedRateKind = resolveSharedRateKind(candidate);
+    const billingText = candidate.shared === false
+      ? tr('自有车辆 · 免费骑行', 'Owned · Free ride', t)
+      : sharedRateKind
+        ? describeSharedRateRule(sharedRateKind, { t, formatCoins })
+        : billingSource
+          ? describeBilling(billingSource, t)
+          : Number.isFinite(candidate.hourlyRate)
+            ? `${formatCoins(candidate.hourlyRate)}/${tr('小时', 'hr', t)}`
+            : tr('按实际计费规则结算', 'Billed at standard rate', t);
     meta.append(createEl(doc, 'p', 'v7-mobility-billing v7-mobility-num', billingText));
   } else {
     meta.append(createEl(
@@ -186,9 +369,15 @@ export function buildSharedRideSheet(doc, {
   );
   primaryBtn.type = 'button';
   primaryBtn.dataset.mobilityAction = 'ride';
-  primaryBtn.disabled = !hasVehicle;
+  primaryBtn.disabled = !hasVehicle || Boolean(busy);
+  if (busy && hasVehicle) {
+    primaryBtn.setAttribute('aria-busy', 'true');
+  }
   if (typeof onRide === 'function') {
-    primaryBtn.onclick = () => onRide(candidate);
+    primaryBtn.onclick = () => {
+      if (busy) return;
+      onRide(candidate);
+    };
   }
   actions.append(primaryBtn);
 
@@ -196,8 +385,13 @@ export function buildSharedRideSheet(doc, {
     const dealerBtn = createEl(doc, 'button', 'v7-mobility-secondary', tr('车行提车', 'Dealership Pickup', t));
     dealerBtn.type = 'button';
     dealerBtn.dataset.mobilityAction = 'dealer-pickup';
+    dealerBtn.disabled = Boolean(busy);
+    if (busy) dealerBtn.setAttribute('aria-busy', 'true');
     if (typeof onDealerPickup === 'function') {
-      dealerBtn.onclick = () => onDealerPickup();
+      dealerBtn.onclick = () => {
+        if (busy) return;
+        onDealerPickup();
+      };
     }
     actions.append(dealerBtn);
   }
