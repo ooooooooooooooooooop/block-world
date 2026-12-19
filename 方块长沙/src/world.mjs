@@ -1200,7 +1200,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   const defaultCache = chunkCacheLimit(Number(manifest.cacheLimit)||(streamingRenderDetails?undefined:36),mobile);
   const maxCache = mobile?Math.min(defaultCache,mobileProfile.maxChunks):defaultCache;
   const trimFoggedHistory = streamingRenderDetails && !Number(manifest.cacheLimit) && fogCullHistoryChunks;
-  const geometryBudget = (mobile ? 96 : 128)*1024**2;
+  const geometryBudget = (isAppleMobile ? 48 : mobile ? 96 : 128)*1024**2;
   let residentGeometryBytes=0;
   const fogCullMargin = 32;
   const QUALITY_PRESETS = {
@@ -2340,7 +2340,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     }
     const reqChunk = welcomeDirectorConfig.requiredChunk;
     const requiredReady = entries.has(reqChunk) && !failed.has(reqChunk);
-    const lowMemory = Boolean(memoryGovernor?.getSnapshot().stopPrefetch);
+    const lowMemory = (typeof isAppleMobile !== 'undefined' && isAppleMobile) || Boolean(memoryGovernor?.getSnapshot().stopPrefetch);
     return welcomeDirector.getChunkPlan({
       isMobile: mobile,
       requiredReady,
@@ -4886,7 +4886,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       const activeWelcome = welcomePreview
         && canUseWelcomeDirector()
         && welcomeDirector.getReadinessSnapshot().generation === directorGen;
-      const lowMemory = Boolean(memoryGovernor?.getSnapshot().stopPrefetch);
+      const lowMemory = (typeof isAppleMobile !== 'undefined' && isAppleMobile) || Boolean(memoryGovernor?.getSnapshot().stopPrefetch);
       if (!activeWelcome || lowMemory) {
         mobileWelcomeSkylineState.status = 'idle';
         mobileWelcomeSkylineState.nextRetryAt = 0;

@@ -4244,8 +4244,10 @@ function bind(){
   }
   bindStreetActionInput(listen);
   const recovery=$('graphics-recovery');
+  let contextLostCount=0;
   listen($('world'),'webglcontextlost',event=>{
     event.preventDefault();
+    contextLostCount++;
     graphicsPaused=true;
     release();
     cancelAnimationFrame(tickFrame);tickFrame=0;
@@ -4254,7 +4256,20 @@ function bind(){
     recovery.textContent=t('图形上下文丢失，正在恢复。点击刷新页面');
   });
   listen($('world'),'webglcontextrestored',()=>{
-    if(graphicsPaused)recovery.textContent=localizedText({zh:'画面已恢复，刷新页面即可继续。',en:'Graphics recovered. Reload the page to continue.'});
+    if(!graphicsPaused)return;
+    if(contextLostCount<=2){
+      try{
+        world.setQuality?.('low');
+        if(qualitySetting)qualitySetting.value='low';
+        try{localStorage.setItem('block-changsha-quality','low');}catch{}
+      }catch{}
+      graphicsPaused=false;
+      recovery.hidden=true;
+      scheduleTick();
+      showToast(localizedText({zh:'画面已自动恢复（已切至流畅档）',en:'Graphics recovered automatically (switched to Low).'}));
+      return;
+    }
+    recovery.textContent=localizedText({zh:'画面已恢复，刷新页面即可继续。',en:'Graphics recovered. Reload the page to continue.'});
   });
   listen(recovery,'click',()=>{saveProgress();location.reload();});
   for(const [id,action] of [['touch-interact','interact'],['touch-bike','bike'],['touch-photo','camera']]){

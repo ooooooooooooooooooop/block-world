@@ -2712,6 +2712,7 @@ body:has(#welcome:not([hidden])) { position:fixed; inset:0; overflow:hidden; }
   padding:6px 12px 6px 10px; border-radius:var(--v7-radius-pill);
   background:rgba(14,15,19,0.42); border:1px solid var(--v7-line);
   backdrop-filter:blur(var(--v7-blur));
+  white-space:nowrap; flex-shrink:0;
 }
 .home-brand i { color:var(--v7-gold); font-style:normal; font-size:12px; line-height:1; }
 .home-brand b { font-size:14px; font-weight:700; letter-spacing:0.1em; color:#f6f1e7; }
@@ -2799,9 +2800,15 @@ body:has(#welcome:not([hidden])) { position:fixed; inset:0; overflow:hidden; }
   }
   .home-header {
     height:calc(60px + env(safe-area-inset-top));
-    padding:env(safe-area-inset-top) max(18px,env(safe-area-inset-right)) 0 max(18px,env(safe-area-inset-left));
+    gap:6px;
+    padding:env(safe-area-inset-top) max(12px,env(safe-area-inset-right)) 0 max(12px,env(safe-area-inset-left));
   }
-  .home-brand b { font-size:13px; }
+  .home-brand { padding:5px 9px; gap:4px; }
+  .home-brand b { font-size:13px; letter-spacing:0.04em; }
+  .home-brand-city { font-size:11px; letter-spacing:0.04em; }
+  .home-tools { gap:6px; min-width:0; }
+  #welcome .home-tools button { padding:0 10px; font-size:12px; white-space:nowrap; }
+  #welcome #welcome-account { max-width:28vw; }
   #welcome-actions.home-hero {
     left:max(20px,env(safe-area-inset-left));
     right:max(20px,env(safe-area-inset-right));
