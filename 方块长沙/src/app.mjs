@@ -111,7 +111,7 @@ let parentModal=null;
 let graphicsPaused=false;
 let mapFrame=0,tickFrame=0,mapObserver,appSuspended=false;
 let pendingStart=null,startup,firstSpawn,cancelPendingServerEntry;
-let backgroundSystemsPromise=null,unsubscribeGuide=null,unsubscribeRadio=null;
+let backgroundSystemsPromise=null,hudReadyPromise=null,resolveHudReady=null,unsubscribeGuide=null,unsubscribeRadio=null;
 let characterCreator,playerAppearance,resumingJourney=false;
 let savedCharacter=false, newCharacterConfirmed=false;
 let restingBenchId=null,panelRevision=0,districtBoundaries=[],announcedDiscoveries=new Set();
@@ -2071,6 +2071,8 @@ function bindWelcomeStarts(requireAccount){
     startup?.mark('entry-click');
     if(savedCharacter)return continueJourney();
     if(newCharacterConfirmed)return start();
+    // Pre-hydrate spawn chunk while player customizes avatar/name so confirming enters immediately.
+    if(world?.ensureSpawnChunkHydrated)void world.ensureSpawnChunkHydrated().catch(()=>{});
     void openCharacterCreator({enter:true});
   }
   const button=$('start-button');
@@ -2108,11 +2110,11 @@ function enterWorld(){
 async function start(){
   if(session.started||resumingJourney||pendingStart)return;
   if(!world){queueWelcomeEntry('start');return;}
-  if(backgroundSystemsPromise&&(!hud||!journey||!audio)){
+  if((hudReadyPromise||backgroundSystemsPromise)&&(!hud||!journey)){
     resumingJourney=true;
     setWelcomeEntryDisabled(true);
     setWelcomeBootStatus(t('正在准备基础系统…'));
-    try{await backgroundSystemsPromise;}
+    try{await (hudReadyPromise||backgroundSystemsPromise);}
     catch(error){console.error('后台系统初始化失败',error);setWelcomeBootStatus(t('基础系统加载失败，请重试。'));}
     finally{resumingJourney=false;setWelcomeEntryDisabled(false);}
   }
@@ -2144,11 +2146,13 @@ async function start(){
     if(world?.ensureSpawnChunkHydrated){
       setWelcomeEntryDisabled(true);
       setWelcomeBootStatus(t('正在加载出生区块…'));
+      // Exit welcome preview before hydrating spawn chunk so chunk pipeline prioritizes Wuyi Square.
+      world.setWelcomePreview?.(false);
       let hydrated=false;
       try{hydrated=Boolean(await world.ensureSpawnChunkHydrated());}
       catch{hydrated=false;}
       finally{setWelcomeEntryDisabled(false);}
-      if(!hydrated||appSuspended){setWelcomeBootStatus(t('起点地形暂未就绪，请稍后重试。'));toast(t('起点地形暂未就绪，请稍后重试。'),{safety:true});return;}
+      if(!hydrated||appSuspended){world.setWelcomePreview?.(true);setWelcomeBootStatus(t('起点地形暂未就绪，请稍后重试。'));toast(t('起点地形暂未就绪，请稍后重试。'),{safety:true});return;}
       world.scheduleSpawnCameraWarmup?.();
     }
     setWelcomeBootStatus(t('已就绪，正在进入长沙…'));
@@ -2160,11 +2164,11 @@ async function continueJourney(){
   if(!activityAllowed('load_save'))return;
   if(session.started||resumingJourney||pendingStart)return;
   if(!world){queueWelcomeEntry('continue');return;}
-  if(backgroundSystemsPromise&&(!hud||!journey||!audio)){
+  if((hudReadyPromise||backgroundSystemsPromise)&&(!hud||!journey)){
     resumingJourney=true;
     setWelcomeEntryDisabled(true);
     setWelcomeBootStatus(t('正在准备基础系统…'));
-    try{await backgroundSystemsPromise;}
+    try{await (hudReadyPromise||backgroundSystemsPromise);}
     catch(error){console.error('后台系统初始化失败',error);setWelcomeBootStatus(t('基础系统加载失败，请重试。'));}
     finally{resumingJourney=false;setWelcomeEntryDisabled(false);}
   }
@@ -5989,6 +5993,7 @@ async function boot(){try{
  if(world.getState().blocked)throw new Error(world.getState().blocked.message||world.getState().blocked.code||'world-blocked');
  bind();syncLocale();syncWelcomeSave(readProgress());$('start-button').removeAttribute('aria-busy');$('welcome').dataset.bootState='ready';setWelcomeBootStatus('');$('loading').hidden=true;$('welcome').hidden=false;world.setWelcomePreview?.(true);scheduleTick();
  bootOrchestrator=createBootOrchestrator();
+ hudReadyPromise=new Promise(resolve=>{resolveHudReady=resolve;});
  backgroundSystemsPromise=(async()=>{
   bootOrchestrator.registerStage('env-integrity',{
    critical:false,
@@ -6028,7 +6033,7 @@ async function boot(){try{
    },
   });
   bootOrchestrator.registerStage('hud-and-overlays',{
-   dependsOn:['economy-init','audio-lazy'],
+   dependsOn:['economy-init'],
    critical:true,
    run:()=>{
     const stored=readProgress();
@@ -6055,10 +6060,18 @@ async function boot(){try{
     mountV7Overlays();
     syncLocale();
     syncEntryButton();
+    resolveHudReady?.();
+    if(pendingStart){
+     const queued=pendingStart;
+     pendingStart=null;
+     setWelcomeEntryDisabled(false);
+     if(queued==='continue')void continueJourney();else void start();
+    }
     return {ready:true};
    },
   });
   const bootSummary=await bootOrchestrator.runAll();
+  resolveHudReady?.();
   if(!bootSummary.ok){
    const firstCriticalId=bootSummary.failedCritical?.[0];
    const firstErr=firstCriticalId?bootSummary.stages[firstCriticalId]?.error:null;
