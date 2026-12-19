@@ -3925,57 +3925,63 @@ let g4WaterMicroDetailLoading = null;
       if(deck&&!surface.rideBand)surface.rideBand=classifyRideBand({...deck,outdoorPublicArea:true});
     });
     if(sliced)yield;
-    if(welcomePreview&&entry.key!==keyAt(player.x,player.z)){
-      entry.welcomeLite=true;
+    const isWelcomeLite=Boolean(welcomePreview&&entry.key!==keyAt(player.x,player.z));
+    entry.welcomeLite=isWelcomeLite;
+    let scenicFurniture={objects:[],rejected:[]};
+    let priorFurniture=[];
+    let streetLifePlacements=[];
+    let placementIndex=null;
+    if(isWelcomeLite){
       entry.walkSurfaceIndex=null;
       entry.walkBounds=new THREE.Box3();
       entry.furniture??=[];
-      return;
-    }
-    entry.welcomeLite=false;
-    entry.walkSurfaceIndex=createWalkSurfaceIndex(entry.group,{fastWalkExtraction:visualDetails.fastWalkExtraction,compactWalkContacts:visualDetails.compactWalkContacts});
-    entry.walkBounds=new THREE.Box3();
-    const supportBounds=new THREE.Box3(),localSize=new THREE.Vector3();
-    entry.group.traverse(mesh=>{
-      if(!mesh.userData.walkSurface&&!mesh.userData.walkSolid)return;
-      const {geometry,matrixWorld}=mesh;
-      if(!geometry.boundingBox)geometry.computeBoundingBox();
-      const box=geometry.boundingBox;
-      if(box.isEmpty())return;
-      supportBounds.copy(box).applyMatrix4(matrixWorld);
-      localSize.set(Math.max(Math.abs(box.min.x),Math.abs(box.max.x)),Math.max(Math.abs(box.min.y),Math.abs(box.max.y)),Math.max(Math.abs(box.min.z),Math.abs(box.max.z)));
-      const m=matrixWorld.elements,gain=Math.max(Math.abs(m[0])+Math.abs(m[4])+Math.abs(m[8]),Math.abs(m[2])+Math.abs(m[6])+Math.abs(m[10]));
-      entry.walkBounds.union(supportBounds.expandByScalar(.001+Math.max(1,localSize.x,localSize.y,localSize.z)*gain*2**-23));
-    });
-    entry.furniture??=[];entry.furniture.push(...entry.walkSurfaceIndex.obstacles);
-    const scenicFurniture=validateScenicFurniture(entry,heightAt,[
-      ...entry.publicAreas,...entry.elevatedPublicAreas,...protectedFootprints
-    ]);
-    const priorFurniture=[...entry.furniture,...scenicFurniture.objects.flatMap(o=>environmentColliders(o,{baseElevation:o.y}))];
-    entry.environmentEvidence.scenicRejected=scenicFurniture.rejected;
-    entry.furnitureIndex=createPlanarIndex(priorFurniture,furnitureBounds);
-    entry.buildingIndex=createPlanarIndex(entry.buildings,outlineBounds);
-    const streetLifePlacements=[];
-    const placementIndex=createPlacementIndex({roads:entry.roads,areas:entry.publicAreas,water:entry.water,paths:entry.walkConnections});
-    for(const spot of streetLife.forChunk(entry,size)){
-      const y=streetLifePlacement(spot,{
-        roads:entry.roads,areas:entry.publicAreas,water:entry.water,heightAt,paths:entry.walkConnections,
-        placementIndex,
-        blocked:(x,z,height)=>buildingAt(entry,x,z,height,ACTOR_BODY)||hitsFurniture(entry,x,z,height,ACTOR_BODY),
+      priorFurniture=[...entry.furniture];
+      entry.furnitureIndex=createPlanarIndex(priorFurniture,furnitureBounds);
+      entry.buildingIndex=createPlanarIndex(entry.buildings,outlineBounds);
+    }else{
+      entry.walkSurfaceIndex=createWalkSurfaceIndex(entry.group,{fastWalkExtraction:visualDetails.fastWalkExtraction,compactWalkContacts:visualDetails.compactWalkContacts});
+      entry.walkBounds=new THREE.Box3();
+      const supportBounds=new THREE.Box3(),localSize=new THREE.Vector3();
+      entry.group.traverse(mesh=>{
+        if(!mesh.userData.walkSurface&&!mesh.userData.walkSolid)return;
+        const {geometry,matrixWorld}=mesh;
+        if(!geometry.boundingBox)geometry.computeBoundingBox();
+        const box=geometry.boundingBox;
+        if(box.isEmpty())return;
+        supportBounds.copy(box).applyMatrix4(matrixWorld);
+        localSize.set(Math.max(Math.abs(box.min.x),Math.abs(box.max.x)),Math.max(Math.abs(box.min.y),Math.abs(box.max.y)),Math.max(Math.abs(box.min.z),Math.abs(box.max.z)));
+        const m=matrixWorld.elements,gain=Math.max(Math.abs(m[0])+Math.abs(m[4])+Math.abs(m[8]),Math.abs(m[2])+Math.abs(m[6])+Math.abs(m[10]));
+        entry.walkBounds.union(supportBounds.expandByScalar(.001+Math.max(1,localSize.x,localSize.y,localSize.z)*gain*2**-23));
       });
-      if(y==null)continue;
-      streetLifePlacements.push({spot,y});
-      // Match the roof tiers and the sign frame in street-life.mjs.
-      const roofSlabTop=2.30+spot.depth*.13;
-      const singleTierTop=Math.max(roofSlabTop+.14,2.50);
-      const collider={
-        id:spot.id,kind:'street-life',x:spot.x,z:spot.z,minY:y-.2,
-        maxY:y+({tea:roofSlabTop+.24,tofu:singleTierTop,noodles:singleTierTop,neon:2.95,river:1.2,'scooter-dock':.87}[spot.kind]),
-        halfAlong:spot.width/2,halfAcross:spot.depth/2,alongX:Math.cos(spot.yaw),alongZ:-Math.sin(spot.yaw),
-      };
-      entry.furniture.push(collider);priorFurniture.push(collider);
+      entry.furniture??=[];entry.furniture.push(...entry.walkSurfaceIndex.obstacles);
+      scenicFurniture=validateScenicFurniture(entry,heightAt,[
+        ...entry.publicAreas,...entry.elevatedPublicAreas,...protectedFootprints
+      ]);
+      priorFurniture=[...entry.furniture,...scenicFurniture.objects.flatMap(o=>environmentColliders(o,{baseElevation:o.y}))];
+      entry.environmentEvidence.scenicRejected=scenicFurniture.rejected;
+      entry.furnitureIndex=createPlanarIndex(priorFurniture,furnitureBounds);
+      entry.buildingIndex=createPlanarIndex(entry.buildings,outlineBounds);
+      placementIndex=createPlacementIndex({roads:entry.roads,areas:entry.publicAreas,water:entry.water,paths:entry.walkConnections});
+      for(const spot of streetLife.forChunk(entry,size)){
+        const y=streetLifePlacement(spot,{
+          roads:entry.roads,areas:entry.publicAreas,water:entry.water,heightAt,paths:entry.walkConnections,
+          placementIndex,
+          blocked:(x,z,height)=>buildingAt(entry,x,z,height,ACTOR_BODY)||hitsFurniture(entry,x,z,height,ACTOR_BODY),
+        });
+        if(y==null)continue;
+        streetLifePlacements.push({spot,y});
+        // Match the roof tiers and the sign frame in street-life.mjs.
+        const roofSlabTop=2.30+spot.depth*.13;
+        const singleTierTop=Math.max(roofSlabTop+.14,2.50);
+        const collider={
+          id:spot.id,kind:'street-life',x:spot.x,z:spot.z,minY:y-.2,
+          maxY:y+({tea:roofSlabTop+.24,tofu:singleTierTop,noodles:singleTierTop,neon:2.95,river:1.2,'scooter-dock':.87}[spot.kind]),
+          halfAlong:spot.width/2,halfAcross:spot.depth/2,alongX:Math.cos(spot.yaw),alongZ:-Math.sin(spot.yaw),
+        };
+        entry.furniture.push(collider);priorFurniture.push(collider);
+      }
+      if(streetLifePlacements.length)entry.furnitureIndex=createPlanarIndex(priorFurniture,furnitureBounds);
     }
-    if(streetLifePlacements.length)entry.furnitureIndex=createPlanarIndex(priorFurniture,furnitureBounds);
     const reservesAirOrObjects=(x,z,y,r,height)=>landscape.conflictsWithClearance({x,z,y,dimensions:{height,crownDiameter:r*2}})
       ||landscape.suppressesProxy(x,z,r)||environmentSource?.suppressesProxy(x,z,r)
       ||furnitureSite.suppressesProxy(x,z,r);
@@ -4006,20 +4012,22 @@ let g4WaterMicroDetailLoading = null;
       priorFurniture.push(...gateFeet);
       entry.furnitureIndex=createPlanarIndex(priorFurniture,furnitureBounds);
     }
-    if(sliced)yield;
-    const publicFurniture=buildPublicFurniture(entry,environmentKit,scenicFurniture.objects,{
-      landuse:data.landuse,decorations:entry.streetscape.occupancy,reserved:reservesFurniture,
-      heightAt,roadHeightAt:(x,z,y)=>roadOrTerrainHeight(entry,x,z,y),
-      buildingBlocked:({x,y,z},body)=>buildingAt(entry,x,z,y,body),
-      sweepBlocked:(from,to,body)=>segmentHitsFurniture({furniture:priorFurniture,furnitureIndex:entry.furnitureIndex},
-        from,to,(x,z)=>sweptFootHeight(from,to,x,z,roadOrTerrainHeight(entry,x,z,from.y)),body),
-    });
-    entry.environmentEvidence.authored.push(...publicFurniture.objects.filter(o=>!o.proceduralPublicFurniture));
-    entry.environmentEvidence.batches.push(...publicFurniture.batches);
-    entry.environmentEvidence.interactiveAuthored=publicFurniture.interactiveAuthored;
-    entry.environmentEvidence.publicFurniture={...publicFurniture.diagnostics,
-      objects:publicFurniture.objects.filter(o=>o.proceduralPublicFurniture),batches:publicFurniture.batches};
-    entry.furnitureIndex=createPlanarIndex(entry.furniture,furnitureBounds);
+    if(!isWelcomeLite){
+      if(sliced)yield;
+      const publicFurniture=buildPublicFurniture(entry,environmentKit,scenicFurniture.objects,{
+        landuse:data.landuse,decorations:entry.streetscape.occupancy,reserved:reservesFurniture,
+        heightAt,roadHeightAt:(x,z,y)=>roadOrTerrainHeight(entry,x,z,y),
+        buildingBlocked:({x,y,z},body)=>buildingAt(entry,x,z,y,body),
+        sweepBlocked:(from,to,body)=>segmentHitsFurniture({furniture:priorFurniture,furnitureIndex:entry.furnitureIndex},
+          from,to,(x,z)=>sweptFootHeight(from,to,x,z,roadOrTerrainHeight(entry,x,z,from.y)),body),
+      });
+      entry.environmentEvidence.authored.push(...publicFurniture.objects.filter(o=>!o.proceduralPublicFurniture));
+      entry.environmentEvidence.batches.push(...publicFurniture.batches);
+      entry.environmentEvidence.interactiveAuthored=publicFurniture.interactiveAuthored;
+      entry.environmentEvidence.publicFurniture={...publicFurniture.diagnostics,
+        objects:publicFurniture.objects.filter(o=>o.proceduralPublicFurniture),batches:publicFurniture.batches};
+      entry.furnitureIndex=createPlanarIndex(entry.furniture,furnitureBounds);
+    }
     entry.streetscape.occupancy.length=0;
     if(sliced)yield;
     entry.streetscape.finalizeAccents();
@@ -4030,7 +4038,9 @@ let g4WaterMicroDetailLoading = null;
       if(sliced)yield;
       entry.visibleSurfaceOwnership=resolveVisibleSurfaces(entry.group);
       if(sliced)yield;
-      if(sliced){
+      if(isWelcomeLite){
+        entry.cameraOccluders=[];
+      }else if(sliced){
         entry.cameraOccluders=yield* snapshotCameraOccludersSteps(entry.group);
       }else{
         const occluderIter=snapshotCameraOccludersSteps(entry.group);
@@ -4039,12 +4049,12 @@ let g4WaterMicroDetailLoading = null;
         entry.cameraOccluders=occluderStep.value;
       }
       environment.attachWoodPasses();
-      if(!wuyiKit.isInteriorLoaded()&&wuyiGroup)capturePreMergeWalkSurfaces(entry);
+      if(!isWelcomeLite&&!wuyiKit.isInteriorLoaded()&&wuyiGroup)capturePreMergeWalkSurfaces(entry);
       if(entry.instanceWuyiRelief)instanceFacadeRelief(entry.group,()=>reliefUnitBox??=new THREE.BoxGeometry(1,1,1));
       if(sliced)yield;
       yield* mergeChunkStaticMeshes(entry.group,{volumeTriangles:8192,sliced,fastStaticBatching:visualDetails.fastStaticBatching,
         linearBatchRemoval:visualDetails.linearBatchRemoval,renderPageDomains:renderPagesEnabled});
-      compactDetachedCameraOccluders(entry.cameraOccluders);
+      if(!isWelcomeLite)compactDetachedCameraOccluders(entry.cameraOccluders);
       compactChunkUnbatchedMeshes(entry.group);
     }finally{if(hasDecorations)entry.group.add(decorationRoot);}
     if(entry.facadeReliefPlans?.length){
@@ -4064,6 +4074,7 @@ let g4WaterMicroDetailLoading = null;
       entry.group.add(entry.facadeRelief.root);
       entry.neonTrim=createNeonTrim(entry.facadeRelief.root,entry);
     }
+    if(isWelcomeLite)return;
     const stoolSurface={
       roads:entry.roads,areas:entry.publicAreas,water:entry.water,heightAt,paths:entry.walkConnections,
       placementIndex,

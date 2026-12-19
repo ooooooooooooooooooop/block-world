@@ -16,7 +16,9 @@ test('Stage 3+4: world.mjs builds welcomeLite chunks without gameplay-only walk/
   const world = readFileSync(join(rootDir, 'src', 'world.mjs'), 'utf8');
   const app = readFileSync(join(rootDir, 'src', 'app.mjs'), 'utf8');
   assert.match(world, /const walkSurfaceIndex=entry\.walkSurfaceIndex\?\.within\(\.\.\.box\)\?\?null;/);
-  assert.match(world, /if\(welcomePreview&&entry\.key!==keyAt\(player\.x,player\.z\)\)\{\s*entry\.welcomeLite=true;\s*entry\.walkSurfaceIndex=null;\s*entry\.walkBounds=new THREE\.Box3\(\);\s*entry\.furniture\?\?=\[\];\s*return;\s*\}/);
+  assert.match(world, /const isWelcomeLite=Boolean\(welcomePreview&&entry\.key!==keyAt\(player\.x,player\.z\)\);\s*entry\.welcomeLite=isWelcomeLite;/);
+  assert.match(world, /if\(isWelcomeLite\)\{\s*entry\.cameraOccluders=\[\];/);
+  assert.match(world, /if\(isWelcomeLite\)return;\s*const stoolSurface=/);
   assert.match(world, /if\(!entry\.welcomeLite\)\{\s*spawnNpcs\(entry\);/);
   assert.match(world, /if\(!entry\.welcomeLite&&entry\.streetCorners\?\.length\)streetCorners\.mount\(entry,entry\.streetCorners\);/);
   assert.match(world, /if \(entry\.welcomeLite\)\s*\{/);
