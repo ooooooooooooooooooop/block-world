@@ -2192,6 +2192,7 @@ function enterWorld(){
   trail?.reset();lastWalkPosition=null;arrivalBanner.reset();
   announcedDiscoveries=new Set(Object.keys(journey?.snapshot().discoveries??{}));
   session.start();syncAudioActivity();$('welcome').hidden=true;world.setWelcomePreview?.(false);
+  loadGameplayModules();mountV7Overlays();
   last=performance.now();scheduleTick();
   for(const id of hudIds)$(id).hidden=false;
   hud?.update(world.getState());
@@ -5586,7 +5587,7 @@ function tick(rafTimestamp){
   frameMetrics.recordStage('chunks',0);
   const preTickStreaming=world.getBetaRenderState?.();
   const welcomeAllVisibleReady=preTickStreaming
-    ? Boolean(preTickStreaming.neighborhoodReady && preTickStreaming.welcomeChunksReady)
+    ? Boolean(preTickStreaming.welcomeHeroReady && preTickStreaming.neighborhoodReady && preTickStreaming.welcomeChunksReady)
     : !welcomeStreaming;
   if(!session.started && (welcomeStreaming || !welcomeAllVisibleReady)){
     if(bootPrefetchMachine.phase===BOOT_PHASES.BOOTING){
@@ -5594,7 +5595,10 @@ function tick(rafTimestamp){
     }
     ensureWelcomeBudgetAuth(bootPrefetchMachine.phase);
     const recentFrameMs=frameMetrics.getSnapshot?.().lastFrameMs;
-    const budgetMs=startupBudgetController.computeBudgetMs(frameScheduler,{recentFrameMs});
+    const coverStillOpaque=$('welcome')?.dataset?.sceneReady!=='true';
+    const budgetMs=coverStillOpaque
+      ? 40
+      : startupBudgetController.computeBudgetMs(frameScheduler,{recentFrameMs});
     frameScheduler.drainBudget('chunks',{forceUrgent:true,budgetMs});
   }else if(session.started){
     if(bootPrefetchMachine.phase!==BOOT_PHASES.PLAYING){
@@ -5665,10 +5669,11 @@ function tick(rafTimestamp){
   const welcomeSceneReady=!welcomeStreaming && (welcomeHeroReady || welcomeHeroFallbackReady) && !welcomeStaticCover;
   frameScheduler.runStage('render',()=>{
     const shouldRenderWelcome=!welcomeStaticCover || lastRender===0;
-    if(!document.hidden && !routePanel && shouldRenderWelcome &&
+    const waitingForHiddenHero=!session.started && !welcomeSceneReady && lastRender>0;
+    if(!document.hidden && !routePanel && shouldRenderWelcome && !waitingForHiddenHero &&
        (welcomeNeighborhoodReady || (!waitingForWelcomeNeighborhood && (!panelThrottled || lastRender===0 || now-lastRender>=1000/30)))){
       world.render(now);
-      if(!session.started && !welcomeStaticCover)welcomeFrames++;
+      if(!session.started && !welcomeStaticCover && welcomeSceneReady)welcomeFrames++;
       if(welcomeSceneReady && welcomeFrames>=2 && $('welcome').dataset.sceneReady!=='true'){
         world.setWelcomeCoverRevealed?.(true);
         $('welcome').dataset.sceneReady='true';
@@ -6180,7 +6185,7 @@ async function boot(){try{
    dependsOn:['economy-init'],
    critical:true,
    run:()=>{
-    loadGameplayModules();
+    if(session.started)loadGameplayModules();
     const stored=readProgress();
     journey=createJourney({pois,saved:stored?.journey,legacyVisited:stored?.visited||[],distance:stored?.distanceWalked,distanceRidden:stored?.mobility?.distanceRidden});
     visited=new Set(stored?.visited||[]);
@@ -6202,7 +6207,7 @@ async function boot(){try{
       hud?.updateBuildingPlate?.(null);
      },
     });
-    mountV7Overlays();
+    if(session.started)mountV7Overlays();
     syncLocale();
     syncEntryButton();
     resolveHudReady?.();

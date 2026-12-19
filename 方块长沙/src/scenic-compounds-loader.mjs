@@ -23,7 +23,16 @@ export const COMPOUND_BINDINGS = SCENIC_COMPOUNDS.sites;
 let loaded = false;
 let loadPromise = null;
 let preloadScheduled = false;
+let deferred = false;
 const listeners = new Set();
+
+export function setScenicCompoundsDeferred(flag) {
+  deferred = Boolean(flag);
+}
+
+export function isScenicCompoundsDeferred() {
+  return deferred;
+}
 
 export function isScenicCompoundsLoaded() {
   return loaded;
@@ -76,9 +85,12 @@ function hydrateScenicCompounds(fullData) {
   return SCENIC_COMPOUNDS;
 }
 
-export function ensureScenicCompoundsLoaded(onLoaded) {
-  if (typeof onLoaded === 'function') onScenicCompoundsLoaded(onLoaded);
+export function ensureScenicCompoundsLoaded(onLoaded, options = undefined) {
+  const opts = typeof onLoaded === 'object' && onLoaded !== null ? onLoaded : options;
+  const cb = typeof onLoaded === 'function' ? onLoaded : opts?.onLoaded;
+  if (typeof cb === 'function') onScenicCompoundsLoaded(cb);
   if (loaded) return Promise.resolve(SCENIC_COMPOUNDS);
+  if (deferred && !opts?.force) return Promise.resolve(SCENIC_COMPOUNDS);
   if (!loadPromise) {
     loadPromise = import('./scenic-compounds-data.mjs')
       .then(mod => hydrateScenicCompounds(mod.SCENIC_COMPOUNDS))

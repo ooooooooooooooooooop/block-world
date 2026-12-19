@@ -32,7 +32,7 @@ import {buildGraphAsync, findRouteAsync, routeProjections} from './routes.mjs';
 import {canEnterRoadClass,createVehicleMotionState,stepUniversalVehicle,vehicleFootprintPoints} from './vehicle-motion.mjs';
 import {applyPhotoFilter,normalizePhotoFilter} from './photo-filters.mjs';
 import {compoundRoadProfile,compoundSupportOwners} from './scenic-compounds.mjs';
-import {ensureScenicCompoundsLoaded,hasScenicCompoundOverlap,isScenicCompoundsLoaded} from './scenic-compounds-loader.mjs';
+import {ensureScenicCompoundsLoaded,hasScenicCompoundOverlap,isScenicCompoundsLoaded,setScenicCompoundsDeferred} from './scenic-compounds-loader.mjs';
 import {SCENIC_DATA,scenicAreaFor,scenicOwnsPoi,scenicForestAppearance,scenicDestination,prepareScenicRoutes,registerScenicPlaces,registerCityScenicPlaces,cityScenicDeparture,isScenicArrival,scenicSourceFootways,scenicFootwayElevations} from './scenic-routes.mjs';
 import {createBuildingKit,createBuildingGeometry,buildingSolidFootprint} from './building-facade.mjs';
 import {createFacadeReliefChunk} from './facade-relief.mjs';
@@ -2418,7 +2418,7 @@ let g4WaterMicroDetailLoading = null;
       const [ix,iz]=key.split('_').map(Number);
       const originX=ix*size,originZ=iz*size;
       const modelDep=sourceModelKit.ensureChunk?.(originX,originZ,size);
-      const scenicDep=!isScenicCompoundsLoaded()&&hasScenicCompoundOverlap({key,originX,originZ,terrain:{size}})
+      const scenicDep=!welcomePreview&&!isScenicCompoundsLoaded()&&hasScenicCompoundOverlap({key,originX,originZ,terrain:{size}})
         ?ensureScenicCompoundsLoaded()
         :null;
       const exteriorDep=typeof exteriorResolver.ensureChunk==='function'
@@ -2709,6 +2709,7 @@ let g4WaterMicroDetailLoading = null;
   let bellAt=-Infinity, afterDismount=null, baseFov=camera.fov, bikeFov=0, bikeView=0, suppressJump=false;
   let orbitTarget=STREET_ORBIT_METRES, orbitDistance=STREET_ORBIT_METRES, lastOrbitZoom, cruiseYaw=null;
   let welcomePreview=Boolean(initialWelcomePreview);
+  setScenicCompoundsDeferred(welcomePreview);
   const handlebars=new THREE.InstancedMesh(new THREE.BoxGeometry(),new THREE.MeshBasicMaterial(),6);
   handlebars.name='first-person-bike-handlebars';
   handlebars.visible=false;
@@ -3460,6 +3461,7 @@ let g4WaterMicroDetailLoading = null;
     const sliced=entry.pendingMounts&&useSlicedPipeline;
     const heightAt=sampleTerrain.bind(null,entry);
     const sourceModelGrading=sourceModelKit.prepare(entry,sampleBaseTerrain);
+    entry.scenicCompoundsHydrated=isScenicCompoundsLoaded();
     const precincts=heritageKit.prepare(entry,data,pois,sampleBaseTerrain);
     entry.dryGroundRegions=(entry.heritageSites??[]).flatMap(s=>s.dryGroundRegions??[]);
     const gradingSource={originX:entry.originX,originZ:entry.originZ,terrain:entry.terrain};
@@ -4963,8 +4965,10 @@ let g4WaterMicroDetailLoading = null;
   function maybeLoadMobileWelcomeSkyline() {
     if (disposed || !mobile || !welcomePreview || !canUseWelcomeDirector()) return false;
     const skylineChunk = welcomeDirectorConfig.mobileSkylineChunk;
+    const lowMemory = Boolean(memoryGovernor?.getSnapshot().stopPrefetch);
     const plan = getWelcomeChunkPlan();
-    if (!plan.keepKeys.includes(skylineChunk) || !chunkSources[skylineChunk]) {
+    const parallelAllowed = !lowMemory && (plan.keepKeys.includes(skylineChunk) || inflight.has(welcomeDirectorConfig.requiredChunk) || entries.has(welcomeDirectorConfig.requiredChunk));
+    if (!parallelAllowed || !chunkSources[skylineChunk]) {
       return false;
     }
     if (entries.has(skylineChunk)) {
@@ -7469,6 +7473,7 @@ let g4WaterMicroDetailLoading = null;
     const next=Boolean(active);
     const changed=next!==welcomePreview;
     welcomePreview=next;
+    setScenicCompoundsDeferred(next);
     welcomeDirector.setMode(next ? 'welcome' : 'playing');
     if (changed) {
       resetMobileWelcomeSkylineState({ resetAttempts: true });
@@ -7494,6 +7499,23 @@ let g4WaterMicroDetailLoading = null;
       if (!spawnChunkHydrated && !options?.skipSpawnHydrate) {
         void hydrateSpawnChunk().catch(()=>{});
       }
+      void ensureScenicCompoundsLoaded({ force: true }).then(() => {
+        if (disposed || welcomePreview) return;
+        for (const entry of [...entries.values()]) {
+          if (entry.scenicCompoundsHydrated === false && hasScenicCompoundOverlap(entry)) {
+            const key = entry.key;
+            const retired = frameScheduler
+              ? Promise.resolve(inflight.retire(key)).catch(()=>{})
+              : (detachChunk(entry), Promise.resolve());
+            void retired.then(() => {
+              if (disposed || welcomePreview || entries.has(key)) return;
+              if (neighborhood.has(key) || key === keyAt(player.x, player.z)) {
+                void loadChunkKey(key, false);
+              }
+            });
+          }
+        }
+      }).catch(()=>{});
       void ensureExpansionBridgesLoaded().catch(()=>{});
     }
     syncPlayerVisibility(photoMode?(photoOptions.view||'first'):cameraMode,cameraRig.getEvidence());
