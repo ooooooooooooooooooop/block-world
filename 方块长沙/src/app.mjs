@@ -2095,7 +2095,15 @@ function setWelcomeBootStatus(messageText){
   status.style.opacity=messageText?'1':'0';
 }
 const startupBudgetController=createAdaptiveStartupBudget();
-const isMobileDevice=/Mobi|Android|iPhone|iPad|iPod/i.test(globalThis.navigator?.userAgent??'');
+const isMobileDevice=(()=>{
+  const nav=globalThis.navigator;
+  const isAppleMobile=/iPhone|iPad|iPod/.test(nav?.userAgent??'')||(nav?.platform==='MacIntel'&&nav.maxTouchPoints>1);
+  const isMobileUA=isAppleMobile||(nav?.userAgentData?.mobile??/Android|Mobile/i.test(nav?.userAgent??''));
+  const coarsePointer=globalThis.matchMedia?.('(pointer: coarse)').matches;
+  const shortSidePx=Math.min(globalThis.innerWidth??0,globalThis.innerHeight??0);
+  const hasTouch=(nav?.maxTouchPoints??0)>0;
+  return Boolean(isMobileUA||(coarsePointer&&nav?.maxTouchPoints!==0&&(shortSidePx<=1024||!shortSidePx))||(coarsePointer==null&&hasTouch&&shortSidePx>0&&shortSidePx<=600));
+})();
 const bootPrefetchMachine=createBootPrefetchStateMachine({
   spawnChunkKey:'-3_0',
   isMobile:isMobileDevice,

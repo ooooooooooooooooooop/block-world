@@ -100,6 +100,7 @@ test('portrait welcome camera frames both tall -4_0 tower and Dufu Pavilion insi
 
 test('app skips -3_0 idle prefetch on mobile welcome and gates desktop prefetch on welcomeHeroReady', () => {
   const appSource = readFileSync(join(rootDir, 'src', 'app.mjs'), 'utf8');
+  assert.match(appSource, /coarsePointer.*shortSidePx<=1024/);
   assert.match(appSource, /function driveWelcomeIdlePrefetch\(snap\)\{\s*if\(isMobileDevice\)return;/);
   assert.match(appSource, /else if\(hasValidWelcomeNeighborhood && welcomeHeroReady && streamingStatus\?\.neighborhoodReady\)/);
 });
