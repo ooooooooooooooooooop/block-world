@@ -2383,7 +2383,7 @@ let g4WaterMicroDetailLoading = null;
     }
     const reqChunk = welcomeDirectorConfig.requiredChunk;
     const requiredReady = entries.has(reqChunk) && !failed.has(reqChunk);
-    const lowMemory = (typeof isAppleMobile !== 'undefined' && isAppleMobile) || Boolean(memoryGovernor?.getSnapshot().stopPrefetch);
+    const lowMemory = Boolean(memoryGovernor?.getSnapshot().stopPrefetch);
     return welcomeDirector.getChunkPlan({
       isMobile: mobile,
       requiredReady,
@@ -4431,7 +4431,11 @@ let g4WaterMicroDetailLoading = null;
           const previousSide=material.side;
           try{
             material.side=side;
-            renderer.compile(sample,camera,scene);
+            if(typeof renderer.compileAsync==='function'&&renderer.extensions?.has?.('KHR_parallel_shader_compile')){
+              void Promise.resolve(renderer.compileAsync(sample,camera,scene)).catch(()=>{});
+            }else{
+              renderer.compile(sample,camera,scene);
+            }
           }finally{material.side=previousSide;}
           if(!compiledMaterials.has(material))compiledMaterials.set(material,new Set());
           compiledMaterials.get(material).add(variant);
@@ -4999,7 +5003,7 @@ let g4WaterMicroDetailLoading = null;
       const activeWelcome = welcomePreview
         && canUseWelcomeDirector()
         && welcomeDirector.getReadinessSnapshot().generation === directorGen;
-      const lowMemory = (typeof isAppleMobile !== 'undefined' && isAppleMobile) || Boolean(memoryGovernor?.getSnapshot().stopPrefetch);
+      const lowMemory = Boolean(memoryGovernor?.getSnapshot().stopPrefetch);
       if (!activeWelcome || lowMemory) {
         mobileWelcomeSkylineState.status = 'idle';
         mobileWelcomeSkylineState.nextRetryAt = 0;
@@ -6969,9 +6973,9 @@ let g4WaterMicroDetailLoading = null;
       fov: 45,
     },
     portrait: {
-      position: { x: -3815, y: 47, z: 1468 },
-      target: { x: -3638, y: 39, z: 1252 },
-      fov: 53,
+      position: { x: -3762, y: 46.5, z: 1408 },
+      target: { x: -3670, y: 50, z: 1222 },
+      fov: 62,
     },
   };
   let welcomeSavedState = null;
@@ -8552,13 +8556,15 @@ let g4WaterMicroDetailLoading = null;
   }
   function renderOutdoor(){
     const options=bloomOptions();
-    const reflections=!hdrReflectionsUnavailable&&reflectionTier(options.quality)&&!options.weak&&!options.interior&&
-      Boolean(renderer.extensions?.has?.('EXT_color_buffer_float'));
+    const mobileWelcomeReflection=Boolean(welcomePreview&&mobile);
+    const supportsFloatRender=Boolean(renderer.extensions?.has?.('EXT_color_buffer_float')||renderer.extensions?.has?.('EXT_color_buffer_half_float'));
+    const reflections=!hdrReflectionsUnavailable&&!options.interior&&supportsFloatRender&&((reflectionTier(options.quality)&&!options.weak)||mobileWelcomeReflection);
     const river=reflections?riverVisibility(camera,entries.values(),renderOriginX,renderOriginZ):{coverage:0,waterY:0};
-    riverReflection.prepare({...river,quality:reflections?options.quality:'low',originX:renderOriginX,originZ:renderOriginZ});
+    riverReflection.prepare({...river,quality:reflections?options.quality:'low',mobileWelcome:mobileWelcomeReflection,originX:renderOriginX,originZ:renderOriginZ});
+    const directPlanarReflection=Boolean(mobileWelcomeReflection&&reflections&&river.coverage>0&&(options.quality==='low'||options.weak||!renderer.extensions?.has?.('EXT_color_buffer_float')));
     // The hook is installed only while a river surface is in the frustum.
-    if (reflections && river.coverage>0) removePlanarPass??=selectiveBloom.addPass('afterScene',riverReflection.pass,'planarReflection');
-    else if (removePlanarPass) {removePlanarPass();removePlanarPass=undefined;riverReflection.release();}
+    if (reflections && river.coverage>0 && !directPlanarReflection) removePlanarPass??=selectiveBloom.addPass('afterScene',riverReflection.pass,'planarReflection');
+    else if (removePlanarPass) {removePlanarPass();removePlanarPass=undefined;if(!directPlanarReflection)riverReflection.release();}
     const wet=cityWeather.roadWetness.wetness>0.05;
     const ssr=screenReflections.prepare(options.quality,reflections&&(wet||river.coverage>0));
     if (ssr && !removeSSRPass) {
@@ -8583,6 +8589,9 @@ let g4WaterMicroDetailLoading = null;
       );
     }
     const jitter=taaActive ? g4TaaTiltShift.applyJitter(camera,g4DrawSize.x,g4DrawSize.y) : null;
+    if (directPlanarReflection) {
+      riverReflection.pass({renderer,scene,camera,resolution:g4DrawSize});
+    }
     let post=false;
     try {
       post=farAtmosphere.draw(()=>selectiveBloom.render(scene,camera,{...options,toneMapping:selectedToneMapping(),lutEnabled,
@@ -8603,7 +8612,7 @@ let g4WaterMicroDetailLoading = null;
         pointLightCount:0,
       });
     }
-    if (reflections && !post && selectiveBloom.evidence().reason==='unavailable') {
+    if (reflections && !directPlanarReflection && !post && selectiveBloom.evidence().reason==='unavailable') {
       hdrReflectionsUnavailable=true;
       screenReflections.release();
       riverReflection.release();
@@ -9228,7 +9237,7 @@ let g4WaterMicroDetailLoading = null;
     if (canUseWelcomeDirector() && welcomeSnapshot?.mode === 'welcome') {
       if (mobile) {
         const skylineChunk = welcomeDirectorConfig.mobileSkylineChunk;
-        const lowMemory = (typeof isAppleMobile !== 'undefined' && isAppleMobile) || Boolean(memoryGovernor?.getSnapshot().stopPrefetch);
+        const lowMemory = Boolean(memoryGovernor?.getSnapshot().stopPrefetch);
         const hasSkylineAsset = Boolean(skylineChunk && chunkSources[skylineChunk]);
         if (lowMemory || mobileWelcomeSkylineState.status === 'exhausted' || !hasSkylineAsset) {
           welcomeHeroReady = Boolean(welcomeSnapshot.requiredReady);

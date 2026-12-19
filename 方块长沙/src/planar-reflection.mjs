@@ -2,6 +2,7 @@ import * as THREE from 'three';
 
 const REFLECTION_LAYER = 29;
 export const reflectionTier = quality => quality === 'high' || quality === 'ultra';
+export const resolvePlanarReflectionActive = (quality, { mobileWelcome = false } = {}) => reflectionTier(quality) || Boolean(mobileWelcome);
 
 export function configureMirrorCamera(camera, mirror, waterY) {
   const position = camera.getWorldPosition(new THREE.Vector3());
@@ -136,14 +137,15 @@ export function createPlanarReflection({uniforms, staticMaterials = new Set()}) 
     valid=false;
   }
   function prepare(next) {
-    if (frame && (frame.originX!==next.originX || frame.originZ!==next.originZ || frame.quality!==next.quality)) release();
-    frame=next;
+    const mobileWelcome = Boolean(next.mobileWelcome);
+    if (frame && (frame.originX!==next.originX || frame.originZ!==next.originZ || frame.quality!==next.quality || Boolean(frame.mobileWelcome)!==mobileWelcome)) release();
+    frame={...next,mobileWelcome};
     enabled.value=Number(valid && frame.coverage > 0 && previousCoverage > 0.03 && lastY===frame.waterY);
-    if (!reflectionTier(frame.quality)) release();
+    if (!resolvePlanarReflectionActive(frame.quality,{mobileWelcome:frame.mobileWelcome})) release();
   }
   function pass({renderer,scene,camera,resolution}) {
-    if (!frame || !reflectionTier(frame.quality)) return;
-    const {quality,coverage,waterY}=frame;
+    if (!frame || !resolvePlanarReflectionActive(frame.quality,{mobileWelcome:frame.mobileWelcome})) return;
+    const {quality,coverage,waterY,mobileWelcome}=frame;
     const shouldRender=coverage>0 && previousCoverage>0.03;
     previousCoverage=coverage;
     if (!shouldRender) {
@@ -151,9 +153,11 @@ export function createPlanarReflection({uniforms, staticMaterials = new Set()}) 
       skipNext=false;
       return;
     }
-    const scale=quality==='ultra' ? 0.75 : 0.5;
+    const isMobileWelcomeScale=Boolean(mobileWelcome && !reflectionTier(quality));
+    const scale=isMobileWelcomeScale ? 0.35 : (quality==='ultra' ? 0.75 : 0.5);
     const width=Math.max(1,Math.round(resolution.x*scale)), height=Math.max(1,Math.round(resolution.y*scale));
-    if (quality==='high' && skipNext && lastY===waterY && target?.width===width && target.height===height) {
+    const shouldSkipHalfRate=quality==='high' || isMobileWelcomeScale;
+    if (shouldSkipHalfRate && skipNext && lastY===waterY && target?.width===width && target.height===height) {
       skipNext=false;
       return;
     }
@@ -179,7 +183,7 @@ export function createPlanarReflection({uniforms, staticMaterials = new Set()}) 
       uniforms.uPlanarHeight.value=waterY;
       lastY=waterY;
       valid=true;
-      skipNext=quality==='high';
+      skipNext=shouldSkipHalfRate;
     } finally {
       for (const [object,mask] of changed) object.layers.mask=mask;
       shadow.autoUpdate=autoShadow;

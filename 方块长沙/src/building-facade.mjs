@@ -480,13 +480,37 @@ export function resolveFacadeHeightBand(heightMeters){
   if(heightMeters<40)return 'mid';
   return 'high';
 }
-function buildSwatchGlsl(channel){
-  const cases=FACADE_SWATCHES.map((entry,index)=>{
-    const [r,g,b]=entry[channel];
-    return `  if (swatch == ${index}u) return vec3(${r.toFixed(3)}, ${g.toFixed(3)}, ${b.toFixed(3)});`;
-  }).join('\n');
-  return `vec3 citySwatch_${channel}(uint swatch) {\n${cases}\n  return vec3(1.0);\n}`;
+let sharedSwatchLut=null;
+export function getFacadeSwatchLut(){
+  if(sharedSwatchLut)return sharedSwatchLut;
+  const width=FACADE_SWATCHES.length;
+  const height=3;
+  const data=new Float32Array(width*height*4);
+  const channels=['wall','glass','frame'];
+  for(let y=0;y<height;y++){
+    const channel=channels[y];
+    for(let x=0;x<width;x++){
+      const [r,g,b]=FACADE_SWATCHES[x][channel];
+      const offset=(y*width+x)*4;
+      data[offset]=r;
+      data[offset+1]=g;
+      data[offset+2]=b;
+      data[offset+3]=1.0;
+    }
+  }
+  const texture=new THREE.DataTexture(data,width,height,THREE.RGBAFormat,THREE.FloatType);
+  texture.minFilter=THREE.NearestFilter;
+  texture.magFilter=THREE.NearestFilter;
+  texture.generateMipmaps=false;
+  texture.wrapS=THREE.ClampToEdgeWrapping;
+  texture.wrapT=THREE.ClampToEdgeWrapping;
+  texture.colorSpace=THREE.NoColorSpace;
+  texture.needsUpdate=true;
+  texture.userData.worldShared=true;
+  sharedSwatchLut=texture;
+  return texture;
 }
+const FACADE_SWATCH_MAX_INDEX=FACADE_SWATCHES.length-1;
 
 const glslFloat=n=>n.toFixed(9).replace(/0+$/, '').replace(/\.$/, '.0');
 const glslVec=rgb=>`vec3(${rgb.map(glslFloat).join(', ')})`;
@@ -730,6 +754,7 @@ export function useFacadeAtlas(material,{layers,palette,rows=FACADE_ATLAS.rows,e
       shader.uniforms.cityFacadeColorStrength=cityFacadeColorStrength;
       shader.uniforms.cityFacadeNightStrength=cityFacadeNightStrength;
       shader.uniforms.cityCommercialNightBoost=cityCommercialNightBoost;
+      shader.uniforms.citySwatchLut={value:getFacadeSwatchLut()};
     }
     const varyings='varying vec3 vCityWall; varying vec3 vCityGlass; varying vec3 vCityFrame; varying vec3 vCityRoof; varying float vCityPalette;\n';
     const enhancedVaryings=enhanced?'flat varying highp uvec2 vCityFacadeMeta; flat varying float vCityFacadeWall; flat varying highp uint vCityOfficeMarker;\n':'';
@@ -780,9 +805,10 @@ export function useFacadeAtlas(material,{layers,palette,rows=FACADE_ATLAS.rows,e
     const emissiveHeader=hasEmissiveMap?'uniform sampler2D cityEmissiveMap; uniform float cityNightGlow;\n':'uniform float cityNightGlow;\n';
     const enhancedHeader=enhanced?`uniform float cityFacadeColorStrength; uniform float cityFacadeNightStrength; uniform float cityCommercialNightBoost;
 uniform float uFacadeVisualQuality;
-${buildSwatchGlsl('wall')}
-${buildSwatchGlsl('glass')}
-${buildSwatchGlsl('frame')}
+uniform sampler2D citySwatchLut;
+vec3 citySwatch_wall(uint swatch) { return texelFetch(citySwatchLut, ivec2(min(int(swatch), ${FACADE_SWATCH_MAX_INDEX}), 0), 0).rgb; }
+vec3 citySwatch_glass(uint swatch) { return texelFetch(citySwatchLut, ivec2(min(int(swatch), ${FACADE_SWATCH_MAX_INDEX}), 1), 0).rgb; }
+vec3 citySwatch_frame(uint swatch) { return texelFetch(citySwatchLut, ivec2(min(int(swatch), ${FACADE_SWATCH_MAX_INDEX}), 2), 0).rgb; }
 float cityFacadeSeam(float phase, float width) {
   return 1.0 - smoothstep(0.0, width, abs(fract(phase + 0.5) - 0.5));
 }
@@ -1363,7 +1389,7 @@ vec3 citySignColor(highp uint wallSeed, bool emission) {
     }
   };
   material.customProgramCacheKey=()=>enhanced
-    ?`city-facade-atlas-${BUILDING_ASSETS.version}-wall-plan-2-wave4-material-roles-${BUILDING_MATERIAL_VERSION}${glassSky?'-sky-relief-1':''}-enhanced-3-emissive-${hasEmissiveMap?1:0}${contactLook?'-contact-1':''}${referencePalette?'-procedural-2':''}`
+    ?`city-facade-atlas-${BUILDING_ASSETS.version}-wall-plan-2-wave4-material-roles-${BUILDING_MATERIAL_VERSION}${glassSky?'-sky-relief-1':''}-lut-1-enhanced-3-emissive-${hasEmissiveMap?1:0}${contactLook?'-contact-1':''}${referencePalette?'-procedural-2':''}`
     :`city-facade-atlas-${BUILDING_ASSETS.version}-wall-plan-2-material-roles-${BUILDING_MATERIAL_VERSION}-emissive-${hasEmissiveMap?1:0}${contactLook?'-contact-1':''}`;
   if(contactLook)material.defaultAttributeValues={facadeContactHeight:[0]};
   material.userData.bloomRole='facade';
