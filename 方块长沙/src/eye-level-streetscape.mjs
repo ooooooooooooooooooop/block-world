@@ -743,9 +743,21 @@ export function addEyeLevelStreetscape(entry, {accents, heightAt, surfaceAt, res
 
   const heritageBuildings = (entry.heritageSites ?? [])
     .filter(site=>site.owner===entry.key && site.id==='taiping-historic-street')
-    .flatMap(site=>site.floors.flatMap(f=>f.regions.map(r=>({id:f.id,polygon:r.polygon,height:6,baseY:f.y}))));
+    .flatMap(site=>{
+      const floors=(site.floors??[]).filter(f=>Number.isFinite(f.y));
+      if(!floors.length)return [];
+      const groundLevelY=Math.min(...floors.map(f=>f.y));
+      const siteTopY=Number.isFinite(site.topY)?site.topY:null;
+      return floors
+        .filter(f=>f.y<=groundLevelY+0.5)
+        .flatMap(f=>f.regions.map(r=>{
+          const maxY=Number.isFinite(f.maxY)?f.maxY:siteTopY;
+          const height=Number.isFinite(maxY)&&maxY>f.y?maxY-f.y:null;
+          return height!=null?{id:f.id,polygon:r.polygon,height,baseY:f.y,maxY}:null;
+        }).filter(Boolean));
+    });
   for (const building of historic.length ? [...heritageBuildings,...entry.buildings ?? []] : []) {
-    if (building.height < 4.3 || building.polygon.length < 3) continue;
+    if (building.noStreetscape || !(building.height >= 4.3) || building.polygon.length < 3) continue;
     for (const wall of sourceFacadeWalls([building.polygon])) {
       const {a,b,tx,tz,nx,nz,length} = wall;
       if (length < 2.8) continue;
@@ -757,6 +769,13 @@ export function addEyeLevelStreetscape(entry, {accents, heightAt, surfaceAt, res
       const floorSamples = [-1.1,0,1.1].flatMap(u=>[.06,.6,1.12].map(v=>groundAt(x+tx*u+nx*v,z+tz*u+nz*v)));
       if (!floorSamples.every(Number.isFinite)) continue;
       const floor = Math.max(building.baseY??-Infinity,...floorSamples);
+      const wallTopY = Number.isFinite(building.maxY)
+        ? building.maxY
+        : (Number.isFinite(building.topY)
+          ? building.topY
+          : (Number.isFinite(building.baseY) ? building.baseY : Math.min(...floorSamples)) + building.height);
+      // Only mount overhead lantern beams & bracket signs when the physical wall top reaches above the beam (floor + 4.15m).
+      if (!(wallTopY >= floor + 4.15)) continue;
       if (reserved?.(x+nx*.55,z+nz*.55,floor+2.95,1.35,1.35,'overhead')) continue;
       const box = boxFrame(x,floor,z,tx,tz,nx,nz);
       const first=batches.length;

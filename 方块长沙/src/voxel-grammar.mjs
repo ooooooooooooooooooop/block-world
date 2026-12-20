@@ -247,6 +247,10 @@ const VOXEL_EDGE_FRAGMENT_BODY = /* glsl */`
   float voxelDistFade = 1.0 - smoothstep(uVoxelFadeEnd * 0.55, max(uVoxelFadeEnd, 1.0), voxelCamDist);
   float voxelBevel = voxelEdgeCrease.x * uVoxelBevelStrength * voxelDistFade;
   float voxelCrease = voxelEdgeCrease.y * uVoxelCreaseDarken * voxelDistFade;
+  #ifdef CITY_FACADE_VOXEL_MASK
+  voxelBevel *= cityVoxelGridMask;
+  voxelCrease *= cityVoxelGridMask;
+  #endif
 
   reflectedLight.indirectDiffuse *= (1.0 - voxelCrease);
   reflectedLight.directDiffuse *= (1.0 - 0.55 * voxelCrease);

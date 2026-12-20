@@ -1823,14 +1823,33 @@ body[data-touch] #touch-look {
   box-shadow:0 4px 18px #07141b55;
 }
 body[data-play-mode="explore"][data-panel=""]:not(.photo-mode) #hud-balance {
-  display:block;
+  display:inline-flex;
+  align-items:center;
+  gap:4px;
   top:max(12px, env(safe-area-inset-top));
-  padding:6px 11px;
+  padding:6px 12px;
   border-radius:999px;
   font-size:13px;
   font-weight:700;
   font-variant-numeric:tabular-nums;
   white-space:nowrap;
+}
+#hud-balance::before {
+  content:"¥";
+  color:#efc571;
+  font-weight:800;
+}
+#hud-balance #wallet-balance {
+  position:static;
+  top:auto;
+  right:auto;
+  padding:0;
+  min-width:0;
+  font-size:inherit;
+  line-height:inherit;
+  color:inherit;
+  background:transparent;
+  border-radius:0;
 }
 body[data-play-mode="explore"][data-panel=""]:not(.photo-mode) #hud-sound-button {
   display:inline-flex;

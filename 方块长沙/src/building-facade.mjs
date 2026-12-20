@@ -876,6 +876,9 @@ vec3 citySignColor(highp uint wallSeed, bool emission) {
         ${cityMicroReliefGLSL}
       `);
     }
+    if(enhanced){
+      shader.fragmentShader='#define CITY_FACADE_VOXEL_MASK 1\n'+shader.fragmentShader;
+    }
     const mapChunk=THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )','cityFacadeColour');
     if(!enhanced){
       const sample=layer=>`textureGrad(cityRoleLayers, vec3(cityFacadeUv, ${layer}.0), cityFacadeDx, cityFacadeDy)`;
@@ -974,6 +977,9 @@ vec3 citySignColor(highp uint wallSeed, bool emission) {
         cityRoofSample = textureGrad(cityRoleLayers, vec3(cityFacadeUv, 3.0), cityFacadeDx, cityFacadeDy);
       }
       float cityGlassCoverage = cityGlassSample.a;
+      float cityVoxelGridMask = vCityFacadeWall > 0.5
+        ? (1.0 - smoothstep(0.05, 0.35, cityGlassCoverage)) * (cityFiltered ? 0.12 : 1.0)
+        : 0.25;
       uint cityVisual = uint(floor(fract(vFacadeTile) * ${FACADE_VISUAL_TILE_SCALE}.0 + 0.5));
       ${glassSky?`vec3 cityRoomView = citySafeDirection(vViewPosition);
       #ifdef FLAT_SHADED
@@ -1389,7 +1395,7 @@ vec3 citySignColor(highp uint wallSeed, bool emission) {
     }
   };
   material.customProgramCacheKey=()=>enhanced
-    ?`city-facade-atlas-${BUILDING_ASSETS.version}-wall-plan-2-wave4-material-roles-${BUILDING_MATERIAL_VERSION}${glassSky?'-sky-relief-1':''}-lut-1-enhanced-3-emissive-${hasEmissiveMap?1:0}${contactLook?'-contact-1':''}${referencePalette?'-procedural-2':''}`
+    ?`city-facade-atlas-${BUILDING_ASSETS.version}-wall-plan-2-wave4-material-roles-${BUILDING_MATERIAL_VERSION}${glassSky?'-sky-relief-1':''}-lut-1-vmask-1-enhanced-3-emissive-${hasEmissiveMap?1:0}${contactLook?'-contact-1':''}${referencePalette?'-procedural-2':''}`
     :`city-facade-atlas-${BUILDING_ASSETS.version}-wall-plan-2-material-roles-${BUILDING_MATERIAL_VERSION}-emissive-${hasEmissiveMap?1:0}${contactLook?'-contact-1':''}`;
   if(contactLook)material.defaultAttributeValues={facadeContactHeight:[0]};
   material.userData.bloomRole='facade';
