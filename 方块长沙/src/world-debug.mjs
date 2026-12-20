@@ -1,4 +1,45 @@
-export function createWorldDebug(context){return {
+export function createWorldDebug(context){
+  const getRenderStats=()=>{
+    let pointLights=0,visiblePointLights=0;
+    if(typeof context.scene?.traverse==='function'){
+      context.scene.traverse(obj=>{
+        if(!obj||!obj.isPointLight)return;
+        pointLights+=1;
+        let visible=obj.visible!==false,parent=obj.parent;
+        while(visible&&parent){
+          if(parent.visible===false)visible=false;
+          parent=parent.parent;
+        }
+        if(visible)visiblePointLights+=1;
+      });
+    }
+    const px=Number(context.player?.x),pz=Number(context.player?.z);
+    const entry=Number.isFinite(px)&&Number.isFinite(pz)&&typeof context.findEntry==='function'?context.findEntry(px,pz):null;
+    let chunkKey=entry?.key??null;
+    if(chunkKey===null&&Number.isFinite(px)&&Number.isFinite(pz)&&Number.isFinite(context.size)&&context.size>0){
+      chunkKey=`${Math.floor(px/context.size)}_${Math.floor(pz/context.size)}`;
+    }
+    let groundY=Number.isFinite(context.player?.groundY)?context.player.groundY:null;
+    if(groundY===null&&Number.isFinite(px)&&Number.isFinite(pz)){
+      const sampled=typeof context.walkingSurface==='function'
+        ? context.walkingSurface(entry,px,pz,context.player?.y)
+        : (typeof context.sampleTerrain==='function'?context.sampleTerrain(entry,px,pz):null);
+      if(Number.isFinite(sampled))groundY=sampled;
+    }
+    const cameraY=Number(context.camera?.position?.y);
+    const cameraClearance=Number.isFinite(cameraY)&&Number.isFinite(groundY)?Number((cameraY-groundY).toFixed(4)):null;
+    return {
+      calls:Number(context.renderer?.info?.render?.calls??0),
+      triangles:Number(context.renderer?.info?.render?.triangles??0),
+      pointLights,
+      visiblePointLights,
+      activeChunks:Number(context.entries?.size??0),
+      chunkKey,
+      groundY,
+      cameraClearance,
+    };
+  };
+  const debug={
     getScenicArrival:context.getScenicArrival,
     getTravelState:context.getTravelState,
     getSignalTraffic:context.traffic.signalVehicles,
@@ -62,7 +103,15 @@ export function createWorldDebug(context){return {
     getQuality:()=>context.qualityMode,
     getPhotoResumeFov:()=>context.photoAim?.resumeFov??context.baseFov,
     getLastCapture:context.getLastCapture
-  };}
+  };
+  Object.defineProperty(debug,'getRenderStats',{
+    value:getRenderStats,
+    enumerable:false,
+    writable:false,
+    configurable:false,
+  });
+  return debug;
+}
 
 export function exposeWorldDebug(controls,context){
   const debug=createWorldDebug(context);
@@ -70,6 +119,12 @@ export function exposeWorldDebug(controls,context){
     value:()=>({Vector3:context.THREE.Vector3,Box3:context.THREE.Box3,scene:context.scene}),
   });
   Object.defineProperty(controls,'debug',{value:debug});
+  Object.defineProperty(controls,'getRenderStats',{
+    value:()=>debug.getRenderStats(),
+    enumerable:false,
+    writable:false,
+    configurable:false,
+  });
   // @deprecated Keep top-level aliases for one release, including the two legacy probes.
   for(const name of Object.keys(debug))controls[name]=(...args)=>debug[name](...args);
   return controls;

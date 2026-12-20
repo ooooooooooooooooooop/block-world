@@ -144,6 +144,7 @@ import { createChunkDecodeStepper } from './chunk-worker.mjs';
 import { advanceHour, blendPreset, cityShadowMode, presetClock, readClock, realtimeClock, realtimeHourFromDate, PRESET_HOURS, wrapHour } from './time-of-day.mjs';
 import {createLandmark,setLandmarkTime,createMuseumExterior,MUSEUM_POI_IDS} from './landmarks.mjs';
 import {createSourceModelKit} from './source-model-sites.mjs';
+import {createNonGeoPropKit} from './nongeo-props.mjs';
 import {createHeritageKit,HERITAGE_ASSEMBLY_VERSION} from './heritage-kit.mjs';
 import {precinctGroundOpenings} from './heritage-precinct.mjs';
 import {createSiteGrading,heritageGradingFields} from './site-grading.mjs';
@@ -2039,6 +2040,20 @@ let g4WaterMicroDetailLoading = null;
     skylineData,
     surfaces.loadExternalTextures().catch(e=>{console.warn('外部材质未加载：',e.message);return {loaded:0,fallback:true};}),
   ]);
+  const nonGeoPropStart=(()=>{
+    const rawStart=manifest.start??null;
+    if(!rawStart)return null;
+    return inWuyi(rawStart.x,rawStart.z)?{...rawStart,...wuyiStart}:rawStart;
+  })();
+  const nonGeoPropKit=createNonGeoPropKit({
+    anisotropy:Math.min(4,renderer.capabilities.getMaxAnisotropy()),
+    start:nonGeoPropStart,
+    chunkSize:size,
+    defer:true,
+    onCollidersChanged:entry=>{
+      if(entry?.furniture)entry.furnitureIndex=createPlanarIndex(entry.furniture,furnitureBounds);
+    },
+  });
   const farSkyline=loadedSkyline?createFarSkyline(farAtmosphere.scene,loadedSkyline):null;
   if(farSkyline)farAtmosphere.add(farSkyline.mesh);
   const wetGround = {texture:'ground',...lighting.facadeSkyUniforms};
@@ -3944,6 +3959,7 @@ let g4WaterMicroDetailLoading = null;
     }
     if(sliced)yield;
     sourceModelKit.decorate(entry,heightAt);
+    nonGeoPropKit.decorate(entry,heightAt);
     if(sliced)yield;
     prepareScenicRoutes(entry,streetSurface);
      const accessMaterials={floor:surfaceMaterial({texture:'paving'}),metal:surfaceMaterial({texture:'paving'}),glass:bridgeStructureMaterials.rail,light:bridgeStructureMaterials.rail,hedge:surfaceMaterial({texture:'grass',color:0x8da578})};
@@ -4269,7 +4285,7 @@ let g4WaterMicroDetailLoading = null;
     disposePreMergeWalkSurfaces(entry);
     entry.ambienceRegions?.dispose();entry.walkSurfaceIndex?.dispose();buildingDirectory.evictChunk(entry.key);placeBindings.release(entry.key);
     metroNightGlowUpdaters.delete(entry.key);
-    wuyiKit.releaseEntry(entry);sourceModelKit.releaseEntry(entry);streetLife.releaseChunk(entry.key);emotePisBridge.unmountChunkTransit(entry.key);
+    wuyiKit.releaseEntry(entry);sourceModelKit.releaseEntry(entry);nonGeoPropKit.releaseEntry(entry);streetLife.releaseChunk(entry.key);emotePisBridge.unmountChunkTransit(entry.key);
     disposeTree(entry.group,(_kind,id,release)=>{
       if(!entry.pipelineResources?.has(id)&&!entry.pooledGeometries?.has(id))release();
     });
@@ -4902,7 +4918,7 @@ let g4WaterMicroDetailLoading = null;
     }
     metroNightGlowUpdaters.delete(entry.key);
     disposePreMergeWalkSurfaces(entry);
-    entry.ambienceRegions?.dispose();entry.walkSurfaceIndex?.dispose();buildingDirectory.evictChunk(entry.key);placeBindings.release(entry.key);wuyiKit.releaseEntry(entry);sourceModelKit.releaseEntry(entry);worldRoot.remove(entry.group);
+    entry.ambienceRegions?.dispose();entry.walkSurfaceIndex?.dispose();buildingDirectory.evictChunk(entry.key);placeBindings.release(entry.key);wuyiKit.releaseEntry(entry);sourceModelKit.releaseEntry(entry);nonGeoPropKit.releaseEntry(entry);worldRoot.remove(entry.group);
     if(!frameScheduler||!entry.pipelineResources)disposeTree(entry.group,(_kind,id,release)=>{
       if(!entry.pipelineResources?.has(id)&&!entry.pooledGeometries?.has(id))release();
     });
@@ -8838,7 +8854,7 @@ let g4WaterMicroDetailLoading = null;
 
   const {syncRealtimeClock,resetRealtimeClock,getClockState,applyClockLighting,setTimeFlow,setTimeOfDay:setClockTimeOfDay,setClockHour,restoreClock,setTime:setClockTime}=createWorldClock({
     realtimeHourFromDate,lighting,cityWater,cityClouds,traffic,archLighting,riverBoats,
-    heritageKit,sourceModelKit,streetscapeKit,wuyiKit,environmentKit,streetLighting,cityBuildingKit,
+    heritageKit,sourceModelKit,nonGeoPropKit,streetscapeKit,wuyiKit,environmentKit,streetLighting,cityBuildingKit,
     entries,setLandmarkTime,syncNpcPoses,prepareFrame,renderer,scene,camera,
     notifyState,wrapHour,isWeatherMode,syncShadowPolicy,readClock,PRESET_HOURS,refreshWeather,
     presetClock,
@@ -9317,7 +9333,7 @@ let g4WaterMicroDetailLoading = null;
     for (const material of surfaceMaterials.values())material.dispose();
     materialGrain.dispose();
     reliefUnitBox?.dispose();reliefUnitBox=null;
-    worldRoot.remove(peopleBatch.root);peopleBatch.dispose();cityBuildingKit.dispose();heritageKit.dispose();sourceModelKit.dispose();wuyiKit.dispose();surfaces.dispose();materials.dispose();lighting.dispose();heightRiverFog.dispose();
+    worldRoot.remove(peopleBatch.root);peopleBatch.dispose();cityBuildingKit.dispose();heritageKit.dispose();sourceModelKit.dispose();nonGeoPropKit.dispose();wuyiKit.dispose();surfaces.dispose();materials.dispose();lighting.dispose();heightRiverFog.dispose();
     garageDisplay?.dispose();canopyFoliage?.dispose();sceneryShadow.dispose();cascades.release();renderer.dispose();
   }
 
@@ -9447,6 +9463,10 @@ let g4WaterMicroDetailLoading = null;
     });
     Object.defineProperty(api,'setWelcomeCoverRevealed',{
       value:setWelcomeCoverRevealed,
+      enumerable:false,
+    });
+    Object.defineProperty(api,'getNonGeoPropEvidence',{
+      value:()=>nonGeoPropKit.evidence(),
       enumerable:false,
     });
     return api;

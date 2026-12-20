@@ -65,6 +65,32 @@ for(const family of ['city-kit','landmarks']){
   if(hash!==item.sha256)throw new Error(`Model source changed without catalog update: ${item.path}`);
  });
 }
+{
+ const base='assets/models/nongeo-props',baseDir=resolve(root,base),catalogPath=resolve(baseDir,'catalog.json');
+ let nonGeoText=null;
+ try{nonGeoText=await readFile(catalogPath,'utf8');}catch(error){if(error.code!=='ENOENT')throw error;}
+ if(nonGeoText!==null){
+  const catalog=JSON.parse(nonGeoText);
+  if(catalog.schemaVersion!==1||catalog.osmBound!==false||!Array.isArray(catalog.models)||!catalog.models.length)throw new Error('Invalid assets/models/nongeo-props/catalog.json structure');
+  const maxBytes=5*1024*1024;
+  const items=[];
+  for(const model of catalog.models){
+   if(model.osmBound!==false||model.pointLights!==0)throw new Error(`Invalid nongeo-props model policy: ${model.id}`);
+   if('objectId' in model||'sourceKey' in model||/\bosm:(?:node|way|relation)\//i.test(JSON.stringify(model)))throw new Error(`Forbidden geographic claim in nongeo-props model: ${model.id}`);
+   const rel=model.url.replace(/^(?:\.\/|\/)assets\/models\/nongeo-props\//,'');
+   items.push({path:rel,sha256:model.sha256,maxBytes});
+  }
+  for(const dep of catalog.dependencies??[])items.push({path:dep.path,sha256:dep.sha256,maxBytes});
+  await runPool(items,16,async item=>{
+   const path=resolve(baseDir,item.path);
+   if(!path.startsWith(baseDir+'/')&&!path.startsWith(baseDir+'\\'))throw new Error('Nongeo-props dependency escapes asset directory');
+   const bytes=await readFile(path);
+   if(bytes.byteLength>item.maxBytes)throw new Error(`Nongeo-props asset exceeds 5 MB: ${item.path}`);
+   const hash=createHash('sha256').update(bytes).digest('hex');
+   if(hash!==item.sha256)throw new Error(`Nongeo-props asset SHA256 mismatch: ${item.path}`);
+  });
+ }
+}
 const manifest=JSON.parse(await readFile(resolve(root,'data/world-manifest.json'),'utf8'));
 const {auditRiverBoatRoutes}=await import('./lib/river-boat-route-audit.mjs');
 const {RIVER_BOAT_ROUTE_PLAN}=await import('../src/river-boat-routes.mjs');

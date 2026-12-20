@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "version": "nongeo-props-wp12",
+  "assetClass": "non-geographic-decorative-prop",
+  "osmBound": false,
+  "models": [
+    {
+      "id": "nongeo_bollard_lantern",
+      "url": "./assets/models/nongeo-props/nongeo_bollard_lantern.glb",
+      "sha256": "041d81bd57a0538da27c47a5c2b26167932f817dc3e098e7629a108468413b1b",
+      "bytes": 54156,
+      "unitsPerMetre": 1,
+      "metres": [
+        1.1925,
+        1.84,
+        0.6
+      ],
+      "license": "CC0/original procedural geometry",
+      "osmBound": false,
+      "dimensionsEstimated": true,
+      "pointLights": 0,
+      "aiConceptReference": "03_stone_bollard_ref.png (internal concept reference only)",
+      "collisionUrl": "./assets/models/nongeo-props/nongeo_bollard_lantern.collision.json",
+      "provenanceUrl": "./assets/models/nongeo-props/nongeo_bollard_lantern.provenance.json"
+    }
+  ],
+  "dependencies": [
+    {
+      "path": "nongeo_bollard_lantern.collision.json",
+      "sha256": "34b4d13fd92e1c7ee30dc89fdc1c8b009b2d1a8ae90d21c4be85cf68481ba8a6"
+    },
+    {
+      "path": "nongeo_bollard_lantern.provenance.json",
+      "sha256": "5705647dc2b71dea17edb6a0093a4417ea08724b32e3886eed74c03584c262ae"
+    }
+  ]
+}

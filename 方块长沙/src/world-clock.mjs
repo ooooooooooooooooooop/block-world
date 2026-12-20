@@ -2,7 +2,7 @@ import {presetFacadeGlow} from './time-of-day.mjs';
 
 export function createWorldClock({
     realtimeHourFromDate,lighting,cityWater,cityClouds,traffic,archLighting,riverBoats,
-    heritageKit,sourceModelKit,streetscapeKit,wuyiKit,environmentKit,streetLighting,cityBuildingKit,
+    heritageKit,sourceModelKit,nonGeoPropKit,streetscapeKit,wuyiKit,environmentKit,streetLighting,cityBuildingKit,
     entries,setLandmarkTime,syncNpcPoses,prepareFrame,renderer,scene,camera,
     notifyState,wrapHour,isWeatherMode,syncShadowPolicy,readClock,PRESET_HOURS,refreshWeather,
     presetClock,clockState
@@ -36,7 +36,7 @@ export function createWorldClock({
     clockState.timeMode = sample.time;
     syncShadowPolicy();
     for (const kit of [cityWater, cityClouds, traffic, archLighting, riverBoats, heritageKit,
-      sourceModelKit, streetscapeKit, wuyiKit, environmentKit, streetLighting, cityBuildingKit]) {
+      sourceModelKit, nonGeoPropKit, streetscapeKit, wuyiKit, environmentKit, streetLighting, cityBuildingKit]) {
       kit?.setLightingSample?.(sample);
     }
     for (const entry of entries.values()) for(const landmark of entry.refinedLandmarks)setLandmarkTime(landmark,sample);
@@ -116,6 +116,7 @@ export function createWorldClock({
     riverBoats.setTime(mode);
     heritageKit.setTime(mode);
     sourceModelKit.setTime(mode);
+    nonGeoPropKit?.setTime?.(mode);
     for (const entry of entries.values()) for(const landmark of entry.refinedLandmarks)setLandmarkTime(landmark,mode);
     lighting.setTime(mode,clockState.weather);cityWater.setTime(mode,clockState.weather);cityClouds.setTime(mode,clockState.weather);streetscapeKit.setTime(mode);wuyiKit.setTime(mode);environmentKit.setTime(mode);streetLighting.setTime(mode);cityBuildingKit?.setTime?.(mode);
     const nextGlow = presetFacadeGlow(mode);

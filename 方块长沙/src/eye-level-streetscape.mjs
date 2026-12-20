@@ -495,6 +495,110 @@ function project(segment, x, z) {
   return Math.hypot(x - a.x - t * tx,z - a.z - t * tz);
 }
 
+const SLOPE_FOOTPRINT_PAD = 0.25;
+const SLOPE_MAX_RELIEF = 0.17;
+const SLOPE_MAX_RISE = 0.12;
+const ROAD_COVER_MARGIN = 0.55;
+const ROAD_BURY_MIN_RISE = 0.10;
+const ROAD_BURY_MAX_RISE = 2.5;
+const SLOPE_HEIGHT_EPS = 1e-6;
+
+export function isBuriedBySlopeOrRoad({
+  x, z, tx, tz, heading, width, depth, floor,
+  sample, heightAt, roads = [], getRoadSegments, getRoadHalfExtent,
+} = {}) {
+  if (!Number.isFinite(x) || !Number.isFinite(z) || !Number.isFinite(width) || !Number.isFinite(depth) ||
+      width <= 0 || depth <= 0) return true;
+  let ux, uz;
+  if (Number.isFinite(tx) && Number.isFinite(tz)) {
+    const len = Math.hypot(tx, tz);
+    if (len > 1e-6) {
+      ux = tx / len;
+      uz = tz / len;
+    }
+  }
+  if (ux === undefined) {
+    const angle = Number.isFinite(heading) ? heading : 0;
+    ux = Math.cos(angle);
+    uz = Math.sin(angle);
+  }
+  const nx = -uz, nz = ux;
+  const baseFloor = Number.isFinite(floor) ? floor : (sample ?? heightAt)?.(x, z);
+  if (!Number.isFinite(baseFloor)) return true;
+
+  const halfW = width / 2 + SLOPE_FOOTPRINT_PAD;
+  const halfD = depth / 2 + SLOPE_FOOTPRINT_PAD;
+  const cornerOffsets = [
+    [-halfW, -halfD], [-halfW, halfD], [halfW, -halfD], [halfW, halfD],
+  ];
+  const perimeterOffsets = [
+    ...cornerOffsets,
+    [-halfW, 0], [halfW, 0], [0, -halfD], [0, halfD],
+  ];
+
+  const checkHeightField = (fn, includeCenterAsFloor) => {
+    let minY = includeCenterAsFloor ? baseFloor : Infinity;
+    let maxY = includeCenterAsFloor ? baseFloor : -Infinity;
+    if (!includeCenterAsFloor) {
+      const cy = fn(x, z);
+      if (!Number.isFinite(cy) || cy > baseFloor + SLOPE_MAX_RISE + SLOPE_HEIGHT_EPS) return true;
+      minY = cy;
+      maxY = cy;
+    }
+    for (const [u, v] of perimeterOffsets) {
+      const y = fn(x + ux * u + nx * v, z + uz * u + nz * v);
+      if (!Number.isFinite(y) || y > baseFloor + SLOPE_MAX_RISE + SLOPE_HEIGHT_EPS) return true;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    }
+    return maxY - minY > SLOPE_MAX_RELIEF + SLOPE_HEIGHT_EPS;
+  };
+
+  if (typeof sample === 'function' && checkHeightField(sample, true)) return true;
+  if (typeof heightAt === 'function' && heightAt !== sample && checkHeightField(heightAt, false)) return true;
+
+  if (!Array.isArray(roads) || !roads.length) return false;
+  const checkPoints = [
+    [x, z],
+    ...cornerOffsets.map(([u, v]) => [x + ux * u + nx * v, z + uz * u + nz * v]),
+  ];
+  const propReach = Math.hypot(halfW, halfD);
+
+  for (const road of roads) {
+    if (!road || !groundRoad(road) || !Array.isArray(road.points) || road.points.length < 2) continue;
+    const halfExtent = typeof getRoadHalfExtent === 'function' ? getRoadHalfExtent(road) : roadHalfExtent(road);
+    if (!Number.isFinite(halfExtent) || halfExtent < 0) continue;
+    const hitHalfWidth = halfExtent + ROAD_COVER_MARGIN;
+    const bounds = road.sectionBounds;
+    if (bounds) {
+      const pad = propReach + ROAD_COVER_MARGIN;
+      if (x + pad < bounds.minX || x - pad > bounds.maxX || z + pad < bounds.minZ || z - pad > bounds.maxZ) continue;
+    }
+    const searchR = propReach + hitHalfWidth;
+    const segs = typeof getRoadSegments === 'function' ? getRoadSegments(road) : segments(road);
+    for (const seg of segs) {
+      const {a, b, tx: stx, tz: stz, length} = seg;
+      if (!Number.isFinite(a?.y) || !Number.isFinite(b?.y) || !(length > 0)) continue;
+      const minX = a.x < b.x ? a.x : b.x;
+      const maxX = a.x > b.x ? a.x : b.x;
+      const minZ = a.z < b.z ? a.z : b.z;
+      const maxZ = a.z > b.z ? a.z : b.z;
+      if (x < minX - searchR || x > maxX + searchR || z < minZ - searchR || z > maxZ + searchR) continue;
+      for (const [px, pz] of checkPoints) {
+        const t = Math.max(0, Math.min(length, (px - a.x) * stx + (pz - a.z) * stz));
+        const dist = Math.hypot(px - a.x - t * stx, pz - a.z - t * stz);
+        if (dist > hitHalfWidth + SLOPE_HEIGHT_EPS) continue;
+        const roadY = a.y + (b.y - a.y) * (t / length);
+        if (roadY > baseFloor + ROAD_BURY_MIN_RISE + SLOPE_HEIGHT_EPS &&
+            roadY < baseFloor + ROAD_BURY_MAX_RISE - SLOPE_HEIGHT_EPS) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
 function discTouchesRing(ring,x,z,radius){
   if(regionContains({polygon:ring},x,z))return true;
   return ring.some(([ax,az],i)=>{
@@ -705,6 +809,15 @@ export function addEyeLevelStreetscape(entry, {accents, heightAt, surfaceAt, res
       kind==='shelter'?shelterSize.height:1.2;
     const sample = water ? heightAt : (px,pz) => groundAt(px,pz,support);
     const floor = sample(x,z);
+    if (!Number.isFinite(floor)) return null;
+    const slopeReach = Math.hypot(width / 2 + SLOPE_FOOTPRINT_PAD, depth / 2 + SLOPE_FOOTPRINT_PAD);
+    if (isBuriedBySlopeOrRoad({
+      x, z, tx, tz, width, depth, floor,
+      sample, heightAt,
+      roads: nearby(x, z, slopeReach + 16),
+      getRoadSegments: partsOf,
+      getRoadHalfExtent: r => roadExtent.get(r) ?? roadHalfExtent(r),
+    })) return null;
     if ((isLamp(kind) || kind==='signal') && !poleSiteClear(entry,x,z,floor,Math.hypot(width,depth)/2,height))return null;
     if (isLamp(kind) && kind!=='streetlamp' &&
         !poleSiteClear(entry,x+facing[0]*.91,z+facing[1]*.91,floor+height-.18,1.04,.18,true))return null;
