@@ -640,3 +640,22 @@
   - **`fishing`（[browser-fishing.mjs](../../方块长沙/tests/browser-fishing.mjs)）**：**PASS**（退出码 `0`，耗时 `253.1s`，自然零余额路径）。
     - 已实测 PASS 项：V2 两步建角、到达 `dufu-fishing` 岸边、`balance === 0` 与空鱼篓校验、按住并松开 `E` 触发 `beginFishingCast`（`requirePaidGear: true`）拦截并弹出 `'请在街边商铺备好鱼竿和鱼饵，再到江边抛竿。'` 提示、`taiping-tofu` 挣币 75 币、`wuyi-tea` 购置并装备 `bamboo-rod`（45 币）与 `plain-bait-pack`（10 币，20 份）、回 `dufu-fishing` 短/长蓄力抛竿与 `missed-bite`/`line-snap`/`hook-slip` 三种逃逸、起鱼入篓与刷新重载一致性、放生与防重放、按 V2 鱼市估价 `quoteFishSale` 卖鱼挣币购买并装备 `elastic-rod` + `quick-bait`、下一竿消耗鱼饵与咬钩校验，0 错误。
     - 附记（非阻塞产品细节）：[world.mjs](../../方块长沙/src/world.mjs) `:6477` 在 `beginFishingCast` 被 `INSUFFICIENT_STOCK` 拒绝后仅清空 `fishingCast=null`，未同步将 `river.phase` 从 `'charging'` 复位回 `'idle'`（离岸后恢复）。
+
+
+## R194 Wave 14–28、Blade 1 合入与线上/仓库状态全面对账（2026-12-21）
+
+- **对账目的**：统一清理旧文档中已过期的待办状态，区分“已上线 / 已合入 / 代码已修待复验 / 仍存尾项 / 已废止”。实时总览见 [development-status.md](../development-status.md)。
+- **线上实时核验（2026-12-21）**：
+  - `https://play.wurank.top/build-info.json`：`commit: 2dc0b0b82b94c267f4211c8e2414536a1db2e6fb`、`version: 0.1.0`、`dirty: true`、`builtAt: 2026-12-20T14:36:47.355Z`；新增资产 `/assets/models/nongeo-props/catalog.json` 返回 `HTTP 200`。
+  - `/v1/health`（account）与 `/health`（city）均返回 `ok: true`（`registrationMode: "invite"`，`enabledCities: ["changsha"]`）。
+- **已上线里程碑（`f8a3c1c7` → `2dc0b0b8`）**：
+  - **Wave 14–27（`da24ad94` → `e30fd620`）**：BVH 相机射线索引（11→55.6 FPS）、分片建块与批量上传、横屏 `#smartphone-shell` 高度修正（`da24ad94`）、移动端欢迎页防循环重载与 0.35x 江面倒影、立面 LUT 着色器瘦身、首屏预载减负（Wave 27 降 470KB / 减 7 文件）。
+  - **Wave 28（`20c56182`）**：修复美孚洋行屋顶浮空灯笼、立面双层重叠窗格与右上角空黑圆余额框（定向 18/18 通过）。
+  - **Blade 1 + 非地理道具 + 太平街防埋道具（`2dc0b0b8`）**：合入 `visual-replay.mjs` 遥测回放、`nongeo-props.mjs` 非地理装饰道具管线与 `isBuriedBySlopeOrRoad` 修复太平街陡坡埋道具（定向 31/31、`architecture-guard` OK `pointLights=0/0`、`repo-guard --all` OK、RTX 5080 `visual-replay` 4 视角 0 错误）。
+- **常驻规则核对**：用户于 2026-12-17（线程 [全力完善项目细节](t3-thread://v2/18bc6fb8-8d99-492b-b89b-b09cd8941a90/bbe231fe-9c07-4cb2-8a5b-84d932ce5d89)）常驻授权「每完成一个版本审核完就自动发布」（未改动 [AGENTS.md](../../../AGENTS.md)）。
+- **源码实核仍待处理项**：
+  1. `scooter` 移动端 `844×390` 横屏弹窗重叠：Wave 14（`da24ad94`）已改 CSS，但尚未重跑 `browser-scooter.mjs` 复验；
+  2. [world.mjs](../../../方块长沙/src/world.mjs#L6816) `beginFishingCast` 失败后仅清 `fishingCast=null`，仍未将 `river.phase` 从 `'charging'` 复位回 `'idle'`（非阻塞）；
+  3. Wave 12 至今尚未补跑全量 `npm test` / `npm run verify`；
+  4. 分支分叉：本地 `main`（`2dc0b0b8`）相对 `origin/main`（`b1dacdfd`）为 `ahead 321, behind 4`；`origin/gh-pages` 停在 `b86fbe24`（Wave 15）；`origin/wave7-aesthetic-release` 停在 `70d78600`；
+  5. `src/world.mjs:1264` 运行时默认已启用 `next-gen4-preview`，底层 `src/art-profile.mjs:1` 回退常量仍为 `'legacy-gen1'`。
