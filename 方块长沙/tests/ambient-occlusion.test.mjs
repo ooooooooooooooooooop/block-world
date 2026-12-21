@@ -75,9 +75,13 @@ test('GTAO releases both targets and materials on context loss and quality chang
   assert.deepEqual(counts(),[1,1]);
 });
 
-test('GTAO slice/tap sampling is art-profile driven per tier and defaults to the 2x3 HEAD pattern', () => {
+test('GTAO slice/tap sampling is art-profile driven per tier and defaults to next-gen4-preview while preserving legacy-gen1 2x3 baseline', () => {
   const {ao,draws,run,input,renderer,initial}=fixture();
-  // Default profile (legacy-gen1) keeps the historical 2x3 loop counts per pixel.
+  // Omitting profileId defaults to next-gen4-preview (high 3x3 = 18 samples).
+  ao.setQuality('high');
+  assert.deepEqual([ao.evidence().profileId,ao.evidence().slices,ao.evidence().taps,ao.evidence().samples],['next-gen4-preview',3,3,18]);
+  // Explicit legacy-gen1 keeps the historical 2x3 loop counts per pixel.
+  ao.setConfig({profileId:'legacy-gen1'});
   ao.setQuality('high');
   run();
   let u=draws[draws.length-2].material.uniforms;
@@ -106,8 +110,10 @@ test('GTAO slice/tap sampling is art-profile driven per tier and defaults to the
   assert.equal(u.uAoTaps.value,4);
   const medium=resolveGtaoConfig({profileId:'next-gen4-preview',tier:'medium'});
   assert.deepEqual([medium.slices,medium.taps,medium.samples],[2,2,8]);
-  const legacy=resolveGtaoConfig({tier:'high'});
+  const legacy=resolveGtaoConfig({profileId:'legacy-gen1',tier:'high'});
   assert.deepEqual([legacy.slices,legacy.taps,legacy.samples],[2,3,12]);
+  const defaultCfg=resolveGtaoConfig({tier:'high'});
+  assert.deepEqual([defaultCfg.profileId,defaultCfg.slices,defaultCfg.taps,defaultCfg.samples],['next-gen4-preview',3,3,18]);
   // Shader loops use constant GLSL ES 1.00 bounds with dynamic break, no hardcoded 2x3 counts.
   const shader=draws[draws.length-2].material.fragmentShader;
   assert.match(shader,/for \(int slice = 0; slice < 6; slice\+\+\)/);

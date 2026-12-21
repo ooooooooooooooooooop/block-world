@@ -1,4 +1,4 @@
-export const DEFAULT_ART_PROFILE_ID = 'legacy-gen1';
+export const DEFAULT_ART_PROFILE_ID = 'next-gen4-preview';
 export const ROUTE_B_PROFILE_ID = 'route-b-2024';
 export const NEXT_GEN4_PROFILE_ID = 'next-gen4-preview';
 export const NEXT_GEN5_DUSK_PROFILE_ID = 'next-gen5-dusk-preview';

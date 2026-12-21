@@ -41,9 +41,10 @@ function countPointLights(root) {
 
 test('art profile registry exposes three frozen generations with safe fallback and strict lookup', () => {
   const listed = listArtProfiles();
+  assert.equal(DEFAULT_ART_PROFILE_ID, NEXT_GEN4_PROFILE_ID);
   assert.deepEqual(
     listed.map((p) => p.id),
-    [DEFAULT_ART_PROFILE_ID, ROUTE_B_PROFILE_ID, NEXT_GEN4_PROFILE_ID],
+    ['legacy-gen1', ROUTE_B_PROFILE_ID, NEXT_GEN4_PROFILE_ID],
   );
   assert.ok(Object.isFrozen(ART_PROFILES));
   assert.ok(Object.isFrozen(listed));
@@ -248,10 +249,15 @@ test('Wave 7A K1 changes leave legacy-gen1 and route-b-2024 profiles untouched',
     assert.deepEqual(slots.g4h_voxelEdgeRange, { mode: 'subtle', fadeEndMeters: null, active: true });
     assert.equal(slots.g4c_taaTiltShift.sharpenStrength, 0.0);
   }
-  // Unknown profiles fall back to the legacy reserved slots without throwing
+  // Explicit legacy-gen1 keeps the legacy reserved slots unchanged
+  assert.deepEqual(
+    resolveArtProfileConfig('legacy-gen1', 'potato').nextGenSlots.g4h_voxelEdgeRange,
+    { mode: 'subtle', fadeEndMeters: null, active: true },
+  );
+  // Unknown profiles fall back to the default profile (next-gen4-preview) without throwing
   assert.deepEqual(
     resolveArtProfileConfig('unknown-profile', 'potato').nextGenSlots.g4h_voxelEdgeRange,
-    { mode: 'subtle', fadeEndMeters: null, active: true },
+    resolveArtProfileConfig(DEFAULT_ART_PROFILE_ID, 'potato').nextGenSlots.g4h_voxelEdgeRange,
   );
 });
 

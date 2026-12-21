@@ -62,10 +62,10 @@ function readGrayVoxel(data, idx) {
 }
 
 test('existing legacy-gen1, route-b-2024, and next-gen4-preview LUT Uint16 hashes remain byte-for-byte identical', () => {
-  assert.equal(DEFAULT_ART_PROFILE_ID, 'legacy-gen1');
+  assert.equal(DEFAULT_ART_PROFILE_ID, NEXT_GEN4_PROFILE_ID);
   assert.deepEqual(
     listArtProfiles().map((p) => p.id),
-    [DEFAULT_ART_PROFILE_ID, ROUTE_B_PROFILE_ID, NEXT_GEN4_PROFILE_ID],
+    ['legacy-gen1', ROUTE_B_PROFILE_ID, NEXT_GEN4_PROFILE_ID],
   );
   assert.equal(hasArtProfile(NEXT_GEN5_DUSK_PROFILE_ID), true);
 
