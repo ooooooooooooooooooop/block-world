@@ -3,7 +3,7 @@ import * as THREE from 'three';
 // Render cells are independent of source chunks and physical ownership. Each
 // fragment retains its real bounds; long triangles are never clipped or moved.
 export const RENDER_CELL_METRES=64;
-export const RENDER_BATCH_TRIANGLES=2048;
+export const RENDER_BATCH_TRIANGLES=16384;
 export const renderCellKey=(x,y,z)=>`${Math.floor(x/RENDER_CELL_METRES)}:${Math.floor(y/RENDER_CELL_METRES)}:${Math.floor(z/RENDER_CELL_METRES)}`;
 
 // Splitting every occupied grid cell can cost more submissions than it saves.

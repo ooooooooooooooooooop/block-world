@@ -97,7 +97,7 @@ function* mergeBatches(items) {
   for (const item of items) {
     const geometry = item.geometry;
     const count = Math.max(geometry.index?.count ?? 0, geometry.attributes.position?.count ?? 0);
-    if (batch.length && (vertices + count > 8192 || batch.length === 128)) {
+    if (batch.length && (vertices + count > 32768 || batch.length === 512)) {
       yield batch;
       batch = [];
       vertices = 0;

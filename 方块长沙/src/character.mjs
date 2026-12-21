@@ -115,9 +115,35 @@ function setShirtTrim(trimColor, shirtColor) {
   trimColor.copy(shirtColor).lerp(new THREE.Color(darkShirt ? 0xffffff : 0x20242a), darkShirt ? 0.52 : 0.34);
 }
 
-function material(color,kind,surfaces) {
+function applyPlayerNightRim(mat, uniforms) {
+  if (!mat || !uniforms) return mat;
+  mat.userData.playerNightRim = true;
+  mat.customProgramCacheKey = () => 'player-night-rim-v1';
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uPlayerNightWeight = uniforms.uPlayerNightWeight;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vPlayerViewNormal;\nvarying vec3 vPlayerViewDir;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvPlayerViewNormal = normalize(normalMatrix * objectNormal);\nvPlayerViewDir = -mvPosition.xyz;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform float uPlayerNightWeight;\nvarying vec3 vPlayerViewNormal;\nvarying vec3 vPlayerViewDir;')
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+if (uPlayerNightWeight > 0.001) {
+  vec3 pNorm = normalize(vPlayerViewNormal);
+  vec3 pView = normalize(vPlayerViewDir);
+  float pFresnel = pow(1.0 - clamp(abs(dot(pNorm, pView)), 0.0, 1.0), 2.6);
+  float pSkyMix = clamp(pNorm.y * 0.5 + 0.5, 0.0, 1.0);
+  vec3 pRimTint = mix(vec3(0.98, 0.78, 0.52), vec3(0.56, 0.74, 0.96), pSkyMix);
+  totalEmissiveRadiance += diffuseColor.rgb * (0.14 * uPlayerNightWeight) + pRimTint * (pFresnel * 0.36 * uPlayerNightWeight);
+}`);
+  };
+  return mat;
+}
+
+function material(color,kind,surfaces,nightRimUniforms=null) {
   const m=new THREE.MeshLambertMaterial({color,map:kind?surfaces.texture(kind):null});
-  m.userData.pixelSurface=kind||'flat';return m;
+  m.userData.pixelSurface=kind||'flat';
+  if(nightRimUniforms)applyPlayerNightRim(m,nightRimUniforms);
+  return m;
 }
 
 function box(parent, name, width, height, depth, x, y, z, mat) {
@@ -383,18 +409,19 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
     : null;
   const recipe=peopleVisual({seed:variant});
   const style = ((Math.trunc(Number(variant) || 0) % 3) + 3) % 3;
+  const nightRimUniforms = isNpc ? null : { uPlayerNightWeight: { value: 0 } };
   const shirtColor = new THREE.Color(customPlayer ? PLAYER_SHIRTS[customPlayer.shirtColor] : color);
-  const shirt = material(shirtColor,'cloth',surfaces);
-  const skin = material(SKINS[customPlayer?.skinTone??appearance?.skin??style],'skin',surfaces);
-  const trousers = material(TROUSERS[appearance?.trousers??style],'cloth',surfaces);
-  const hair = material(HAIR[customPlayer?.hairColor??appearance?.hair??style],'hair',surfaces);
-  const trim = material(shirtColor,'cloth',surfaces);
+  const shirt = material(shirtColor,'cloth',surfaces,nightRimUniforms);
+  const skin = material(SKINS[customPlayer?.skinTone??appearance?.skin??style],'skin',surfaces,nightRimUniforms);
+  const trousers = material(TROUSERS[appearance?.trousers??style],'cloth',surfaces,nightRimUniforms);
+  const hair = material(HAIR[customPlayer?.hairColor??appearance?.hair??style],'hair',surfaces,nightRimUniforms);
+  const trim = material(shirtColor,'cloth',surfaces,nightRimUniforms);
   setShirtTrim(trim.color, shirtColor);
-  const eyeWhite = material(EYE_WHITE,null,surfaces);
+  const eyeWhite = material(EYE_WHITE,null,surfaces,nightRimUniforms);
   const ink = material(EYE_INK,null,surfaces);
   const pupilMat = material(EYE_INK,null,surfaces);
   const mouthMat = material(EYE_INK,null,surfaces);
-  const shoe = material(SHOE,'leather',surfaces);
+  const shoe = material(SHOE,'leather',surfaces,nightRimUniforms);
   const capTint=isNpc&&colors.hat&&appearance.outerwear===2?material(colors.hat,'cloth',surfaces):trim;
   const bagTint=isNpc&&colors.bag&&(appearance.bag??(style===1?1:0))?material(colors.bag,'cloth',surfaces):trim;
   if(isNpc)for(const [slot,mat] of Object.entries({skin,hair,iris:pupilMat,shirt,trim,bottoms:trousers,shoes:shoe})){
@@ -423,6 +450,7 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
   const headSkin = skin.clone();
   headSkin.name = skin.name;
   headSkin.userData = { ...skin.userData };
+  if (nightRimUniforms) applyPlayerNightRim(headSkin, nightRimUniforms);
   box(headFrame, 'head', .165,headHeight,.181,0,HEAD_CENTER,0,headSkin);
   const eyes = [];
   for (const side of [-1, 1]) {
@@ -1275,6 +1303,13 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
     syncUmbrella();
     return count;
   }
+  function setNightWeight(weight) {
+    if (!nightRimUniforms) return 0;
+    const clamped = Number.isFinite(weight) ? Math.max(0, Math.min(1, weight)) : 0;
+    nightRimUniforms.uPlayerNightWeight.value = clamped;
+    return clamped;
+  }
+  if (!isNpc) root.userData.setNightWeight = setNightWeight;
   applyMorph();
   return {root,arms,legs,pose,getBodyAnchors,getContactPoints,advanceGait,
     setFaceExpression,updateFace,
@@ -1285,5 +1320,5 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
         syncUmbrella();
       }
     },
-    ...(!isNpc && {setPlayerAppearance,presentWeather,syncFoodPlay,setFoodHeld,triggerFoodEvent,getFoodActionState,disposeFoodProps})};
+    ...(!isNpc && {setNightWeight,setPlayerAppearance,presentWeather,syncFoodPlay,setFoodHeld,triggerFoodEvent,getFoodActionState,disposeFoodProps})};
 }

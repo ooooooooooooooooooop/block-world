@@ -69,11 +69,22 @@ function projectedArea(ring, y, xOrigin, zOrigin, matrix) {
   return Math.abs(twiceArea)/8;
 }
 
+const MAX_RIVER_VISIBILITY_DISTANCE = 750;
+const SKIP_REFLECTION_SUBTREE_NAMES = new Set([
+  'voxel-embankment-skin',
+  'people-batch',
+  'street-corners',
+  'block-person-player',
+  'block-person-npc',
+]);
+
 export function createRiverVisibility(sourceKey) {
   const matrix = new THREE.Matrix4(), frustum = new THREE.Frustum();
   const bounds = new THREE.Box3(), cache = new WeakMap();
+  const cameraPos = new THREE.Vector3();
   return (camera, entries, originX, originZ) => {
     camera.updateWorldMatrix(true, false);
+    cameraPos.setFromMatrixPosition(camera.matrixWorld);
     matrix.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
     frustum.setFromProjectionMatrix(matrix);
     const areas = new Map();
@@ -92,6 +103,7 @@ export function createRiverVisibility(sourceKey) {
         bounds.copy(cache.get(water));
         bounds.min.x -= originX; bounds.max.x -= originX;
         bounds.min.z -= originZ; bounds.max.z -= originZ;
+        if (bounds.distanceToPoint(cameraPos) > MAX_RIVER_VISIBILITY_DISTANCE) continue;
         if (!frustum.intersectsBox(bounds)) continue;
         let area = projectedArea(water.polygon,y,originX,originZ,matrix);
         for (const hole of water.holes ?? []) area -= projectedArea(hole,y,originX,originZ,matrix);
@@ -169,11 +181,18 @@ export function createPlanarReflection({uniforms, staticMaterials = new Set()}) 
     const changed=[];
     valid=false;
     try {
-      scene.traverseVisible(object=>{
-        if (!reflectsObject(object,staticMaterials) || !object.layers.test(camera.layers)) return;
-        changed.push([object,object.layers.mask]);
-        object.layers.enable(REFLECTION_LAYER);
-      });
+      const stack = [scene];
+      while (stack.length) {
+        const object = stack.pop();
+        if (!object.visible) continue;
+        if (object !== scene && (object.userData?.decorativeVisual || SKIP_REFLECTION_SUBTREE_NAMES.has(object.name))) continue;
+        if (reflectsObject(object, staticMaterials) && object.layers.test(camera.layers)) {
+          changed.push([object, object.layers.mask]);
+          object.layers.enable(REFLECTION_LAYER);
+        }
+        const children = object.children;
+        for (let i = children.length - 1; i >= 0; i--) stack.push(children[i]);
+      }
       shadow.autoUpdate=shadow.needsUpdate=false;
       renderer.autoClear=true;
       renderer.setRenderTarget(target);

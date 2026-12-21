@@ -9,6 +9,19 @@ const DEFAULT_NEAR=.10, PASSAGE_NEAR=.06, MIN_NEAR=.015;
 export const STREET_ORBIT_METRES=2.8;
 export const PHOTO_ORBIT_METRES=9;
 
+export function resolvePortraitFramingAdjust(aspect) {
+  if (!Number.isFinite(aspect) || aspect <= 0 || aspect >= 0.75) {
+    return { orbitScale: 1, eyeHeightOffset: 0, targetHeightOffset: 0 };
+  }
+  const t = THREE.MathUtils.clamp((0.75 - aspect) / (0.75 - 0.42), 0, 1);
+  const smooth = t * t * (3 - 2 * t);
+  return {
+    orbitScale: 1 + 0.42 * smooth,
+    eyeHeightOffset: 0.22 * smooth,
+    targetHeightOffset: 0.14 * smooth,
+  };
+}
+
 function firstOpaqueHit(ray, meshes) {
   return findFirstOpaqueHit(ray, meshes);
 }
@@ -282,13 +295,18 @@ export function createThirdPersonRig(camera) {
     orbitMeters=photo?PHOTO_ORBIT_METRES:STREET_ORBIT_METRES,lookAhead=2,
     targetHeight=photo?1.55:CHARACTER_BODY.shoulderY,eyeHeight=photo?3.35:CHARACTER_BODY.eyeY,
     anchorHeight=CHARACTER_BODY.eyeY,passageEyeY=null,groundAt=()=>y,
-    livingFeel=null,baseFov=null }) {
-    const orbit = orbitMeters;
+    livingFeel=null,baseFov=null,portraitAdaptive=false }) {
+    const portraitAdjust = portraitAdaptive && !photo && passageEyeY === null
+      ? resolvePortraitFramingAdjust(camera.aspect)
+      : null;
+    const orbit = orbitMeters * (portraitAdjust?.orbitScale ?? 1);
+    const effectiveEyeHeight = eyeHeight + (portraitAdjust?.eyeHeightOffset ?? 0);
+    const effectiveTargetHeight = targetHeight + (portraitAdjust?.targetHeightOffset ?? 0);
     const fx = Math.sin(yaw), fz = -Math.cos(yaw);
     const passage=passageEyeY!==null;
     anchor.set(x, passageEyeY??y+anchorHeight, z);
     let horizontalOrbit = orbit * Math.cos(pitch);
-    const desiredY = y + eyeHeight - Math.sin(pitch) * orbit;
+    const desiredY = y + effectiveEyeHeight - Math.sin(pitch) * orbit;
     let groundLift = 0;
     if (!passage && pitch > .12) {
       let ground = groundAt(x - fx * horizontalOrbit, z - fz * horizontalOrbit);
@@ -344,7 +362,7 @@ export function createThirdPersonRig(camera) {
     // When the boom gets close, follow the torso to keep the feet in the frustum.
     const closeFraming=photo?0:1-THREE.MathUtils.smoothstep(solvedDistance,1.4,2.7);
     const aimAhead=lookAhead*(1-.7*closeFraming);
-    const aimHeight=THREE.MathUtils.lerp(targetHeight,CHARACTER_BODY.hipY,closeFraming);
+    const aimHeight=THREE.MathUtils.lerp(effectiveTargetHeight,CHARACTER_BODY.hipY,closeFraming);
     let horizonLiftY = 0;
     if (feel && !photo) {
       const clearanceScale = idealDistance > 1e-4 ? Math.min(1, solvedDistance / idealDistance) : 0;

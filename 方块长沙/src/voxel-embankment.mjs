@@ -11,36 +11,40 @@ export const VOXEL_EMBANKMENT_USER_DATA = Object.freeze({
 
 export const VOXEL_EMBANKMENT_QUALITY_PRESETS = Object.freeze({
   low: Object.freeze({
-    stepLength: 3.0,
-    maxStepTiers: 3,
-    railingStride: 3,
+    stepLength: 6.5,
+    nominalMaxStepTiers: 3,
+    maxStepTiers: 2,
+    railingStride: 2,
     hedgeDetail: false,
-    dockSpacing: 48,
-    lampSpacing: 24,
+    dockSpacing: 54,
+    lampSpacing: 28,
   }),
   medium: Object.freeze({
-    stepLength: 2.5,
-    maxStepTiers: 4,
-    railingStride: 2,
+    stepLength: 5.2,
+    nominalMaxStepTiers: 4,
+    maxStepTiers: 3,
+    railingStride: 1,
     hedgeDetail: true,
-    dockSpacing: 36,
-    lampSpacing: 18,
+    dockSpacing: 42,
+    lampSpacing: 22,
   }),
   high: Object.freeze({
-    stepLength: 2.2,
-    maxStepTiers: 5,
-    railingStride: 2,
+    stepLength: 4.5,
+    nominalMaxStepTiers: 5,
+    maxStepTiers: 3,
+    railingStride: 1,
     hedgeDetail: true,
-    dockSpacing: 28,
-    lampSpacing: 14,
+    dockSpacing: 32,
+    lampSpacing: 18,
   }),
   ultra: Object.freeze({
     stepLength: 2.0,
-    maxStepTiers: 5,
+    nominalMaxStepTiers: 5,
+    maxStepTiers: 4,
     railingStride: 1,
     hedgeDetail: true,
     dockSpacing: 24,
-    lampSpacing: 12,
+    lampSpacing: 14,
   }),
 });
 
@@ -643,12 +647,15 @@ export function createVoxelEmbankmentSkin({
       // Layer 1: Multi-tier pale grey-white waterfront stone steps + promenade
       // curb + white railing posts (Draw Call 1)
       // -----------------------------------------------------------------------
-      const tierCount = THREE.MathUtils.clamp(
+      const nominalTiers = THREE.MathUtils.clamp(
         Math.round(clampedBankHeight / 0.52),
         2,
-        config.maxStepTiers,
+        config.nominalMaxStepTiers ?? config.maxStepTiers,
       );
-      const treadDepth = 0.62;
+      const tierCount = Math.min(nominalTiers, config.maxStepTiers);
+      const baseTreadStep = 0.62 * 0.88;
+      const treadStep = (nominalTiers * baseTreadStep) / tierCount;
+      const treadDepth = treadStep / 0.88;
       const submergedDepth = 0.42;
       const totalRise = clampedBankHeight + submergedDepth;
       const stepRise = totalRise / tierCount;
@@ -660,7 +667,7 @@ export function createVoxelEmbankmentSkin({
         const tierHeight = Math.max(0.26, tierTop - tierBottom);
         const tierCenterY = tierBottom + tierHeight * 0.5;
         // Extend slightly over the water edge at t=0 to hide raw sloped bank triangles.
-        const inwardOffset = -0.35 + t * (treadDepth * 0.88);
+        const inwardOffset = -0.35 + t * treadStep;
         const depth = t === 0 ? treadDepth * 1.28 : treadDepth * 1.12;
 
         const palette = t === 0
@@ -684,7 +691,7 @@ export function createVoxelEmbankmentSkin({
       }
 
       // Promenade stone curb strip at bank crest
-      const promenadeOffset = -0.35 + tierCount * (treadDepth * 0.88) + 0.32;
+      const promenadeOffset = -0.35 + nominalTiers * baseTreadStep + 0.32;
       const promenadeHeight = 0.24;
       const promenadeY = topY + promenadeHeight * 0.5 - 0.04;
       pushBox(
@@ -774,7 +781,7 @@ export function createVoxelEmbankmentSkin({
       );
 
       // Deterministic voxel crown accent tufts on higher tiers for organic silhouette
-      if (config.hedgeDetail && h3 > 0.52) {
+      if (config.hedgeDetail && h3 > 0.64) {
         const tuftW = stride * (0.42 + h2 * 0.24);
         const tuftH = 0.26 + h0 * 0.22;
         const tuftShift = (h1 - 0.5) * stride * 0.34;

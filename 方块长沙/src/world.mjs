@@ -881,7 +881,7 @@ function* mergeChunkStaticMeshes(root,options){
           let start=0;
           while(start<meshes.length){
             let end=start+1,vertices=meshes[start].geometry.attributes.position?.count??0;
-            while(end<meshes.length&&vertices+(meshes[end].geometry.attributes.position?.count??0)<=8192){
+            while(end<meshes.length&&vertices+(meshes[end].geometry.attributes.position?.count??0)<=32768){
               vertices+=meshes[end++].geometry.attributes.position?.count??0;
             }
             if(end-start>1)mergeStaticMeshes(group,material,options,{references,meshes:meshes.slice(start,end)});
@@ -1189,10 +1189,10 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       .then(response=>response.ok?response.json():null).catch(()=>null);
   }
   const streetLife=createStreetLife(streetLifeCatalog);
-  const cornerContext=visualDetails.streetCorners===false?null:visualDetails.streetCornerCityContext
-    ??(manifest.productionScope&&streetLifeCatalog
-      ?await loadChangshaStreetCornerContext().catch(error=>{console.warn('Shared street corners unavailable',error);return null;})
-      :null);
+  let cornerContext=visualDetails.streetCorners===false?null:(visualDetails.streetCornerCityContext??null);
+  const cornerContextPromise=visualDetails.streetCorners===false||cornerContext||!(manifest.productionScope&&streetLifeCatalog)
+    ?null
+    :loadChangshaStreetCornerContext().catch(error=>{console.warn('Shared street corners unavailable',error);return null;});
   // Decorations can be built off-scene. Their seats and interactions become
   // queryable at the same publication boundary as the terrain and collision.
   for(const name of ['getStreetLifeSpots','findNearbyStreetLife','findNearbyStools']){
@@ -2030,8 +2030,34 @@ let g4WaterMicroDetailLoading = null;
       return null;
     })
     :null;
-  const streetCorners=cornerContext?createStreetCornerBatches(worldRoot,cornerContext):null;
+  let streetCorners=cornerContext?createStreetCornerBatches(worldRoot,cornerContext):null;
+  let streetCornersDisposed=false;
+  const pendingStreetCornerChunks=new Map();
   streetCorners?.mount(cornerContext,demoStreetCorners(cornerContext));
+  if(cornerContextPromise){
+    void cornerContextPromise.then(loadedContext=>{
+      if(streetCornersDisposed||!loadedContext||streetCorners){
+        pendingStreetCornerChunks.clear();
+        return;
+      }
+      cornerContext=loadedContext;
+      streetCorners=createStreetCornerBatches(worldRoot,cornerContext);
+      streetCorners.mount(cornerContext,demoStreetCorners(cornerContext));
+      let mountedBackfill=false;
+      for(const [entry,pending] of pendingStreetCornerChunks){
+        if(!entry.streetCorners){
+          entry.streetCorners=fittedStreetCorners(cornerContext,pending.furnishedSpots,pending.placeCorner);
+        }
+        if(entries.get(entry.key)===entry&&!entry.welcomeLite&&entry.streetCorners?.length&&!entry.streetCornersMounted){
+          streetCorners.mount(entry,entry.streetCorners);
+          entry.streetCornersMounted=true;
+          mountedBackfill=true;
+        }
+      }
+      pendingStreetCornerChunks.clear();
+      if(mountedBackfill)shadowDirty=true;
+    });
+  }
   const cityWeather=createCityWeather(scene,{quality:qualityMode,mobile});
   const surfaces=createPixelPalette({anisotropy:Math.min(4,renderer.capabilities.getMaxAnisotropy())});
   const [sourceModelKit,loadedSkyline]=await Promise.all([
@@ -2406,7 +2432,7 @@ let g4WaterMicroDetailLoading = null;
       lowMemory,
       loadedKeys: entries,
     });
-    return !welcomeCoverRevealed ? { ...plan, burstBudgetMs: 60 } : plan;
+    return !welcomeCoverRevealed ? { ...plan, burstBudgetMs: 12 } : plan;
   }
   const pinned=key=>{
     if(restorePins.has(key)||venueSupportRefs.has(key)||destinationReadiness.isPinned(key))return true;
@@ -3960,6 +3986,7 @@ let g4WaterMicroDetailLoading = null;
     const nightCraftHour = currentNightCraftHour();
     entry.metroNightGlowOptions = { hour: nightCraftHour, weather };
     const wuyiGroup = wuyiKit.decorate(entry,data,sampleTerrain);
+    if (wuyiGroup) entry.wuyiGroup = wuyiGroup;
     const updateMetroNightGlow = wuyiGroup?.userData?.updateMetroNightGlow ?? entry.updateMetroNightGlow ?? null;
     if (typeof updateMetroNightGlow === 'function') {
       entry.updateMetroNightGlow = updateMetroNightGlow;
@@ -4171,7 +4198,7 @@ let g4WaterMicroDetailLoading = null;
       if(!isWelcomeLite&&!wuyiKit.isInteriorLoaded()&&wuyiGroup)capturePreMergeWalkSurfaces(entry);
       if(entry.instanceWuyiRelief)instanceFacadeRelief(entry.group,()=>reliefUnitBox??=new THREE.BoxGeometry(1,1,1));
       if(sliced)yield;
-      yield* mergeChunkStaticMeshes(entry.group,{volumeTriangles:8192,sliced,fastStaticBatching:visualDetails.fastStaticBatching,
+      yield* mergeChunkStaticMeshes(entry.group,{volumeTriangles:16384,sliced,fastStaticBatching:visualDetails.fastStaticBatching,
         linearBatchRemoval:visualDetails.linearBatchRemoval,renderPageDomains:renderPagesEnabled});
       if(!isWelcomeLite)compactDetachedCameraOccluders(entry.cameraOccluders);
       compactChunkUnbatchedMeshes(entry.group);
@@ -4224,9 +4251,13 @@ let g4WaterMicroDetailLoading = null;
     if(sliced)yield;
     streetLife.mountChunk(entry,furnishedSpots);
     emotePisBridge.mountChunkTransit(entry.key,entry.group,data,heightAt);
-    if(streetCorners)entry.streetCorners=fittedStreetCorners(cornerContext,furnishedSpots,
-      footprint=>streetLifePlacement(footprint,{...stoolSurface,
-        blocked:(x,z,y)=>buildingAt(entry,x,z,y,ACTOR_BODY)}));
+    const placeCorner=footprint=>streetLifePlacement(footprint,{...stoolSurface,
+      blocked:(x,z,y)=>buildingAt(entry,x,z,y,ACTOR_BODY)});
+    if(streetCorners){
+      entry.streetCorners=fittedStreetCorners(cornerContext,furnishedSpots,placeCorner);
+    }else if(cornerContextPromise&&!streetCornersDisposed){
+      pendingStreetCornerChunks.set(entry,{furnishedSpots,placeCorner});
+    }
   }
 
   function registerSceneSources(entry){
@@ -4295,6 +4326,8 @@ let g4WaterMicroDetailLoading = null;
     if(!entry.pendingMounts)entry.worldBounds.setFromObject(entry.group);
   }
   function discardChunkBuild(entry){
+    pendingStreetCornerChunks.delete(entry);
+    entry.streetCornersMounted=false;
     streetCorners?.release(entry);
     disposePreMergeWalkSurfaces(entry);
     entry.ambienceRegions?.dispose();entry.walkSurfaceIndex?.dispose();buildingDirectory.evictChunk(entry.key);placeBindings.release(entry.key);
@@ -4732,7 +4765,10 @@ let g4WaterMicroDetailLoading = null;
       if(!entry.preparedBindings&&(mobile||entry.pageSourceGeometries?.size))entry.group.traverse(chunkResourceVisitor(entry));
       entry.preparedBindings=null;
       entry.heritageRoots=null;
-      if(!entry.welcomeLite&&entry.streetCorners?.length)streetCorners.mount(entry,entry.streetCorners);
+      if(!entry.welcomeLite&&entry.streetCorners?.length&&streetCorners&&!entry.streetCornersMounted){
+        streetCorners.mount(entry,entry.streetCorners);
+        entry.streetCornersMounted=true;
+      }
       artLayerHost.onChunkLoaded({ key, entry });
     }catch(error){
       if(gradingModels.get(key)!==previousGrading){
@@ -4916,6 +4952,8 @@ let g4WaterMicroDetailLoading = null;
     streetToys.releaseChunk(entry.key);
     streetLife.releaseChunk(entry.key);
     emotePisBridge.unmountChunkTransit(entry.key);
+    pendingStreetCornerChunks.delete(entry);
+    entry.streetCornersMounted=false;
     streetCorners?.release(entry);
     if (!disposed) artLayerHost.onChunkDisposed(entry.key);
     traffic.unregister(entry.key);
@@ -4978,7 +5016,15 @@ let g4WaterMicroDetailLoading = null;
     const neonHour=clockSample?.hour??clock.hour;
     const neonReducedMotion=Boolean(visualDetails.reducedMotion||motionPreference?.matches);
     const neonGlow=reliefNightWeight>0?facadeGlowCurrent:0;
+    const wuyiDist = Math.hypot(x - wuyiStart.x, z - wuyiStart.z);
     for(const entry of entries.values()){
+      if (entry.wuyiGroup) {
+        const shouldShowWuyi = welcomePreview ? true : (entry.wuyiGroup.visible ? wuyiDist <= 565 : wuyiDist <= 535);
+        if (entry.wuyiGroup.visible !== shouldShowWuyi) {
+          entry.wuyiGroup.visible = shouldShowWuyi;
+          shadowDirty = true;
+        }
+      }
       if(cityBuildingKit.syncRelief(entry.facadeRelief,x,z))shadowDirty=true;
       entry.neonTrim?.sync(x,z,qualityMode,neonGlow,{hour:neonHour});
       entry.neonTrim?.updateRhythm?.(stepClock,{hour:neonHour,reducedMotion:neonReducedMotion});
@@ -7443,7 +7489,7 @@ let g4WaterMicroDetailLoading = null;
         eyeOffset:anchorHeight-WALKING_EYE_HEIGHT,occluders}):null;
       passageCamera.setNear(dt,passage?{thirdPerson:true,occluders}:undefined);
       const rigState=cameraRig.update({x,y:anchor.y,z,yaw,
-        pitch,photo:photoMode,dt,occluders,passageEyeY,
+        pitch,photo:photoMode,dt,occluders,passageEyeY,portraitAdaptive:!photoMode&&!passage,
         ...(cameraLiving?{livingFeel:cameraLiving.params,baseFov}:{}),
         groundAt:(cameraX,cameraZ)=>sampleAt(cameraX+renderOriginX,cameraZ+renderOriginZ),
         ...(!photoMode?{orbitMeters,anchorHeight,eyeHeight:cruise?roof+.65:riderEyeOffset+.18*bikeView,
@@ -7725,6 +7771,7 @@ let g4WaterMicroDetailLoading = null;
       void hydrateWorldGameplayModules().catch(()=>{});
     }
     syncPlayerVisibility(photoMode?(photoOptions.view||'first'):cameraMode,cameraRig.getEvidence());
+    playerMade.setNightWeight?.(lighting.facadeSkyUniforms.uCityNight.value);
   }
 
   function nearestPoi() {
@@ -8695,6 +8742,7 @@ let g4WaterMicroDetailLoading = null;
     syncWeatherShelter();
     syncNpcVisibility();
     syncPlayerVisibility(photoMode?(photoOptions.view||'first'):cameraMode,cameraRig.getEvidence());
+    playerMade.setNightWeight?.(lighting.facadeSkyUniforms.uCityNight.value);
     const cameraWorld = { x:camera.position.x + renderOriginX, y:camera.position.y, z:camera.position.z + renderOriginZ };
     streetCorners?.setGlow(clockSample?.glow.facade??({day:0,sunset:.48,night:1}[timeMode]??0));
     streetCorners?.sync({cameraWorld,quality:qualityMode});
@@ -9345,6 +9393,8 @@ let g4WaterMicroDetailLoading = null;
     camera.remove(handlebars);handlebars.dispose();handlebars.geometry.dispose();handlebars.material.dispose();
     traffic.dispose();
     riverBoats.dispose();
+    streetCornersDisposed=true;
+    pendingStreetCornerChunks.clear();
     streetCorners?.dispose();
     metroNightGlowUpdaters.clear();
     archLighting?.dispose();

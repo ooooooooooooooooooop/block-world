@@ -103,6 +103,7 @@ export function createHeritageKit({surfaces=null,createMaterial=createCityMateri
   if(lightingRole==='paper'||lightingRole==='glass'||(site.id==='dufu-pavilion'&&lightingRole==='window')||
      (lightingRole==='eave'&&COMPOUND_LIGHTING.get(site.id)?.weightRoofUnderside)){
    m.userData.heritageLighting.vertexWeighted=true;
+   m.userData.renderPageBatchable=true;
    m.customProgramCacheKey=()=> 'heritage-weighted-lighting-v1';
    m.onBeforeCompile=shader=>{
     shader.vertexShader=shader.vertexShader
@@ -115,10 +116,51 @@ export function createHeritageKit({surfaces=null,createMaterial=createCityMateri
   }
   pool.set(key,m);return m;
  }
+ const HERITAGE_SMALL_SHADOW_NAME = /(?:^|:)(?:sign|lantern|bracket|finial|cap|bar\d*|rail|post\d*|sill)(?:[-:\d]|$)/i;
+ const heritageSizeVec = new THREE.Vector3();
+ function optimizeHeritageGroup(root) {
+  if (!root?.traverse) return;
+  root.traverse((obj) => {
+   if (!obj.isMesh || !obj.castShadow) return;
+   const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+   const allBasicOrHidden = mats.length > 0 && mats.every((mat) => !mat || mat.isMeshBasicMaterial || mat.visible === false || mat.transparent);
+   if (allBasicOrHidden) {
+    obj.castShadow = false;
+    return;
+   }
+   const sx = Math.abs(obj.scale?.x ?? 1);
+   const sy = Math.abs(obj.scale?.y ?? 1);
+   const sz = Math.abs(obj.scale?.z ?? 1);
+   if (HERITAGE_SMALL_SHADOW_NAME.test(obj.name || '')) {
+    const g = obj.geometry;
+    const triCount = g ? (g.index ? g.index.count : (g.attributes?.position?.count ?? 0)) / 3 : 0;
+    if (triCount <= 36) {
+     if (g && !g.boundingBox) g.computeBoundingBox();
+     if (!g?.boundingBox || (g.boundingBox.getSize(heritageSizeVec), Math.max(heritageSizeVec.x * sx, heritageSizeVec.y * sy, heritageSizeVec.z * sz) < 2.0)) {
+      obj.castShadow = false;
+      return;
+     }
+    }
+   }
+   const g = obj.geometry;
+   if (g && !obj.userData?.walkSurface) {
+    const triCount = (g.index ? g.index.count : (g.attributes?.position?.count ?? 0)) / 3;
+    if (triCount > 0 && triCount <= 16) {
+     if (!g.boundingBox) g.computeBoundingBox();
+     if (g.boundingBox) {
+      g.boundingBox.getSize(heritageSizeVec);
+      if (Math.max(heritageSizeVec.x * sx, heritageSizeVec.y * sy, heritageSizeVec.z * sz) < 1.1) {
+       obj.castShadow = false;
+      }
+     }
+    }
+   }
+  });
+ }
  function assemble(site,entry,heightAt){
   if(isOrangeSouthTip(site)||isOrangeMidNorth(site)||isOrangeTipLocality(site)){
    const recipe=isOrangeTipLocality(site)?assembleOrangeTipLocality:isOrangeMidNorth(site)?assembleOrangeMidNorth:assembleOrangeSouthTip;
-   return recipe(site,entry,{material,heightAt,version:HERITAGE_ASSEMBLY_VERSION,
+   const built=recipe(site,entry,{material,heightAt,version:HERITAGE_ASSEMBLY_VERSION,
     signTexture:signs&&globalThis.document?(site,text,width,height,color='#393630')=>{
     const key=JSON.stringify([site.id,text,width,height,color,fontStack()]);
     if(!pool.has(key)){
@@ -128,8 +170,16 @@ export function createHeritageKit({surfaces=null,createMaterial=createCityMateri
     }
     return pool.get(key);
     }:null});
+   optimizeHeritageGroup(built?.group);
+   optimizeHeritageGroup(built?.gateRoot);
+   return built;
   }
-  if(site.shape==='source-compound')return assembleSourceArchitecture(site,entry,{material,heightAt,profile,signs,lighting:COMPOUND_LIGHTING.get(site.id)??null});
+  if(site.shape==='source-compound'){
+   const built=assembleSourceArchitecture(site,entry,{material,heightAt,profile,signs,lighting:COMPOUND_LIGHTING.get(site.id)??null});
+   optimizeHeritageGroup(built?.group);
+   optimizeHeritageGroup(built?.gateRoot);
+   return built;
+  }
   const dufu=site.id==='dufu-pavilion',aiwan=site.id==='aiwan-pavilion',wangjiang=site.objectId==='osm:way/1546045032'&&site.id.startsWith('orange-wangjiang-');
   const wangjiangMain=wangjiang&&site.sourceKeys[0]==='way/1546045032';
   const eaveLight=dufu||aiwan||wangjiangMain?'eave':wangjiang?'porch':null;
@@ -287,6 +337,7 @@ export function createHeritageKit({surfaces=null,createMaterial=createCityMateri
   if(site.navigationOnly){entry.pedestrianPaths=entry.pedestrianPaths.filter(p=>!circulation.paths.includes(p));entry.navigationPaths??=[];entry.navigationPaths.push(...circulation.paths);}
   const evidence={id:site.id,objectId:site.objectId,name:site.name,poiId:site.poiId,sourceKeys:site.sourceKeys,source:site.source,photo:site.photo,observation:site.observation,shape:site.shape,frame:site.frame,profile:{...profile},appearance:site.appearance,assemblyVersion:HERITAGE_ASSEMBLY_VERSION,platform:site.platform,levels:site.levels,claims:site.claims,dimensionsEstimated:site.dimensionsEstimated,columns,roofs:roofEvidence,enclosures,decks,components:components.length,entry:{from,to,rise,terrainFit:site.port.terrainFit},publicRoute:circulation.path,precinct:{joints:precinct.joints,guards:guardEvidence,galleries:galleryEvidence,groundReplacement:precinct.gradeOpenings,entries:external.map(p=>({id:p.id,source:p.source,basis:p.basis,road:p.road,outside:p.outside,inside:p.inside,end:p.end,rise:site.platform.topY-heightAt(p.outside.x,p.outside.z),width:p.width,estimated:true})),estimated:true}};
   group.userData.heritage=evidence;(entry.heritage??=[]).push(evidence);(entry.heritageFootprints??=[]).push(...precinct.regions.map(r=>({polygon:r.polygon,holes:[]})));
+  optimizeHeritageGroup(group);
   return{group,evidence};
  }
  return{profile,setTime,setLightingSample,ownsBuilding(building,entry){
