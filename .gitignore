@@ -68,3 +68,6 @@ data/raw/changsha-world.osm.json
 !/研究资料/artifacts/clearance-r179/
 /研究资料/artifacts/clearance-r179/*
 !/研究资料/artifacts/clearance-r179/verification.json
+
+# Local external reference repos (never delete or commit)
+references/
