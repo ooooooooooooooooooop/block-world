@@ -25,6 +25,7 @@ export function createBudgetedChunkStreaming({
   scheduler, resourceRegistry, useWorker, createWorker, sources, keep, priority, prepare,
   fetchChunk, onChange, onError, stageSteps, onPublish, onDetach, onRollback,
   maxBackgroundChunks = 2, maxUploadBytesPerFrame, maxMaterialVariantsPerFrame, isCoverHidden = null,
+  isWelcomeLite = null,
 }) {
   const tasks = new Map();
   const active = new Set();
@@ -66,13 +67,18 @@ export function createBudgetedChunkStreaming({
       const source = sources[key];
       if (!source) return Promise.resolve(null);
       const rank = rankFor(key, explicit);
+      const welcomeLite = Boolean(isWelcomeLite?.(key, explicit));
       const existing = tasks.get(key);
       if (existing) {
-        existing.explicit ||= explicit;
-        refresh(key, existing);
-        return existing.promise;
+        if (existing.welcomeLite && !welcomeLite) {
+          cancel(key, existing);
+        } else {
+          existing.explicit ||= explicit;
+          refresh(key, existing);
+          return existing.promise;
+        }
       }
-      const task = { explicit, priority: rank, phase: 'fetching' };
+      const task = { explicit, welcomeLite, priority: rank, phase: 'fetching' };
       task.promise = pipeline.requestChunk(key, async signal => {
         active.add(task);
         let dependency;
@@ -94,6 +100,11 @@ export function createBudgetedChunkStreaming({
       tasks.set(key, task);
       onChange?.();
       return task.promise;
+    },
+    cancelWelcomeLite() {
+      for (const [key, task] of [...tasks]) {
+        if (task.welcomeLite) cancel(key, task);
+      }
     },
     cancelStale() {
       for (const [key, task] of tasks) {

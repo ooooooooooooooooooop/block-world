@@ -1979,6 +1979,10 @@ let g4WaterMicroDetailLoading = null;
   }
   const bufferUploads=createChunkBufferUploads(frameScheduler && renderer.getContext?.());
   let compiledMaterials=new WeakMap();
+  const pendingWelcomeShaderCompiles=new Set();
+  let welcomeShadersReady=!renderer.compile;
+  let welcomeShaderWarmupStartedMs=null;
+  const WELCOME_SHADER_WARMUP_TIMEOUT_MS=4000;
   const renderPages=createRenderPages({
     scheduler:frameScheduler, maxPagesPerFrame:visualDetails.maxPagesPerFrame??(mobile?1:2),
     onSwap:()=>{shadowDirty=true;shadowPageVersion++;},
@@ -2362,6 +2366,9 @@ let g4WaterMicroDetailLoading = null;
     hdrReflectionsUnavailable=false;
     bufferUploads.reset();
     compiledMaterials=new WeakMap();
+    pendingWelcomeShaderCompiles.clear();
+    welcomeShadersReady=!renderer.compile;
+    welcomeShaderWarmupStartedMs=null;
     releaseShadowTargets(true);
     shadowDirty=true;
     atmosphereController.onContextRestored();
@@ -2435,7 +2442,7 @@ let g4WaterMicroDetailLoading = null;
       lowMemory,
       loadedKeys: entries,
     });
-    return !welcomeCoverRevealed ? { ...plan, burstBudgetMs: 12 } : plan;
+    return !welcomeCoverRevealed ? { ...plan, burstBudgetMs: mobile ? 12 : 20 } : plan;
   }
   const pinned=key=>{
     if(restorePins.has(key)||venueSupportRefs.has(key)||destinationReadiness.isPinned(key))return true;
@@ -2533,6 +2540,7 @@ let g4WaterMicroDetailLoading = null;
     maxUploadBytesPerFrame:visualDetails.maxUploadBytesPerFrame??(mobile?256*1024:undefined),
     maxMaterialVariantsPerFrame:visualDetails.maxMaterialVariantsPerFrame,
     isCoverHidden:()=>Boolean(welcomePreview&&!welcomeCoverRevealed),
+    isWelcomeLite:key=>Boolean(welcomePreview&&key!==keyAt(player.x,player.z)),
     stageSteps:[startChunkBuild,advanceChunkBuild,prepareChunkPublication],
     onPublish(key,staged){
       const {entry,trackResource}=staged;
@@ -4422,7 +4430,15 @@ let g4WaterMicroDetailLoading = null;
 
   function loadChunkKey(key,explicit=false) {
     const entry=entries.get(key);
-    if(entry){entry.lastUsed=performance.now();return Promise.resolve(entry);}
+    if(entry){
+      if(entry.welcomeLite&&!welcomePreview){
+        if(frameScheduler)void Promise.resolve(inflight.retire(key)).catch(()=>{});
+        else detachChunk(entry);
+      }else{
+        entry.lastUsed=performance.now();
+        return Promise.resolve(entry);
+      }
+    }
     if(typeof chunkSources[key]==='string'&&shouldShortCircuitOfflineChunkLoad(globalThis.navigator))return Promise.resolve(null);
     if(failed.blocked(key,explicit))return Promise.resolve(null);
     if(memoryGovernor?.getSnapshot().stopPrefetch&&!explicit&&!pinned(key)&&
@@ -4595,9 +4611,86 @@ let g4WaterMicroDetailLoading = null;
     queueMeshPrograms(mesh,queueUpload,seen);
   }
 
+  function compileMaterialVariant(mesh,material,side,variant,trackPending=false){
+    if(compiledMaterials.get(material)?.has(variant))return false;
+    const sample=Object.assign(Object.create(mesh),{material,children:[]});
+    const previousSide=material.side;
+    let pendingPromise=null;
+    try{
+      material.side=side;
+      if(typeof renderer.compileAsync==='function'&&renderer.extensions?.has?.('KHR_parallel_shader_compile')){
+        pendingPromise=Promise.resolve(renderer.compileAsync(sample,camera,scene)).catch(()=>{});
+      }else{
+        renderer.compile(sample,camera,scene);
+      }
+    }finally{material.side=previousSide;}
+    if(!compiledMaterials.has(material))compiledMaterials.set(material,new Set());
+    compiledMaterials.get(material).add(variant);
+    if(trackPending&&pendingPromise){
+      pendingWelcomeShaderCompiles.add(pendingPromise);
+      void pendingPromise.finally(()=>{
+        if(disposed)return;
+        pendingWelcomeShaderCompiles.delete(pendingPromise);
+      });
+    }
+    return true;
+  }
+
+  function pumpWelcomeShaderWarmup(maxSubmit=2,nowMs=performance.now()){
+    if(!renderer.compile){
+      welcomeShadersReady=true;
+      return true;
+    }
+    if(welcomeShaderWarmupStartedMs!==null&&nowMs-welcomeShaderWarmupStartedMs>=WELCOME_SHADER_WARMUP_TIMEOUT_MS){
+      welcomeShadersReady=true;
+      return true;
+    }
+    let submitted=0;
+    let hasRemaining=false;
+    const stack=[scene];
+    while(stack.length){
+      const node=stack.pop();
+      if(!node||node.visible===false)continue;
+      if(node.isMesh&&node.geometry&&node.layers?.isEnabled?.(0)){
+        for(const material of Array.isArray(node.material)?node.material:[node.material]){
+          if(!material||material.visible===false)continue;
+          const shape=[material.version,node.type,Boolean(node.isInstancedMesh),Boolean(node.instanceColor),
+            Object.keys(node.geometry.attributes).join(','),Object.keys(node.geometry.morphAttributes).join(','),
+            node.receiveShadow,node.geometry.attributes.color?.itemSize].join('/');
+          const sides=material.transparent&&material.side===THREE.DoubleSide&&!material.forceSinglePass
+            ?[THREE.BackSide,THREE.FrontSide]:[material.side];
+          for(const side of sides){
+            const variant=shape+'/'+side;
+            if(compiledMaterials.get(material)?.has(variant))continue;
+            if(welcomeShaderWarmupStartedMs===null)welcomeShaderWarmupStartedMs=nowMs;
+            if(submitted<maxSubmit){
+              compileMaterialVariant(node,material,side,variant,true);
+              submitted++;
+            }else{
+              hasRemaining=true;
+              break;
+            }
+          }
+          if(hasRemaining)break;
+        }
+        if(hasRemaining)break;
+      }
+      if(node.children?.length){
+        for(let i=node.children.length-1;i>=0;i--)stack.push(node.children[i]);
+      }
+    }
+    if(submitted===0&&!hasRemaining&&pendingWelcomeShaderCompiles.size===0){
+      welcomeShadersReady=true;
+      return true;
+    }
+    welcomeShadersReady=false;
+    return false;
+  }
+
   function queueMeshPrograms(mesh,queueUpload,seen){
     if(!renderer.compile)return;
-    if(welcomePreview&&!welcomeCoverRevealed)return;
+    const isWelcomeHidden=Boolean(welcomePreview&&!welcomeCoverRevealed);
+    if(isWelcomeHidden&&seen.__welcomeVariantQueued)return;
     for(const material of Array.isArray(mesh.material)?mesh.material:[mesh.material]){
       if(!material||material.visible===false)continue;
       const shape=[material.version,mesh.type,Boolean(mesh.isInstancedMesh),Boolean(mesh.instanceColor),
@@ -4610,21 +4703,11 @@ let g4WaterMicroDetailLoading = null;
         if(seen.get(material)?.has(variant)||compiledMaterials.get(material)?.has(variant))continue;
         if(!seen.has(material))seen.set(material,new Set());
         seen.get(material).add(variant);
+        if(isWelcomeHidden)seen.__welcomeVariantQueued=true;
         queueUpload({materialVariants:1,upload(){
-          if(compiledMaterials.get(material)?.has(variant))return;
-          const sample=Object.assign(Object.create(mesh),{material,children:[]});
-          const previousSide=material.side;
-          try{
-            material.side=side;
-            if(typeof renderer.compileAsync==='function'&&renderer.extensions?.has?.('KHR_parallel_shader_compile')){
-              void Promise.resolve(renderer.compileAsync(sample,camera,scene)).catch(()=>{});
-            }else{
-              renderer.compile(sample,camera,scene);
-            }
-          }finally{material.side=previousSide;}
-          if(!compiledMaterials.has(material))compiledMaterials.set(material,new Set());
-          compiledMaterials.get(material).add(variant);
+          compileMaterialVariant(mesh,material,side,variant,Boolean(welcomePreview&&!welcomeCoverRevealed));
         }});
+        if(isWelcomeHidden)return;
       }
     }
   }
@@ -7648,7 +7731,24 @@ let g4WaterMicroDetailLoading = null;
     }
     const hydrateVersion = travelVersion;
     const key = currentKey;
-    const selfPromise = Promise.all([loadChunkKey(key, true), hydrateWorldGameplayModules().catch(()=>null)]).then(([entry]) => {
+    const loadSpawnEntry = async () => {
+      const startedInWelcome = welcomePreview;
+      let entry = await loadChunkKey(key, true);
+      if (
+        !entry &&
+        startedInWelcome &&
+        !welcomePreview &&
+        !disposed &&
+        !spawnChunkHydrated &&
+        travelVersion === hydrateVersion &&
+        keyAt(player.x, player.z) === key &&
+        !failed.has(key)
+      ) {
+        entry = await loadChunkKey(key, true);
+      }
+      return entry;
+    };
+    const selfPromise = Promise.all([loadSpawnEntry(), hydrateWorldGameplayModules().catch(()=>null)]).then(([entry]) => {
       if (disposed || spawnChunkHydrated || travelVersion !== hydrateVersion || keyAt(player.x, player.z) !== key) {
         if (spawnChunkHydratePromise === selfPromise) clearSpawnHydrateCache();
         return false;
@@ -7712,12 +7812,10 @@ let g4WaterMicroDetailLoading = null;
       maybeLoadMobileWelcomeSkyline();
     }
     if (!next && changed && !disposed) {
+      inflight.cancelWelcomeLite?.();
       inflight.cancelStale();
     }
     if (!next && !disposed) {
-      if (!spawnChunkHydrated && !options?.skipSpawnHydrate) {
-        void hydrateSpawnChunk().catch(()=>{});
-      }
       for (const entry of [...entries.values()]) {
         if (entry.welcomeLite) {
           const key = entry.key;
@@ -7731,6 +7829,9 @@ let g4WaterMicroDetailLoading = null;
             }
           });
         }
+      }
+      if (!spawnChunkHydrated && !options?.skipSpawnHydrate) {
+        void hydrateSpawnChunk().catch(()=>{});
       }
       const reloadMissingScenicChunks = () => {
         if (disposed || welcomePreview) return;
@@ -8935,6 +9036,10 @@ let g4WaterMicroDetailLoading = null;
       renderer.render(venues.instance.scene,venueCamera);
       return;
     }
+    if(welcomePreview&&!welcomeCoverRevealed){
+      const nowMs=Number.isFinite(frame)?frame:performance.now();
+      if(!pumpWelcomeShaderWarmup(2,nowMs))return;
+    }
     syncVenueFront();
     syncDealerships();
     if(!frameScheduler)resourcePool.drainEvictions(4);
@@ -9392,6 +9497,7 @@ let g4WaterMicroDetailLoading = null;
     doorPanel.dispose();
     doorSign.dispose();
     disposed = true;
+    pendingWelcomeShaderCompiles.clear();
     cancelSpawnCameraWarmup();
     taxiSession?.dispose();
     for(const showcase of dealerships.values())showcase.dispose();
@@ -9584,6 +9690,7 @@ let g4WaterMicroDetailLoading = null;
       neighborhoodReady,
       welcomeChunksReady,
       welcomeHeroReady,
+      welcomeShadersReady: !renderer.compile || welcomeShadersReady || welcomeCoverRevealed || !welcomePreview,
     };
   }
 

@@ -5916,19 +5916,22 @@ function tick(rafTimestamp){
       driveWelcomeIdlePrefetch(idleSnap);
     }
   }
+  const welcomeShadersReady=streamingStatus?.welcomeShadersReady!==false;
   const welcomeSceneReady=!welcomeStreaming && (welcomeHeroReady || welcomeHeroFallbackReady) && !welcomeStaticCover;
+  const welcomeRenderReady=welcomeSceneReady && welcomeShadersReady;
   frameScheduler.runStage('render',()=>{
+    const warmingWelcomeShaders=!session.started && !welcomeStaticCover && !welcomeShadersReady;
     const shouldRenderWelcome=!welcomeStaticCover || lastRender===0;
-    const waitingForHiddenHero=!session.started && !welcomeSceneReady && lastRender>0;
+    const waitingForHiddenHero=!session.started && !welcomeRenderReady && !warmingWelcomeShaders && lastRender>0;
     if(!document.hidden && !routePanel && shouldRenderWelcome && !waitingForHiddenHero &&
-       (welcomeNeighborhoodReady || (!waitingForWelcomeNeighborhood && (!panelThrottled || lastRender===0 || now-lastRender>=1000/30)))){
+       (warmingWelcomeShaders || welcomeNeighborhoodReady || (!waitingForWelcomeNeighborhood && (!panelThrottled || lastRender===0 || now-lastRender>=1000/30)))){
       world.render(now);
-      if(!session.started && !welcomeStaticCover && welcomeSceneReady)welcomeFrames++;
-      if(welcomeSceneReady && welcomeFrames>=2 && $('welcome').dataset.sceneReady!=='true'){
+      if(!session.started && !welcomeStaticCover && welcomeRenderReady)welcomeFrames++;
+      if(welcomeRenderReady && welcomeFrames>=2 && $('welcome').dataset.sceneReady!=='true'){
         world.setWelcomeCoverRevealed?.(true);
         $('welcome').dataset.sceneReady='true';
       }
-      lastRender=now;
+      if(!warmingWelcomeShaders)lastRender=now;
     }
   });
   frameScheduler.runStage('ui',()=>{
@@ -6117,6 +6120,7 @@ async function boot(){try{
  const textureManifestPrefetchPromise=typeof prefetchExternalTextureManifest==='function'
   ?prefetchExternalTextureManifest('./data/texture-manifest.json').catch(()=>null)
   :fetch('./data/texture-manifest.json').catch(()=>null);
+ void fetch('./assets/models/landmarks/catalog.json',{cache:'default'}).catch(()=>null);
  const manifestPromise=loadJson('./data/world-manifest.json');
  const environmentObjectsPromise=fetch('./data/environment-objects.json')
   .then(async r=>r.ok?{ok:true,bytes:await r.arrayBuffer()}:{ok:false})
@@ -6406,7 +6410,7 @@ async function boot(){try{
     trail.breakSegment();lastWalkPosition=null;input?.clear();scooterSession?.resetPosition();
   },onNotice:message=>{const text=typeof message==='string'?message:message?.message;const safety=Boolean(message&&typeof message==='object'&&(message.safety===true||message.category==='safety'||message.severity==='safety'||message.code==='unsafe-landing'||message.code==='safety-boundary'));if(text)toast(text,safety?{safety:true}:undefined);}});
  world=await driveStartupFrames(worldReady,{scheduler:frameScheduler,
-  budgetController:createAdaptiveStartupBudget({minBudgetMs:12,maxBudgetMs:16,defaultRenderMs:0,safetyMarginMs:0}),
+  budgetController:createAdaptiveStartupBudget({minBudgetMs:isMobileDevice?12:16,maxBudgetMs:isMobileDevice?16:24,defaultRenderMs:0,safetyMarginMs:0}),
   requestFrame:run=>requestAnimationFrame(run),cancelFrame:id=>cancelAnimationFrame(id),
  });
  if(world.getState().blocked)throw new Error(world.getState().blocked.message||world.getState().blocked.code||'world-blocked');
