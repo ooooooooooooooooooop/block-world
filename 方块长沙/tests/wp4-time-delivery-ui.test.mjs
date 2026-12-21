@@ -308,6 +308,97 @@ test('delivery HUD clears accepted-order feedback on completion, cancellation, a
   hud.dispose();
 });
 
+test('delivery HUD locates far offers without sending begin, sorts nearest first, and handles loading state', () => {
+  const doc = createHudDoc();
+  const routeNear = DELIVERY_ROUTES[0]; // 福庆街
+  const routeFar = DELIVERY_ROUTES[2]; // 学堂坡路
+  const actions = [];
+  let delivery = {
+    loading: true,
+    offers: [
+      { ...routeFar, pickupDistance: 1850, canPickup: false, pickupState: 'loading' },
+      { ...routeNear, pickupDistance: 240, canPickup: false, pickupState: 'loading' },
+    ],
+  };
+  const hud = createRideHud({
+    doc,
+    getDeliveryState: () => delivery,
+    onDeliveryAction(action, value) {
+      actions.push([action, value]);
+      return Promise.resolve({ ok: true, action, routeId: value });
+    },
+  });
+  const get = id => doc.getElementById(id);
+
+  // 1) Loading state: buttons show loading and aria-busy, clicking does not dispatch begin
+  hud.update({ x: -3100, y: 45, z: -700, yaw: 0 });
+  assert.match(get('delivery-offers').innerHTML, /data-delivery-pickup="loading"/);
+  assert.match(get('delivery-offers').innerHTML, /aria-busy="true"/);
+  get('delivery-offers').click({ closest: () => ({ dataset: { deliveryRoute: routeNear.routeId, deliveryPickup: 'loading' }, disabled: false }) });
+  assert.equal(actions.length, 0);
+  assert.match(get('delivery-feedback').textContent, /加载中/);
+
+  // 2) Loaded far offers: sorted nearest first (fuqing before xuetangpo), clicking far dispatches 'locate', NOT 'begin'
+  delivery = {
+    loading: false,
+    offers: [
+      { ...routeFar, pickupDistance: 1850, canPickup: false, pickupState: 'far' },
+      { ...routeNear, pickupDistance: 240, canPickup: false, pickupState: 'far' },
+    ],
+  };
+  hud.update({ x: -3100, y: 45, z: -700, yaw: 0 });
+  const html = get('delivery-offers').innerHTML;
+  assert.ok(html.indexOf(routeNear.routeId) < html.indexOf(routeFar.routeId), 'nearest offer must appear first');
+  assert.match(html, /定位取货：/);
+  assert.match(html, /data-delivery-pickup="far"/);
+
+  get('delivery-offers').click({ closest: () => ({ dataset: { deliveryRoute: routeNear.routeId, deliveryPickup: 'far' }, disabled: false }) });
+  assert.deepEqual(actions, [['locate', routeNear.routeId]]);
+  assert.equal(get('delivery-feedback').getAttribute('data-delivery-feedback-state'), 'located');
+  assert.match(get('delivery-feedback').textContent, /已定位福庆街取货点/);
+  assert.match(get('delivery-status').textContent, /福庆街取货点.*直线/);
+
+  // 3) Repeat locate click still never dispatches 'begin'
+  get('delivery-offers').click({ closest: () => ({ dataset: { deliveryRoute: routeNear.routeId, deliveryPickup: 'far' }, disabled: false }) });
+  assert.ok(actions.every(([action]) => action === 'locate'));
+
+  // 4) Arriving inside pickup zone refreshes button to ready state
+  delivery = {
+    loading: false,
+    locatedRouteId: routeNear.routeId,
+    offers: [{ ...routeNear, pickupDistance: 1.5, canPickup: true, pickupState: 'ready' }],
+  };
+  hud.update(routeNear.pickup);
+  assert.match(get('delivery-offers').innerHTML, /data-delivery-pickup="ready"/);
+  assert.match(get('delivery-offers').innerHTML, /接单：/);
+  hud.dispose();
+});
+
+test('delivery HUD sorts cross-district pickup distances for Wuyi Square and Du Fu Pavilion', () => {
+  const doc = createHudDoc();
+  const wuyi = { x: -3260, y: 45, z: -580, yaw: 0 };
+  const dufu = { x: -3550, y: 40, z: 450, yaw: 0 };
+  const makeOffers = pos => DELIVERY_ROUTES.map(r => ({
+    ...r,
+    pickupDistance: Math.hypot(pos.x - r.pickup.x, pos.z - r.pickup.z),
+    canPickup: false,
+    pickupState: 'far',
+  }));
+  let delivery = { loading: false, offers: makeOffers(wuyi) };
+  const hud = createRideHud({ doc, getDeliveryState: () => delivery });
+  const get = id => doc.getElementById(id);
+
+  hud.update(wuyi);
+  const wuyiOrder = [...get('delivery-offers').innerHTML.matchAll(/data-delivery-route="([^"]+)"/g)].map(m => m[1]);
+  assert.equal(wuyiOrder[0], 'fuqing-street');
+
+  delivery = { loading: false, offers: makeOffers(dufu) };
+  hud.update(dufu);
+  const dufuOrder = [...get('delivery-offers').innerHTML.matchAll(/data-delivery-route="([^"]+)"/g)].map(m => m[1]);
+  assert.equal(dufuOrder[0], 'yichang-street');
+  hud.dispose();
+});
+
 test('styles.css includes landscape phone dock compaction and portrait character-editor swatch room', () => {
   const css = readFileSync(new URL('../styles.css', import.meta.url), 'utf8');
   const landscapeBlock = css.slice(
@@ -325,4 +416,39 @@ test('styles.css includes landscape phone dock compaction and portrait character
   );
   assert.match(portraitBlock, /--stage-bottom:\s*46dvh/);
   assert.match(portraitBlock, /\.workshop-swatches/);
+});
+
+test('delivery HUD shows clear-locate button when locatedRouteId is set and clears state on click', () => {
+  const doc = createHudDoc();
+  const route = DELIVERY_ROUTES[0];
+  let delivery = {
+    loading: false,
+    locatedRouteId: route.routeId,
+    notice: `已定位${route.name}取货点，抵达后可接单。`,
+    offers: [{ ...route, pickupDistance: 420, canPickup: false, pickupState: 'far' }],
+  };
+  const actions = [];
+  const hud = createRideHud({
+    doc,
+    getDeliveryState: () => delivery,
+    onDeliveryAction: (action, value) => {
+      actions.push({ action, value });
+      if (action === 'clear-locate') {
+        delivery = { ...delivery, locatedRouteId: null, notice: undefined };
+      }
+    },
+  });
+  const get = id => doc.getElementById(id);
+
+  hud.update({ x: 0, y: 0, z: 0, yaw: 0 });
+  assert.match(get('delivery-offers').innerHTML, /data-delivery-action="clear-locate"/);
+  assert.ok(get('delivery-status').textContent.length > 0);
+
+  const clearBtn = { dataset: { deliveryAction: 'clear-locate' }, closest: sel => sel === '[data-delivery-action="clear-locate"]' ? clearBtn : null };
+  get('delivery-offers').click(clearBtn);
+
+  assert.deepEqual(actions, [{ action: 'clear-locate', value: undefined }]);
+  assert.doesNotMatch(get('delivery-offers').innerHTML, /data-delivery-action="clear-locate"/);
+  assert.equal(get('delivery-status').textContent, '');
+  hud.dispose();
 });

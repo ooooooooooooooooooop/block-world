@@ -168,3 +168,25 @@ test('the phone engine loads using only its local catalog', () => {
     assert.deepEqual(imports.map(([, specifier]) => specifier), dependencies);
   }
 });
+
+test('phone sub-app header includes fixed back button and settings opens on game settings tab', () => {
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  assert.match(html, /class="phone-app-header"[\s\S]*id="phone-back-button"[\s\S]*id="phone-app-title"/);
+  const hud = readFileSync(new URL('../src/game-hud.mjs', import.meta.url), 'utf8');
+  assert.match(hud, /\$\('phone-back-button'\)\?\.addEventListener\('click'/);
+  const app = readFileSync(new URL('../src/app.mjs', import.meta.url), 'utf8');
+  assert.match(app, /listen\(\$\('phone-back-button'\),'click'/);
+  assert.match(app, /selectSettingsTab\(phoneOS\.getAppState\('settings'\)\.filters\.tab==='models'\?'models':'game'\)/);
+  assert.match(app, /更换手机/);
+});
+
+test('welcome loading disables start button, enterWorld shows real stages with retry, and layout avoids overlap/orphan wrap', () => {
+  const app = readFileSync(new URL('../src/app.mjs', import.meta.url), 'utf8');
+  assert.match(app, /setWelcomeEntryDisabled\(true\);\s*\$\('start-button'\)\.setAttribute\('aria-busy','true'\);/);
+  assert.match(app, /setEnterLoadingStage\(t\('正在加载出生区块…'\)\)/);
+  assert.match(app, /setEnterLoadingStage\(t\('进入世界失败，请重试。'\),\{retry:true\}\)/);
+  const css = readFileSync(new URL('../styles.css', import.meta.url), 'utf8');
+  assert.match(css, /#welcome #start-button:disabled[\s\S]*cursor:not-allowed/);
+  assert.match(css, /body\[data-play-mode="explore"\]\[data-panel=""\]:not\(\.photo-mode\) #phone-toggle \{[\s\S]*bottom:max\(28px, calc\(env\(safe-area-inset-bottom\) \+ 20px\)\)/);
+  assert.match(css, /\.v7-mobility-primary,[\s\S]*white-space:\s*nowrap/);
+});

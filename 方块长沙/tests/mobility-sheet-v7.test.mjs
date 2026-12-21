@@ -230,3 +230,62 @@ test('textContent-only DOM construction & CSS dual-source & redline checks', () 
   assert.match(css, /min-height:\s*44px/);
   assert.match(css, /prefers-reduced-motion/);
 });
+
+test('shared-ride sheet shows nearestVehicle when no vehicle is in range and triggers onRefresh', () => {
+  const doc = createMockDocument();
+  let refreshed = 0;
+  const sheet = buildSharedRideSheet(doc, {
+    candidate: {
+      nearestVehicle: { label: '共享电驴停放点', direction: '东', distance: 42 },
+    },
+    onRefresh: () => { refreshed += 1; },
+    t: s => s,
+  });
+  const hint = sheet.queryAll(n => n.className?.includes?.('v7-mobility-hint'))[0];
+  assert.ok(hint, 'hint element should render');
+  assert.match(hint.textContent, /共享电驴停放点/);
+  assert.match(hint.textContent, /东/);
+  assert.match(hint.textContent, /42 米/);
+
+  const refreshBtn = sheet.queryAll(n => n.dataset?.mobilityAction === 'refresh')[0];
+  assert.ok(refreshBtn, 'refresh button should render');
+  assert.equal(refreshBtn.disabled, false, 'refresh button must be enabled when onRefresh is provided');
+  refreshBtn.onclick();
+  assert.equal(refreshed, 1);
+
+  const appSrc = readFileSync('src/app.mjs', 'utf8');
+  assert.match(appSrc, /onRefresh:\s*\(\)\s*=>\s*\{/);
+  assert.match(appSrc, /getNearestVehicle/);
+});
+
+test('getNearestVehicle enforces maxRadius for mobility.parked', () => {
+  const worldSrc = readFileSync('src/world.mjs', 'utf8');
+  const start = worldSrc.indexOf('function getNearestVehicle(maxRadius=250)');
+  const end = worldSrc.indexOf('function streetCandidate()', start);
+  assert.ok(start >= 0 && end > start, 'getNearestVehicle must exist in world.mjs');
+  const fnBlock = worldSrc.slice(start, end);
+  const fn = new Function(
+    'mobility',
+    'player',
+    'sharedScooter',
+    'streetLife',
+    'streetKind',
+    'compassDirection',
+    `${fnBlock}\nreturn getNearestVehicle;`
+  );
+  const makeQuery = (parked, docks = []) =>
+    fn(
+      { parked },
+      { x: 0, z: 0, groundY: 0 },
+      false,
+      { findNearbyStreetLife: () => docks },
+      spot => spot.kind,
+      () => '东'
+    );
+
+  const far = makeQuery({ x: 300, z: 0, y: 0, vehicleKind: 'bike' });
+  assert.equal(far(250), null, 'parked vehicle outside maxRadius must not be returned');
+
+  const edge = makeQuery({ x: 250, z: 0, y: 0, vehicleKind: 'bike' });
+  assert.equal(edge(250)?.distance, 250, 'parked vehicle at maxRadius must be returned');
+});

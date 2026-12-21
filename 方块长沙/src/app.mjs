@@ -335,7 +335,7 @@ let savedCharacter=false, newCharacterConfirmed=false;
 let restingBenchId=null,panelRevision=0,districtBoundaries=[],announcedDiscoveries=new Set();
 let streetButtonsKey='',lastStreetHud=-Infinity;
 let economyUi,economyReady,economyDisposed=false;
-let scooterSession,deliveryFeedback;
+let scooterSession,deliveryFeedback,locatedDeliveryRouteId=null;
 let phoneOS,phoneEconomy,renderPhoneModels,syncPhoneApps;
 let overlays,managedPanel,garageTransition,garageActivePurchase,lastHousingRefresh=0;
 let driverSession,driverOrders=[],driverLoading,driverError,driverSettling,driverRetryAt=0,driverPhoneRefresh;
@@ -1755,6 +1755,17 @@ function bindSmartphone(listen){
     const next=resolvePhoneLayoutMode({width:window.innerWidth,height:window.innerHeight});
     if(shell.open&&shell.hasAttribute('data-phone-split')&&next!==layoutMode)renderPhonePanes();
   });
+  listen($('phone-back-button'),'click',()=>{
+    clearSharedRideMeterTimer();
+    phoneOS.goBack();
+    if(!phoneOS.getState().activeAppId){
+      phoneOS.setUnfolded(false);
+      shell.removeAttribute('data-phone-split');
+      renderPhoneModels=undefined;
+      taxiPhoneRefresh=undefined;
+    }
+    syncPhoneApps();
+  });
   listen($('phone-home-button'),'click',()=>{
     clearSharedRideMeterTimer();
     phoneOS.goHome();
@@ -1797,53 +1808,60 @@ function bindSmartphone(listen){
     $('phone-app-title').focus();
 
     if(appId==='shared-ride'){
-      const candidate=world.getStreetPlayState?.().candidate??null;
-      const mobility=world.getState?.().mobility??world.getTravelState?.()?.mobility??null;
-      const sharedRide=phoneEconomy?.sharedRide??null;
-      const activeRideId=sharedRide?.rideId??null;
-      const nowMs=Date.now();
-      const onPark=()=>{
-        const liveMobility=world.getState?.().mobility??world.getTravelState?.()?.mobility;
-        const liveRide=phoneEconomy?.sharedRide;
-        if(!liveRide||!activeRideId||liveRide.rideId!==activeRideId){
-          toast(t('当前没有进行中的共享骑行订单。'));
-          return;
-        }
-        if(sharedTransition)return;
-        if(liveMobility?.mode&&liveMobility.mode!=='walk'){
+      const renderSharedRide=()=>{
+        const rawCandidate=world.getStreetPlayState?.().candidate??null;
+        const hasMountable=Boolean(rawCandidate&&(rawCandidate.shared||rawCandidate.interactionKind==='scooter-dock'||rawCandidate.interactionKind==='parked-vehicle'));
+        const nearestVehicle=hasMountable?null:(world.getNearestVehicle?.()??null);
+        const candidate=hasMountable?rawCandidate:(nearestVehicle?{...(rawCandidate??{}),nearestVehicle}:rawCandidate);
+        const mobility=world.getState?.().mobility??world.getTravelState?.()?.mobility??null;
+        const sharedRide=phoneEconomy?.sharedRide??null;
+        const activeRideId=sharedRide?.rideId??null;
+        const nowMs=Date.now();
+        const onPark=()=>{
+          const liveMobility=world.getState?.().mobility??world.getTravelState?.()?.mobility;
+          const liveRide=phoneEconomy?.sharedRide;
+          if(!liveRide||!activeRideId||liveRide.rideId!==activeRideId){
+            toast(t('当前没有进行中的共享骑行订单。'));
+            return;
+          }
+          if(sharedTransition)return;
+          if(liveMobility?.mode&&liveMobility.mode!=='walk'){
+            clearSharedRideMeterTimer();
+            closePhone();
+            void toggleRide();
+            return;
+          }
+          if(sharedEndAt===undefined)sharedEndAt=Date.now();
           clearSharedRideMeterTimer();
           closePhone();
-          void toggleRide();
-          return;
+          sharedTransition=reportScooterResult(settleSharedScooter(liveRide,sharedEndAt))
+            .finally(()=>{sharedTransition=undefined;});
+        };
+        const sheet=buildSharedRideSheet(document,{
+          candidate,
+          nearShop:nearVehicleShop(),
+          selected:scooterSession?.view().selected,
+          mobility,
+          sharedRide,
+          nowMs,
+          busy:Boolean(sharedTransition),
+          onPark,
+          t,
+          onRide:()=>{clearSharedRideMeterTimer();closePhone();void toggleRide();},
+          onRefresh:()=>{clearSharedRideMeterTimer();renderSharedRide();},
+          onDealerPickup:()=>{clearSharedRideMeterTimer();closePhone();void dealerPickup();},
+        });
+        content.replaceChildren(sheet);
+        if(activeRideId&&typeof mobilitySheetUi.updateSharedRideMeter==='function'){
+          sharedRideMeterTimer=setInterval(()=>{
+            if(!shell.open||!sheet.isConnected){clearSharedRideMeterTimer();return;}
+            const current=phoneEconomy?.sharedRide;
+            if(!current||current.rideId!==activeRideId){clearSharedRideMeterTimer();return;}
+            mobilitySheetUi.updateSharedRideMeter(sheet,{sharedRide:current,nowMs:Date.now()});
+          },1000);
         }
-        if(sharedEndAt===undefined)sharedEndAt=Date.now();
-        clearSharedRideMeterTimer();
-        closePhone();
-        sharedTransition=reportScooterResult(settleSharedScooter(liveRide,sharedEndAt))
-          .finally(()=>{sharedTransition=undefined;});
       };
-      const sheet=buildSharedRideSheet(document,{
-        candidate,
-        nearShop:nearVehicleShop(),
-        selected:scooterSession?.view().selected,
-        mobility,
-        sharedRide,
-        nowMs,
-        busy:Boolean(sharedTransition),
-        onPark,
-        t,
-        onRide:()=>{clearSharedRideMeterTimer();closePhone();void toggleRide();},
-        onDealerPickup:()=>{clearSharedRideMeterTimer();closePhone();void dealerPickup();},
-      });
-      content.replaceChildren(sheet);
-      if(activeRideId&&typeof mobilitySheetUi.updateSharedRideMeter==='function'){
-        sharedRideMeterTimer=setInterval(()=>{
-          if(!shell.open||!sheet.isConnected){clearSharedRideMeterTimer();return;}
-          const current=phoneEconomy?.sharedRide;
-          if(!current||current.rideId!==activeRideId){clearSharedRideMeterTimer();return;}
-          mobilitySheetUi.updateSharedRideMeter(sheet,{sharedRide:current,nowMs:Date.now()});
-        },1000);
-      }
+      renderSharedRide();
       return;
     }
 
@@ -1972,12 +1990,50 @@ function bindSmartphone(listen){
       return;
     }
 
+    const settingsPane=document.createElement('section');
+    const soundBtn=document.createElement('button');
+    soundBtn.type='button';
+    const syncSoundLabel=()=>{
+      const on=$('hud-sound-button')?.dataset.soundState==='on';
+      soundBtn.textContent=on?t('声音：开启（点击关闭）'):t('声音：关闭（点击开启）');
+      soundBtn.setAttribute('aria-pressed',String(on));
+    };
+    syncSoundLabel();
+    soundBtn.onclick=()=>{
+      $('hud-sound-button')?.click();
+      syncSoundLabel();
+    };
     const settings=document.createElement('button');
-    settings.type='button';settings.textContent=t('游戏设置');
+    settings.type='button';settings.textContent=t('打开完整游戏设置');
     settings.onclick=()=>{closePhone();showPanel('settings-panel',toggle);};
+    const controlsHint=document.createElement('p');
+    controlsHint.className='quiet';
+    controlsHint.textContent=t('画质、音量与操控键位可在完整游戏设置中调整。');
+    settingsPane.append(soundBtn,settings,controlsHint);
+    const modelsPane=document.createElement('section');
     const models=document.createElement('div'),status=document.createElement('p');
     status.setAttribute('role','status');
-    content.replaceChildren(settings,models,status);
+    modelsPane.append(models,status);
+    const settingsTabs=document.createElement('div');
+    settingsTabs.className='phone-screen-tabs';
+    const selectSettingsTab=tab=>{
+      const showModels=tab==='models';
+      settingsPane.hidden=showModels;
+      modelsPane.hidden=!showModels;
+      phoneOS.setAppState('settings',{filters:{tab}});
+      for(const [index,btn] of [...settingsTabs.children].entries()){
+        btn.setAttribute('aria-pressed',String(index===Number(showModels)));
+      }
+    };
+    const gameTabBtn=document.createElement('button');
+    gameTabBtn.type='button';gameTabBtn.textContent=t('游戏设置');
+    gameTabBtn.onclick=()=>selectSettingsTab('game');
+    const modelsTabBtn=document.createElement('button');
+    modelsTabBtn.type='button';modelsTabBtn.textContent=t('更换手机');
+    modelsTabBtn.onclick=()=>selectSettingsTab('models');
+    settingsTabs.append(gameTabBtn,modelsTabBtn);
+    content.replaceChildren(settingsTabs,settingsPane,modelsPane);
+    selectSettingsTab(phoneOS.getAppState('settings').filters.tab==='models'?'models':'game');
     let pending=false;
     renderPhoneModels=()=>{
       const {phoneId}=phoneOS.getState();
@@ -2437,25 +2493,60 @@ function queueWelcomeEntry(action){
   setWelcomeEntryDisabled(true);
   setWelcomeBootStatus(t('正在加载长沙…'));
 }
+let enteringWorld=false;
+function setEnterLoadingStage(messageText,{retry=false}={}){
+  const loading=$('loading'),label=$('loading-text');
+  if(loading)loading.hidden=false;
+  if(label)label.textContent=messageText;
+  let retryBtn=$('loading-retry');
+  if(retry){
+    if(!retryBtn&&loading){
+      retryBtn=document.createElement('button');
+      retryBtn.id='loading-retry';
+      retryBtn.type='button';
+      retryBtn.className='secondary';
+      retryBtn.textContent=t('重试进入世界');
+      retryBtn.onclick=()=>{retryBtn.remove();void enterWorld();};
+      loading.append(retryBtn);
+    }
+  }else if(retryBtn){
+    retryBtn.remove();
+  }
+}
 async function enterWorld(){
-  characterCreator?.close({restoreFocus:false});
-  world.setPlayerAppearance?.(playerAppearance);
-  trail?.reset();lastWalkPosition=null;arrivalBanner.reset();
-  announcedDiscoveries=new Set(Object.keys(journey?.snapshot().discoveries??{}));
-  session.start();syncAudioActivity();world.setWelcomePreview?.(false,{skipSpawnHydrate:true});
-  const runtimeReady=ensureGameplayRuntime();
-  await runtimeReady;
-  if(!hud)await ensureGameplayHud();
-  loadGameplayModules();mountV7Overlays();
-  last=performance.now();scheduleTick();
-  await waitFirstWorldFrame();
-  $('welcome').hidden=true;
-  for(const id of hudIds)$(id).hidden=false;
-  hud?.update(world.getState());
-  if(!economyUi){
-    await bindEconomy();
-    await releaseStaleGarageVehicles();
-    taxiReceipt=readPendingTaxiReceipt();
+  if(enteringWorld)return;
+  enteringWorld=true;
+  setWelcomeEntryDisabled(true);
+  try{
+    characterCreator?.close({restoreFocus:false});
+    setEnterLoadingStage(t('正在加载出生区块…'));
+    world.setPlayerAppearance?.(playerAppearance);
+    trail?.reset();lastWalkPosition=null;arrivalBanner.reset();
+    announcedDiscoveries=new Set(Object.keys(journey?.snapshot().discoveries??{}));
+    session.start();syncAudioActivity();world.setWelcomePreview?.(false,{skipSpawnHydrate:true});
+    setEnterLoadingStage(t('正在准备基础系统…'));
+    const runtimeReady=ensureGameplayRuntime();
+    await runtimeReady;
+    if(!hud)await ensureGameplayHud();
+    loadGameplayModules();mountV7Overlays();
+    last=performance.now();scheduleTick();
+    setEnterLoadingStage(t('正在准备街景…'));
+    await waitFirstWorldFrame();
+    $('loading').hidden=true;
+    $('welcome').hidden=true;
+    for(const id of hudIds)$(id).hidden=false;
+    hud?.update(world.getState());
+    if(!economyUi){
+      await bindEconomy();
+      await releaseStaleGarageVehicles();
+      taxiReceipt=readPendingTaxiReceipt();
+    }
+  }catch(error){
+    console.error('进入世界失败',error);
+    setEnterLoadingStage(t('进入世界失败，请重试。'),{retry:true});
+    setWelcomeEntryDisabled(false);
+  }finally{
+    enteringWorld=false;
   }
 }
 async function start(){
@@ -5252,10 +5343,17 @@ function updateInteractionHint(){
   const bench=candidate?.place.kind==='bench'?candidate.place:null;
   const note=bench?.proceduralPublicFurniture?` · ${bench.basis}`:bench?.estimated?t(' · 景点设施位置按地图道路边缘估算'):'';
   const message=restingBenchId?t('小憩片刻 · 移动即可起身')+note:action&&action+note;
-  if(hint.dataset.message!==message){
+  if(hint.dataset.message!==message||hint.dataset.touch!==String(isMobileDevice)){
     hint.dataset.message=message??'';
-    const key=document.createElement('kbd');key.textContent='E';
-    hint.replaceChildren(...(restingBenchId||!action?[message??'']:[key,` ${message}`]));
+    hint.dataset.touch=String(isMobileDevice);
+    if(restingBenchId||!action){
+      hint.replaceChildren(message??'');
+    }else if(isMobileDevice){
+      hint.replaceChildren(`${t('点击互动')} ${message}`);
+    }else{
+      const key=document.createElement('kbd');key.textContent='E';
+      hint.replaceChildren(key,` ${message}`);
+    }
   }
   hint.hidden=!message;
 }
@@ -5366,23 +5464,52 @@ function deliveryHudState(){
   if(!scooterSession||!explorationVisible()||graphicsPaused||appSuspended)return null;
   const {run,available,canComplete,advancePending}=scooterSession.view();
   const position=world.getTravelState?.()??world.getState();
-  const offers=available?DELIVERY_ROUTES.map(item=>({
-    ...item,canPickup:_deliveryMod?Boolean(_deliveryMod.qualifyDeliveryPickup(item,position,'pickup-check')):false,
-  })):[];
-  if(available&&!_deliveryMod)loadGameplayModules();
-  return {run,offers,canComplete,advancePending,...deliveryFeedback};
+  const loading=Boolean(available&&!_deliveryMod);
+  if(loading)loadGameplayModules();
+  if(run?.status==='active')locatedDeliveryRouteId=null;
+  const offers=available?DELIVERY_ROUTES.map(item=>{
+    const pickupDistance=Number.isFinite(position?.x)&&Number.isFinite(position?.z)
+      ?Math.hypot(position.x-item.pickup.x,position.z-item.pickup.z):null;
+    const canPickup=_deliveryMod?Boolean(_deliveryMod.qualifyDeliveryPickup(item,position,'pickup-check')):false;
+    const pickupState=loading?'loading':canPickup?'ready':'far';
+    return {...item,pickupDistance,canPickup,pickupState};
+  }).sort((a,b)=>(a.pickupDistance??Infinity)-(b.pickupDistance??Infinity)):[];
+  return {run,offers,loading,locatedRouteId:run?.status==='active'?null:locatedDeliveryRouteId,canComplete,advancePending,...deliveryFeedback};
 }
 
 async function deliveryAction(action,value){
+  if(action==='locate'){
+    const route=getDeliveryRoute(value);
+    if(!route)return economyResult(economyCodes.UNKNOWN_DELIVERY_ROUTE);
+    locatedDeliveryRouteId=route.routeId;
+    const position=world.getTravelState?.()??world.getState();
+    const dist=Number.isFinite(position?.x)&&Number.isFinite(position?.z)
+      ?Math.round(Math.hypot(position.x-route.pickup.x,position.z-route.pickup.z)):null;
+    const notice=dist!==null
+      ?message`已定位${t(route.name)}取货点（直线 ${dist} 米），抵达后可接单。`
+      :message`已定位${t(route.name)}取货点，抵达后可接单。`;
+    deliveryFeedback={notice};
+    if(!economyDisposed&&!document.hidden)toast(notice);
+    hud?.syncRideHud?.({...position,photoMode:!explorationVisible()});
+    return {ok:true,action:'locate',routeId:route.routeId};
+  }
+  if(action==='clear-locate'){
+    locatedDeliveryRouteId=null;
+    deliveryFeedback=undefined;
+    hud?.syncRideHud?.({...world?.getTravelState?.(),photoMode:!explorationVisible()});
+    return {ok:true,action:'clear-locate'};
+  }
   const command=action==='complete'?'delivery-action':`delivery-${action}`;
   const result=await handleAction(command,value);
   if(result?.ok){
     if(action==='begin'){
+      locatedDeliveryRouteId=null;
       const route=getDeliveryRoute(value);
       const notice=route?message`已接单：${t(route.name)}，按指引前往配送。`:t('已接单，按指引前往配送。');
       deliveryFeedback={notice};
       if(!economyDisposed&&!document.hidden)toast(notice);
     }else if(action==='cancel'){
+      locatedDeliveryRouteId=null;
       deliveryFeedback={notice:t('已取消当前配送单。')};
     }else if(action!=='complete'&&result.effects?.every(effect=>effect.type!=='reward-settled')){
       deliveryFeedback=undefined;
@@ -5497,10 +5624,11 @@ function handleAction(action,value){
     const street=world.getStreetPlayState?.();
     if(street&&!street.spot&&!street.seat&&!street.candidate&&openAppearanceShop())return;
     if(streetAction('interact'))return;
-    const result=world.interact();
+    const result=world.interact({touch:isMobileDevice});
     if(result.found){clearRest();openNpc(result);return;}
     const candidate=result.placeCandidate??world.getPlaceInteractionCandidate();
-    if(candidate)openPlace(candidate);else toast(result.message);
+    if(candidate)openPlace(candidate);
+    else if(result.message)toast(isMobileDevice?String(result.message).replace(/再按\s*E\s*/g,'点击互动').replace(/按\s*E\s*/g,'点击互动'):result.message);
   }
 }
 function syncBikeControls(mobility){
@@ -6568,6 +6696,7 @@ async function boot(){try{
  }
  homeMenu=bindHomeMenu({document,buildInfo,showPanel});
  bindWelcomeStarts(onlinePanels.requireAccount);
+ setWelcomeEntryDisabled(true);
  $('start-button').setAttribute('aria-busy','true');
  $('welcome').dataset.bootState='loading';
  setWelcomeBootStatus(t('读取城市与景点资料…'));

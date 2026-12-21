@@ -212,6 +212,7 @@ export function buildSharedRideSheet(doc, {
   onRide,
   onDealerPickup,
   onPark,
+  onRefresh,
 } = {}) {
   const isRiding = Boolean(
     mobility && ((typeof mobility.mode === 'string' && mobility.mode !== 'walk') || mobility.riding === true)
@@ -349,35 +350,65 @@ export function buildSharedRideSheet(doc, {
             : tr('按实际计费规则结算', 'Billed at standard rate', t);
     meta.append(createEl(doc, 'p', 'v7-mobility-billing v7-mobility-num', billingText));
   } else {
-    meta.append(createEl(
-      doc,
-      'p',
-      'v7-mobility-hint',
-      translateExisting('走近停放点或已停放的车辆再扫码。', t)
-    ));
+    const nearest = candidate?.nearestVehicle ?? null;
+    if (nearest && Number.isFinite(nearest.distance)) {
+      const dirText = nearest.direction ? `${nearest.direction} · ` : '';
+      const label = nearest.label ? `${translateExisting(nearest.label, t)} ` : '';
+      meta.append(createEl(
+        doc,
+        'p',
+        'v7-mobility-hint v7-mobility-num',
+        tr(
+          `最近可用车：${label}${dirText}约 ${Math.round(nearest.distance)} 米`,
+          `Nearest vehicle: ${label}${dirText}~${Math.round(nearest.distance)} m`,
+          t
+        )
+      ));
+    } else {
+      meta.append(createEl(
+        doc,
+        'p',
+        'v7-mobility-hint',
+        tr(
+          '当前附近暂未发现可用车辆或停放点，可步行或点击刷新重新定位。',
+          'No available vehicles or docks found nearby. Walk ahead or tap refresh to re-scan.',
+          t
+        )
+      ));
+    }
   }
   card.append(meta);
 
   const actions = createEl(doc, 'div', 'v7-mobility-actions');
+  const canRefresh = !hasVehicle && typeof onRefresh === 'function';
   const primaryBtn = createEl(
     doc,
     'button',
     'v7-mobility-primary',
     hasVehicle
       ? tr('扫码骑走', 'Scan & Ride', t)
-      : translateExisting('走近停放点或已停放的车辆再扫码。', t)
+      : canRefresh
+        ? tr('刷新附近车辆', 'Refresh Nearby Vehicles', t)
+        : tr('走近停放点或已停放的车辆再扫码。', 'Walk closer to a dock or parked vehicle to scan.', t)
   );
   primaryBtn.type = 'button';
-  primaryBtn.dataset.mobilityAction = 'ride';
-  primaryBtn.disabled = !hasVehicle || Boolean(busy);
-  if (busy && hasVehicle) {
+  primaryBtn.dataset.mobilityAction = hasVehicle ? 'ride' : 'refresh';
+  primaryBtn.disabled = Boolean(busy);
+  if (busy) {
     primaryBtn.setAttribute('aria-busy', 'true');
   }
-  if (typeof onRide === 'function') {
+  if (hasVehicle && typeof onRide === 'function') {
     primaryBtn.onclick = () => {
       if (busy) return;
       onRide(candidate);
     };
+  } else if (canRefresh) {
+    primaryBtn.onclick = () => {
+      if (busy) return;
+      onRefresh();
+    };
+  } else if (!hasVehicle) {
+    primaryBtn.disabled = true;
   }
   actions.append(primaryBtn);
 

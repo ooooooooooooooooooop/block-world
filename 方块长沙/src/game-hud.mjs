@@ -615,6 +615,11 @@ function bindPhone(listeners, refreshDelivery) {
       title.focus();
     }
   }, options);
+  $('phone-back-button')?.addEventListener('click', () => {
+    if (view.hidden) return;
+    showHome();
+    home.querySelector('button')?.focus();
+  }, options);
   $('phone-home-button').addEventListener('click', () => {
     if (view.hidden) closePhone();
     else {
@@ -1191,6 +1196,20 @@ export function deliveryHudTarget(state, run, route) {
   return {point, destination, line: `${name} · ${t(label)} · ${formatDistance(distance)}`};
 }
 
+export function deliveryPickupTarget(state, route) {
+  const point = route?.pickup;
+  if (!point || !Number.isFinite(state?.x) || !Number.isFinite(state?.z)) return null;
+  const {label, distance} = bearingTo(state, point);
+  const routeName = t(route.name);
+  return {
+    point,
+    destination: point,
+    distance,
+    label,
+    line: `${routeName}取货点 · ${t(label)} · 直线 ${formatDistance(distance)}`,
+  };
+}
+
 export function deliveryMapMarker(project, point, size, origin = [size / 2, size / 2]) {
   const [x, y] = project(point.x, point.z);
   const [originX, originY] = origin;
@@ -1236,7 +1255,7 @@ export function createRideHud({
   const challengeAction = el('ride-challenge-action');
   let expanded = false, directionHidden = false, runId = null, lastState = null;
   let challenge = null, acceptedChallenge = null, dismissedChallenge = null, lastOffers = null, deliveryAction = null;
-  let pendingDeliveryRoute = null, localDeliveryFeedback = null;
+  let pendingDeliveryRoute = null, localDeliveryFeedback = null, locatedRouteId = null;
   const listen = (node, fn) => node?.addEventListener('click', fn, {signal: listeners.signal});
   const visible = (node, show) => { if (node && node.hidden === show) node.hidden = !show; };
   const attribute = (node, name, value) => {
@@ -1252,9 +1271,43 @@ export function createRideHud({
   });
   listen(action, () => { if (deliveryAction && runId) void onDeliveryAction(deliveryAction, runId); });
   listen(offers, event => {
+    const clearLocateBtn = event.target.closest?.('[data-delivery-action="clear-locate"]');
+    if (clearLocateBtn?.dataset?.deliveryAction === 'clear-locate') {
+      locatedRouteId = null;
+      localDeliveryFeedback = null;
+      try {
+        void onDeliveryAction('clear-locate');
+      } catch {
+        // Keep local clear even if optional host hook fails.
+      }
+      update(lastState);
+      return;
+    }
     const button = event.target.closest('[data-delivery-route]');
     if (!button || button.disabled || pendingDeliveryRoute) return;
     const routeId = button.dataset.deliveryRoute;
+    const pickupState = button.dataset.deliveryPickup;
+    if (pickupState === 'loading') {
+      localDeliveryFeedback = { state: 'pending', routeId, runId: null, text: t('配送模块加载中，请稍候…') };
+      update(lastState);
+      return;
+    }
+    if (pickupState === 'far') {
+      locatedRouteId = routeId;
+      const route = getDeliveryRoute(routeId);
+      const pickupInfo = route && lastState ? deliveryPickupTarget(lastState, route) : null;
+      const text = pickupInfo
+        ? message`已定位${t(route.name)}取货点（${t(pickupInfo.label)} · 直线 ${formatDistance(pickupInfo.distance)}），抵达后可接单。`
+        : route ? message`已定位${t(route.name)}取货点，抵达后可接单。` : t('已定位取货点，抵达后可接单。');
+      localDeliveryFeedback = { state: 'located', routeId, runId: null, text };
+      update(lastState);
+      try {
+        void onDeliveryAction('locate', routeId);
+      } catch {
+        // Keep local navigation feedback even if optional host locate hook fails.
+      }
+      return;
+    }
     pendingDeliveryRoute = routeId;
     localDeliveryFeedback = { state: 'pending', routeId, runId: null, text: t('正在接单…') };
     update(lastState);
@@ -1341,6 +1394,12 @@ export function createRideHud({
     const completed = delivery?.completed;
     const insidePhone = Boolean(board?.closest?.('#smartphone-shell') || board?.parentElement?.id === 'phone-app-content');
     const nextRunId = active ? run.runId : null;
+    if (active) locatedRouteId = null;
+    else if (delivery?.locatedRouteId && locatedRouteId !== delivery.locatedRouteId) locatedRouteId = delivery.locatedRouteId;
+    else if (delivery && Object.hasOwn(delivery, 'locatedRouteId') && !delivery.locatedRouteId && localDeliveryFeedback?.state === 'located') {
+      locatedRouteId = null;
+      localDeliveryFeedback = null;
+    }
     if (runId !== nextRunId) {
       if (el('delivery-details')?.contains?.(doc.activeElement)) toggle?.focus();
       expanded = false;
@@ -1376,12 +1435,22 @@ export function createRideHud({
     if (!pendingDeliveryRoute && localDeliveryFeedback?.state === 'success' && (completed || (!active && localDeliveryFeedback.runId))) {
       localDeliveryFeedback = null;
     }
-    const availableOffers = delivery?.offers ?? [];
-    board?.toggleAttribute?.('data-delivery-idle', !active && !completed && !delivery?.errorCode);
-    visible(board, Boolean(insidePhone || active || availableOffers.length || delivery?.errorCode || completed || delivery?.notice || localDeliveryFeedback?.text));
+    const rawOffers = delivery?.offers ?? [];
+    const availableOffers = rawOffers.length > 1
+      ? [...rawOffers].sort((a, b) => {
+          const da = Number.isFinite(a.pickupDistance) ? a.pickupDistance : Infinity;
+          const db = Number.isFinite(b.pickupDistance) ? b.pickupDistance : Infinity;
+          return da - db;
+        })
+      : rawOffers;
+    const locatedRoute = !active && locatedRouteId ? getDeliveryRoute(locatedRouteId) : null;
+    board?.toggleAttribute?.('data-delivery-idle', !active && !completed && !delivery?.errorCode && !locatedRoute);
+    visible(board, Boolean(insidePhone || active || availableOffers.length || delivery?.errorCode || completed || delivery?.notice || localDeliveryFeedback?.text || locatedRoute));
     visible(el('delivery-details'), insidePhone || expanded);
     attribute(toggle, 'aria-expanded', String(insidePhone || expanded));
-    const target = active && !directionHidden ? deliveryHudTarget(state, run, route) : null;
+    const target = active && !directionHidden
+      ? deliveryHudTarget(state, run, route)
+      : (locatedRoute && !directionHidden ? deliveryPickupTarget(state, locatedRoute) : null);
     const status = el('delivery-status');
     const line = target?.line ?? (active && !directionHidden ? t('配送进行中') : completed
       ? message`配送完成，获得 ${completed.reward} ${t(CURRENCY.name)}。` : '');
@@ -1407,14 +1476,26 @@ export function createRideHud({
     visible(feedback, Boolean(feedbackText));
     write(feedback, feedbackText);
     attribute(feedback, 'data-delivery-feedback-state', feedbackState);
-    const offerMarkup = !active ? availableOffers.map(offer => {
+    const clearLocateMarkup = !active && locatedRoute
+      ? `<button type="button" data-delivery-action="clear-locate">${escape(t('取消定位'))}</button>`
+      : '';
+    const offerMarkup = !active ? clearLocateMarkup + (availableOffers.map(offer => {
       const isPending = pendingDeliveryRoute === offer.routeId;
-      const busy = Boolean(pendingDeliveryRoute);
-      const label = `${t(offer.name)} · ${formatDistance(offer.length)} · ${offer.reward} ${t(CURRENCY.name)}`;
-      const buttonText = isPending ? message`接单中… ${t(offer.name)}` : message`接单：${label}`;
-      const pickupAttr = offer.canPickup === false ? ' data-delivery-pickup="far"' : '';
-      return `<button type="button" data-delivery-route="${escape(offer.routeId)}"${pickupAttr}${isPending ? ' aria-busy="true"' : ''}${busy ? ' disabled' : ''}>${escape(buttonText)}</button>`;
-    }).join('') || (insidePhone ? html`<p>附近暂无可接配送单</p>` : '') : '';
+      const isLoading = Boolean(delivery?.loading || offer.pickupState === 'loading');
+      const isFar = !isLoading && offer.canPickup === false;
+      const busy = Boolean(pendingDeliveryRoute) || isLoading;
+      const distText = Number.isFinite(offer.pickupDistance) ? message`距取货点直线 ${formatDistance(offer.pickupDistance)}` : '';
+      const label = `${t(offer.name)} · ${formatDistance(offer.length)} · ${offer.reward} ${t(CURRENCY.name)}${distText ? ` · ${distText}` : ''}`;
+      const buttonText = isPending ? message`接单中… ${t(offer.name)}`
+        : isLoading ? message`加载中… ${t(offer.name)}`
+        : isFar ? message`定位取货：${label}`
+        : message`接单：${label}`;
+      const pickupAttr = isLoading ? ' data-delivery-pickup="loading"'
+        : isFar ? ' data-delivery-pickup="far"'
+        : offer.canPickup === true ? ' data-delivery-pickup="ready"'
+        : '';
+      return `<button type="button" data-delivery-route="${escape(offer.routeId)}"${pickupAttr}${isPending || isLoading ? ' aria-busy="true"' : ''}${busy ? ' disabled' : ''}>${escape(buttonText)}</button>`;
+    }).join('') || (insidePhone ? html`<p>附近暂无可接配送单</p>` : '')) : '';
     if (offers && offerMarkup !== lastOffers) {
       offers.innerHTML = offerMarkup;
       lastOffers = offerMarkup;

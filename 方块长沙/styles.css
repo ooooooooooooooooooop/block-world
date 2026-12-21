@@ -1884,12 +1884,15 @@ body[data-play-mode="explore"][data-panel=""]:not(.photo-mode) #phone-toggle {
   display:grid;
   justify-items:center;
   gap:3px;
-  bottom:max(12px, env(safe-area-inset-bottom));
+  bottom:max(28px, calc(env(safe-area-inset-bottom) + 20px));
   min-width:52px;
   min-height:52px;
   padding:6px;
   border-radius:15px;
   font-size:11px;
+}
+[data-touch] body[data-play-mode="explore"][data-panel=""]:not(.photo-mode) #phone-toggle {
+  bottom:max(12px, env(safe-area-inset-bottom));
 }
 #phone-toggle svg, .phone-app-icon svg {
   width:24px;
@@ -2010,11 +2013,39 @@ body[data-play-mode="explore"][data-panel=""]:not(.photo-mode) #phone-toggle {
 #phone-app-view {
   overflow:auto;
   overscroll-behavior:contain;
-  padding:14px;
+  padding:0 14px 14px;
   border-top:1px solid #ffffff25;
   background:#101b2bea;
 }
-#phone-app-title { margin:0 0 10px; font-size:17px; }
+.phone-app-header {
+  position:sticky;
+  top:0;
+  z-index:2;
+  display:flex;
+  align-items:center;
+  gap:8px;
+  margin:0 -14px 10px;
+  padding:10px 14px;
+  border-bottom:1px solid #ffffff1c;
+  background:#101b2bf5;
+}
+#phone-back-button {
+  flex:0 0 auto;
+  min-height:30px;
+  padding:0 10px;
+  border:1px solid #ffffff2e;
+  border-radius:999px;
+  background:#ffffff14;
+  color:#eef4ff;
+  font-size:12px;
+  font-weight:600;
+  line-height:1;
+  white-space:nowrap;
+  cursor:pointer;
+}
+#phone-back-button:hover { background:#ffffff26; border-color:#ffffff52; }
+#phone-back-button:focus-visible { outline:2px solid #f2cb73; outline-offset:2px; }
+#phone-app-title { margin:0; font-size:16px; line-height:1.2; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 #phone-app-content #delivery-board { width:100%; margin:0; box-sizing:border-box; }
 #phone-app-content #delivery-toggle { display:none; }
 #phone-app-content #delivery-details { max-block-size:none; }
@@ -2796,11 +2827,18 @@ body:has(#welcome:not([hidden])) { position:fixed; inset:0; overflow:hidden; }
              transform var(--v7-dur-fast) var(--v7-ease-out),
              box-shadow var(--v7-dur-med) var(--v7-ease-out);
 }
-#welcome #start-button:hover {
+#welcome #start-button:hover:not(:disabled) {
   background:#f37b3e; transform:translateY(-1px);
   box-shadow:0 14px 34px rgba(10,12,16,0.46);
 }
-#welcome #start-button:active { background:#d65c20; transform:translateY(0); }
+#welcome #start-button:active:not(:disabled) { background:#d65c20; transform:translateY(0); }
+#welcome #start-button:disabled,
+#welcome #start-button[aria-busy="true"] {
+  opacity:0.56;
+  cursor:not-allowed;
+  transform:none;
+  box-shadow:none;
+}
 #welcome .home-buttons button:not(#start-button) {
   min-height:52px; padding:0 20px; border-radius:var(--v7-radius-s);
   background:rgba(14,15,19,0.42); border:1px solid var(--v7-line-strong);
@@ -3832,6 +3870,9 @@ button[aria-disabled="true"] {
   padding: var(--v7-space-2) var(--v7-space-4);
   font-size: 0.9375rem;
   font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+  text-wrap: balance;
   cursor: pointer;
   transition: transform var(--v7-dur-fast) var(--v7-ease-out),
     opacity var(--v7-dur-fast) var(--v7-ease-out);

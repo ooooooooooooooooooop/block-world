@@ -745,13 +745,16 @@ export function createEconomyUi({
       </article>`;
     }
     const stock = owned => `<span class="economy-stock">${escape(t(owned ? '已拥有' : '未拥有'))}</span>`;
-    const choose = (sku, name) => button('select-vehicle', sku, '选用', {
+    const choose = (sku, name) => button('select-vehicle', sku, selected === sku ? '已选用' : '选用', {
       pressed: selected === sku, disabled: sku !== 'bike' && !usable, name,
     });
     const vehicles = VEHICLE_CATEGORIES.map(category => {
       let cards = Object.values(VEHICLE_CATALOG).filter(model => model.category === category).map(model => {
         const { id: sku, name } = model;
-        if (sku === 'bike') return card(sku, model, '', choose(sku, name));
+        if (sku === 'bike') {
+          const bikeNote = `<span class="economy-stock">${escape(t(selected === sku ? '已选用 · 需扫码计费或靠近单车骑行' : '需扫码计费 · 按小时结算'))}</span>`;
+          return card(sku, model, bikeNote, choose(sku, name));
+        }
         const access = resolveUniversalVehicleEntitlement(snapshot, sku, nowMs);
         const owned = access.mode === 'owned';
         const selectable = access.kind === sku;

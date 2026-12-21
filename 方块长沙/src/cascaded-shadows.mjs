@@ -83,8 +83,8 @@ export function createCascadedShadows(scene, sun) {
   });
   for (const light of [sun, ...far.map(cascade => cascade.light)]) {
     light.shadow.autoUpdate = false;
-    light.shadow.bias = -.0001;
-    light.shadow.normalBias = .03;
+    light.shadow.bias = -.0005;
+    light.shadow.normalBias = .06;
   }
 
   const eye = new THREE.Vector3(), origin = new THREE.Vector3(), lastOrigin = new THREE.Vector3();

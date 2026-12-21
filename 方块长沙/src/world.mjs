@@ -37,7 +37,7 @@ import {SCENIC_DATA,scenicAreaFor,scenicOwnsPoi,scenicForestAppearance,scenicDes
 import {createBuildingKit,createBuildingGeometry,buildingSolidFootprint} from './building-facade.mjs';
 import {createFacadeReliefChunk} from './facade-relief.mjs';
 import {roofHeightAt} from './building-roofs.mjs';
-import {actorReachability,ACTOR_INTERACTION_RULES} from './actor-interaction.mjs';
+import {actorReachability,ACTOR_INTERACTION_RULES,formatInteractionPrompt,resolveInteractionTarget} from './actor-interaction.mjs';
 import {createSeatOccupancy,findPlaceInteraction,loadedInteractionPlaces,wuyiTransitRoomForPath,WUYI_TRANSIT_EXITS} from './place-interactions.mjs';
 // lazy-loaded via world-gameplay-loader.mjs: npc-dialogue.mjs
 import {LOCAL_PLACES,LOCAL_PLACE_SOURCES,wuyiUndergroundSoundscape} from './place-soundscapes.mjs';
@@ -3877,12 +3877,30 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       }
     }
     if (trafficEnabled) entry.trafficRoads = [];
+    const roadOffsetMaterials=new Map();
+    const offsetRoadMaterial=(base,factor,units)=>{
+      const key=`${base.uuid}:${factor}:${units}`;
+      let mat=roadOffsetMaterials.get(key);
+      if(!mat){
+        mat=base.clone();
+        mat.polygonOffset=true;
+        mat.polygonOffsetFactor=factor;
+        mat.polygonOffsetUnits=units;
+        roadOffsetMaterials.set(key,mat);
+      }
+      return mat;
+    };
     for(const sectionRoad of entry.roads){
       if(sliced)yield;
       const road=sectionRoad;if(road.areaSpine)continue;
       const landingCuts=roadLandingCuts(roadJoints,road.id,entry);
       for(const band of sectionRoad.crossSection.bands){
-        const material=surfaceMaterial(band.profile);
+        const baseMaterial=surfaceMaterial(band.profile);
+        const material=band.role==='carriageway'
+          ?offsetRoadMaterial(baseMaterial,1,1)
+          :(band.role==='walkway'||band.role==='sidewalk'||band.role==='kerb')
+            ?offsetRoadMaterial(baseMaterial,-1,-1)
+            :baseMaterial;
         let geometry=roadBandGeometry(sectionRoad,band,entry);
         if(sectionRoad.groundConforming)geometry=conformGroundGeometry(geometry,entry,sampleTerrain,band.y);
         // Ground refinishes do not punch through a separate elevated road.
@@ -3896,7 +3914,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         const mesh=new THREE.Mesh(geometry,material);mesh.receiveShadow=true;walkSurface(mesh,{id:entry.key+'-road-'+road.id+'-'+band.role+'-'+(band.side??''),footprintOnly:!publicBridge,rideBand:{...band.rideBand,road:sectionRoad,section:band},...(publicBridge?{priority:0,defaultPriority:2,kind:'native-bridge',public:true,maxLeadingRise:.2}: {})});entry.group.add(mesh);
         if(bridgeSection){walkSolid(mesh,{id:entry.key+'-bridge-'+road.id,kind:'native-bridge-deck',mode:'profiled-solid',contactGroup:entry.key+'-native-walking-caps',walkableCap:true,footContactSkin:.025});entry.surfaceEvidence.push({role:'bridge-structure',sourceKey:road.sourceKey??'way/'+road.id,...bridgeSection,top:'Exact finished road cap; drawing, underside and collision share one mesh',elevations:'Compiled road elevations',elevationClaim:road.elevationClaim??null});}
         if(band.guideStrip){
-          const marking=surfaceMaterial({texture:'stone',color:0xf5bf38});
+          const marking=offsetRoadMaterial(surfaceMaterial({texture:'stone',color:0xf5bf38}),-2,-2);
           let strip=roadBandGeometry(sectionRoad,band.guideStrip,entry);
           if(sectionRoad.groundConforming)strip=conformGroundGeometry(strip,entry,sampleTerrain,band.guideStrip.y);
           if(sectionRoad.groundConforming||!sectionRoad.bridge)strip=carveSurfaceOpenings(strip,entry,entry.groundOpenings);
@@ -3927,7 +3945,9 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     }
     for(const [i,joint] of roadJoints.entries()){
       if(sliced)yield;
-      const material=surfaceMaterial(joint.profile);let geometry=carveSurfaceOpenings(joint.geometry,entry,joint.landing?jointOpenings:entry.groundOpenings);horizontalSurfaceUV(geometry,entry,material.map?.userData.repeatMetres??2);
+      const baseJointMat=surfaceMaterial(joint.profile);
+      const material=joint.carriageway?offsetRoadMaterial(baseJointMat,1,1):offsetRoadMaterial(baseJointMat,-1,-1);
+      let geometry=carveSurfaceOpenings(joint.geometry,entry,joint.landing?jointOpenings:entry.groundOpenings);horizontalSurfaceUV(geometry,entry,material.map?.userData.repeatMetres??2);
       if(joint.landing&&geometry.attributes.position.count)geometry=closeRoadDeckGeometry(geometry,entry,.12,material.map?.userData.repeatMetres??2);
       const mesh=new THREE.Mesh(geometry,material),id=entry.key+'-road-joint-'+joint.roads.join('-')+'-'+i;mesh.receiveShadow=true;walkSurface(mesh,{id,footprintOnly:!joint.landing,rideBands:joint.rideBands,...(joint.landing?{priority:joint.part==='core'?-2:-1,defaultPriority:2,kind:'native-landing',public:true,maxLeadingRise:.2}:{})});if(joint.landing)walkSolid(mesh,{id,kind:'walking-solid',mode:'profiled-solid',contactGroup:entry.key+'-native-walking-caps',walkableCap:true,footContactSkin:.025});entry.group.add(mesh);
       if(dufuApproachRay&&joint.landing){
@@ -5988,8 +6008,25 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       return true;
     };
     const isTargetValid=(lx,lz)=>isInteriorLocal(lx,lz)&&isInteriorLocal((px+lx)/2,(pz+lz)/2);
+    const edge=layout?.entryPoint?.edge;
+    const inwardX=edge==='west'?1:edge==='east'?-1:0;
+    const inwardZ=edge==='north'?1:edge==='south'?-1:0;
     let tx=0,tz=0;
-    if(rooms.length&&!isTargetValid(0,0)){
+    if(rooms.length){
+      const spawnRoom=rooms.find(room=>pointInBounds(px+halfW,pz+halfD,room?.bounds));
+      if(spawnRoom?.bounds){
+        const b=spawnRoom.bounds;
+        const scx=b.x+b.width/2-halfW;
+        const scz=b.z+b.depth/2-halfD;
+        if(Math.hypot(scx-px,scz-pz)>=0.4&&isTargetValid(scx,scz)){
+          tx=scx;
+          tz=scz;
+        }else if(inwardX||inwardZ){
+          tx=px+inwardX*2;
+          tz=pz+inwardZ*2;
+        }
+      }
+      if(Math.hypot(tx-px,tz-pz)<0.4&&!isTargetValid(0,0)){
       let best=null,bestScore=-Infinity;
       let bestFallback=null,bestFallbackScore=-Infinity;
       for(const room of rooms){
@@ -6005,13 +6042,10 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         tx=best.cx;
         tz=best.cz;
       }else{
-        const edge=layout?.entryPoint?.edge;
-        const nx=edge==='west'?1:edge==='east'?-1:0;
-        const nz=edge==='north'?1:edge==='south'?-1:0;
         let stepped=false;
-        if(nx||nz){
+        if(inwardX||inwardZ){
           for(const d of [1.2,0.8,0.5]){
-            const sx=px+nx*d,sz=pz+nz*d;
+            const sx=px+inwardX*d,sz=pz+inwardZ*d;
             if(isTargetValid(sx,sz)){tx=sx;tz=sz;stepped=true;break;}
           }
         }
@@ -6022,6 +6056,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
           tx=px;
           tz=pz;
         }
+      }
       }
     }
     let dx=tx-px,dz=tz-pz;
@@ -6391,6 +6426,35 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     const dock=streetLife.findNearbyStreetLife(player.x,player.z,3)
       .find(spot=>streetKind(spot)==='scooter-dock'&&Math.abs(spot.y-player.groundY)<1.2);
     return dock?{...dock,vehicleKind:'scooter',shared:true,prompt:'按 E 扫码骑走'}:null;
+  }
+
+  function compassDirection(dx,dz){
+    const angle=Math.atan2(dx,-dz);
+    const dirs=['北','东北','东','东南','南','西南','西','西北'];
+    return dirs[Math.round(angle/(Math.PI/4)+8)%8];
+  }
+
+  function getNearestVehicle(maxRadius=250){
+    const items=[];
+    const parked=mobility.parked;
+    if(parked&&Number.isFinite(parked.x)&&Number.isFinite(parked.z)&&Math.abs((parked.y??player.groundY)-player.groundY)<12){
+      const dx=parked.x-player.x,dz=parked.z-player.z,dist=Math.hypot(dx,dz);
+      if(dist<=maxRadius){
+        items.push({label:'停放的车辆',distance:dist,direction:compassDirection(dx,dz),
+          vehicleKind:parked.vehicleKind??'bike',shared:sharedScooter,x:parked.x,y:parked.y,z:parked.z});
+      }
+    }
+    const docks=streetLife.findNearbyStreetLife?.(player.x,player.z,maxRadius)??[];
+    for(const spot of docks){
+      if(streetKind(spot)!=='scooter-dock')continue;
+      if(Math.abs((spot.y??player.groundY)-player.groundY)>=12)continue;
+      const dx=spot.x-player.x,dz=spot.z-player.z;
+      items.push({label:spot.label??'共享电驴停放点',distance:Math.hypot(dx,dz),direction:compassDirection(dx,dz),
+        vehicleKind:'scooter',shared:true,x:spot.x,y:spot.y,z:spot.z});
+    }
+    if(!items.length)return null;
+    items.sort((a,b)=>a.distance-b.distance);
+    return items[0];
   }
 
   function streetCandidate(){
@@ -9567,8 +9631,11 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   function getInteractionCandidate(){
     if(riding())return null;
     const near=findInteractionNpc();
-    if(near&&!near.namedNpc&&getPlaceInteractionCandidate()?.place.priorityOverNpc)return null;
-    return near?{id:npcId(near),name:near.name,x:near.root.position.x,y:near.root.position.y,z:near.root.position.z}:null;
+    if(!near)return null;
+    const placeCandidate=getPlaceInteractionCandidate();
+    const chosen=resolveInteractionTarget({from:player,yaw:player.yaw,npc:near,placeCandidate});
+    if(chosen.kind!=='npc')return null;
+    return {id:npcId(near),name:near.name,x:near.root.position.x,y:near.root.position.y,z:near.root.position.z};
   }
   function getPlaceInteractionCandidate() {
     if(riding())return null;
@@ -9668,17 +9735,18 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     }
   }
 
-  function interact() {
+  function interact({touch=false}={}) {
     if(riding()||vehicleCandidate())return {found:false,vehicle:requestBikeToggle()};
     const placeCandidate=getPlaceInteractionCandidate();
     const near=findInteractionNpc();
-    if(!near?.namedNpc&&placeCandidate?.place.priorityOverNpc)return {found:false,placeCandidate};
+    const chosen=resolveInteractionTarget({from:player,yaw:player.yaw,npc:near,placeCandidate});
+    if(chosen.kind==='place')return {found:false,placeCandidate:chosen.placeCandidate};
     if (!near) {
       if (!placeCandidate && !venues.instance && !findNearbyStaticVenue()) {
         const osmEntered = tryEnterNearbyOsmBuilding();
         if (osmEntered) return osmEntered;
       }
-      return {found:false,placeCandidate,message:'走近一位路人，再按 E 打个招呼。'};
+      return {found:false,placeCandidate,message:formatInteractionPrompt('走近一位路人，再按 E 打个招呼。',{touch})};
     }
     if(activeConversation&&activeConversation!==npcId(near))endInteraction();
     activeConversation=npcId(near);holdCitizenActivity(near.citizen,'conversation',{kind:'talk',heading:bodyHeading(player.x-near.root.position.x,player.z-near.root.position.z)},near.root.rotation.y);near.behavior=citizenActivity(near.citizen).kind;
@@ -10236,6 +10304,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     findNearbyStreetLife:{value:streetLife.findNearbyStreetLife},
     applyBrandSlot:{value:streetLife.applyBrandSlot},
     getStreetPlayState:{value:getStreetPlayState},
+    getNearestVehicle:{value:getNearestVehicle},
     foodPlay:{value:foodPlay},
     getFoodPlay:{value:()=>foodPlay},
     actStreetPlay:{value:actStreetPlay},
