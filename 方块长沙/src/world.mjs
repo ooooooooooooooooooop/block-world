@@ -4192,6 +4192,11 @@ let g4WaterMicroDetailLoading = null;
       cityBuildingKit.syncRelief(entry.facadeRelief,camera.position.x+renderOriginX,camera.position.z+renderOriginZ);
       entry.group.add(entry.facadeRelief.root);
       entry.neonTrim=createNeonTrim(entry.facadeRelief.root,entry);
+      const commitReliefNightWeight=clockSample?.glow.facade??({day:0,sunset:.48,night:1}[timeMode]??0);
+      const commitNeonHour=clockSample?.hour??clock.hour;
+      const commitNeonGlow=commitReliefNightWeight>0?facadeGlowCurrent:0;
+      entry.neonTrim?.sync(camera.position.x+renderOriginX,camera.position.z+renderOriginZ,qualityMode,commitNeonGlow,{hour:commitNeonHour});
+      entry.neonTrim?.updateRhythm?.(stepClock,{hour:commitNeonHour,reducedMotion:Boolean(visualDetails.reducedMotion||motionPreference?.matches)});
     }
     if(isWelcomeLite)return;
     const stoolSurface={

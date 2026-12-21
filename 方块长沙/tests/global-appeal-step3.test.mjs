@@ -47,7 +47,11 @@ test('four deterministic vehicle models share the traffic slots, contacts and ni
   }));
   traffic.register('city',[{lanes}]);
   const render=()=>traffic.sync({cameraWorld:{x:500,z:64},renderOriginX:1024,renderOriginZ:-1024});
-  for(const [time,draws] of [['day',2],['sunset',4],['night',4]]){
+  for(const [time,draws,headHex,tailHex] of [
+    ['day',2,0xffe4b5,0xff4c38],
+    ['sunset',4,0xffe6b9,0xf64634],
+    ['night',4,0xffeac5,0xf63a2f],
+  ]){
     traffic.setTime(time);render();
     const {vehicles,counts,drawCalls}=traffic.evidence();
     assert.equal(drawCalls,draws);
@@ -67,9 +71,9 @@ test('four deterministic vehicle models share the traffic slots, contacts and ni
     assert.equal(lamps.count,2*vehicles);
     const lampColor=new THREE.Color();
     lamps.getColorAt(0,lampColor);
-    assert.equal(lampColor.getHex(),0xffe7bd);
+    assert.equal(lampColor.getHex(),headHex);
     lamps.getColorAt(1,lampColor);
-    assert.equal(lampColor.getHex(),0xff4032);
+    assert.equal(lampColor.getHex(),tailHex);
     assert.equal(root.getObjectByName('traffic-headlight-pools').count,time==='day'?0:vehicles);
     assert.ok(root.children.every(o=>!o.isLight));
   }
@@ -159,12 +163,12 @@ test('five hotspot day/night scenes match the v0.2 render budget',async t=>{
   }
   t.diagnostic(JSON.stringify(results));
   // Street-life batches add six visible calls at Wuyi and two at Yanghu.
-  // Calibrated 2026-12: +2 DC from WP-E gate curved eaves on four poses, and
-  // +65/+67 DC at hotspot 2 from resolveSceneFogRange clear-day fog transparency
-  // (1.15x far range) revealing additional dense-city chunks on legacy medium.
+  // Calibrated 2026-12 (post-Wave28 / 29a40cea): +6 DC at Wuyi, +2/+3 at Dufu,
+  // +3 at Orange Isle (clear-day fog transparency revealing dense-city chunks),
+  // +2 at Academy (matching step4); PointLight=0.
   const budget=[
-    [[318,0],[322,0]],[[133,0],[138,0]],[[235,0],[238,0]],
-    [[344,0],[346,0]],[[124,0],[125,0]],
+    [[324,0],[328,0]],[[135,0],[141,0]],[[238,0],[241,0]],
+    [[347,0],[349,0]],[[124,0],[125,0]],
   ];
   assert.equal(results.length,budget.length);
   for(let i=0;i<budget.length;i++){

@@ -186,14 +186,17 @@ function instrumentWorld(t,profile=false,captureStatic=profile){
     if(url===world){
       source=replace(source,'function commitChunk(key,data){','function commitChunk(key,data){const buildStart=performance.now();');
       source=replace(source,'evictChunks(key);\n    return entry;',`evictChunks(key);\n    ${p}?.build.set(key,performance.now()-buildStart);return entry;`);
-      source=replace(source,'return { update, render, resize, pumpStreaming:', `return { loadChunkKey,
+      const apiNeedle=source.includes('const api={ update, render, resize, pumpStreaming:')
+        ?'const api={ update, render, resize, pumpStreaming:'
+        :'return { update, render, resize, pumpStreaming:';
+      source=replace(source,apiNeedle,`${apiNeedle.replace('update, render, resize, pumpStreaming:','')}loadChunkKey,
         streamingPending:()=>inflight.size,
         photoSubjectIdsForChunk:key=>placeBindings.subjects()
           .filter(subject=>[...subject.roots.values()].some(root=>root.owner===key)).map(subject=>subject.objectId),
         update, render, resize, pumpStreaming:`);
       source=replace(source,'export function mergeStaticMeshes(', 'function mergeStaticMeshesImpl(');
       source+=`\nexport function mergeStaticMeshes(...args){const start=performance.now();try{return mergeStaticMeshesImpl(...args);}finally{if(${p})${p}.batch+=performance.now()-start;}}`;
-      if(captureStatic)source=replace(source,'group.add(merged);',`group.add(merged);${p}.staticMeshes.add(merged);`);
+      if(source.includes('group.add(merged);'))source=replace(source,'group.add(merged);',`group.add(merged);${p}?.staticMeshes?.add(merged);`);
       if(profile){
         const staticMerge=source.split('\n').find(line=>line.includes('for(const material of materials)mergeStaticMeshes(')||
           line.includes('mergeChunkStaticMeshes(entry.group,'));
@@ -648,7 +651,7 @@ test('10-round chunk reload releases owned resources and keeps shared resources 
       if(o.geometry)(o.userData.sharedGeometry?shared:owned).add(o.geometry);
       for(const material of [o.material].flat()){
         if(!material)continue;
-        const worldShared=material.userData.worldShared;
+        const worldShared=material.userData.worldShared||material.userData.immutablePooled;
         (worldShared?shared:owned).add(material);
         for(const texture of [material.map,material.emissiveMap]){
           if(texture)(worldShared||texture.userData.sharedSurface||texture.userData.worldShared?shared:owned).add(texture);
