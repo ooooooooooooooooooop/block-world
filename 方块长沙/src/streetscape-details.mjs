@@ -769,13 +769,13 @@ function vergeClear(entry, candidate, supportingRoad, supportingArea, supporting
 }
 
 export const GROUND_PLANT_PALETTE = Object.freeze({
-  grassBase: Object.freeze([0x3c5f34, 0x446838, 0x385932]),
-  grassMid: Object.freeze([0x4f823f, 0x588d43, 0x4a7b3d]),
-  grassTip: Object.freeze([0x6ea04c, 0x79ab53, 0x679848]),
-  shrubShade: Object.freeze([0x294c31, 0x2f5436]),
-  shrubMid: Object.freeze([0x396b3e, 0x427644, 0x3d7041]),
-  shrubSun: Object.freeze([0x538c49, 0x5e984f]),
-  shrubTip: Object.freeze([0x72ab58, 0x7cb360]),
+  grassBase: Object.freeze([0x507a3d, 0x568241, 0x4c743a]),
+  grassMid: Object.freeze([0x609148, 0x67994c, 0x5b8b44]),
+  grassTip: Object.freeze([0x78ab54, 0x82b45a, 0x71a34f]),
+  shrubShade: Object.freeze([0x36603b, 0x3c6840]),
+  shrubMid: Object.freeze([0x437645, 0x4b814b, 0x467a48]),
+  shrubSun: Object.freeze([0x59934e, 0x649f54]),
+  shrubTip: Object.freeze([0x76b05c, 0x80b864]),
   wildflowerPetal: Object.freeze([0xf4efe2, 0xf2d7dc, 0xefe7d6, 0xead0d8]),
   reedBase: Object.freeze([0x2e5942, 0x346148]),
   reedLeaf: Object.freeze([0x3f7352, 0x4c855d, 0x5c9668]),
@@ -910,19 +910,19 @@ export function plantBoxes(plant, ox = 0, oz = 0) {
     box(.09, .02, .05, .054, .58, .038, pick(GROUND_PLANT_PALETTE.reedLeaf, r3), -.18, .90, .86, .12);
     box(-.01, .03, -.07, .052, .72, .038, pick(GROUND_PLANT_PALETTE.reedTip, r2), .10, 1.08, -.74, -.12);
   } else if (kind === 'wildflower') {
-    // Low leafy cushion dotted with soft warm off-white / pale pink blossoms
-    box(0, -.015, 0, .34, .075, .30, pick(GROUND_PLANT_PALETTE.grassBase, r), 0, .35, .15);
-    box(-.08, .01, .04, .16, .13, .12, pick(GROUND_PLANT_PALETTE.grassMid, r2), .16, .82, .45, .10);
-    box(.08, .01, -.04, .15, .14, .11, pick(GROUND_PLANT_PALETTE.grassTip, r3), -.16, .88, -.52, -.10);
-    box(.06, .13, -.05, .095, .046, .088, pick(GROUND_PLANT_PALETTE.wildflowerPetal, r), -.06, .95, .32);
-    box(-.07, .115, .05, .080, .042, .076, pick(GROUND_PLANT_PALETTE.wildflowerPetal, r2), .08, .92, -.46);
+    // Slim lawn-blended cushion with airy tilted leaf blades and soft warm off-white / pale pink blossoms
+    box(0, -.012, 0, .28, .045, .25, pick(GROUND_PLANT_PALETTE.grassBase, r), 0, .32, .15);
+    box(-.07, .005, .04, .115, .155, .088, pick(GROUND_PLANT_PALETTE.grassMid, r2), .22, .85, .45, .14);
+    box(.07, .005, -.04, .11, .165, .085, pick(GROUND_PLANT_PALETTE.grassTip, r3), -.22, .90, -.52, -.14);
+    box(.065, .145, -.045, .092, .044, .084, pick(GROUND_PLANT_PALETTE.wildflowerPetal, r), -.08, .96, .32);
+    box(-.065, .13, .045, .078, .040, .074, pick(GROUND_PLANT_PALETTE.wildflowerPetal, r2), .09, .94, -.46);
   } else {
-    // Low, plush 5-tuft staggered lawn grass clump: deep olive base + emerald mid blades + warm-green tips
-    box(0, -.015, 0, .34, .075, .30, pick(GROUND_PLANT_PALETTE.grassBase, r), 0, .35, .12);
-    box(-.09, .01, -.05, .15, .13, .11, pick(GROUND_PLANT_PALETTE.grassMid, r), .18, .85, .35, -.10);
-    box(.10, .01, -.03, .14, .15, .10, pick(GROUND_PLANT_PALETTE.grassMid, r2), -.20, .95, -.48, -.08);
-    box(-.01, .01, .09, .16, .12, .11, pick(GROUND_PLANT_PALETTE.grassMid, r3), .08, .80, 1.08, .18);
-    box(.02, .045, -.01, .13, .13, .11, pick(GROUND_PLANT_PALETTE.grassTip, r2), -.12, 1.05, .64, -.12);
+    // Airy, natural 5-tuft staggered lawn grass clump: low ground-blended base + slender splaying blades + sunlit tip
+    box(0, -.012, 0, .28, .045, .25, pick(GROUND_PLANT_PALETTE.grassBase, r), 0, .32, .12);
+    box(-.085, .005, -.045, .115, .155, .086, pick(GROUND_PLANT_PALETTE.grassMid, r), .24, .88, .35, -.14);
+    box(.09, .005, -.03, .108, .175, .082, pick(GROUND_PLANT_PALETTE.grassMid, r2), -.26, .96, -.48, -.12);
+    box(-.01, .005, .085, .118, .145, .086, pick(GROUND_PLANT_PALETTE.grassMid, r3), .12, .82, 1.08, .22);
+    box(.015, .025, -.01, .102, .185, .082, pick(GROUND_PLANT_PALETTE.grassTip, r2), -.16, 1.06, .64, -.16);
   }
   return boxes;
 }

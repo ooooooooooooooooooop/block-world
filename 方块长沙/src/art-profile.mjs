@@ -411,10 +411,10 @@ const ROUTE_B_2024_PROFILE = deepFreeze({
     },
     bloom: {
       mips: 6,
-      threshold: 0.82,
-      knee: 0.65,
-      strength: 2.35,
-      coarseWeights: [0.96, 0.94, 0.82, 0.66, 0.52],
+      threshold: 0.95,
+      knee: 0.55,
+      strength: 1.25,
+      coarseWeights: [0.72, 0.64, 0.50, 0.36, 0.24],
       softShoulderWeight: 0.62,
     },
     targets: {

@@ -267,7 +267,7 @@ test('19.05h blue-hour night preserves full ultra/high Bloom fidelity while medi
     assert.equal(f.frame({ quality: 'high', hour: 19.05, glow: 0.903 }), true);
     assert.equal(f.draws.length, 13);
     assert.equal(f.pipeline.evidence().bloomMips, 6);
-    assert.equal(f.draws.at(-1).strength, 2.8);
+    assert.equal(f.draws.at(-1).strength, 1.25);
 
     // 3. Medium at 19.05h: 4 mips (4 down + 3 up = 7 bloom draws, saving 4 passes & 2 RTs)
     f.resetDraws();

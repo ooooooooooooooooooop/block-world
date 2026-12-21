@@ -38,9 +38,9 @@ export const STREET_FURNITURE_DAYLIGHT_PALETTE=Object.freeze({
  woodWarm:0xb57e4f,
  woodLight:0xc48f5f,
  woodDeep:0x93623b,
- graphiteFrame:0x363e47,
- graphiteDeep:0x2a3139,
- graphiteAccent:0x576370,
+ graphiteFrame:0x525d69,
+ graphiteDeep:0x3d4650,
+ graphiteAccent:0x73808e,
  brushedSteel:0x8f9aa6,
  canopyGlass:0xb7d4e2,
  canopyRoof:0x5e6e7c,
@@ -581,7 +581,7 @@ export function createStreetCornerBatches(worldRoot,context){
   const state=evaluateStreetFurnitureNightGlow(hour,weather);
   const combined=THREE.MathUtils.clamp(state.shelterPanelGlow*.5+state.lampGlow*.35+state.bollardGlow*.15,0,1);
   window.emissive.setHex(state.amberTintHex);
-  window.emissiveIntensity=combined>0?THREE.MathUtils.lerp(.06,2.65,combined):0;
+  window.emissiveIntensity=combined>0?THREE.MathUtils.lerp(.06,2.05,combined):0;
   return state;
  }
  function sync(frame){

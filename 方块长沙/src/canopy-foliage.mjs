@@ -6,9 +6,9 @@ const WEATHER_FLECK = { clear: 1.0, mist: .35, rain: .15 };
 const TIME_FLECK = { day: 1.0, sunset: .65, night: 0.0 };
 // Understory, middle and sun-facing crown multipliers in linear RGB.
 const LIGHT = {
-  day: [.84, .89, .92, .97, 1, .97, 1.09, 1.06, 1.00],
-  sunset: [.82, .85, .91, .99, .97, .94, 1.11, 1.04, .97],
-  night: [.86, .90, .94, .92, .95, .97, .96, .98, 1],
+  day: [.85, .90, .93, .98, 1.01, .98, 1.13, 1.10, 1.02],
+  sunset: [.83, .86, .92, 1.00, .98, .95, 1.15, 1.06, .98],
+  night: [.88, .92, .95, .94, .97, .98, .98, .99, 1.00],
 };
 const { clamp } = THREE.MathUtils;
 const CLOCK_WRAP = 4 * Math.PI;
@@ -282,13 +282,17 @@ export function createCanopyFoliage({ motionPreference, canopyShadeContrast = 0,
         crownColour = mix(crownColour, uSeasonBloom, bloomSpot);
         // Voxel crown shade: sun-direction N·L quantised into 3 tiers plus a
         // per-voxel crevice AO seam from instance-local box coordinates.
-        // uCrownShadeContrast = 0 leaves crownShadeGain at exactly 1.0.
+        // uCrownShadeContrast = 0 leaves crownShadeGain at exactly 1.0 while
+        // a subtle baseline voxel relief & foliage grain prevent flat blocks.
         float crownSunNL = clamp(dot(normalize(vCrownWorldNormal), normalize(uCrownSunDir)), -1.0, 1.0);
         float crownSunTier = floor(clamp(crownSunNL * 0.5 + 0.5, 0.0, 0.9999) * 3.0) - 1.0;
         float crownSeamXZ = max(smoothstep(0.34, 0.5, abs(vCrownLocalPos.x)), smoothstep(0.34, 0.5, abs(vCrownLocalPos.z)));
         float crownSeam = max(crownSeamXZ, 1.0 - smoothstep(-0.5, -0.1, vCrownLocalPos.y));
         float crownShadeGain = clamp(1.0 + uCrownShadeContrast * (crownSunTier * 0.14 - crownSeam * 0.12), 0.6, 1.25);
-        crownColour *= crownShadeGain;
+        float baseVoxelGrad = mix(clamp(1.0 + crownSunNL * 0.085 - crownSeam * 0.055, 0.86, 1.10), 1.0, clamp(uCrownShadeContrast * 2.0, 0.0, 1.0));
+        vec2 foliageCell = floor(vCrownWorldXZ * 4.0 + vec2(floor(vCrownHeight * 6.0) * 1.7));
+        float foliageGrain = mix(0.95, 1.06, fract(sin(dot(foliageCell, vec2(41.3, 289.1))) * 43758.5453));
+        crownColour *= crownShadeGain * baseVoxelGrad * foliageGrain;
         float blueRimMask = smoothstep(0.45, 0.96, vCrownHeight) * clamp(uCrownBlueRim, 0.0, 1.0);
         crownColour = mix(crownColour, crownColour * vec3(0.76, 0.88, 1.18) + vec3(0.04, 0.08, 0.16), blueRimMask * 0.65);
         float shadowDeepenMask = (1.0 - smoothstep(0.12, 0.62, vCrownHeight)) * clamp(uCrownShadowDeepen, 0.0, 1.0);

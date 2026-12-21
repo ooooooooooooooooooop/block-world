@@ -151,8 +151,9 @@ test('natural ground has clean base colour and only broad world variation', t=>{
   assert.equal(map.magFilter,THREE.NearestFilter);
   assert.equal(map.minFilter,THREE.LinearMipmapLinearFilter);
   const {data,width,height}=map.image,green=(x,y)=>data[(y*width+x)*4+1];
-  const values=data.filter((_,i)=>i%4===1);
-  assert.ok(Math.max(...values)-Math.min(...values)>=3);
+  let minGreen=255,maxGreen=0;
+  for(let i=1;i<data.length;i+=4){if(data[i]<minGreen)minGreen=data[i];if(data[i]>maxGreen)maxGreen=data[i];}
+  assert.ok(maxGreen-minGreen>=3);
   for(let y=0;y<height;y++)for(let x=0;x<width;x++){
    assert.ok(Math.abs(green(x,y)-green((x+1)%width,y))<=1);
    assert.ok(Math.abs(green(x,y)-green(x,(y+1)%height))<=1);

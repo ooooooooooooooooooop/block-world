@@ -27,6 +27,16 @@ function groundPixels(kind,size,repeatMetres,worldVariation=false) {
     return THREE.MathUtils.clamp((halfWidth+step/2-distance)/step,0,Math.min(1,2*halfWidth/step));
   };
   const rows=Math.max(1,Math.round(repeatMetres*2)), cols=Math.max(1,Math.round(repeatMetres));
+  const smoothNoise=(gx,gy,period)=>{
+    const x0=Math.floor(gx), y0=Math.floor(gy);
+    const fx=gx-x0, fy=gy-y0;
+    const sx=fx*fx*(3-2*fx), sy=fy*fy*(3-2*fy);
+    const ix0=((x0%period)+period)%period, ix1=(ix0+1)%period;
+    const iy0=((y0%period)+period)%period, iy1=(iy0+1)%period;
+    const n00=hash(ix0+period*3,iy0+period*7), n10=hash(ix1+period*3,iy0+period*7);
+    const n01=hash(ix0+period*3,iy1+period*7), n11=hash(ix1+period*3,iy1+period*7);
+    return (n00+(n10-n00)*sx)+((n01+(n11-n01)*sx)-(n00+(n10-n00)*sx))*sy;
+  };
   for(let y=0;y<size;y++)for(let x=0;x<size;x++) {
     const u=(x+.5)*step,v=(y+.5)*step;
     const a=u*2*Math.PI/WORLD_GROUND_REPEAT,b=v*2*Math.PI/WORLD_GROUND_REPEAT;
@@ -62,16 +72,21 @@ function groundPixels(kind,size,repeatMetres,worldVariation=false) {
       sample.b=THREE.MathUtils.clamp(sample.b*faceGain*(1-tileTint*.68)*seamB,0,1);
       sample.getRGB(encoded,THREE.SRGBColorSpace);
     } else if(kind==='grass'&&worldVariation) {
-      // Subtropical Changsha lawn: deep olive/moss shadows + warm sunlit blade tips, smooth enough for mip/test continuity.
-      const macro=.042*Math.sin(a+b)+.028*Math.cos(b+.7)+.018*Math.sin(2*a-b+.5);
-      const tuft=.022*Math.sin(4*a-3*b+.3)+.018*Math.cos(5*a+4*b-.6);
-      const blades=.011*Math.sin(14*a+11*b)+.009*Math.cos(12*a-16*b+.9);
-      const light=1+macro+tuft+blades;
-      const warmTip=THREE.MathUtils.clamp(macro+tuft,-.09,.09);
+      // Subtropical Changsha lawn (512px / 32m): soft mow bands, clover/moss patches,
+      // and fine grass-tuft micro-texture while keeping texel-to-texel mip continuity.
+      const nx=x/size, ny=y/size;
+      const macro=.052*Math.sin(a+b)+.034*Math.cos(b+.7)+.024*Math.sin(2*a-b+.5);
+      const mow=.028*Math.sin(6*a+2*b+.35);
+      const patch=(smoothNoise(nx*12,ny*12,12)-.5)*.095+(smoothNoise(nx*24,ny*24,24)-.5)*.058;
+      const tuft=(smoothNoise(nx*48,ny*48,48)-.5)*.032;
+      const blades=.008*Math.sin(16*a+12*b)+.007*Math.cos(14*a-18*b+.9);
+      const light=1+macro+mow+patch+tuft+blades;
+      const warmTip=THREE.MathUtils.clamp(macro+patch*.85+tuft*.65,-.12,.12);
+      const mossCool=THREE.MathUtils.clamp(-patch*.6+mow*.4,-.07,.07);
       sample.copy(linear);
-      sample.r=THREE.MathUtils.clamp(sample.r*(light+warmTip*.65),0,1);
+      sample.r=THREE.MathUtils.clamp(sample.r*(light+warmTip*.78-mossCool*.25),0,1);
       sample.g=THREE.MathUtils.clamp(sample.g*light,0,1);
-      sample.b=THREE.MathUtils.clamp(sample.b*(light-warmTip*.45),0,1);
+      sample.b=THREE.MathUtils.clamp(sample.b*(light-warmTip*.52+mossCool*.32),0,1);
       sample.getRGB(encoded,THREE.SRGBColorSpace);
     } else if(kind==='asphalt'&&worldVariation) {
       // Fine deep charcoal asphalt with aggregate micro-texture and subtle wheel-track sheen.
@@ -335,7 +350,7 @@ export function createPixelPalette({anisotropy=1,pixelArt=false}={}) {
   const texture=kind=>{
     if(!textures.has(kind)) {
       const clean=isCleanGround(kind), groundSurface=isGroundSurface(kind), broad=clean&&!overrides.has(kind);
-      const broadSize=kind==='paving'?512:(kind==='grass'||kind==='asphalt')?256:64;
+      const broadSize=(kind==='paving'||kind==='grass')?512:kind==='asphalt'?256:64;
       const pixels=broad?groundPixels(kind,broadSize,WORLD_GROUND_REPEAT,true):getPixels(kind);
       const {data,size,width=size,height=size,depth,repeatMetres}=pixels;
       const t=depth?new THREE.DataArrayTexture(data,width,height,depth):new THREE.DataTexture(data,width,height,THREE.RGBAFormat);

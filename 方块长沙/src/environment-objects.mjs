@@ -309,8 +309,8 @@ function createWoodPass(unit, sources, shadowFrustum, shadow) {
 export function createEnvironmentKit({materialFor,woodShadowFrustum=null,profiles=ENVIRONMENT_PROFILES,variants=ENVIRONMENT_VARIANTS,furnitureVariants=FURNITURE_VARIANTS}={}){
  const materials=new Map(),labels=new Map(),unit=new THREE.BoxGeometry(1,1,1);let disposed=false,time='day';
  let clockGlow=null;
- const lampIntensity=()=>clockGlow===null?(time==='night'?2:.15):THREE.MathUtils.lerp(.15,2,clockGlow);
- const material=role=>{if(!materials.has(role)){const m=materialFor(role);m.userData.worldShared=true;if(role==='leaf'){m.map=null;m.vertexColors=true;}if(m.map)useInstancedSurfaceUV(m,m.map.userData.repeatMetres);if(role==='light')m.emissiveIntensity=lampIntensity();materials.set(role,m);}return materials.get(role);};
+ const lampIntensity=()=>clockGlow===null?(time==='night'?1.2:.15):THREE.MathUtils.lerp(.15,1.2,clockGlow);
+ const material=role=>{if(!materials.has(role)){const m=materialFor(role);m.userData.worldShared=true;if(role==='leaf'){m.map=null;m.vertexColors=true;}if(role==='metal'){if(m.color?.isColor)m.color.setHex(0xffffff);if(typeof m.roughness==='number')m.roughness=.52;if(typeof m.metalness==='number')m.metalness=.35;}if(m.map)useInstancedSurfaceUV(m,m.map.userData.repeatMetres);if(role==='light'){if(m.emissive?.isColor)m.emissive.setHex(0xffd494);m.emissiveIntensity=lampIntensity();}materials.set(role,m);}return materials.get(role);};
  function build(entry,records,{heightAt=null,castShadow=true,woodPassBatching=false}={}){
   if(disposed)throw new Error('Environment kit disposed');const root=new THREE.Group();root.name='shared-environment';const batches=new Map(),objects=[];
   // Large forest chunks can stage tens of thousands of transforms. Keep the
@@ -340,11 +340,16 @@ export function createEnvironmentKit({materialFor,woodShadowFrustum=null,profile
    origin.set(object.x-entry.originX,object.y,object.z-entry.originZ);
    const itemFor=(part,rotation)=>{
     const t=componentTransform(part,transform);t.position.applyQuaternion(rotation).add(origin);t.rotation.premultiply(rotation);
-    tint.set(part.role==='leaf'?object.leafTint??0xffffff:0xffffff);
+    const defaultTint=part.role==='metal'?0x55606c:0xffffff;
+    tint.set(part.role==='leaf'?(object.leafTint??0xffffff):(part.tint??defaultTint));
     if(part.role==='leaf'){
      tint.multiply(partTint.set(part.tint??0xffffff));
-     const tier=(object.y+part.position[1]-crown.base)/Math.max(.01,crown.top-crown.base);
-     tint.multiplyScalar(tier<.33?.87:tier<.66?1:1.08);
+     const rawTier=THREE.MathUtils.clamp((object.y+part.position[1]-crown.base)/Math.max(.01,crown.top-crown.base),0,1);
+     const smoothTier=rawTier*rawTier*(3-2*rawTier);
+     const lumaGain=THREE.MathUtils.lerp(.90,1.14,smoothTier);
+     tint.r*=lumaGain*THREE.MathUtils.lerp(.96,1.05,smoothTier);
+     tint.g*=lumaGain*THREE.MathUtils.lerp(1.00,1.02,smoothTier);
+     tint.b*=lumaGain*THREE.MathUtils.lerp(1.04,.93,smoothTier);
     }
     const slot=partCount++,offset=offsetOf(slot);
     if(offset===0)blocks.push(new Float64Array(blockSize*stride));
@@ -398,7 +403,8 @@ export function createEnvironmentKit({materialFor,woodShadowFrustum=null,profile
     for(let k=0;k<16;k++)mesh.instanceMatrix.array[i*16+k]=block[offset+k];
     for(let k=0;k<3;k++){sizes[i*3+k]=block[offset+16+k];colors[i*3+k]=block[offset+19+k];}
    }
-   mesh.castShadow=castShadow;mesh.receiveShadow=true;mesh.computeBoundingBox();mesh.computeBoundingSphere();const centre=mesh.boundingBox.getCenter(new THREE.Vector3()),cell=renderCellKey(centre.x,centre.y,centre.z);mesh.userData.environment=true;mesh.userData.renderCell=cell;mesh.userData.instanceOwners=parts.map(p=>p.id);root.add(mesh);evidence.push({role,cell,instances:parts.length,metreUv:!!mesh.material.map,dimensionEntries:geometry.attributes.instancePartSize.count,castShadow});
+   const isLightRole=role==='light';
+   mesh.castShadow=isLightRole?false:castShadow;mesh.receiveShadow=!isLightRole;mesh.computeBoundingBox();mesh.computeBoundingSphere();const centre=mesh.boundingBox.getCenter(new THREE.Vector3()),cell=renderCellKey(centre.x,centre.y,centre.z);mesh.userData.environment=true;mesh.userData.renderCell=cell;mesh.userData.instanceOwners=parts.map(p=>p.id);root.add(mesh);evidence.push({role,cell,instances:parts.length,metreUv:!!mesh.material.map,dimensionEntries:geometry.attributes.instancePartSize.count,castShadow:mesh.castShadow});
    if(woodPassBatching&&woodShadowFrustum&&(role==='leaf'||role==='bark')){
     if(parts.some(p=>p.lodDetail))mesh.userData.treeLodDetails=Uint8Array.from(parts,p=>Number(Boolean(p.lodDetail)));
     if(!woodSources.has(role))woodSources.set(role,[]);

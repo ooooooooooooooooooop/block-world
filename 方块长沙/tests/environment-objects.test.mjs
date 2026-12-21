@@ -163,3 +163,37 @@ test('spatial broad phase matches full point and segment predicates at negative 
  assert.ok(indexed.furnitureIndex.query(0,0).length<items.length/10);assert.equal(indexed.furnitureIndex.isCurrent([...items]),false);items.push({x:400,z:400,radius:1});assert.equal(indexed.furnitureIndex.isCurrent(items),false);assert.equal(hitsFurniture(indexed,400,400),true);
  assert.throws(()=>createPlanarIndex(items,furnitureBounds,{cellSize:0}),RangeError);assert.throws(()=>createPlanarIndex([{x:NaN,z:0,radius:1}],furnitureBounds),RangeError);
 });
+
+test('WP-B2 lamps use matte graphite part tints, disable light-diffuser shadows, and cap night emissive glare',()=>{
+ const kit=createEnvironmentKit({
+  materialFor:role=>new THREE.MeshStandardMaterial({
+   color:role==='metal'?0x31464e:0xffffff,
+   ...(role==='light'?{emissive:0xffffff,emissiveIntensity:0.15}:{}),
+  }),
+ });
+ try{
+  const {root,batches}=kit.build(entry(),[{...record('lamp'),profile:'path-light'}]);
+  const metalMesh=root.children.find(m=>m.name==='environment-metal');
+  const lightMesh=root.children.find(m=>m.name==='environment-light');
+  assert.ok(metalMesh&&lightMesh);
+  // Metal base material reset to white so part.tint graphite shades render without double-darkening
+  assert.equal(metalMesh.material.color.getHex(),0xffffff);
+  near(metalMesh.material.roughness,0.52);
+  near(metalMesh.material.metalness,0.35);
+  const metalColors=new Set();
+  const c=new THREE.Color();
+  for(let i=0;i<metalMesh.count;i++){metalMesh.getColorAt(i,c);metalColors.add(c.getHex());}
+  assert.ok(metalColors.size>=2,'lamp pole/plinth/cap should preserve distinct graphite tints');
+  assert.ok(!metalColors.has(0xffffff),'metal parts must apply graphite tint rather than raw white');
+  // Light diffuser disables castShadow & receiveShadow to prevent daytime CSM shadow acne
+  assert.equal(lightMesh.castShadow,false);
+  assert.equal(lightMesh.receiveShadow,false);
+  assert.equal(batches.find(b=>b.role==='light').castShadow,false);
+  // Night lamp emissive intensity capped at 1.2 with warm amber tint
+  kit.setTime('night');
+  near(lightMesh.material.emissiveIntensity,1.2);
+  assert.equal(lightMesh.material.emissive.getHex(),0xffd494);
+  kit.setTime('day');
+  near(lightMesh.material.emissiveIntensity,0.15);
+ }finally{kit.dispose();}
+});

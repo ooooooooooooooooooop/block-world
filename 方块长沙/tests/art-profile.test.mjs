@@ -113,7 +113,9 @@ test('route-b-2024 encodes C1 daylight and C2 rain-night aesthetic targets with 
   assert.ok(routeB.rainNight.lut.lift[2] > legacy.rainNight.lut.lift[2] * 5);
   assert.ok(routeB.rainNight.neonSpill.intensity > legacy.rainNight.neonSpill.intensity);
   assert.ok(routeB.rainNight.bloom.softShoulderWeight > legacy.rainNight.bloom.softShoulderWeight);
-  assert.ok(routeB.rainNight.bloom.coarseWeights[0] > legacy.rainNight.bloom.coarseWeights[0]);
+  assert.ok(routeB.rainNight.bloom.threshold >= 0.9, 'night bloom threshold should stay high enough to prevent close-up whiteout');
+  assert.ok(routeB.rainNight.bloom.strength <= 1.5 && routeB.rainNight.bloom.strength >= 1.0, 'night bloom strength should stay controlled');
+  assert.ok(routeB.rainNight.bloom.coarseWeights[0] < legacy.rainNight.bloom.coarseWeights[0], 'coarse bloom weights should be tightened to prevent glare washout');
 });
 
 test('resolveArtProfileConfig resolves quality tiers, multi-scale AO, voxel edge A/B, and Gen4 slots', () => {

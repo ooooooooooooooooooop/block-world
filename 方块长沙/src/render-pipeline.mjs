@@ -5,12 +5,12 @@ export const BLOOM_MIPS = 6;
 export const BLOOM_MIPS_MEDIUM = 4;
 export const BLOOM_THRESHOLD = 1;
 export const BLOOM_KNEE = .5;
-const BLOOM_STRENGTH = 2.8;
+const BLOOM_STRENGTH = 1.25;
 const BLOOM_STRENGTH_EPS = 1e-3;
 const PASS_INTENSITY_EPS = 1e-3;
 // The incoming tent supplies the broad shoulder. Each finer mip keeps its
 // own contribution, including the two levels that resolve small emitters.
-const BLOOM_COARSE_WEIGHTS = [.90,.90,.72,.58,.50];
+const BLOOM_COARSE_WEIGHTS = [.72,.64,.50,.36,.24];
 const stages = ['afterScene','beforeBloom','afterBloom','beforeComposite'];
 
 export function hdrSamples({quality,mobile,weak}) {

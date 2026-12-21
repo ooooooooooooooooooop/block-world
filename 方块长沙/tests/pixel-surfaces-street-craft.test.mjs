@@ -124,13 +124,13 @@ test('长沙亚热带草坪消灭刺眼荧光绿并具备深橄榄/苔藓绿与�
   const worldTex = palette.texture('grass');
   const worldStats = channelStats(worldTex.image.data);
 
-  assert.equal(worldTex.image.width, 256);
+  assert.equal(worldTex.image.width, 512);
   assert.equal(baseStats.overGreenRatio, 0);
   assert.equal(worldStats.overGreenRatio, 0);
   assert.ok(worldStats.gMax <= 152, `草坪绿通道不得冲入刺眼荧光绿区间，当前 gMax=${worldStats.gMax}`);
   assert.ok(worldStats.meanG <= 140 && worldStats.meanG >= 112, `草坪应为沉稳深橄榄/苔藓绿，当前 meanG=${worldStats.meanG}`);
   assert.ok(worldStats.meanG > worldStats.meanR + 24, '草坪保持自然绿调');
-  assert.ok(worldStats.rSpan >= 12 && worldStats.gSpan >= 10, `草坪应具暖阳草尖与斑驳阴影层次，当前 rSpan=${worldStats.rSpan}, gSpan=${worldStats.gSpan}`);
+  assert.ok(worldStats.rSpan >= 16 && worldStats.gSpan >= 14, `草坪应具暖阳草尖与斑驳阴影层次，当前 rSpan=${worldStats.rSpan}, gSpan=${worldStats.gSpan}`);
 });
 
 test('深炭灰沥青路面具备沉稳炭灰基调与细腻骨料微质感', (t) => {
