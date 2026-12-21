@@ -127,17 +127,61 @@ export function createAdaptiveStartupBudget({
   };
 }
 
-export async function driveStartupFrames(ready, { scheduler, requestFrame, cancelFrame, targetKey = null, budgetController = null, signal = null, contextLost = false }) {
+export async function driveStartupFrames(ready, {
+  scheduler,
+  requestFrame,
+  cancelFrame,
+  targetKey = null,
+  budgetController = null,
+  signal = null,
+  contextLost = false,
+  fallbackDelayMs = 28,
+  setTimer = (fn, ms) => setTimeout(fn, ms),
+  clearTimer = id => clearTimeout(id),
+  now = () => (typeof performance?.now === 'function' ? performance.now() : Date.now()),
+}) {
   const controller = budgetController ?? createAdaptiveStartupBudget();
   const token = controller.authorize(targetKey);
   let frame = null;
+  let timer = null;
   let idleFrames = 0;
   let lastTimestamp = null;
   let cancelled = false;
+  let done = false;
+  let rejectScheduleError;
+  const scheduleErrorPromise = new Promise((_, reject) => {
+    rejectScheduleError = reject;
+  });
+  function cancelScheduled() {
+    if (frame != null) {
+      const id = frame;
+      frame = null;
+      cancelFrame(id);
+    }
+    if (timer != null) {
+      const id = timer;
+      timer = null;
+      clearTimer(id);
+    }
+  }
+  function scheduleNext() {
+    if (cancelled || !controller.isAuthorized(token, targetKey)) return;
+    let fired = false;
+    const run = timestamp => {
+      if (fired) return;
+      fired = true;
+      cancelScheduled();
+      advance(Number.isFinite(timestamp) ? timestamp : now());
+    };
+    if (Number.isFinite(fallbackDelayMs) && fallbackDelayMs >= 0) {
+      timer = setTimer(() => run(now()), fallbackDelayMs);
+    }
+    frame = requestFrame(run);
+  }
   const onAbort = () => {
     cancelled = true;
     controller.release(token);
-    if (frame != null) cancelFrame(frame);
+    cancelScheduled();
   };
   if (signal) {
     if (signal.aborted) onAbort();
@@ -147,25 +191,32 @@ export async function driveStartupFrames(ready, { scheduler, requestFrame, cance
     controller.release(token);
   }
   function advance(timestamp) {
-    if (cancelled || !controller.isAuthorized(token, targetKey)) return;
-    const recentFrameMs = lastTimestamp != null && Number.isFinite(timestamp) ? Math.max(0, timestamp - lastTimestamp) : null;
-    lastTimestamp = timestamp;
-    scheduler.beginFrame(timestamp);
-    const budgetMs = controller.computeBudgetMs(scheduler, { recentFrameMs });
-    const slices = budgetMs === 0 ? 0 : scheduler.drainBudget('chunks', { forceUrgent: idleFrames >= 1, budgetMs });
-    idleFrames = slices > 0 ? 0 : idleFrames + 1;
-    if (cancelled || !controller.isAuthorized(token, targetKey)) return;
-    frame = requestFrame(advance);
-  }
-  if (!cancelled && controller.isAuthorized(token, targetKey)) {
-    frame = requestFrame(advance);
+    if (done || cancelled || !controller.isAuthorized(token, targetKey)) return;
+    try {
+      const recentFrameMs = lastTimestamp != null && Number.isFinite(timestamp) ? Math.max(0, timestamp - lastTimestamp) : null;
+      lastTimestamp = timestamp;
+      scheduler.beginFrame(timestamp);
+      const budgetMs = controller.computeBudgetMs(scheduler, { recentFrameMs });
+      const slices = budgetMs === 0 ? 0 : scheduler.drainBudget('chunks', { forceUrgent: idleFrames >= 1, budgetMs });
+      idleFrames = slices > 0 ? 0 : idleFrames + 1;
+      if (done || cancelled || !controller.isAuthorized(token, targetKey)) return;
+      scheduleNext();
+    } catch (error) {
+      cancelled = true;
+      cancelScheduled();
+      rejectScheduleError(error);
+    }
   }
   try {
-    return await ready;
+    if (!cancelled && controller.isAuthorized(token, targetKey)) {
+      scheduleNext();
+    }
+    return await Promise.race([ready, scheduleErrorPromise]);
   } finally {
+    done = true;
     cancelled = true;
     controller.release(token);
-    if (frame != null) cancelFrame(frame);
+    cancelScheduled();
     if (signal) signal.removeEventListener('abort', onAbort);
   }
 }

@@ -2852,7 +2852,10 @@ body:has(#welcome:not([hidden])) { position:fixed; inset:0; overflow:hidden; }
 #welcome #start-button:active:not(:disabled) { background:#d65c20; transform:translateY(0); }
 #welcome #start-button:disabled,
 #welcome #start-button[aria-busy="true"] {
-  opacity:0.56;
+  background:#6a4835;
+  border-color:rgba(255,220,190,0.28);
+  color:#f7efe6;
+  opacity:0.92;
   cursor:not-allowed;
   transform:none;
   box-shadow:none;
@@ -2869,7 +2872,7 @@ body:has(#welcome:not([hidden])) { position:fixed; inset:0; overflow:hidden; }
 }
 #welcome-boot-status {
   margin:var(--v7-space-3) 0 0; min-height:1.4em; max-height:3em;
-  color:var(--v7-ink-muted); font-size:13px; line-height:1.4; letter-spacing:0.03em;
+  color:#f3ebe2; font-size:13px; line-height:1.4; letter-spacing:0.03em;
   opacity:1;
   transition:opacity var(--v7-dur-med) var(--v7-ease-out),
              max-height var(--v7-dur-med) var(--v7-ease-out),
@@ -2878,6 +2881,28 @@ body:has(#welcome:not([hidden])) { position:fixed; inset:0; overflow:hidden; }
 #welcome-boot-status:empty,
 #welcome[data-boot-state="ready"] #welcome-boot-status {
   opacity:0; max-height:0; min-height:0; margin-top:0; overflow:hidden; pointer-events:none;
+}
+.welcome-boot-progress {
+  position:relative; width:min(260px,100%); height:4px; margin-top:var(--v7-space-2);
+  border-radius:999px; overflow:hidden; background:rgba(255,255,255,0.2);
+}
+.welcome-boot-progress > span {
+  position:absolute; inset:0 auto 0 0; width:42%; border-radius:999px;
+  background:linear-gradient(90deg,#e86a2c,#f7c08a);
+  animation:welcome-boot-slide 1.25s ease-in-out infinite;
+}
+.welcome-boot-progress[hidden],
+#welcome[data-boot-state="ready"] .welcome-boot-progress { display:none; }
+.welcome-boot-retry {
+  margin-top:var(--v7-space-2); min-height:36px; padding:0 16px;
+  border-radius:var(--v7-radius-s); border:1px solid rgba(255,220,190,0.45);
+  background:rgba(28,22,18,0.82); color:#f7efe6; font-size:13px; font-weight:600;
+}
+.welcome-boot-retry[hidden],
+#welcome[data-boot-state="ready"] .welcome-boot-retry { display:none; }
+@keyframes welcome-boot-slide {
+  0% { transform:translateX(-110%); }
+  100% { transform:translateX(260%); }
 }
 @media (max-width:800px) {
   #welcome.home::before {

@@ -311,6 +311,7 @@ export function buildSharedRideSheet(doc, {
   const hasVehicle = Boolean(candidate?.vehicleKind);
   const nearest = candidate?.nearestVehicle ?? null;
   const hasNearest = Boolean(!hasVehicle && nearest && Number.isFinite(nearest.distance));
+  const isCatalogNearest = hasNearest && nearest.source === 'catalog';
   const isUnloaded = !hasVehicle && (
     loaded === false || status === 'unloaded' || status === 'loading' || candidate?.unloaded === true
   );
@@ -328,6 +329,9 @@ export function buildSharedRideSheet(doc, {
 
   const card = createEl(doc, 'section', 'v7-mobility-card v7-mobility-shared');
   card.dataset.sheet = 'shared-ride';
+  if (isCatalogNearest) {
+    card.dataset.dockSource = 'catalog';
+  }
   card.dataset.mode = isUnloaded
     ? 'unloaded'
     : isInsufficientBalance
@@ -344,9 +348,11 @@ export function buildSharedRideSheet(doc, {
     ? tr('区块加载中', 'Loading area', t)
     : hasVehicle
       ? translateExisting(candidate.label ?? candidate.name ?? '停放的车辆', t)
-      : hasNearest
-        ? tr('附近有车（超出扫码距离）', 'Vehicle nearby (out of range)', t)
-        : tr('附近暂无可用车辆', 'No nearby vehicle', t);
+      : isCatalogNearest
+        ? tr('附近有停放点（未加载）', 'Dock nearby (unloaded)', t)
+        : hasNearest
+          ? tr('附近有车（超出扫码距离）', 'Vehicle nearby (out of range)', t)
+          : tr('附近暂无可用车辆', 'No nearby vehicle', t);
   const title = createEl(doc, 'h3', 'v7-mobility-title', titleText);
   const statusPill = createEl(
     doc,
@@ -358,9 +364,11 @@ export function buildSharedRideSheet(doc, {
         ? tr('余额不足', 'Low balance', t)
         : hasVehicle
           ? tr('可骑', 'Ready', t)
-          : hasNearest
-            ? tr('超距', 'Too far', t)
-            : tr('无车', 'Empty', t)
+          : isCatalogNearest
+            ? tr('待加载', 'Unloaded', t)
+            : hasNearest
+              ? tr('超距', 'Too far', t)
+              : tr('无车', 'Empty', t)
   );
   statusPill.dataset.status = isUnloaded
     ? 'loading'
@@ -425,28 +433,37 @@ export function buildSharedRideSheet(doc, {
     }
   } else if (hasNearest) {
     const dirText = nearest.direction ? `${nearest.direction} · ` : '';
-    const label = nearest.label ? `${translateExisting(nearest.label, t)} ` : '';
+    const rawName = nearest.label ?? nearest.name ?? '';
+    const label = rawName ? `${translateExisting(rawName, t)} ` : '';
     meta.append(createEl(
       doc,
       'p',
       'v7-mobility-hint v7-mobility-num',
-      tr(
-        `最近可用车：${label}${dirText}约 ${Math.round(nearest.distance)} 米`,
-        `Nearest vehicle: ${label}${dirText}~${Math.round(nearest.distance)} m`,
-        t
-      )
+      isCatalogNearest
+        ? tr(
+            `最近停放点：${label}${dirText}约 ${Math.round(nearest.distance)} 米 · 走近停放点后将自动加载并可扫码骑行`,
+            `Nearest dock: ${label}${dirText}~${Math.round(nearest.distance)} m · Walk closer to load and scan.`,
+            t
+          )
+        : tr(
+            `最近可用车：${label}${dirText}约 ${Math.round(nearest.distance)} 米`,
+            `Nearest vehicle: ${label}${dirText}~${Math.round(nearest.distance)} m`,
+            t
+          )
     ));
     const nearestRateKind = resolveSharedRateKind(nearest);
     const nearestBillingSource = nearest.quote ?? nearest.billing;
     const nearestRateText = nearest.shared === false
       ? tr('自有车辆 · 免费骑行', 'Owned · Free ride', t)
-      : nearestRateKind
-        ? describeSharedRateRule(nearestRateKind, { t, formatCoins })
-        : nearestBillingSource
-          ? describeBilling(nearestBillingSource, t)
-          : Number.isFinite(nearest.hourlyRate)
-            ? `${formatCoins(nearest.hourlyRate)}/${tr('小时', 'hr', t)}`
-            : '';
+      : typeof nearest.rateText === 'string' && nearest.rateText.trim()
+        ? translateExisting(nearest.rateText, t)
+        : nearestRateKind
+          ? describeSharedRateRule(nearestRateKind, { t, formatCoins })
+          : nearestBillingSource
+            ? describeBilling(nearestBillingSource, t)
+            : Number.isFinite(nearest.hourlyRate)
+              ? `${formatCoins(nearest.hourlyRate)}/${tr('小时', 'hr', t)}`
+              : '';
     if (nearestRateText) {
       meta.append(createEl(doc, 'p', 'v7-mobility-billing v7-mobility-num', nearestRateText));
     }

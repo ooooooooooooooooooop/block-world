@@ -258,36 +258,14 @@ test('shared-ride sheet shows nearestVehicle when no vehicle is in range and tri
   assert.match(appSrc, /getNearestVehicle/);
 });
 
-test('getNearestVehicle enforces maxRadius for mobility.parked', () => {
+test('getNearestVehicle delegates to findNearestSharedDock and excludes mobility.parked', () => {
   const worldSrc = readFileSync('src/world.mjs', 'utf8');
   const start = worldSrc.indexOf('function getNearestVehicle(maxRadius=250)');
   const end = worldSrc.indexOf('function streetCandidate()', start);
   assert.ok(start >= 0 && end > start, 'getNearestVehicle must exist in world.mjs');
   const fnBlock = worldSrc.slice(start, end);
-  const fn = new Function(
-    'mobility',
-    'player',
-    'sharedScooter',
-    'streetLife',
-    'streetKind',
-    'compassDirection',
-    `${fnBlock}\nreturn getNearestVehicle;`
-  );
-  const makeQuery = (parked, docks = []) =>
-    fn(
-      { parked },
-      { x: 0, z: 0, groundY: 0 },
-      false,
-      { findNearbyStreetLife: () => docks },
-      spot => spot.kind,
-      () => '东'
-    );
-
-  const far = makeQuery({ x: 300, z: 0, y: 0, vehicleKind: 'bike' });
-  assert.equal(far(250), null, 'parked vehicle outside maxRadius must not be returned');
-
-  const edge = makeQuery({ x: 250, z: 0, y: 0, vehicleKind: 'bike' });
-  assert.equal(edge(250)?.distance, 250, 'parked vehicle at maxRadius must be returned');
+  assert.match(fnBlock, /findNearestSharedDock/);
+  assert.doesNotMatch(fnBlock, /mobility\.parked/, 'owned/parked vehicles must not be mixed into shared dock lookup');
 });
 
 test('buildSharedRideSheet distinguishes unloaded, empty, out-of-range with rate, and insufficient-balance', () => {
@@ -320,7 +298,7 @@ test('buildSharedRideSheet distinguishes unloaded, empty, out-of-range with rate
   assert.match(appSrc, /isSpawnChunkHydrated/);
 
   const worldSrc = readFileSync('src/world.mjs', 'utf8');
-  assert.match(worldSrc, /isSpawnChunkHydrated:\s*\{\s*value:\s*\(\)\s*=>\s*spawnChunkHydrated\s*\}/);
+  assert.match(worldSrc, /isSpawnChunkHydrated:\s*\{\s*value:\s*\(\)\s*=>\s*(?:spawnChunkHydrated|isSpawnChunkReady\(\))\s*\}/);
 
   const hydratedWithVehicle = buildSharedRideSheet(doc, {
     candidate: {

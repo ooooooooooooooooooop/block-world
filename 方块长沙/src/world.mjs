@@ -8,6 +8,7 @@ import {createWorldNpc} from './world-npc.mjs';
 import {createWorldBike} from './world-bike.mjs';
 import {createWorldPhoto} from './world-photo.mjs';
 import {createStreetLife,streetLifePlacement,streetLifeStoolAnchors} from './street-life.mjs';
+import {findNearestSharedDock} from './shared-dock-locator.mjs';
 import {createPlacementIndex} from './placement-index.mjs';
 import {compactRenderGeometry} from './exact-index.mjs';
 import {createFoodPlay,FOOD_PLAY_RADIUS} from './food-play.mjs';
@@ -6494,26 +6495,31 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   }
 
   function getNearestVehicle(maxRadius=250){
-    const items=[];
-    const parked=mobility.parked;
-    if(parked&&Number.isFinite(parked.x)&&Number.isFinite(parked.z)&&Math.abs((parked.y??player.groundY)-player.groundY)<12){
-      const dx=parked.x-player.x,dz=parked.z-player.z,dist=Math.hypot(dx,dz);
-      if(dist<=maxRadius){
-        items.push({label:'停放的车辆',distance:dist,direction:compassDirection(dx,dz),
-          vehicleKind:parked.vehicleKind??'bike',shared:sharedScooter,x:parked.x,y:parked.y,z:parked.z});
-      }
-    }
-    const docks=streetLife.findNearbyStreetLife?.(player.x,player.z,maxRadius)??[];
-    for(const spot of docks){
-      if(streetKind(spot)!=='scooter-dock')continue;
-      if(Math.abs((spot.y??player.groundY)-player.groundY)>=12)continue;
-      const dx=spot.x-player.x,dz=spot.z-player.z;
-      items.push({label:spot.label??'共享电驴停放点',distance:Math.hypot(dx,dz),direction:compassDirection(dx,dz),
-        vehicleKind:'scooter',shared:true,x:spot.x,y:spot.y,z:spot.z});
-    }
-    if(!items.length)return null;
-    items.sort((a,b)=>a.distance-b.distance);
-    return items[0];
+    const searchRadius=Math.max(Number.isFinite(maxRadius)?maxRadius:250,2000);
+    const activeDocks=(streetLife.findNearbyStreetLife?.(player.x,player.z,searchRadius)??[])
+      .filter(spot=>streetKind(spot)==='scooter-dock'&&Math.abs((spot.y??player.groundY)-player.groundY)<12)
+      .map(spot=>({...spot,kind:'scooter-dock',name:spot.name??spot.label??'共享电驴停放点'}));
+    const catalogDocks=(Array.isArray(streetLifeCatalog?.spots)?streetLifeCatalog.spots:[])
+      .filter(spot=>spot?.kind==='scooter-dock');
+    const nearest=findNearestSharedDock({
+      from:player,
+      activeDocks,
+      catalogDocks,
+      maxRadius:Infinity,
+    });
+    if(!nearest)return null;
+    return {
+      id:nearest.id,
+      label:nearest.name,
+      distance:nearest.distance,
+      direction:nearest.direction,
+      source:nearest.source,
+      vehicleKind:nearest.vehicleKind,
+      rateText:nearest.rateText,
+      shared:true,
+      x:nearest.x,
+      z:nearest.z,
+    };
   }
 
   function streetCandidate(){
@@ -8127,17 +8133,33 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     spawnChunkHydratePromise = null;
     spawnChunkHydrateMeta = null;
   }
+  function isSpawnChunkReady() {
+    if (disposed || welcomePreview || !spawnChunkHydrated) return false;
+    const key = keyAt(player.x, player.z);
+    const entry = entries.get(key);
+    return Boolean(
+      entry
+      && !entry.welcomeLite
+      && !isStaleScenicChunk(entry)
+      && entries.get(key) === entry
+      && entry.group?.parent === worldRoot
+      && sampleTerrain(entry, player.x, player.z) != null
+    );
+  }
   function hydrateSpawnChunk() {
-    if (spawnChunkHydrated || disposed) return Promise.resolve(true);
+    if (disposed) return Promise.resolve(true);
+    if (spawnChunkHydrated && isSpawnChunkReady()) return Promise.resolve(true);
     const currentKey = keyAt(player.x, player.z);
     if (
       spawnChunkHydratePromise &&
       spawnChunkHydrateMeta?.version === travelVersion &&
-      spawnChunkHydrateMeta?.key === currentKey
+      spawnChunkHydrateMeta?.key === currentKey &&
+      spawnChunkHydrateMeta?.welcomePreview === welcomePreview
     ) {
       return spawnChunkHydratePromise;
     }
     const hydrateVersion = travelVersion;
+    const hydrateInWelcome = welcomePreview;
     const key = currentKey;
     const loadSpawnEntry = async () => {
       const startedInWelcome = welcomePreview;
@@ -8147,7 +8169,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         startedInWelcome &&
         !welcomePreview &&
         !disposed &&
-        !spawnChunkHydrated &&
+        !isSpawnChunkReady() &&
         travelVersion === hydrateVersion &&
         keyAt(player.x, player.z) === key &&
         !failed.has(key)
@@ -8157,7 +8179,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       return entry;
     };
     const selfPromise = Promise.all([loadSpawnEntry(), hydrateWorldGameplayModules().catch(()=>null)]).then(([entry]) => {
-      if (disposed || spawnChunkHydrated || travelVersion !== hydrateVersion || keyAt(player.x, player.z) !== key) {
+      if (disposed || (spawnChunkHydrated && isSpawnChunkReady()) || travelVersion !== hydrateVersion || keyAt(player.x, player.z) !== key) {
         if (spawnChunkHydratePromise === selfPromise) clearSpawnHydrateCache();
         return false;
       }
@@ -8181,7 +8203,9 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         if (spawnChunkHydratePromise === selfPromise) clearSpawnHydrateCache();
         return false;
       }
-      spawnChunkHydrated = true;
+      if (!welcomePreview && !hydrateInWelcome) {
+        spawnChunkHydrated = true;
+      }
       if (spawnChunkHydratePromise === selfPromise) clearSpawnHydrateCache();
       blocked = null;
       player.y = groundY;
@@ -8201,13 +8225,16 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       throw error;
     });
     spawnChunkHydratePromise = selfPromise;
-    spawnChunkHydrateMeta = { version: hydrateVersion, key };
+    spawnChunkHydrateMeta = { version: hydrateVersion, key, welcomePreview: hydrateInWelcome };
     return selfPromise;
   }
 
   function setWelcomePreview(active, options = undefined) {
     const next=Boolean(active);
     const changed=next!==welcomePreview;
+    if (!changed && !options?.retryScenicCompounds && !(next && (!welcomeSavedState || options))) {
+      return;
+    }
     welcomePreview=next;
     setScenicCompoundsDeferred(next);
     welcomeDirector.setMode(next ? 'welcome' : 'playing');
@@ -8231,25 +8258,24 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     if (!next && changed && !disposed) {
       inflight.cancelWelcomeLite?.();
       inflight.cancelStale();
+      if (!isSpawnChunkReady()) {
+        spawnChunkHydrated = false;
+        clearSpawnHydrateCache();
+      }
     }
     if (!next && !disposed) {
       syncG4ProfileAndQuality();
       void ensureChangshaBuildingInteriors().catch(()=>{});
+      const playerKey = keyAt(player.x, player.z);
       for (const entry of [...entries.values()]) {
         if (entry.welcomeLite) {
           const key = entry.key;
-          const retired = frameScheduler
-            ? Promise.resolve(inflight.retire(key)).catch(()=>{})
-            : (detachChunk(entry), Promise.resolve());
-          void retired.then(() => {
-            if (disposed || welcomePreview || entries.has(key)) return;
-            if (neighborhood.has(key) || key === keyAt(player.x, player.z)) {
-              void loadChunkKey(key, false);
-            }
-          });
+          if (chunkSources[key] && (neighborhood.has(key) || key === playerKey)) {
+            void loadChunkKey(key, true);
+          }
         }
       }
-      if (!spawnChunkHydrated && !options?.skipSpawnHydrate) {
+      if ((!spawnChunkHydrated || !isSpawnChunkReady()) && !options?.skipSpawnHydrate) {
         void hydrateSpawnChunk().catch(()=>{});
       }
       const reloadMissingScenicChunks = () => {
@@ -8263,18 +8289,13 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       };
       const reloadStaleScenicChunks = () => {
         if (disposed || welcomePreview) return;
+        const playerKey = keyAt(player.x, player.z);
         for (const entry of [...entries.values()]) {
-          if (entry.scenicCompoundsHydrated === false && hasScenicCompoundOverlap(entry)) {
+          if (isStaleScenicChunk(entry)) {
             const key = entry.key;
-            const retired = frameScheduler
-              ? Promise.resolve(inflight.retire(key)).catch(()=>{})
-              : (detachChunk(entry), Promise.resolve());
-            void retired.then(() => {
-              if (disposed || welcomePreview || entries.has(key)) return;
-              if (neighborhood.has(key) || key === keyAt(player.x, player.z)) {
-                void loadChunkKey(key, false);
-              }
-            });
+            if (chunkSources[key] && (neighborhood.has(key) || key === playerKey)) {
+              void loadChunkKey(key, true);
+            }
           }
         }
         reloadMissingScenicChunks();
@@ -10401,7 +10422,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     getSocialEmoteState:{value:getSocialEmoteState},
     createPairEmoteConsent:{value:createPairConsent},
     getTransitPisSummary:{value:getTransitPisSummary},
-    isSpawnChunkHydrated:{value:()=>spawnChunkHydrated},
+    isSpawnChunkHydrated:{value:()=>isSpawnChunkReady()},
     scheduleSpawnCameraWarmup:{value:scheduleSpawnCameraWarmup},
   });
 }

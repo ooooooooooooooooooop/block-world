@@ -114,6 +114,8 @@
       <h1 id="home-title">方块世界</h1>
       <div class="home-buttons"><button id="start-button" type="button">单人游戏</button></div>
       <p id="welcome-boot-status" role="status" aria-live="polite"></p>
+      <div id="welcome-boot-progress" class="welcome-boot-progress" role="progressbar" aria-label="加载进度" aria-busy="true" hidden><span></span></div>
+      <button id="welcome-boot-retry" class="welcome-boot-retry" type="button" hidden>重试</button>
     </div>
     <noscript>请启用 JavaScript 进入城市。</noscript>
   </section>
@@ -265,7 +267,7 @@
   <section id="map-panel" role="dialog" aria-modal="true" class="panel" hidden aria-labelledby="map-title">
     <header class="panel-header"><div><p class="eyebrow">步行与出行</p><h2 id="map-title">长沙城市地图</h2></div><button class="close" data-close="map-panel" aria-label="关闭地图">×</button></header>
     <div class="map-layout"><div class="map-view"><canvas id="city-map" aria-label="可缩放长沙城市地图"></canvas><details class="map-legend" id="map-metro-legend"><summary>地图</summary><div class="map-legend-content"><span class="map-dot player-dot"></span>我在这里 <span class="map-line"></span>步行路线 <span class="metro-legend-symbol" aria-hidden="true">M</span><span>五一广场站地面口</span></div></details><div class="map-navigation-legend" id="map-navigation-legend"><span><i class="passport-visited">✓</i> 已到访</span><span><i class="passport-unvisited"></i> 未到访</span><span><i class="passport-selected"></i> 已选中</span><span><i class="passport-trail"></i> 出行轨迹</span></div><div class="map-zoom" id="map-zoom-controls"><button id="map-zoom-in" aria-label="地图放大">+</button><button id="map-zoom-out" aria-label="地图缩小">−</button><button id="map-reset">回城区</button></div><div id="map-scale"></div></div>
-    <div class="map-sidebar"><label class="search"><span>⌕</span><input id="poi-search" placeholder="搜索地点、街区或旧名称" aria-label="搜索地点"></label><select id="district-filter" aria-label="按城区片区筛选"><option value="">长沙城区</option></select><div class="list-meta"><span id="poi-count"></span><a href="./data/pois.csv" download>下载清单 ↗</a></div><div class="map-sidebar-scroll"><div id="poi-list"></div><div id="poi-detail" hidden></div></div></div></div>
+    <div class="map-sidebar"><label class="search"><span>⌕</span><input id="poi-search" placeholder="搜索地点、街区或旧名称" aria-label="搜索地点"></label><select id="district-filter" aria-label="按城区片区筛选"><option value="">长沙城区</option></select><div class="list-meta"><span id="poi-count"></span><button id="poi-nearest-toggle" type="button" class="secondary" aria-pressed="false">离我最近</button><a href="./data/pois.csv" download>下载清单 ↗</a></div><div class="map-sidebar-scroll"><div id="poi-list"></div><div id="poi-detail" hidden></div></div></div></div>
     <footer class="panel-footer">© OpenStreetMap contributors · ODbL <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">数据来源</a><span>拖动平移 · 滚轮缩放 · 点击地点查看详情</span></footer>
   </section>
   <section id="place-panel" class="dialog" hidden role="dialog" aria-labelledby="place-title">
