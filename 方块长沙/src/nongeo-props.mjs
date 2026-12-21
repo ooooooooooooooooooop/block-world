@@ -416,6 +416,7 @@ export function createNonGeoPropKit({
   loadGltf = null,
   loadCollision = null,
   onCollidersChanged = null,
+  shouldDeferLoad = null,
   defer = true,
 } = {}) {
   let disposed = false;
@@ -423,6 +424,9 @@ export function createNonGeoPropKit({
   let preparedModel = null;
   let collisionBoxes = [];
   let loadWarning = null;
+  let loadingPromise = null;
+  let deferredOffline = false;
+  let offlineWarned = false;
   let currentTimeMode = 'day';
   let currentEmissiveIntensity = NONGEO_EMISSIVE_BY_TIME.day;
 
@@ -604,15 +608,53 @@ export function createNonGeoPropKit({
         pendingEntries.delete(key);
         mountOnEntry(pending.entry, pending.heightAt);
       }
+      loadWarning = null;
+      return true;
     } catch (error) {
       loadWarning = error?.message ?? String(error);
       console.warn('Nongeo props skipped:', loadWarning);
+      return false;
     } finally {
       disposeObject3DResources(gltf?.scene, preparedModel?.textures ?? null);
     }
   }
 
-  const ready = loadAll();
+  function ensureLoaded() {
+    if (disposed || preparedModel) {
+      return Promise.resolve(Boolean(preparedModel));
+    }
+    if (loadingPromise) {
+      return loadingPromise;
+    }
+    if (typeof shouldDeferLoad === 'function' && shouldDeferLoad()) {
+      deferredOffline = true;
+      loadWarning = 'offline without service worker';
+      if (!offlineWarned) {
+        offlineWarned = true;
+        console.warn('Nongeo props skipped:', loadWarning);
+      }
+      return Promise.resolve(false);
+    }
+    deferredOffline = false;
+    loadWarning = null;
+    loadingPromise = loadAll().finally(() => {
+      loadingPromise = null;
+    });
+    return loadingPromise;
+  }
+
+  const onOnline = typeof shouldDeferLoad === 'function'
+    ? () => {
+        if (!disposed && !preparedModel && deferredOffline) {
+          void ensureLoaded();
+        }
+      }
+    : null;
+  if (onOnline) {
+    globalThis.addEventListener?.('online', onOnline);
+  }
+
+  const ready = ensureLoaded();
   if (!defer) {
     // Callers can await kit.ready; sync return keeps kit interface uniform.
   }
@@ -626,6 +668,14 @@ export function createNonGeoPropKit({
         return mountOnEntry(entry, heightAt);
       }
       pendingEntries.set(entry.key, { entry, heightAt });
+      if (
+        deferredOffline &&
+        !loadingPromise &&
+        typeof shouldDeferLoad === 'function' &&
+        !shouldDeferLoad()
+      ) {
+        void ensureLoaded();
+      }
       return null;
     },
     setTime(mode) {
@@ -680,6 +730,9 @@ export function createNonGeoPropKit({
     dispose() {
       if (disposed) return;
       disposed = true;
+      if (onOnline) {
+        globalThis.removeEventListener?.('online', onOnline);
+      }
       pendingEntries.clear();
       for (const mounted of mountedByEntry.values()) {
         mounted.group?.parent?.remove(mounted.group);

@@ -2050,6 +2050,7 @@ let g4WaterMicroDetailLoading = null;
     start:nonGeoPropStart,
     chunkSize:size,
     defer:true,
+    shouldDeferLoad:()=>shouldShortCircuitOfflineChunkLoad(globalThis.navigator),
     onCollidersChanged:entry=>{
       if(entry?.furniture)entry.furnitureIndex=createPlanarIndex(entry.furniture,furnitureBounds);
     },

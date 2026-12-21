@@ -437,3 +437,160 @@ test('createNonGeoPropKit mounts/releases/disposes colliders without deleting ex
   assert.equal(entry2.furniture[0], existingBench);
   assert.equal(changedEntries2.length, 2);
 });
+
+test('createNonGeoPropKit defers load when offline and recovers on online event and cleans up listener on dispose', async (t) => {
+  const origAdd = globalThis.addEventListener;
+  const origRemove = globalThis.removeEventListener;
+  const onlineListeners = new Set();
+  let removedListeners = 0;
+
+  globalThis.addEventListener = (type, listener) => {
+    if (type === 'online' && typeof listener === 'function') onlineListeners.add(listener);
+  };
+  globalThis.removeEventListener = (type, listener) => {
+    if (type === 'online' && onlineListeners.delete(listener)) removedListeners++;
+  };
+  t.after(() => {
+    if (origAdd === undefined) delete globalThis.addEventListener;
+    else globalThis.addEventListener = origAdd;
+    if (origRemove === undefined) delete globalThis.removeEventListener;
+    else globalThis.removeEventListener = origRemove;
+  });
+
+  let offline = true;
+  let catalogCalls = 0;
+  let resolveGltfDone;
+  const gltfDone = new Promise(resolve => { resolveGltfDone = resolve; });
+
+  const kit = createNonGeoPropKit({
+    start: { x: -2864, z: 124 },
+    chunkSize: 1024,
+    shouldDeferLoad: () => offline,
+    loadCatalog: async () => {
+      catalogCalls++;
+      return {
+        schemaVersion: 1,
+        version: 'nongeo-props-wp12',
+        assetClass: 'non-geographic-decorative-prop',
+        osmBound: false,
+        models: [{
+          id: 'nongeo_bollard_lantern',
+          url: './assets/models/nongeo-props/nongeo_bollard_lantern.glb',
+          license: 'CC0/original procedural geometry',
+          unitsPerMetre: 1,
+          osmBound: false,
+          pointLights: 0,
+          bytes: 51856,
+        }],
+      };
+    },
+    loadGltf: async () => {
+      const result = { scene: makeSampleScene({ withSourceEmissive: true }), animations: [] };
+      resolveGltfDone();
+      return result;
+    },
+  });
+
+  await kit.ready;
+  assert.equal(catalogCalls, 0);
+  assert.equal(kit.evidence().loaded, false);
+  assert.equal(kit.evidence().warning, 'offline without service worker');
+  assert.equal(onlineListeners.size, 1);
+
+  const entry = {
+    key: '-3_0',
+    originX: -3072,
+    originZ: 0,
+    terrain: { size: 1024 },
+    buildings: [],
+    roads: [],
+    group: new THREE.Group(),
+  };
+
+  assert.equal(kit.decorate(entry, () => 62.5), null);
+  assert.equal(catalogCalls, 0);
+  assert.equal(kit.evidence().instances.length, 0);
+
+  offline = false;
+  for (const listener of [...onlineListeners]) listener();
+  await gltfDone;
+  await new Promise(resolve => setImmediate(resolve));
+
+  assert.equal(catalogCalls, 1);
+  assert.equal(kit.evidence().loaded, true);
+  assert.equal(kit.evidence().warning, null);
+  assert.equal(kit.evidence().pointLightCount, 0);
+  assert.equal(kit.evidence().instances.length, 1);
+  assert.equal(entry.group.children.length, 1);
+
+  kit.dispose();
+  assert.equal(removedListeners, 1);
+  assert.equal(onlineListeners.size, 0);
+});
+
+test('createNonGeoPropKit recovers on next decorate() when back online without online event', async () => {
+  let offline = true;
+  let catalogCalls = 0;
+  let resolveGltfDone;
+  const gltfDone = new Promise(resolve => { resolveGltfDone = resolve; });
+
+  const kit = createNonGeoPropKit({
+    start: { x: -2864, z: 124 },
+    chunkSize: 1024,
+    shouldDeferLoad: () => offline,
+    loadCatalog: async () => {
+      catalogCalls++;
+      return {
+        schemaVersion: 1,
+        version: 'nongeo-props-wp12',
+        assetClass: 'non-geographic-decorative-prop',
+        osmBound: false,
+        models: [{
+          id: 'nongeo_bollard_lantern',
+          url: './assets/models/nongeo-props/nongeo_bollard_lantern.glb',
+          license: 'CC0/original procedural geometry',
+          unitsPerMetre: 1,
+          osmBound: false,
+          pointLights: 0,
+          bytes: 51856,
+        }],
+      };
+    },
+    loadGltf: async () => {
+      const result = { scene: makeSampleScene({ withSourceEmissive: true }), animations: [] };
+      resolveGltfDone();
+      return result;
+    },
+  });
+
+  await kit.ready;
+  assert.equal(catalogCalls, 0);
+  assert.equal(kit.evidence().loaded, false);
+
+  const entry = {
+    key: '-3_0',
+    originX: -3072,
+    originZ: 0,
+    terrain: { size: 1024 },
+    buildings: [],
+    roads: [],
+    group: new THREE.Group(),
+  };
+
+  assert.equal(kit.decorate(entry, () => 62.5), null);
+  assert.equal(catalogCalls, 0);
+
+  offline = false;
+  assert.equal(kit.decorate(entry, () => 62.5), null);
+  await gltfDone;
+  await new Promise(resolve => setImmediate(resolve));
+
+  assert.equal(catalogCalls, 1);
+  assert.equal(kit.evidence().loaded, true);
+  assert.equal(kit.evidence().warning, null);
+  assert.equal(kit.evidence().pointLightCount, 0);
+  assert.equal(kit.evidence().instances.length, 1);
+  assert.equal(entry.group.children.length, 1);
+
+  kit.dispose();
+});
