@@ -6,7 +6,8 @@ import { fileURLToPath } from 'node:url';
 import * as THREE from 'three';
 
 import { CHANGSHA_INTERIOR_ARCHETYPES } from '../src/changsha-building-interiors.mjs';
-import { createOsmBuildingVenueSpec, VENUES } from '../src/venue-registry.mjs';
+import { createOsmBuildingVenueSpec, ensureChangshaBuildingInteriors, VENUES } from '../src/venue-registry.mjs';
+await ensureChangshaBuildingInteriors();
 import {
   createVenueInstance,
   createVenueTransitionController,

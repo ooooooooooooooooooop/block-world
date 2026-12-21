@@ -11,10 +11,12 @@ import {
 } from '../src/changsha-building-interiors.mjs';
 import {
   createOsmBuildingVenueSpec,
+  ensureChangshaBuildingInteriors,
   VENUES,
   VENUE_REGISTRY,
   getVenue,
 } from '../src/venue-registry.mjs';
+await ensureChangshaBuildingInteriors();
 import {
   createVenueInstance,
   createVenueTransitionController,

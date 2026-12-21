@@ -588,8 +588,93 @@ export function createRenderPipeline(renderer) {
   }
   const removePass=(stage,pass)=>passes.get(stage)?.delete(pass) ?? false;
 
+  function willUseHdrTarget(options={}) {
+    if (lost || disposed || unavailable) return false;
+    const previous=renderer.getRenderTarget?.() ?? null;
+    if (previous) return false;
+    const bloom=useBloom(options);
+    const post=!options.interior && !options.weak && options.quality!=='low' &&
+      (bloom || hasActivePass(options));
+    if (!post) return false;
+    return Boolean(renderer.extensions?.has?.('EXT_color_buffer_float'));
+  }
+
+  function withWarmupTarget(options={},fn) {
+    if (typeof fn!=='function') return undefined;
+    const previous=renderer.getRenderTarget?.() ?? null;
+    const previousTone=renderer.toneMapping;
+    try {
+      if (!willUseHdrTarget(options)) return fn(false);
+      const gl=renderer.getContext?.();
+      const bloom=useBloom(options);
+      const bloomMipCount=bloom ? resolveBloomMipCount(options) : 0;
+      const taaActive=resolveTaaActive(options);
+      let samples=taaActive ? 0 : Math.min(hdrSamples(options),renderer.capabilities?.maxSamples??4);
+      if (msaaFailed) samples=0;
+      try {
+        ensureTargets(samples,bloomMipCount,gl);
+      } catch {
+        releaseTargets();
+        if (samples) {
+          msaaFailed=true;
+          samples=0;
+          try {ensureTargets(samples,bloomMipCount,gl);}
+          catch {unavailable=true;}
+        } else unavailable=true;
+        renderer.setRenderTarget?.(previous);
+        if (unavailable) return fn(false);
+      }
+      renderer.setRenderTarget?.(main);
+      return fn(true);
+    } finally {
+      renderer.setRenderTarget?.(previous);
+      renderer.toneMapping=previousTone;
+    }
+  }
+
+  let screenWarmupStarted=false;
+
+  function warmupScreenPasses(options={}) {
+    if (screenWarmupStarted || !willUseHdrTarget(options)) return null;
+    if (typeof renderer.compileAsync!=='function' || !renderer.extensions?.has?.('KHR_parallel_shader_compile')) return null;
+    const previous=renderer.getRenderTarget?.() ?? null;
+    const previousTone=renderer.toneMapping;
+    const gl=renderer.getContext?.();
+    const bloom=useBloom(options);
+    const bloomMipCount=bloom ? resolveBloomMipCount(options) : 0;
+    const taaActive=resolveTaaActive(options);
+    let samples=taaActive ? 0 : Math.min(hdrSamples(options),renderer.capabilities?.maxSamples??4);
+    if (msaaFailed) samples=0;
+    try {
+      ensureTargets(samples,bloomMipCount,gl);
+    } catch {
+      renderer.setRenderTarget?.(previous);
+      return null;
+    }
+    screenWarmupStarted=true;
+    screen ??= screenPasses(grading);
+    const promises=[];
+    try {
+      if (mips.length) {
+        renderer.setRenderTarget?.(mips[0]);
+        screen.mesh.material=screen.down;
+        promises.push(Promise.resolve(renderer.compileAsync(screen.scene,screen.camera)).catch(()=>{}));
+        screen.mesh.material=screen.up;
+        promises.push(Promise.resolve(renderer.compileAsync(screen.scene,screen.camera)).catch(()=>{}));
+      }
+      renderer.setRenderTarget?.(null);
+      renderer.toneMapping=outputCurve(Boolean(options.lutEnabled));
+      screen.mesh.material=screen.output;
+      promises.push(Promise.resolve(renderer.compileAsync(screen.scene,screen.camera)).catch(()=>{}));
+    } finally {
+      renderer.setRenderTarget?.(previous);
+      renderer.toneMapping=previousTone;
+    }
+    return promises.length ? Promise.all(promises) : null;
+  }
+
   return {
-    render,release,addPass,removePass,
+    render,release,addPass,removePass,willUseHdrTarget,withWarmupTarget,warmupScreenPasses,
     setTaaActive(active) {externalTaaActive=Boolean(active);},
     setG4MemoryProviders(providers={}) {
       g4MemoryProviders=providers && typeof providers==='object' ? {...providers} : {};

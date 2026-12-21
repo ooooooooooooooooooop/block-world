@@ -18,6 +18,7 @@ export const LAZY_BUNDLE_MODULES = Object.freeze([
   'wuyi-indoor-retail',
   'scenic-compounds-data',
   // 非欢迎页 UI / 玩法模块
+  'lan-panel',
   'economy-ui',
   'npc-dialogue',
   'social-emotes',

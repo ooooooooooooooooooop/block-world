@@ -15,7 +15,7 @@ import {ensureWorldGameplayModules,getWorldGameplayModules,FISHING_ACTIVE_PHASES
 // lazy-loaded via world-gameplay-loader.mjs: street-tricks.mjs
 // lazy-loaded via world-gameplay-loader.mjs: street-toys.mjs
 import {createRiverPlay,RIVER_FISHING_RANGE_M} from './river-play.mjs';
-import {VENUES,getVenue,createOsmBuildingVenueSpec} from './venue-registry.mjs';
+import {VENUES,getVenue,createOsmBuildingVenueSpec,ensureChangshaBuildingInteriors} from './venue-registry.mjs';
 import {createVenueInstance,createVenueTransitionController} from './venue-runtime.mjs';
 import {canUseFastIndex,getOrBuildMeshBvh,hasOpaqueMaterial} from './camera-ray-index.mjs';
 import {exposeWorldDebug} from './world-debug.mjs';
@@ -156,7 +156,7 @@ import {boundarySpanAt,footprintClearance,boundarySweepInterval,profiledBoundary
 import { resolveWuyiHeight } from './wuyi-heights.mjs';
 import {validateBuildingHeightEvidence,createChunkedHeightEvidenceResolver} from './building-dimensions.mjs';
 import {validateBuildingExteriors,createBuildingExteriorResolver,createChunkedBuildingExteriorResolver} from './building-exteriors.mjs';
-import { createWuyiKit, inWuyi, wuyiStart, wuyiGround } from './wuyi.mjs';
+import { inWuyi, wuyiStart, wuyiGround, WUYI_FEATURE_IDS, WUYI_DISTRICT_CHUNKS } from './wuyi-bounds.mjs';
 import {GROUND_FLIGHTS} from './wuyi-underground.mjs';
 import { instanceFacadeRelief } from './facade-relief-instances.mjs';
 import {walkSurface,walkSolid,createWalkSurfaceIndex,createWalkFootprintQuery,walkSurfaceAt,walkFootprintFits,walkStepContact} from './walk-spaces.mjs';
@@ -1163,7 +1163,7 @@ export async function planTaxiRoadTrip(chunks, start, destination, {tier,checkpo
   return null;
 }
 
-export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch = null, buildingHeightEvidence=null, buildingHeightEvidenceResolver=null, buildingSourceSha256=null, buildingExteriorCatalog=null, buildingExteriorResolver=null, environmentObjects=null, publicAreas=null, waterBodies=null, streetLifeCatalog, facadeLookOptions=null, visualDetails = {}, actorSpatialGridEnabled=true, reuseCorridorCandidates=true, budgetNpcCorridorWidths=true, fogCullHistoryChunks = true, woodPassBatching = true, scenicStaticBatching = true, frameScheduler, resourceRegistry, memoryGovernor: memoryGovernorOverride = null, useWorker=true, useSlicedPipeline=true, rendererFactory=options=>new THREE.WebGLRenderer(options), sourceModelFactory=createSourceModelKit, onState, onNotice, onWalkStep, onFootstep, onPositionReset, onStreetFind, onStreetActivityComplete, onStreetToyEvent, onStreetToySound, onFishingAction, fishingRuleVersion=1, cityAudio, playerAppearance, welcomePreview: initialWelcomePreview = false, welcomeDirectorOptions = null, buildingDirectoryOptions = null, atmosphereControllerOptions = null, venueSessionOptions = null } = {}) {
+export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch = null, buildingHeightEvidence=null, buildingHeightEvidenceResolver=null, buildingSourceSha256=null, buildingExteriorCatalog=null, buildingExteriorResolver=null, environmentObjects=null, publicAreas=null, waterBodies=null, streetLifeCatalog, facadeLookOptions=null, visualDetails = {}, actorSpatialGridEnabled=true, reuseCorridorCandidates=true, budgetNpcCorridorWidths=true, fogCullHistoryChunks = true, woodPassBatching = true, scenicStaticBatching = true, frameScheduler, resourceRegistry, memoryGovernor: memoryGovernorOverride = null, useWorker=true, useSlicedPipeline=true, rendererFactory=options=>new THREE.WebGLRenderer(options), sourceModelFactory=createSourceModelKit, wuyiModuleLoader=null, onState, onNotice, onWalkStep, onFootstep, onPositionReset, onStreetFind, onStreetActivityComplete, onStreetToyEvent, onStreetToySound, onFishingAction, fishingRuleVersion=1, cityAudio, playerAppearance, welcomePreview: initialWelcomePreview = false, welcomeDirectorOptions = null, buildingDirectoryOptions = null, atmosphereControllerOptions = null, venueSessionOptions = null } = {}) {
   if (!canvas) throw new TypeError('createWorld requires a canvas');
   if (!manifest || manifest.schemaVersion !== 1) throw new TypeError('Unsupported or missing world manifest schemaVersion');
   const heightEvidenceCatalog=validateBuildingHeightEvidence(buildingHeightEvidence);
@@ -1982,7 +1982,8 @@ let g4WaterMicroDetailLoading = null;
   const pendingWelcomeShaderCompiles=new Set();
   let welcomeShadersReady=!renderer.compile;
   let welcomeShaderWarmupStartedMs=null;
-  const WELCOME_SHADER_WARMUP_TIMEOUT_MS=4000;
+  let welcomeShaderWarmupTimeoutReason=null;
+  const WELCOME_SHADER_WARMUP_TIMEOUT_MS=15000;
   const renderPages=createRenderPages({
     scheduler:frameScheduler, maxPagesPerFrame:visualDetails.maxPagesPerFrame??(mobile?1:2),
     onSwap:()=>{shadowDirty=true;shadowPageVersion++;},
@@ -2285,8 +2286,51 @@ let g4WaterMicroDetailLoading = null;
       walkingGraphCache=null;
     }
   }
-  const wuyiKit=createWuyiKit({anisotropy:Math.min(4,renderer.capabilities.getMaxAnisotropy()),surfaces,createMaterial:materials.create,environmentSource,streamingRenderDetails,
-    outdoorPavement:surfaceMaterial({texture:'paving'}),outdoorGrass:groundMat,prepareOutdoorRoad,onInteriorHydrated:handleWuyiInteriorHydrated});
+  let realWuyiKit=null;
+  let wuyiKitPromise=null;
+  let pendingWuyiTimeMode=null;
+  let pendingWuyiLightingSample=null;
+  const fallbackSurfaceOpenings=createSurfaceOpenings([]);
+  const fallbackWuyiBuildings=new Map();
+  const fallbackWuyiFeatures=Object.fromEntries(WUYI_FEATURE_IDS.map(id=>[id,{id}]));
+  const wuyiKit={
+    get WUYI(){return realWuyiKit?realWuyiKit.WUYI:{features:fallbackWuyiFeatures};},
+    get surfaceOpenings(){return realWuyiKit?realWuyiKit.surfaceOpenings:fallbackSurfaceOpenings;},
+    get buildings(){return realWuyiKit?realWuyiKit.buildings:fallbackWuyiBuildings;},
+    detailBuilding(...args){return realWuyiKit?realWuyiKit.detailBuilding(...args):null;},
+    decorate(...args){return realWuyiKit?realWuyiKit.decorate(...args):null;},
+    isInteriorLoaded(){return realWuyiKit?realWuyiKit.isInteriorLoaded():false;},
+    requestInteriorHydrate(...args){return realWuyiKit?.requestInteriorHydrate?.(...args)??null;},
+    hydrateInterior(...args){return realWuyiKit?.hydrateInterior?.(...args)??null;},
+    updateIndoorResidency(...args){return realWuyiKit?.updateIndoorResidency?.(...args);},
+    subjectObjects(){return realWuyiKit?realWuyiKit.subjectObjects():[];},
+    environmentEvidence(){return realWuyiKit?realWuyiKit.environmentEvidence():{};},
+    setScreenBloom(enabled){realWuyiKit?.setScreenBloom?.(enabled);},
+    setTime(mode){pendingWuyiTimeMode=mode;realWuyiKit?.setTime?.(mode);},
+    setLightingSample(sample){pendingWuyiLightingSample=sample;realWuyiKit?.setLightingSample?.(sample);},
+    releaseEntry(entry){realWuyiKit?.releaseEntry?.(entry);},
+    dispose(){realWuyiKit?.dispose?.();},
+  };
+  function ensureWuyiKitLoaded(){
+    if(realWuyiKit)return Promise.resolve(realWuyiKit);
+    if(!wuyiKitPromise){
+      const loadWuyiModule=typeof wuyiModuleLoader==='function'?wuyiModuleLoader:()=>import('./wuyi.mjs');
+      wuyiKitPromise=Promise.resolve().then(loadWuyiModule).then(({createWuyiKit})=>{
+        if(disposed)return null;
+        realWuyiKit=createWuyiKit({
+          anisotropy:Math.min(4,renderer.capabilities.getMaxAnisotropy()),surfaces,createMaterial:materials.create,environmentSource,streamingRenderDetails,
+          outdoorPavement:surfaceMaterial({texture:'paving'}),outdoorGrass:groundMat,prepareOutdoorRoad,onInteriorHydrated:handleWuyiInteriorHydrated,
+        });
+        if(pendingWuyiTimeMode)realWuyiKit.setTime?.(pendingWuyiTimeMode);
+        if(pendingWuyiLightingSample)realWuyiKit.setLightingSample?.(pendingWuyiLightingSample);
+        return realWuyiKit;
+      }).catch(error=>{
+        wuyiKitPromise=null;
+        throw error;
+      });
+    }
+    return wuyiKitPromise;
+  }
   const gradingModels=new Map();let gradingRevision=0;
   let buildingEntry;
   const sourceBase=datum=>{
@@ -2510,6 +2554,9 @@ let g4WaterMicroDetailLoading = null;
       const scenicDep=!welcomePreview&&!isScenicCompoundsLoaded()&&!scenicCompoundsLoadFailed&&hasScenicCompoundOverlap({key,originX,originZ,terrain:{size}})
         ?ensureWorldScenicCompounds()
         :null;
+      const wuyiDep=WUYI_DISTRICT_CHUNKS.has(key)&&!realWuyiKit&&(!welcomePreview||inWuyi(player.x,player.z))
+        ?ensureWuyiKitLoaded().catch(()=>null)
+        :null;
       const exteriorDep=typeof exteriorResolver.ensureChunk==='function'
         &&(!exteriorResolver.hasChunk||exteriorResolver.hasChunk(key))
         &&(!exteriorResolver.isChunkLoaded||!exteriorResolver.isChunkLoaded(key))
@@ -2520,7 +2567,7 @@ let g4WaterMicroDetailLoading = null;
         &&(!heightEvidenceResolver.isChunkLoaded||!heightEvidenceResolver.isChunkLoaded(key))
         ?heightEvidenceResolver.ensureChunk(key)
         :null;
-      const deps=[modelDep,scenicDep,exteriorDep,heightEvidenceDep].filter(Boolean);
+      const deps=[modelDep,scenicDep,wuyiDep,exteriorDep,heightEvidenceDep].filter(Boolean);
       if(deps.length>1)return Promise.all(deps);
       return deps[0]||undefined;
     },
@@ -2546,8 +2593,7 @@ let g4WaterMicroDetailLoading = null;
       if(spawnPrefetch){
         const pending=spawnPrefetch;
         spawnPrefetch=null;
-        const prefetched=await pending;
-        if(prefetched?.source===source)return prefetched.data;
+        return pending.then(prefetched=>prefetched?.source===source?prefetched.data:fetchChunkBytes(source,signal,priority));
       }
       return fetchChunkBytes(source,signal,priority);
     },
@@ -4481,6 +4527,9 @@ let g4WaterMicroDetailLoading = null;
     if(failed.blocked(key,explicit))return Promise.resolve(null);
     if(memoryGovernor?.getSnapshot().stopPrefetch&&!explicit&&!pinned(key)&&
       !bikeAhead.has(key)&&key!==keyAt(player.x,player.z))return Promise.resolve(null);
+    if(WUYI_DISTRICT_CHUNKS.has(key)&&!realWuyiKit&&(!welcomePreview||inWuyi(player.x,player.z))){
+      void ensureWuyiKitLoaded().catch(()=>{});
+    }
     return inflight.request(key,explicit);
   }
 
@@ -4649,40 +4698,75 @@ let g4WaterMicroDetailLoading = null;
     queueMeshPrograms(mesh,queueUpload,seen);
   }
 
-  function compileMaterialVariant(mesh,material,side,variant,trackPending=false){
-    if(compiledMaterials.get(material)?.has(variant))return false;
-    const sample=Object.assign(Object.create(mesh),{material,children:[]});
-    const previousSide=material.side;
-    let pendingPromise=null;
-    try{
-      material.side=side;
-      if(typeof renderer.compileAsync==='function'&&renderer.extensions?.has?.('KHR_parallel_shader_compile')){
-        pendingPromise=Promise.resolve(renderer.compileAsync(sample,camera,scene)).catch(()=>{});
-      }else{
-        renderer.compile(sample,camera,scene);
-      }
-    }finally{material.side=previousSide;}
-    if(!compiledMaterials.has(material))compiledMaterials.set(material,new Set());
-    compiledMaterials.get(material).add(variant);
-    if(trackPending&&pendingPromise){
-      pendingWelcomeShaderCompiles.add(pendingPromise);
-      void pendingPromise.finally(()=>{
-        if(disposed)return;
-        pendingWelcomeShaderCompiles.delete(pendingPromise);
-      });
-    }
-    return true;
+  function shaderWarmupOptions(){
+    return {
+      ...bloomOptions(),
+      toneMapping:selectedToneMapping(),
+      taaActive:g4TaaTiltShift.wantsMsaaDisabled(),
+      artProfileConfig:activeArtProfileConfig(),
+    };
   }
 
-  function pumpWelcomeShaderWarmup(maxSubmit=2,nowMs=performance.now()){
+  function shaderTargetSuffix(options){
+    return selectiveBloom.willUseHdrTarget?.(options)?'/hdr':'/direct';
+  }
+
+  function compileMaterialVariant(mesh,material,side,variant,trackPending=false,warmupOptions=null){
+    const options=warmupOptions??shaderWarmupOptions();
+    const runCompile=()=>{
+      if(compiledMaterials.get(material)?.has(variant))return false;
+      const sample=Object.assign(Object.create(mesh),{material,children:[]});
+      const previousSide=material.side;
+      let pendingPromise=null;
+      try{
+        material.side=side;
+        if(typeof renderer.compileAsync==='function'&&renderer.extensions?.has?.('KHR_parallel_shader_compile')){
+          pendingPromise=Promise.resolve(renderer.compileAsync(sample,camera,scene)).catch(()=>{});
+        }else{
+          renderer.compile(sample,camera,scene);
+        }
+      }finally{material.side=previousSide;}
+      if(!compiledMaterials.has(material))compiledMaterials.set(material,new Set());
+      compiledMaterials.get(material).add(variant);
+      if(trackPending&&pendingPromise){
+        pendingWelcomeShaderCompiles.add(pendingPromise);
+        void pendingPromise.finally(()=>{
+          if(disposed)return;
+          pendingWelcomeShaderCompiles.delete(pendingPromise);
+        });
+      }
+      return true;
+    };
+    if(typeof selectiveBloom.withWarmupTarget==='function'){
+      return selectiveBloom.withWarmupTarget(options,runCompile);
+    }
+    return runCompile();
+  }
+
+  function pumpWelcomeShaderWarmup(maxSubmit=mobile?3:6,nowMs=performance.now()){
     if(!renderer.compile){
       welcomeShadersReady=true;
       return true;
     }
+    if(pendingWelcomeShaderCompiles.size>0&&welcomeShaderWarmupStartedMs===null){
+      welcomeShaderWarmupStartedMs=nowMs;
+    }
     if(welcomeShaderWarmupStartedMs!==null&&nowMs-welcomeShaderWarmupStartedMs>=WELCOME_SHADER_WARMUP_TIMEOUT_MS){
+      welcomeShaderWarmupTimeoutReason=`timeout-${WELCOME_SHADER_WARMUP_TIMEOUT_MS}ms-pending-${pendingWelcomeShaderCompiles.size}`;
       welcomeShadersReady=true;
       return true;
     }
+    const warmupOptions={...shaderWarmupOptions(),lutEnabled};
+    const screenWarmupPromise=selectiveBloom.warmupScreenPasses?.(warmupOptions);
+    if(screenWarmupPromise){
+      if(welcomeShaderWarmupStartedMs===null)welcomeShaderWarmupStartedMs=nowMs;
+      pendingWelcomeShaderCompiles.add(screenWarmupPromise);
+      void screenWarmupPromise.finally(()=>{
+        if(disposed)return;
+        pendingWelcomeShaderCompiles.delete(screenWarmupPromise);
+      });
+    }
+    const targetSuffix=shaderTargetSuffix(warmupOptions);
     let submitted=0;
     let hasRemaining=false;
     const stack=[scene];
@@ -4698,11 +4782,11 @@ let g4WaterMicroDetailLoading = null;
           const sides=material.transparent&&material.side===THREE.DoubleSide&&!material.forceSinglePass
             ?[THREE.BackSide,THREE.FrontSide]:[material.side];
           for(const side of sides){
-            const variant=shape+'/'+side;
+            const variant=shape+'/'+side+targetSuffix;
             if(compiledMaterials.get(material)?.has(variant))continue;
             if(welcomeShaderWarmupStartedMs===null)welcomeShaderWarmupStartedMs=nowMs;
             if(submitted<maxSubmit){
-              compileMaterialVariant(node,material,side,variant,true);
+              compileMaterialVariant(node,material,side,variant,true,warmupOptions);
               submitted++;
             }else{
               hasRemaining=true;
@@ -4727,8 +4811,8 @@ let g4WaterMicroDetailLoading = null;
 
   function queueMeshPrograms(mesh,queueUpload,seen){
     if(!renderer.compile)return;
-    const isWelcomeHidden=Boolean(welcomePreview&&!welcomeCoverRevealed);
-    if(isWelcomeHidden&&seen.__welcomeVariantQueued)return;
+    const warmupOptions=shaderWarmupOptions();
+    const targetSuffix=shaderTargetSuffix(warmupOptions);
     for(const material of Array.isArray(mesh.material)?mesh.material:[mesh.material]){
       if(!material||material.visible===false)continue;
       const shape=[material.version,mesh.type,Boolean(mesh.isInstancedMesh),Boolean(mesh.instanceColor),
@@ -4737,15 +4821,13 @@ let g4WaterMicroDetailLoading = null;
       const sides=material.transparent&&material.side===THREE.DoubleSide&&!material.forceSinglePass
         ?[THREE.BackSide,THREE.FrontSide]:[material.side];
       for(const side of sides){
-        const variant=shape+'/'+side;
+        const variant=shape+'/'+side+targetSuffix;
         if(seen.get(material)?.has(variant)||compiledMaterials.get(material)?.has(variant))continue;
         if(!seen.has(material))seen.set(material,new Set());
         seen.get(material).add(variant);
-        if(isWelcomeHidden)seen.__welcomeVariantQueued=true;
         queueUpload({materialVariants:1,upload(){
           compileMaterialVariant(mesh,material,side,variant,Boolean(welcomePreview&&!welcomeCoverRevealed));
         }});
-        if(isWelcomeHidden)return;
       }
     }
   }
@@ -7854,6 +7936,7 @@ let g4WaterMicroDetailLoading = null;
       inflight.cancelStale();
     }
     if (!next && !disposed) {
+      void ensureChangshaBuildingInteriors().catch(()=>{});
       for (const entry of [...entries.values()]) {
         if (entry.welcomeLite) {
           const key = entry.key;
@@ -9063,7 +9146,7 @@ let g4WaterMicroDetailLoading = null;
     }
     if(welcomePreview&&!welcomeCoverRevealed){
       const nowMs=Number.isFinite(frame)?frame:performance.now();
-      if(!pumpWelcomeShaderWarmup(2,nowMs))return;
+      if(!pumpWelcomeShaderWarmup(mobile?3:6,nowMs))return;
     }
     syncVenueFront();
     syncDealerships();
@@ -9674,6 +9757,7 @@ let g4WaterMicroDetailLoading = null;
   }
   if (!welcomePreview) {
     void ensureExpansionBridgesLoaded().catch(()=>{});
+    await ensureChangshaBuildingInteriors().catch(()=>{});
   }
   syncRealtimeClock(undefined, false);
   syncG4Environment(0);

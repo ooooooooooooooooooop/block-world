@@ -1,10 +1,33 @@
 import streetLife from '../data/street-life.json' with { type: 'json' };
 import { DEALERSHIP_LAYOUTS } from './dealership-world.mjs';
 import { RENTAL_SHOPS } from './rental-shop.mjs';
-import {
-  buildChangshaRoomLayout,
-  CHANGSHA_INTERIOR_PROVENANCE,
-} from './changsha-building-interiors.mjs';
+
+export const CHANGSHA_INTERIOR_PROVENANCE = 'changsha-typology-blueprint';
+
+let cachedBuildChangshaRoomLayout = null;
+let interiorsLoadPromise = null;
+
+export function isChangshaBuildingInteriorsLoaded() {
+  return typeof cachedBuildChangshaRoomLayout === 'function';
+}
+
+export function ensureChangshaBuildingInteriors() {
+  if (typeof cachedBuildChangshaRoomLayout === 'function') {
+    return Promise.resolve(cachedBuildChangshaRoomLayout);
+  }
+  if (!interiorsLoadPromise) {
+    interiorsLoadPromise = import('./changsha-building-interiors.mjs')
+      .then(mod => {
+        cachedBuildChangshaRoomLayout = mod.buildChangshaRoomLayout;
+        return cachedBuildChangshaRoomLayout;
+      })
+      .catch(error => {
+        interiorsLoadPromise = null;
+        throw error;
+      });
+  }
+  return interiorsLoadPromise;
+}
 
 const point = (x, z) => Object.freeze({ x, y: 0, z });
 const roundM = value => Math.round(value * 1000) / 1000;
@@ -93,6 +116,9 @@ export function getVenue(venueId) {
 
 export function createOsmBuildingVenueSpec({
   id,
+  venueId: explicitVenueId,
+  displayName: explicitDisplayName,
+  kind: explicitKind,
   buildingName = '',
   communityName = '',
   archetypeId,
@@ -100,21 +126,34 @@ export function createOsmBuildingVenueSpec({
   footprintDepthM,
   floorNumber,
   doorWorld,
+  roomLayout: providedRoomLayout = null,
+  buildRoomLayout = null,
 } = {}) {
-  const roomLayout = buildChangshaRoomLayout({
-    archetypeId,
-    footprintWidthM,
-    footprintDepthM,
-    floorNumber,
-    buildingName,
-    communityName,
-  });
+  let roomLayout = providedRoomLayout;
+  if (!roomLayout) {
+    const builder = typeof buildRoomLayout === 'function'
+      ? buildRoomLayout
+      : cachedBuildChangshaRoomLayout;
+    if (typeof builder !== 'function') {
+      void ensureChangshaBuildingInteriors().catch(() => {});
+      return null;
+    }
+    roomLayout = builder({
+      archetypeId,
+      footprintWidthM,
+      footprintDepthM,
+      floorNumber,
+      buildingName,
+      communityName,
+    });
+  }
 
-  const venueId = typeof id === 'string' && id.trim()
+  const rawId = typeof id === 'string' && id.trim()
     ? id.trim()
-    : `osm-${roomLayout.archetypeId}`;
-  const kind = ARCHETYPE_VENUE_KIND[roomLayout.archetypeId] ?? roomLayout.category ?? 'residential';
-  const displayName = roomLayout.buildingName || roomLayout.communityName || roomLayout.nameZh;
+    : (typeof explicitVenueId === 'string' && explicitVenueId.trim() ? explicitVenueId.trim() : '');
+  const venueId = rawId || `osm-${roomLayout.archetypeId}`;
+  const kind = explicitKind ?? ARCHETYPE_VENUE_KIND[roomLayout.archetypeId] ?? roomLayout.category ?? 'residential';
+  const displayName = explicitDisplayName || roomLayout.buildingName || roomLayout.communityName || roomLayout.nameZh;
 
   const doorX = Number.isFinite(doorWorld?.x) ? doorWorld.x : 0;
   const doorZ = Number.isFinite(doorWorld?.z) ? doorWorld.z : 0;

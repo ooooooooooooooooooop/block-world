@@ -32,7 +32,8 @@ import {decorateWuyiEntrances} from './wuyi-entrances.mjs';
 import {decorateSurfaceMetroExits}from'./wuyi-metro-render.mjs';
 import {isUndergroundOpening,WUYI_SURFACE_OPENINGS} from './wuyi-underground.mjs';
 import { WUYI } from './wuyi-data.mjs';
-import {gradeTerrainHeight} from './terrain-grading.mjs';
+import { inWuyi, wuyiStart, wuyiGround } from './wuyi-bounds.mjs';
+export { inWuyi, wuyiStart, wuyiGround };
 import { resolveWuyiHeight, HEIGHT_DECISIONS } from './wuyi-heights.mjs';
 import { SCULPTURE_SITE,WUYI_PATHS, inPolygon, pathDistance, isWuyiGarden, heiwadoFascias,heiwadoCurvedFootprint } from './wuyi-site.mjs';
 import {createPlanarIndex,furnitureBounds} from './planar-index.mjs';
@@ -307,14 +308,7 @@ function refreshEntrySpatial(entry,buildingId,collisionFootprints,{rebuildWalk=t
 }
 
 // Original pixel materials. Reference photographs guide form, never become textures.
-const inside = (x,z,b=WUYI.sampleBounds)=>x>=b.minX&&x<=b.maxX&&z>=b.minZ&&z<=b.maxZ;
-export const inWuyi = inside;
-// Public ground inside OSM park 268748336. Aim between the source tower footprints; camera placement is estimated.
-export const wuyiStart = {...WUYI.start,x:-2790,z:93,yaw:2.53,pitch:.58};
-// Coarse DEM contains rooftop/viaduct artifacts here. Photo-informed local grading
-// is an authored approximation, not a surveyed elevation. Blend at its boundary.
-const legacyGrade=[{type:'rectangular-plane',bounds:WUYI.sampleBounds,blend:100,origin:[-2864,124],targetY:62.5,gradient:[.0013,.0035]}];
-export function wuyiGround(x,z,sourceY,grading=null){return gradeTerrainHeight(grading?.fields??legacyGrade,x,z,sourceY);}
+const inside = inWuyi;
 
 function configureFacadeTexture(t,size){
  t.colorSpace=THREE.SRGBColorSpace;

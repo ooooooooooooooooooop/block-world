@@ -1,7 +1,7 @@
 import {bindHomeMenu} from './home-menu.mjs';
 import {encodePlayerAppearance,normalizePlayerAppearance} from './player-appearance.mjs';
 import {normalizeCharacterIdentityV2} from './character-creator-v2.mjs';
-import {bindCarpoolControls,bindLanPanel,bindOnlinePanels} from './lan-panel.mjs';
+// lazy-loaded via dynamic import(): lan-panel.mjs
 import {cityServerUrl,connectCity,createOnlineClient} from './online-client.mjs';
 import {resolveSpawnPresets, pickSpawnPreset} from './spawn-presets.mjs';
 import {parseEntryIntent, createEntryAttempts, isCommunityConfirmation} from './entry-intent.mjs';
@@ -392,6 +392,63 @@ const visible=id=>!$(id).hidden;
 const economyPanels={'shop-panel':'shop','inventory-panel':'inventory'};
 const panelIds=['home-network','server-panel','map-panel','album-panel','settings-panel','photo-preview','npc-dialog','journey-panel','guide-panel','tasks-panel','help-panel','album-viewer','lan-panel','account-panel','online-panel','place-panel','friends-panel',...Object.keys(economyPanels)];
 let homeMenu,friendsPanel,onlinePanels,cityConnection,profileMetadata;
+let lanPanelModulePromise=null;
+function loadLanPanelModule(){
+  if(!lanPanelModulePromise){
+    lanPanelModulePromise=import('./lan-panel.mjs').catch(error=>{
+      lanPanelModulePromise=null;
+      throw error;
+    });
+  }
+  return lanPanelModulePromise;
+}
+function createLazyPanelCoordinator({load,onError}={}){
+  let instance=null;
+  let pendingPromise=null;
+  let pendingAction=null;
+  let pendingOnError=null;
+  function startLoad(){
+    if(instance)return Promise.resolve(instance);
+    if(!pendingPromise){
+      const current=Promise.resolve().then(()=>load()).then(
+        value=>{
+          instance=value;
+          if(pendingPromise===current)pendingPromise=null;
+          const nextAction=pendingAction;
+          pendingAction=null;
+          pendingOnError=null;
+          if(typeof nextAction==='function')nextAction(value);
+          return value;
+        },
+        error=>{
+          if(pendingPromise===current)pendingPromise=null;
+          pendingAction=null;
+          const handler=pendingOnError;
+          pendingOnError=null;
+          if(typeof handler==='function'){
+            try{handler(error);}catch{}
+          }
+          return null;
+        },
+      );
+      pendingPromise=current;
+    }
+    return pendingPromise;
+  }
+  return {
+    getInstance(){return instance;},
+    preload(){return startLoad();},
+    run(action,{onError:callOnError}={}){
+      if(instance){
+        if(typeof action==='function')action(instance);
+        return Promise.resolve(instance);
+      }
+      pendingAction=typeof action==='function'?action:null;
+      pendingOnError=typeof callOnError==='function'?callOnError:(typeof onError==='function'?onError:null);
+      return startLoad();
+    },
+  };
+}
 let portableId,welcomePanel;
 const hudIds=['topbar','compass','minimap-button','toolbar'];
 const modalBackgroundIds=['world','touch-controls','loading','topbar','target-bearing','compass','arrival-banner','minimap-button','welcome','walk-hint','route-card','toolbar','photo-panel','npc-hint','guide-player','street-life-bar','delivery-board','ride-challenge','completion-card','attribution'];
@@ -3883,12 +3940,30 @@ function bindFriendsPanel(){
   };
   const taxiBusy=()=>taxiPlanning||['dispatching','arriving','boarding','riding'].includes(taxiSession?.snapshot().status);
   const alight=()=>client?.act('carpool_alight');
-  const renderCarpool=bindCarpoolControls({document,panel:$('friends-actions'),onAlight:alight,onBoard:id=>{
-    if(!activityAllowed('board'))return;
-    if(taxiBusy()||world.getTravelState().mobility.mode!=='walk')return toast(carpoolErrors.CARPOOL_WALK_REQUIRED);
-    world.exitStreetPlay();input?.clear();world.stopMovement();saveProgress();
-    if(!client.act('carpool_board',{targetId:id}))toast('房间操作暂未送达，请重试。',{safety:true});
-  }});
+  let carpoolController=null,latestCarpoolArgs=null;
+  const carpoolPanelLoader=createLazyPanelCoordinator({
+    load:()=>loadLanPanelModule().then(mod=>{
+      if(!carpoolController){
+        carpoolController=mod.bindCarpoolControls({document,panel:$('friends-actions'),onAlight:alight,onBoard:id=>{
+          if(!activityAllowed('board'))return;
+          if(taxiBusy()||world.getTravelState().mobility.mode!=='walk')return toast(carpoolErrors.CARPOOL_WALK_REQUIRED);
+          world.exitStreetPlay();input?.clear();world.stopMovement();saveProgress();
+          if(!client.act('carpool_board',{targetId:id}))toast('房间操作暂未送达，请重试。',{safety:true});
+        }});
+      }
+      return carpoolController;
+    }),
+    onError:()=>toast(t('搭车功能加载失败，请重试。'),{safety:true}),
+  });
+  const renderCarpool=args=>{
+    latestCarpoolArgs=args;
+    const controller=carpoolPanelLoader.getInstance();
+    if(controller){controller(args);return;}
+    if(!args?.candidates?.length&&!args?.seat)return;
+    void carpoolPanelLoader.run(ctrl=>{
+      if(latestCarpoolArgs)ctrl(latestCarpoolArgs);
+    });
+  };
   function updateCarpoolControls(){
     if(!client?.supportsCoop()&&!carpoolSeat)return;
     let candidates=[];
@@ -6244,20 +6319,58 @@ async function boot(){try{
  const client=createOnlineClient({apiBaseUrl:buildInfo?.apiBaseUrl});
  const entryAttempts=createEntryAttempts();
  let joiningServer=false;
- onlinePanels=bindOnlinePanels({
-   document,openPanel:showPanel,onlineEnabled,requireBetaSession,authReturn,
-   offline,client,
-   cities:buildInfo?.cityDescriptors??[{id:'changsha'}],officialCityWss:buildInfo?.officialCityWss,
-   friendCityWss,prepareCharacter(onCreated){
-     if(savedCharacter||newCharacterConfirmed||session.started)return false;
-     closePanels();
-     void openCharacterCreator({onCreated});
+ const onlinePanelsLoader=createLazyPanelCoordinator({
+   load:()=>loadLanPanelModule().then(({bindOnlinePanels})=>bindOnlinePanels({
+     document,openPanel:showPanel,onlineEnabled,requireBetaSession,authReturn,
+     offline,client,
+     cities:buildInfo?.cityDescriptors??[{id:'changsha'}],officialCityWss:buildInfo?.officialCityWss,
+     friendCityWss,prepareCharacter(onCreated){
+       if(savedCharacter||newCharacterConfirmed||session.started)return false;
+       closePanels();
+       void openCharacterCreator({onCreated});
+       return true;
+     },
+     readProfile:readLocalPortableProfile,applyProfile:applyLocalPortableProfile,
+     joinCity:joinPublicCity,leaveCity:()=>{cancelPendingServerEntry?.();entryAttempts.cancel();cityConnection?.close();},
+     networkReady:()=>Boolean(world)&&activityAllowed('switch_network'),profileReady:portableProfileReady,
+   })),
+   onError:()=>toast(t('账号与联机面板加载失败，请重试。'),{safety:true}),
+ });
+ onlinePanels={
+   scheduleSync(){onlinePanelsLoader.getInstance()?.scheduleSync();},
+   disconnect(){onlinePanelsLoader.getInstance()?.disconnect();},
+   locale(){onlinePanelsLoader.getInstance()?.locale();},
+   requestSignIn(trigger,resume){void onlinePanelsLoader.run(panel=>panel.requestSignIn(trigger,resume));},
+   requireAccount(trigger,resume){
+     const loaded=onlinePanelsLoader.getInstance();
+     if(loaded)return loaded.requireAccount(trigger,resume);
+     if(!requireBetaSession||client.signedIn)return false;
+     void onlinePanelsLoader.run(panel=>{
+       if(!panel.requireAccount(trigger,resume))resume?.();
+     },{
+       onError:()=>toast(t('登录面板加载失败，请再次点击重试。'),{safety:true}),
+     });
      return true;
    },
-   readProfile:readLocalPortableProfile,applyProfile:applyLocalPortableProfile,
-   joinCity:joinPublicCity,leaveCity:()=>{cancelPendingServerEntry?.();entryAttempts.cancel();cityConnection?.close();},
-   networkReady:()=>Boolean(world)&&activityAllowed('switch_network'),profileReady:portableProfileReady,
- });
+ };
+ $('welcome-account').disabled=false;
+ $('settings-account').hidden=$('online-account').hidden=!onlineEnabled;
+ $('settings-online').hidden=!onlineEnabled;
+ $('welcome-online').disabled=$('home-official').disabled=!onlineEnabled;
+ for(const id of ['welcome-account','home-signin','settings-account','online-account','settings-profile','settings-online','welcome-online','home-official']){
+   const el=$(id);
+   if(!el)continue;
+   const lazyClick=event=>{
+     const target=event?.currentTarget??el;
+     void onlinePanelsLoader.run(()=>{
+       if(typeof el.onclick==='function'&&el.onclick!==lazyClick)el.onclick({currentTarget:target});
+     });
+   };
+   el.onclick=lazyClick;
+ }
+ if(requireBetaSession||authReturn){
+   void onlinePanelsLoader.preload();
+ }
  const serverButton=$('settings-rooms'), serverEnter=$('server-enter'), serverStatus=$('server-status');
  const syncEntryButton=()=>{
    const target=entryIntent?.target;
@@ -6324,7 +6437,29 @@ async function boot(){try{
    }
  };
  serverEnter.onclick=enterSelected;
- bindLanPanel({document,openPanel:showPanel,lanControlEnabled,friendRoomsEnabled:Boolean(friendCityWss)});
+ const lanAvailable=lanControlEnabled||Boolean(friendCityWss);
+ const lanFriendOnly=!lanControlEnabled&&Boolean(friendCityWss);
+ $('welcome-lan').disabled=!lanAvailable;
+ $('settings-lan').hidden=!lanAvailable;
+ $('lan-local').hidden=!lanControlEnabled;
+ $('lan-friend-room').hidden=!friendCityWss;
+ if(lanFriendOnly){
+   const label=t('好友房间');
+   $('welcome-lan').textContent=label;
+   if($('settings-lan'))$('settings-lan').textContent=label;
+   if($('lan-title'))$('lan-title').textContent=label;
+ }
+ if(lanAvailable){
+   const lanPanelLoader=createLazyPanelCoordinator({
+     load:()=>loadLanPanelModule().then(({bindLanPanel})=>bindLanPanel({document,openPanel:showPanel,lanControlEnabled,friendRoomsEnabled:Boolean(friendCityWss)})),
+     onError:()=>toast(t('局域网与好友房间面板加载失败，请重试。'),{safety:true}),
+   });
+   const openLazyLan=event=>{
+     const target=event?.currentTarget;
+     void lanPanelLoader.run(panel=>panel?.open({currentTarget:target}));
+   };
+   $('welcome-lan').onclick=$('settings-lan').onclick=openLazyLan;
+ }
  homeMenu=bindHomeMenu({document,buildInfo,showPanel});
  bindWelcomeStarts(onlinePanels.requireAccount);
  $('start-button').setAttribute('aria-busy','true');
