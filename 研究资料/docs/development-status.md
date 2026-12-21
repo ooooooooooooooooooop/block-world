@@ -13,10 +13,10 @@
 
 | 维度 | 当前值 | 说明 |
 | --- | --- | --- |
-| **线上前端 (`https://play.wurank.top/`)** | `03ce36b7` (`version: 0.1.0`，`target: public`，`dirty: false`) | `2026-12-21T07:40:37Z` 实测线上前端、账号服、城市服三端对齐代码基线 `03ce36b7`（`rawSourceVerified: true`） |
-| **线上账号服 (`/v1/health`)** | `ok: true` / `commit: 03ce36b7...` | `serviceName: "account"`，`protocolVersion: 1`；**systemd（`block-world-account.service`）** 已同步 `account-http.mjs` 与 `account-service.mjs`（WP13-02 `usernameRegisterEnabled`）并重启刷新 |
-| **线上城市服 (`/health`)** | `ok: true` / `commit: 03ce36b7...` | `serviceName: "city"`，`protocolVersion: 2`；**systemd（`block-world-city.service`）** 通过 `/opt/block-world/dist/build-info.json -> /var/www/block-world/build-info.json` 软链读取最新 `commit` 并重启刷新 |
-| **本地 `main`（唯一发版/开发真源）** | 代码基线 `03ce36b7`（含 R198 文档收口提交并已推送 `origin/main`） | 工程尾项全清（4 项 `perf-contract` + 32 条历史单测清零 + 3 处真实源码修复）；工作区干净（`dirty=false`、`hasNul=false`、`hasReferences=false`） |
+| **线上前端 (`https://play.wurank.top/`)** | `9a9a9504` (`version: 0.1.0`，`target: public`，`dirty: false`) | `2026-12-21T10:57:06Z` 实测线上前端、账号服、城市服三端对齐代码基线 `9a9a9504`（`rawSourceVerified: true`） |
+| **线上账号服 (`/v1/health`)** | `ok: true` / `commit: 9a9a9504...` | `serviceName: "account"`，`protocolVersion: 1`；**systemd（`block-world-account.service`）** 通过 `/opt/block-world/dist/build-info.json -> /var/www/block-world/build-info.json` 软链读取最新 `commit` 并已重启刷新 |
+| **线上城市服 (`/health`)** | `ok: true` / `commit: 9a9a9504...` | `serviceName: "city"`，`protocolVersion: 2`；**systemd（`block-world-city.service`）** 通过 `/opt/block-world/dist/build-info.json -> /var/www/block-world/build-info.json` 软链读取最新 `commit` 并已重启刷新 |
+| **本地 `main`（唯一发版/开发真源）** | 代码基线 `9a9a9504`（含 R199 文档收口提交并已推送 `origin/main`） | 完成全图 515 块画质/性能升级（`72eb0263`..`0a7ec311`）与 V3 首次建角出生点水合竞态根治及欢迎页延迟 PMREM/切片优化（`9a9a9504`）；工作区干净（`dirty=false`、`hasNul=false`、`hasReferences=false`） |
 | **远端 `origin/main`** | 与本地 `main` 同步（`ahead=0 / behind=0`） | 已常规 `git push origin main` 同步最新主干（严禁 `git push --force`） |
 | **远端 `origin/wave7-aesthetic-release`** | `70d78600` | 2026-12-18 五层架构生产接线专项快照，**不作为现行发版真源** |
 | **远端 `origin/gh-pages`** | `b86fbe24` | 停留在 Wave 15（`57243a4b`）历史快照，**不作为现行发版真源** |
@@ -27,7 +27,7 @@
 - **分支真源**：当前发版与开发真源为**本地 `main`**，并已常规推送至 **`origin/main`**（`ahead=0 / behind=0`，严禁 `git push --force`）。`origin/gh-pages` 与 `origin/wave7-aesthetic-release` 为历史/专项快照，不作为现行发版真源。
 - **工作区卫生**：根目录 0 字节异常文件 `nul` 已清理（`hasNul=false`），`references/` 已加入 `.gitignore`（`e1dfd488`，目录本身完整保留，`hasReferences=false`），工作区干净（`dirty=false`）。
 - **后端部署架构与 `commit` 注入（三层口径，已实测更正）**：
-  - **生产运行时真实架构（`systemd` + `nginx`，非 Docker）**：主机 `129.146.35.57` 无 Docker，运行 `block-world-account.service`、`block-world-city.service` 与 `nginx.service`（`WorkingDirectory=/opt/block-world`，前端静态目录 `/var/www/block-world`）。已于 `2026-12-21T07:40:37Z` 同步最新公网前端包（43 个增量文件，`target: public`）与后端 2 处改动（`server/account/account-http.mjs`、`server/account/account-service.mjs`）并重启 `systemd` 服务，**实测三端对齐 `03ce36b71188538dc9c3d61c3008e69cac961168`**。
+  - **生产运行时真实架构（`systemd` + `nginx`，非 Docker）**：主机 `129.146.35.57` 无 Docker，运行 `block-world-account.service`、`block-world-city.service` 与 `nginx.service`（`WorkingDirectory=/opt/block-world`，前端静态目录 `/var/www/block-world`）。已于 `2026-12-21T10:57:06Z` 增量同步最新公网前端包（13 个变更文件 / 2.96 MiB，清理 9 个旧 hashed bundle，保留 `privacy.html`，`target: public`）并重启 `systemd` 服务，**实测三端对齐 `9a9a950440f481c91da4b1fa6bcd534d07d693c8`**。
   - **Docker Compose 静态模板（`deploy/Dockerfile`、`deploy/compose.yaml`）**：`account`/`city-official`/`city` 三服务显式 `target`、`build.args` 与 `environment.BLOCK_WORLD_COMMIT` 已完成**静态配置层（L1）**接入及合并字段/端口契约单测（`edda612b`）；**Docker 镜像构建层（L2）**本机未实测（当前生产未使用 Docker）。
 - **`art-profile` 漂移策略**：`src/art-profile.mjs:1`（`DEFAULT_ART_PROFILE_ID`）与 `src/world.mjs:1264` 已于 `0cae40f7` 统一为 `'next-gen4-preview'`（`aligned: true`），`'legacy-gen1'` 与 `'route-b-2024'` 冻结档案保留不变。
 
@@ -52,6 +52,7 @@
 | **零尾巴收口：钓鱼复位、VM 夹具、区块死锁、`systemd` 三端对齐、离线延期自动恢复与 Compose 契约单测（R196）** | 2026-12-21 / `78a168b0` → `d3b51375` | ✅ 已上线 | 五端实测对齐 `d3b51375`（`2026-12-21T03:20:49Z`），含 `78a168b0`/`34f2af2f`/`9db82e30`/`b70ed93c`/`edda612b`/`d3b51375`，全部过 Codex 异族审查（见[其他.md](台账/其他.md#r196-零尾巴收口与生产-systemd-三端-commit-对齐2026-12-21)） |
 | **三项拍板收口：忽略 `references/`、非破坏性合并 `origin/main` 与统一默认画质档案（R197）** | 2026-12-21 / `e1dfd488` → `6f3231e9` | ✅ 已上线 | `e1dfd488` 将 `references/` 加入 `.gitignore`；`193ac5cf` 用 `--allow-unrelated-histories -s ours` 合并 `origin/main`（`behind=0`）；`0cae40f7` 统一 `DEFAULT_ART_PROFILE_ID = 'next-gen4-preview'`（9 套单测 72/72 PASS、`artProfile.aligned=true`、Codex 复审 `PASS` `rcpt_477d5ca6243d40d7a241`）（见[其他.md](台账/其他.md#r197-忽略-references非破坏性合并-originmain-与统一默认画质档案2026-12-21)） |
 | **工程尾项全清与线上三端同步发版（R198）** | 2026-12-21 / `0bd28e54` → `03ce36b7` | ✅ 已上线 | 4 项 `perf-contract` 基线失败与 32 条历史单测全部清零，含 3 处真实源码修复（`pixel-surfaces.mjs` uniforms 守卫、`app.mjs` 欢迎页应用便携档案回归、`world.mjs` 分块提交 `neonTrim` 初始状态），`bbb1f892`/`0b620453`/`03ce36b7` 全线过异族审查；`architecture-guard`（`pointLights=0/0`）、`npm run build`（515 分块）、`repo-guard --all`（19494 文件）、`export-public.test.mjs`（2/2 PASS，18786 文件）全过；前后端同步发版 `play.wurank.top`（含 `/opt/block-world/server/account/` 2 处补丁），三端实测对齐 `03ce36b7`（见[其他.md](台账/其他.md#r198-工程尾项全清与线上三端同步发版2026-12-21)） |
+| **全图 515 块画质/性能升级与 V3 出生点水合竞态根治发版（R199）** | 2026-12-21 / `72eb0263` → `9a9a9504` | ✅ 已上线 | 全图 515 块商业裙楼立面/512px 草坪树冠/路灯 Bloom 治理/首屏预载 46→6/江岸减面与主角轮廓光升级（`72eb0263`..`0a7ec311`）叠加 V3 主题提交 `9a9a9504`（新增 `spawn-hydration-coordinator.mjs` 根治首次建角出生点水合竞态、优化欢迎页延迟 PMREM 与切片加载，异族复审 R2 PASS `rcpt_3b3d5360e4284a8590dc`，12 组定向单测 81/81）；`guard:architecture`（`checkedFiles=375, pointLights=0/0`）、`npm run build`（515 分块）、`repo-guard --all`（19494 文件）、`build:beta`（6925 文件，508.09 MiB，`audit:static` PASS）全过；增量同步 13 文件至 `play.wurank.top` 并重启双服务，三端实测对齐 `9a9a9504`（见[其他.md](台账/其他.md#r199-全图-515-块画质性能升级v3-出生点水合竞态根治与线上三端对齐发版2026-12-21)） |
 
 > **早期 v0.2–v0.4 验收口径说明**：数据来自对应提交正文回执及 2026-12-15 实施工作树；配送审计入口为 [audit-delivery-routes.mjs](../../方块长沙/scripts/audit-delivery-routes.mjs)，电驴性能脚本为 [benchmark-scooter.mjs](../../方块长沙/scripts/benchmark-scooter.mjs)。
 
