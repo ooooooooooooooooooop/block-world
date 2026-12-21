@@ -2560,7 +2560,9 @@ async function enterWorld(){
     trail?.reset();lastWalkPosition=null;arrivalBanner.reset();
     announcedDiscoveries=new Set(Object.keys(journey?.snapshot().discoveries??{}));
     if(typeof world.isSpawnChunkHydrated==='function'&&!world.isSpawnChunkHydrated()){
+      invalidateSpawnHydration();
       world.setWelcomePreview?.(false,{skipSpawnHydrate:true});
+      world.pumpStreaming?.();
       const hydrated=Boolean(await hydrateSpawnChunkCoalesced());
       if(!hydrated||!world.isSpawnChunkHydrated()){
         world.setWelcomePreview?.(true);

@@ -1750,8 +1750,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       onChunkLoaded({ key, entry }, ctx) {
         const existing = crownChunkBatches.get(key);
         if (existing) {
-          ctx.root.remove(existing.root);
-          existing.dispose();
+          ctx.root.remove(existing.batch.root);
+          existing.batch.dispose();
           crownChunkBatches.delete(key);
         }
         if (!Array.isArray(entry?.buildings) || entry.buildings.length === 0) return;
