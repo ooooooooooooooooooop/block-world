@@ -2402,7 +2402,29 @@ function syncWeatherControls(value){
 }
 function worldVersion(){return manifest.buildingExteriors?.chunksSha256??manifest.version??1;}
 function progress(){const {clock,...state}=world.getState();const {time,weather,kind,hour,playing}=world.getClockState({roaming:true});journey.observeDistance(state.distanceWalked,state.mobility?.distanceRidden);return {...state,...(playerAppearance&&{playerAppearance:encodePlayerAppearance(playerAppearance)}),manualTimeOrWeatherSwitch,locale:getLocale(),cameraFov:world.getPhotoResumeFov(),journey:journey.snapshot(),visited:[...visited],time,weather,clockV1:{kind,hour,playing},viewMode,routePoiId:planningPoi?.id??route?.poiId??pendingRoute?.poi.id??null,routeItineraryStopKey:planningPoi?.itineraryStopKey??route?.itineraryStopKey??pendingRoute?.poi.itineraryStopKey??null,helpOpen:session.panel==='help-panel',savedAt:new Date().toISOString(),worldVersion:worldVersion(),photoPreferences:{fov:Number($('photo-zoom').value),ratio:$('photo-ratio').value,npcs:$('photo-npcs').checked,filter:normalizePhotoFilter($('photo-filter').value),phoneFilter:selectedPhoneCameraFilter}};}
-function saveProgress(announce=false){if(!world||!session.started||friendsPanel?.isPassenger())return;try{localStorage.setItem(PROGRESS_KEY,JSON.stringify({...progress(),characterIdentity:playerAppearance,portableImport:profileMetadata?.importId}));onlinePanels?.scheduleSync();if(announce)toast(localizedText({zh:'生活进度已保存，下次可以从这里继续。',en:'Progress saved. You can continue from here next time.'}));}catch{toast(t('浏览器未能保存进度，请检查存储空间或隐私设置。'),{safety:true});}}
+const PENDING_RESIDENT_KEY='changsha.pendingResident.v1';
+function savePendingResidentDraft({appearance,name,spawnPresetId}={}){
+  try{
+    localStorage.setItem(PENDING_RESIDENT_KEY,JSON.stringify({
+      version:1,
+      appearance:appearance??null,
+      name:typeof name==='string'?name:'',
+      spawnPresetId:spawnPresetId??null,
+      savedAt:new Date().toISOString(),
+    }));
+  }catch{}
+}
+function readPendingResidentDraft(){
+  try{
+    const raw=JSON.parse(localStorage.getItem(PENDING_RESIDENT_KEY)||'null');
+    if(!raw||raw.version!==1||!raw.appearance||typeof raw.appearance!=='object')return null;
+    return raw;
+  }catch{return null;}
+}
+function clearPendingResidentDraft(){
+  try{localStorage.removeItem(PENDING_RESIDENT_KEY);}catch{}
+}
+function saveProgress(announce=false){if(!world||!session.started||friendsPanel?.isPassenger())return;try{localStorage.setItem(PROGRESS_KEY,JSON.stringify({...progress(),characterIdentity:playerAppearance,portableImport:profileMetadata?.importId}));clearPendingResidentDraft();onlinePanels?.scheduleSync();if(announce)toast(localizedText({zh:'生活进度已保存，下次可以从这里继续。',en:'Progress saved. You can continue from here next time.'}));}catch{toast(t('浏览器未能保存进度，请检查存储空间或隐私设置。'),{safety:true});}}
 function readProgress(){try{return JSON.parse(localStorage.getItem(PROGRESS_KEY)||'null');}catch{return null;}}
 let welcomeBootStallTimer=null;
 function clearWelcomeBootStallTimer(){
@@ -2495,8 +2517,38 @@ const spawnHydrationCoordinator=createSpawnHydrationCoordinator({
 function invalidateSpawnHydration(){
   return spawnHydrationCoordinator.invalidate();
 }
+let spawnHydrationAbort=null;
+function stopSpawnHydrationDriver(){
+  if(spawnHydrationAbort){
+    spawnHydrationAbort.abort();
+    spawnHydrationAbort=null;
+  }
+}
 function hydrateSpawnChunkCoalesced(){
-  return spawnHydrationCoordinator.hydrateCoalesced();
+  const ready=spawnHydrationCoordinator.hydrateCoalesced();
+  if(!frameScheduler||session.started||spawnHydrationAbort||typeof requestAnimationFrame!=='function'){
+    return ready;
+  }
+  const hadTickFrame=Boolean(tickFrame);
+  if(tickFrame){
+    cancelAnimationFrame(tickFrame);
+    tickFrame=0;
+  }
+  const abort=new AbortController();
+  spawnHydrationAbort=abort;
+  const driver=driveStartupFrames(ready,{
+    scheduler:frameScheduler,
+    requestFrame:requestAnimationFrame,
+    cancelFrame:cancelAnimationFrame,
+    targetKey:'spawn',
+    signal:abort.signal,
+    fallbackDelayMs:28,
+  });
+  return driver.finally(()=>{
+    if(spawnHydrationAbort===abort)spawnHydrationAbort=null;
+    abort.abort();
+    if(hadTickFrame&&!tickFrame&&!appSuspended)scheduleTick();
+  });
 }
 function bindWelcomeStarts(requireAccount){
   function enterSinglePlayer(){
@@ -2530,7 +2582,7 @@ function queueWelcomeEntry(action){
   setWelcomeBootStatus(t('正在准备街区 2/3 · 加载出生街景…'));
 }
 let enteringWorld=false;
-function setEnterLoadingStage(messageText,{retry=false}={}){
+function setEnterLoadingStage(messageText,{retry=false,onRetry=null}={}){
   const loading=$('loading'),label=$('loading-text');
   if(loading)loading.hidden=false;
   if(label)label.textContent=messageText;
@@ -2542,8 +2594,10 @@ function setEnterLoadingStage(messageText,{retry=false}={}){
       retryBtn.type='button';
       retryBtn.className='secondary';
       retryBtn.textContent=t('重试进入世界');
-      retryBtn.onclick=()=>{retryBtn.remove();void enterWorld();};
       loading.append(retryBtn);
+    }
+    if(retryBtn){
+      retryBtn.onclick=()=>{retryBtn.remove();void (onRetry?onRetry():enterWorld());};
     }
   }else if(retryBtn){
     retryBtn.remove();
@@ -2602,20 +2656,23 @@ async function enterWorld(){
 async function start(){
   if(session.started||resumingJourney||pendingStart)return;
   if(!world){queueWelcomeEntry('start');return;}
+  setEnterLoadingStage(t('正在准备系统…'));
   if((hudReadyPromise||backgroundSystemsPromise)&&(!hud||!journey)){
     resumingJourney=true;
     setWelcomeEntryDisabled(true);
     setWelcomeBootStatus(t('正在准备基础系统…'));
+    setEnterLoadingStage(t('正在准备基础系统…'));
     try{await (hudReadyPromise||backgroundSystemsPromise);}
-    catch(error){console.error('后台系统初始化失败',error);setWelcomeBootStatus(t('基础系统加载失败，请重试。'));}
+    catch(error){console.error('后台系统初始化失败',error);setWelcomeBootStatus(t('基础系统加载失败，请重试。'));setEnterLoadingStage(t('基础系统加载失败，请重试。'),{retry:true,onRetry:start});}
     finally{resumingJourney=false;setWelcomeEntryDisabled(false);}
   }
   if(!hud||!journey){
     resumingJourney=true;
     setWelcomeEntryDisabled(true);
     setWelcomeBootStatus(t('正在准备基础系统…'));
+    setEnterLoadingStage(t('正在准备基础系统…'));
     try{await ensureGameplayRuntime();await ensureGameplayHud();}
-    catch(error){console.error('后台系统初始化失败',error);setWelcomeBootStatus(t('基础系统加载失败，请重试。'));}
+    catch(error){console.error('后台系统初始化失败',error);setWelcomeBootStatus(t('基础系统加载失败，请重试。'));setEnterLoadingStage(t('基础系统加载失败，请重试。'),{retry:true,onRetry:start});}
     finally{resumingJourney=false;setWelcomeEntryDisabled(false);}
   }
   if(!hud||!journey){queueWelcomeEntry('start');return;}
@@ -2632,7 +2689,7 @@ async function start(){
       target:firstSpawn.target,
       quickTravel:params=>world.quickTravelTo(params),
       setWelcomePreview:(enabled,opts)=>world.setWelcomePreview?.(enabled,opts),
-      onBeforeStart:()=>{resumingJourney=true;setWelcomeEntryDisabled(true);},
+      onBeforeStart:()=>{resumingJourney=true;setWelcomeEntryDisabled(true);setEnterLoadingStage(t('正在加载出生区块…'));},
       onPermanentFailure:({poiId,anchorId,reason})=>{
         console.warn('[v3-spawn] 所选出生点锚点不可用，降级默认出生点:',{poiId,anchorId,reason});
         firstSpawn=null;
@@ -2646,12 +2703,14 @@ async function start(){
     });
     if(travelOutcome.abortStart){
       setWelcomeBootStatus(t('起点地形暂未就绪，请稍后重试。'));
+      setEnterLoadingStage(t('起点地形暂未就绪，请稍后重试。'),{retry:true,onRetry:start});
       toast(t('起点地形暂未就绪，请稍后重试。'),{safety:true});
       return;
     }
   }else if(home){
     resumingJourney=true;
     setWelcomeEntryDisabled(true);
+    setEnterLoadingStage(t('正在加载出生区块…'));
     invalidateSpawnHydration();
     world.setWelcomePreview?.(false,{skipSpawnHydrate:true});
     try{
@@ -2667,16 +2726,18 @@ async function start(){
     if(world?.ensureSpawnChunkHydrated){
       setWelcomeEntryDisabled(true);
       setWelcomeBootStatus(t('正在加载出生区块…'));
+      setEnterLoadingStage(t('正在加载出生区块…'));
       // Exit welcome preview before hydrating spawn chunk so chunk pipeline prioritizes Wuyi Square.
       world.setWelcomePreview?.(false,{skipSpawnHydrate:true});
       let hydrated=false;
       try{hydrated=Boolean(await hydrateSpawnChunkCoalesced());}
       catch{hydrated=false;}
       finally{setWelcomeEntryDisabled(false);}
-      if(!hydrated||appSuspended){world.setWelcomePreview?.(true);setWelcomeBootStatus(t('起点地形暂未就绪，请稍后重试。'));toast(t('起点地形暂未就绪，请稍后重试。'),{safety:true});return;}
+      if(!hydrated||appSuspended){world.setWelcomePreview?.(true);setWelcomeBootStatus(t('起点地形暂未就绪，请稍后重试。'));setEnterLoadingStage(t('起点地形暂未就绪，请稍后重试。'),{retry:true,onRetry:start});toast(t('起点地形暂未就绪，请稍后重试。'),{safety:true});return;}
       world.scheduleSpawnCameraWarmup?.();
     }
     setWelcomeBootStatus(t('已就绪，正在进入长沙…'));
+    setEnterLoadingStage(t('正在准备街景…'));
     if(!await enterWorld())return;
     saveProgress();
   }
@@ -6161,6 +6222,7 @@ function waitFirstWorldFrame(timeoutMs=120){
 
 function scheduleTick(){
   if(tickFrame||appSuspended||graphicsPaused)return;
+  stopSpawnHydrationDriver();
   tickFrame=requestAnimationFrame(tick);
 }
 
@@ -6580,7 +6642,8 @@ async function boot(){try{
  }catch{}
  const saved=readProgress();
  syncWelcomeSave(saved);
- let initialAppearance=saved?.characterIdentity;
+ const pendingResident=!saved?readPendingResidentDraft():null;
+ let initialAppearance=saved?.characterIdentity??pendingResident?.appearance;
  if(!initialAppearance){
   if(saved?.playerAppearance){
    const {readPlayerAppearance}=await loadCharacterCreatorModule();
@@ -6590,16 +6653,19 @@ async function boot(){try{
  playerAppearance=normalizeCharacterIdentityV2(initialAppearance);
  const city=await readEntryCity(currentCityId);
  const spawnPresets=resolveSpawnPresets(city);
+ const initialSpawnPresetId=pendingResident?.spawnPresetId||city.defaultSpawnPresetId;
  const ensureCharacterCreator=()=>{
   if(characterCreator)return Promise.resolve(characterCreator);
   return characterCreatorPromise??=loadCharacterCreatorModule().then(({bindCharacterCreator})=>{
-   characterCreator=bindCharacterCreator({document,spawnPresets,initialSpawnId:city.defaultSpawnPresetId,getAppearance:()=>playerAppearance,isNewSave:()=>!savedCharacter,onConfirm:(value,{enter,spawnId})=>{
+   characterCreator=bindCharacterCreator({document,spawnPresets,initialSpawnId:initialSpawnPresetId,getAppearance:()=>playerAppearance,isNewSave:()=>!savedCharacter,onConfirm:(value,{enter,spawnId})=>{
     if(session.started)return;
     if(savedCharacter){
       const saved=readProgress();
       if(saved)localStorage.setItem(PROGRESS_KEY,JSON.stringify({...saved,characterIdentity:value,playerAppearance:encodePlayerAppearance(value)}));
+    }else{
+      savePendingResidentDraft({appearance:value,name:value?.nickname??'',spawnPresetId:spawnId});
+      firstSpawn=pickSpawnPreset(spawnPresets,spawnId);
     }
-    if(!savedCharacter)firstSpawn=pickSpawnPreset(spawnPresets,spawnId);
     newCharacterConfirmed=!savedCharacter;
     playerAppearance=value;
     if(enter)void start();

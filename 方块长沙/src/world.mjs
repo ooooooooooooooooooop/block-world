@@ -39,6 +39,7 @@ import {createBuildingKit,createBuildingGeometry,buildingSolidFootprint} from '.
 import {createFacadeReliefChunk} from './facade-relief.mjs';
 import {roofHeightAt} from './building-roofs.mjs';
 import {actorReachability,ACTOR_INTERACTION_RULES,formatInteractionPrompt,resolveInteractionTarget} from './actor-interaction.mjs';
+import {describeNearestInteractableHint} from './nearby-interaction.mjs';
 import {createSeatOccupancy,findPlaceInteraction,loadedInteractionPlaces,wuyiTransitRoomForPath,WUYI_TRANSIT_EXITS} from './place-interactions.mjs';
 // lazy-loaded via world-gameplay-loader.mjs: npc-dialogue.mjs
 import {LOCAL_PLACES,LOCAL_PLACE_SOURCES,wuyiUndergroundSoundscape} from './place-soundscapes.mjs';
@@ -5256,6 +5257,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       yield;
     }
     nearby.sort((a,b)=>Number(Boolean(b.road.authored))-Number(Boolean(a.road.authored))||a.near-b.near);
+    let anchorForwardPlaced=0;
     for(const {road:sourceRoad}of nearby){
       const spaceId=wuyiTransitRoomForPath(sourceRoad)?.id??sourceRoad.spaceId;
       if(!hasNpcSpawnSlot(npcs.length,namedCount))break;
@@ -5279,9 +5281,11 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         if(along<ACTOR_BODY.radius*2)continue;
         const companion=streetPresence&&copy===1&&road.authored?npcs.find(n=>n.entryKey===entry.key&&n.roadId===road.id&&n.copy===0):null;
         const pairedStation=companion?.pathWidth>=3.8?companion.pathDistance-companion.direction*.7:null;
-        const candidates=cached?[clamp(cached.distance,ACTOR_BODY.radius,along-ACTOR_BODY.radius)]:[30+index%5*11,-30-index%4*13,60,-60].map(delta=>clamp(startDistance+delta,ACTOR_BODY.radius,along-ACTOR_BODY.radius));
+        const isAnchorChunk=entry.key===keyAt(anchor.x,anchor.z);
+        const rawOffsets=isAnchorChunk?[16,22,28,-22,30+index%5*11,-30-index%4*13,60,-60]:[30+index%5*11,-30-index%4*13,60,-60];
+        const candidates=cached?[clamp(cached.distance,ACTOR_BODY.radius,along-ACTOR_BODY.radius)]:rawOffsets.map(delta=>clamp(startDistance+delta,ACTOR_BODY.radius,along-ACTOR_BODY.radius));
         if(pairedStation>ACTOR_BODY.radius&&pairedStation<along-ACTOR_BODY.radius&&!cached)candidates.unshift(pairedStation);
-        let spawnDistance=null,spawnPoint=null,spawnLayout=null,paired=false;
+        let spawnDistance=null,spawnPoint=null,spawnLayout=null,paired=false,spawnInForwardVisible=false;
         for(const distance of candidates){
           const layout=corridor?corridor.layout(distance,copy,cached?.lane):npcPathLayout(road,copy);if(!layout.usable)continue;
           const pairing=distance===pairedStation&&layout.pathWidth>=3.8;
@@ -5297,11 +5301,21 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
           const spawnSupport=authoredSurface(x,z,spawnY);
           if(!road.authored&&spawnSupport?.public!==false&&spawnSupport?.kind==='elevated-walkway')continue;
           const separation=cached?ACTOR_BODY.radius*2+ACTOR_BODY.gap+.001:2.5;
-          const dx=x-anchor.x,dz=z-anchor.z;
-          if(Math.abs(spawnY-anchor.y)<ACTOR_BODY.height&&
-            (dx*dx+dz*dz<16*16||nearViewCone(dx,dz,forwardX,forwardZ,24,.75)))continue;
+          const dx=x-anchor.x,dz=z-anchor.z,distSq=dx*dx+dz*dz;
+          const sameLevel=Math.abs(spawnY-anchor.y)<ACTOR_BODY.height;
+          if(isAnchorChunk){
+            if(sameLevel&&distSq<6*6)continue;
+          }else if(sameLevel&&(distSq<16*16||nearViewCone(dx,dz,forwardX,forwardZ,24,.75)))continue;
           if(npcs.some(n=>Math.abs(n.root.position.y-spawnY)<ACTOR_BODY.height&&Math.hypot(n.root.position.x-x,n.root.position.z-z)<(pairing&&n===companion?1.2:separation)))continue;
-          spawnDistance=distance;spawnPoint={x,z,y:spawnY};spawnLayout={...layout,laneOffset:cached?.preferredLane??(pairing?initialLane:layout.laneOffset),initialLane};paired=pairing;break;
+          const nextLayout={...layout,laneOffset:cached?.preferredLane??(pairing?initialLane:layout.laneOffset),initialLane};
+          const inForwardVisible=isAnchorChunk&&!cached&&sameLevel&&distSq>=12*12&&distSq<=32*32&&(dx*forwardX+dz*forwardZ)>0&&nearViewCone(dx,dz,forwardX,forwardZ,32,.6);
+          if(inForwardVisible){
+            spawnDistance=distance;spawnPoint={x,z,y:spawnY};spawnLayout=nextLayout;paired=pairing;spawnInForwardVisible=true;break;
+          }
+          if(spawnDistance===null){
+            spawnDistance=distance;spawnPoint={x,z,y:spawnY};spawnLayout=nextLayout;paired=pairing;
+            if(!isAnchorChunk||anchorForwardPlaced>=2)break;
+          }
         }
         if(spawnDistance===null)continue;
         const {laneOffset,pathWidth,minLane,maxLane,initialLane}=spawnLayout;
@@ -5316,6 +5330,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         if(paired)companion.companionId=id;
         const companionId=paired?npcId(companion):cached?.companionId??null;
         registerNpc({...person,parts,citizen,companionId,routeSignature,entryKey:entry.key,roadId:road.id,road,copy,path:road.points,pathFrames:road.frames,pathWidth,minLane,maxLane,pathDistance:spawnDistance,laneOffset,currentLane:initialLane,direction:cached?.direction??(paired?companion.direction:seed%2?1:-1),speed,behavior:citizenActivity(citizen).kind,phase:citizen.phase,gaitPhase:cached?.gaitPhase??0,name});
+        if(isAnchorChunk&&spawnInForwardVisible)anchorForwardPlaced++;
       }
     }
     updateNpcs(0,false,undefined,false);
@@ -9835,7 +9850,10 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         const osmEntered = tryEnterNearbyOsmBuilding();
         if (osmEntered) return osmEntered;
       }
-      return {found:false,placeCandidate,message:formatInteractionPrompt('走近一位路人，再按 E 打个招呼。',{touch})};
+      const streetSpots=typeof streetLife?.findNearbyStreetLife==='function'
+        ?streetLife.findNearbyStreetLife(player.x,player.z,90)
+        :[];
+      return {found:false,placeCandidate,message:describeNearestInteractableHint({player,npcs,streetSpots,touch})};
     }
     if(activeConversation&&activeConversation!==npcId(near))endInteraction();
     activeConversation=npcId(near);holdCitizenActivity(near.citizen,'conversation',{kind:'talk',heading:bodyHeading(player.x-near.root.position.x,player.z-near.root.position.z)},near.root.rotation.y);near.behavior=citizenActivity(near.citizen).kind;

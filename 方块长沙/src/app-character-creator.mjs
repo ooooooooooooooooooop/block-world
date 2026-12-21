@@ -438,7 +438,7 @@ export function bindCharacterCreator({document, getAppearance, onConfirm, isNewS
   label(canvas, '人物外观预览');
   label($('character-cancel'), '返回');
   localized.push([status, '预览暂不可用，仍可选择外观。'], [$('character-title'), '方块世界'],
-    [next, '下一步'], [adjust, '← 返回微调'],
+    [next, '去办市民名片 · 2/2'], [adjust, '← 返回微调'],
     [$('character-confirm'), '确认落户 · 进入长沙'], [$('character-resident-title'), '市民名片']);
 
   const place = $('character-resident-place');
@@ -741,7 +741,12 @@ export function bindCharacterCreator({document, getAppearance, onConfirm, isNewS
     setAction('wave');
     const title = $('character-resident-title');
     title.tabIndex = -1;
-    title.focus({preventScroll: true});
+    title.scrollIntoView?.({block: 'start', behavior: 'auto'});
+    if (typeof nickname.focus === 'function') {
+      nickname.focus({preventScroll: false});
+    } else {
+      title.focus({preventScroll: true});
+    }
   }
 
   function backToShape() {
