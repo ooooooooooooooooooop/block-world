@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { createFrameBudgetScheduler } from '../src/frame-budget.mjs';
 import { createSourceModelKit } from '../src/source-model-sites.mjs';
+import { createMobileMemoryGovernor, detectMobileRenderProfile } from '../src/world-render-policy.mjs';
 import { createWorld } from '../src/world.mjs';
 import { file, rendererFactory } from './helpers/city-route-world.mjs';
 
@@ -313,6 +314,11 @@ test('mobile memory pressure (stopPrefetch) drops -4_0 skyline retention while k
 
   const scheduler = createFrameBudgetScheduler({ enabled: false });
   const manifest = makeManifest(['0_0', '-4_1', '-4_0']);
+  const memoryGovernor = createMobileMemoryGovernor({
+    ...detectMobileRenderProfile({ isMobileUA: true, deviceMemoryGb: 4 }),
+    geometryHighBytes: 1,
+    geometryLowBytes: 1,
+  });
 
   let pumping = true;
   const pumpLoop = (async () => {
@@ -330,6 +336,7 @@ test('mobile memory pressure (stopPrefetch) drops -4_0 skyline retention while k
       manifest,
       pois: [],
       frameScheduler: scheduler,
+      memoryGovernor,
       useWorker: false,
       rendererFactory,
       sourceModelFactory: emptySourceModelFactory,
@@ -347,6 +354,7 @@ test('mobile memory pressure (stopPrefetch) drops -4_0 skyline retention while k
     await new Promise(resolve => setImmediate(resolve));
   }
 
+  assert.equal(memoryGovernor.getSnapshot().stopPrefetch, true, 'real memory governor must enter stopPrefetch');
   const state = world.getBetaRenderState();
   assert.equal(state.welcomeChunksReady, true, '-4_1 must remain intact under memory pressure');
   assert.equal(state.loadedChunks, 1, 'under stopPrefetch memory pressure, -4_0 must not be force-retained');

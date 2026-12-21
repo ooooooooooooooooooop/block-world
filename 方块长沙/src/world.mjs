@@ -1163,7 +1163,7 @@ export async function planTaxiRoadTrip(chunks, start, destination, {tier,checkpo
   return null;
 }
 
-export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch = null, buildingHeightEvidence=null, buildingHeightEvidenceResolver=null, buildingSourceSha256=null, buildingExteriorCatalog=null, buildingExteriorResolver=null, environmentObjects=null, publicAreas=null, waterBodies=null, streetLifeCatalog, facadeLookOptions=null, visualDetails = {}, actorSpatialGridEnabled=true, reuseCorridorCandidates=true, budgetNpcCorridorWidths=true, fogCullHistoryChunks = true, woodPassBatching = true, scenicStaticBatching = true, frameScheduler, resourceRegistry, useWorker=true, useSlicedPipeline=true, rendererFactory=options=>new THREE.WebGLRenderer(options), sourceModelFactory=createSourceModelKit, onState, onNotice, onWalkStep, onFootstep, onPositionReset, onStreetFind, onStreetActivityComplete, onStreetToyEvent, onStreetToySound, onFishingAction, fishingRuleVersion=1, cityAudio, playerAppearance, welcomePreview: initialWelcomePreview = false, welcomeDirectorOptions = null, buildingDirectoryOptions = null, atmosphereControllerOptions = null, venueSessionOptions = null } = {}) {
+export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch = null, buildingHeightEvidence=null, buildingHeightEvidenceResolver=null, buildingSourceSha256=null, buildingExteriorCatalog=null, buildingExteriorResolver=null, environmentObjects=null, publicAreas=null, waterBodies=null, streetLifeCatalog, facadeLookOptions=null, visualDetails = {}, actorSpatialGridEnabled=true, reuseCorridorCandidates=true, budgetNpcCorridorWidths=true, fogCullHistoryChunks = true, woodPassBatching = true, scenicStaticBatching = true, frameScheduler, resourceRegistry, memoryGovernor: memoryGovernorOverride = null, useWorker=true, useSlicedPipeline=true, rendererFactory=options=>new THREE.WebGLRenderer(options), sourceModelFactory=createSourceModelKit, onState, onNotice, onWalkStep, onFootstep, onPositionReset, onStreetFind, onStreetActivityComplete, onStreetToyEvent, onStreetToySound, onFishingAction, fishingRuleVersion=1, cityAudio, playerAppearance, welcomePreview: initialWelcomePreview = false, welcomeDirectorOptions = null, buildingDirectoryOptions = null, atmosphereControllerOptions = null, venueSessionOptions = null } = {}) {
   if (!canvas) throw new TypeError('createWorld requires a canvas');
   if (!manifest || manifest.schemaVersion !== 1) throw new TypeError('Unsupported or missing world manifest schemaVersion');
   const heightEvidenceCatalog=validateBuildingHeightEvidence(buildingHeightEvidence);
@@ -1219,7 +1219,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     shortSidePx:Math.min(win.innerWidth??0,win.innerHeight??0),deviceMemoryGb:nav?.deviceMemory,
   });
   const {mobile}=mobileProfile;
-  const memoryGovernor=mobile?createMobileMemoryGovernor(mobileProfile):null;
+  const memoryGovernor=memoryGovernorOverride??(mobile?createMobileMemoryGovernor(mobileProfile):null);
   const streamingRenderDetails=visualDetails.streamingRenderDetails===true;
   // The application owns a frame budget. Standalone scene consumers can opt in
   // when they drive both publication and cold pool retirement themselves.
@@ -2418,6 +2418,7 @@ let g4WaterMicroDetailLoading = null;
   const venueSupportRefs=new Map();
   const isMobileWelcomeSkylineRetained=key=>{
     if(!mobile||!welcomePreview||!canUseWelcomeDirector())return false;
+    if(memoryGovernor?.getSnapshot().stopPrefetch)return false;
     return key===welcomeDirectorConfig.mobileSkylineChunk&&getWelcomeChunkPlan().keepKeys.includes(key);
   };
   const queueOptions={
@@ -2479,6 +2480,13 @@ let g4WaterMicroDetailLoading = null;
       return fetchChunkBytes(source,signal,priority);
     },
   };
+  let scenicCompoundsLoadFailed = false;
+  let scenicCompoundsGen = 0;
+  let scenicCompoundsInflight = null;
+  const isStaleScenicChunk = entry => !welcomePreview
+    && !scenicCompoundsLoadFailed
+    && entry?.scenicCompoundsHydrated === false
+    && hasScenicCompoundOverlap(entry);
   const inflight=frameScheduler?createBudgetedChunkStreaming({
     ...queueOptions,scheduler:frameScheduler,resourceRegistry,
     useWorker:useWorker&&typeof globalThis.Worker==='function',
@@ -2498,7 +2506,7 @@ let g4WaterMicroDetailLoading = null;
     stageSteps:[startChunkBuild,advanceChunkBuild,prepareChunkPublication],
     onPublish(key,staged){
       const {entry,trackResource}=staged;
-      if(!canCommitChunk(key)||(entry.welcomeLite&&!welcomePreview)){
+      if(!canCommitChunk(key)||(entry.welcomeLite&&!welcomePreview)||isStaleScenicChunk(entry)){
         throw new DOMException('Chunk no longer fits working set','AbortError');
       }
       retireDepartingChunks(key);
@@ -4306,6 +4314,9 @@ let g4WaterMicroDetailLoading = null;
   }
   function advanceChunkBuild({staged,decoded,now,sliceDeadline,setKind}){
     const {entry,build}=staged;
+    if(isStaleScenicChunk(entry)){
+      throw new DOMException('Scenic compounds changed before build completed','AbortError');
+    }
     // The destination has to make progress even when a mobile frame arrives late.
     const deadline=mobile&&restorePins.has(entry.key)?Math.max(sliceDeadline,now()+4):sliceDeadline;
     const phaseMaxMs=entry.phaseMaxMs??={buildNext:0,finishChunkBuild:0,preparePublish:0,upload:0,publish:0};
@@ -4654,6 +4665,9 @@ let g4WaterMicroDetailLoading = null;
   }
 
   function prepareChunkPublication({staged,trackResource,queueUpload,now,sliceDeadline}){
+    if(isStaleScenicChunk(staged.entry)){
+      throw new DOMException('Scenic compounds changed before upload','AbortError');
+    }
     if(!staged.preparationDone){
       staged.preparation??=prepareDetachedChunk(staged.entry,trackResource,queueUpload);
       do{
@@ -5029,7 +5043,7 @@ let g4WaterMicroDetailLoading = null;
       if(currentKey)for(const key of supportChunkKeys(player.x,player.z))pins.add(key);
       const ridePoints=riding()?rideBodyPoints(player,mobility.heading,mobility.vehicleKind):[];
       for(const {key} of entries.values()){
-        if(pinned(key)||isMobileWelcomeSkylineRetained(key)||(mobile&&welcomePreview&&canUseWelcomeDirector()&&key===welcomeDirectorConfig.mobileSkylineChunk&&entries.size<=2)||ridePoints.some(point=>playerChunkTouches(point,key)))pins.add(key);
+        if(pinned(key)||isMobileWelcomeSkylineRetained(key)||ridePoints.some(point=>playerChunkTouches(point,key)))pins.add(key);
       }
       const {coldBytes,pendingBytes}=resourcePool.getStats();
       const plan=memoryGovernor.planEviction({
@@ -5051,7 +5065,7 @@ let g4WaterMicroDetailLoading = null;
     const ridePoints=riding()?rideBodyPoints(player,mobility.heading,mobility.vehicleKind):null;
     for(const entry of entries.values()){
       const {key}=entry;
-      if(neighborhood.has(key)||key===currentKey||key===protectedKey||pinned(key)||bikeAhead.has(key)||isMobileWelcomeSkylineRetained(key)||(mobile&&welcomePreview&&canUseWelcomeDirector()&&key===welcomeDirectorConfig.mobileSkylineChunk&&entries.size<=2))continue;
+      if(neighborhood.has(key)||key===currentKey||key===protectedKey||pinned(key)||bikeAhead.has(key)||isMobileWelcomeSkylineRetained(key))continue;
       if(ridePoints?.some(p=>playerChunkTouches(p,key)))continue;
       candidates.push(entry);
     }
@@ -5127,7 +5141,7 @@ let g4WaterMicroDetailLoading = null;
     const requestGen = ++mobileWelcomeSkylineState.generation;
     const directorGen = welcomeDirector.getReadinessSnapshot().generation;
     mobileWelcomeSkylineState.status = 'inflight';
-    void Promise.resolve(loadChunkKey(skylineChunk, true)).then((entry) => {
+    void Promise.resolve(loadChunkKey(skylineChunk, false)).then((entry) => {
       if (disposed || requestGen !== mobileWelcomeSkylineState.generation) return;
       if (entry || entries.has(skylineChunk)) {
         mobileWelcomeSkylineState.status = 'loaded';
@@ -5183,7 +5197,7 @@ let g4WaterMicroDetailLoading = null;
       }
       for (const key of targets) {
         if (!entries.has(key) && (changed || !inflight.has(key))) {
-          void loadChunkKey(key, true);
+          void loadChunkKey(key, false);
         }
       }
       maybeLoadMobileWelcomeSkyline();
@@ -7621,7 +7635,7 @@ let g4WaterMicroDetailLoading = null;
       const plan = getWelcomeChunkPlan();
       for (const key of plan.keepKeys) {
         if (chunkSources[key]) {
-          void loadChunkKey(key, true);
+          void loadChunkKey(key, false);
         }
       }
     }
@@ -7649,7 +7663,16 @@ let g4WaterMicroDetailLoading = null;
           });
         }
       }
-      void ensureScenicCompoundsLoaded({ force: true }).then(() => {
+      const reloadMissingScenicChunks = () => {
+        if (disposed || welcomePreview) return;
+        const playerKey = keyAt(player.x, player.z);
+        for (const key of new Set([...neighborhood, playerKey])) {
+          if (!entries.has(key) && !inflight.has(key) && chunkSources[key]) {
+            void loadChunkKey(key, false);
+          }
+        }
+      };
+      const reloadStaleScenicChunks = () => {
         if (disposed || welcomePreview) return;
         for (const entry of [...entries.values()]) {
           if (entry.scenicCompoundsHydrated === false && hasScenicCompoundOverlap(entry)) {
@@ -7665,7 +7688,33 @@ let g4WaterMicroDetailLoading = null;
             });
           }
         }
-      }).catch(()=>{});
+        reloadMissingScenicChunks();
+      };
+      if (isScenicCompoundsLoaded()) {
+        scenicCompoundsLoadFailed = false;
+        reloadStaleScenicChunks();
+      } else if (scenicCompoundsInflight) {
+        // Reuse the in-flight scenic compounds load instead of issuing a duplicate request.
+      } else if (!scenicCompoundsLoadFailed || options?.retryScenicCompounds) {
+        if (options?.retryScenicCompounds) scenicCompoundsLoadFailed = false;
+        const reqGen = ++scenicCompoundsGen;
+        const request = Promise.resolve(ensureScenicCompoundsLoaded({ force: Boolean(options?.retryScenicCompounds) || !scenicCompoundsLoadFailed }));
+        scenicCompoundsInflight = request;
+        void request.then(() => {
+          if (disposed || reqGen !== scenicCompoundsGen) return;
+          scenicCompoundsLoadFailed = false;
+          if (welcomePreview) return;
+          reloadStaleScenicChunks();
+        }, () => {
+          if (disposed || reqGen !== scenicCompoundsGen) return;
+          scenicCompoundsLoadFailed = true;
+          reloadMissingScenicChunks();
+        }).finally(() => {
+          if (reqGen === scenicCompoundsGen) scenicCompoundsInflight = null;
+        });
+      } else {
+        reloadMissingScenicChunks();
+      }
       void ensureExpansionBridgesLoaded().catch(()=>{});
       void hydrateWorldGameplayModules().catch(()=>{});
     }
