@@ -62,20 +62,20 @@ test('WP1 #2: backgroundSystemsPromise dynamically imports city-audio.mjs & audi
   assert.equal(typeof createCityAudio, 'function');
   assert.equal(typeof createAudioEventBridge, 'function');
 
-  // Verify quick-start entry paths wait for backgroundSystemsPromise with safe catch guards
+  // Verify quick-start entry paths wait for hudReadyPromise/backgroundSystemsPromise with safe catch guards
   const startMatch = appSrc.match(/async function start\(\)\{[\s\S]*?\n\}/);
   assert.ok(startMatch, 'Expected async function start()');
-  assert.match(startMatch[0], /if\(backgroundSystemsPromise&&\(!hud\|\|!journey\|\|!audio\)\)/);
-  assert.match(startMatch[0], /try\{await backgroundSystemsPromise;\}\s*catch\(/);
+  assert.match(startMatch[0], /if\(\(hudReadyPromise\|\|backgroundSystemsPromise\)&&\(!hud\|\|!journey\)\)/);
+  assert.match(startMatch[0], /try\{await \(hudReadyPromise\|\|backgroundSystemsPromise\);\}\s*catch\(/);
 
   const continueMatch = appSrc.match(/async function continueJourney\(\)\{[\s\S]*?\n\}/);
   assert.ok(continueMatch, 'Expected async function continueJourney()');
-  assert.match(continueMatch[0], /if\(backgroundSystemsPromise&&\(!hud\|\|!journey\|\|!audio\)\)/);
-  assert.match(continueMatch[0], /try\{await backgroundSystemsPromise;\}\s*catch\(/);
+  assert.match(continueMatch[0], /if\(\(hudReadyPromise\|\|backgroundSystemsPromise\)&&\(!hud\|\|!journey\)\)/);
+  assert.match(continueMatch[0], /try\{await \(hudReadyPromise\|\|backgroundSystemsPromise\);\}\s*catch\(/);
 
   // Verify null-safe audio guards around HUD / audio activation
   assert.match(bootBody, /audio\?\.update\?\.\(world\.getAmbience\(\)\)/);
-  assert.match(bootBody, /getGuideState:\(\)=>audio\?\.guideState\?\.\(\)/);
+  assert.match(appSrc, /getGuideState:\(\)=>audio\?\.guideState\?\.\(\)/);
   assert.match(appSrc, /audio\?\.setActive\(active\)/);
 });
 

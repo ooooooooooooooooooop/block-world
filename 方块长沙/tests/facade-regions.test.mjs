@@ -9,7 +9,7 @@ import {heiwadoCurvedFootprint} from '../src/wuyi-site.mjs';
 import {IFS_MASSING} from '../src/wuyi-massing.mjs';
 import {IFS_LEVELS} from '../src/wuyi-levels.mjs';
 
-const area=g=>{const p=g.attributes.position;let total=0;for(let i=0;i<p.count;i+=3){const a=new THREE.Vector3().fromBufferAttribute(p,i),b=new THREE.Vector3().fromBufferAttribute(p,i+1),c=new THREE.Vector3().fromBufferAttribute(p,i+2);total+=b.sub(a).cross(c.sub(a)).length()/2;}return total;};
+const area=g=>{const p=g.attributes.position,idx=g.index,n=idx?idx.count:p.count;let total=0;for(let i=0;i<n;i+=3){const a=new THREE.Vector3().fromBufferAttribute(p,idx?idx.getX(i):i),b=new THREE.Vector3().fromBufferAttribute(p,idx?idx.getX(i+1):i+1),c=new THREE.Vector3().fromBufferAttribute(p,idx?idx.getX(i+2):i+2);total+=b.sub(a).cross(c.sub(a)).length()/2;}return total;};
 const near=(a,b,t=.001)=>assert.ok(Math.abs(a-b)<t,`${a} != ${b}`);
 const bands=[{id:'base',minHeight:0,maxHeight:10,material:'stone',repeatWidth:4,repeatHeight:3}];
 const region={id:'window',a:[0,0],b:[8,0],normal:[0,1],minAlong:2,maxAlong:6,minHeight:2,maxHeight:6,material:'glass'};

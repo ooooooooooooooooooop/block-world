@@ -289,7 +289,7 @@ test('continuous playback holds PMREM generation, material versions and program 
   managed.customProgramCacheKey=()=> 'authored';
   const water=createCityWater({material:new THREE.MeshLambertMaterial()});
   water.setLightingSample(lighting.setTimeOfDay(8));
-  assert.equal(generations,3);
+  assert.equal(generations,2);
   const contracts=[managed,water.material].map(m=>[m.version,m.customProgramCacheKey()]);
   const shader={uniforms:{},fragmentShader:'#include <envmap_physical_pars_fragment>'};
   managed.onBeforeCompile(shader);

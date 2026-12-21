@@ -89,7 +89,8 @@ test('static building batching keeps roof/wall surface channels and shared mater
  const a=mesh(record('gabled')),b=mesh({...record('hipped'),id:'second'}),group=new THREE.Group();
  b.m.material=a.m.material;b.m.position.x=40;group.add(a.m,b.m);const count=a.m.geometry.attributes.position.count+b.m.geometry.attributes.position.count;
  mergeStaticMeshes(group,a.m.material);assert.equal(group.children.length,1);const g=group.children[0].geometry;
- assert.equal(g.attributes.position.count,count);assert.equal(g.attributes.surfaceRole.count,count);assert.equal(g.attributes.facadeTile.count,count);
+ const drawnCount=g.index?g.index.count:g.attributes.position.count,uniqueCount=g.attributes.position.count;
+ assert.equal(drawnCount,count);assert.ok(uniqueCount<=count);assert.equal(g.attributes.surfaceRole.count,uniqueCount);assert.equal(g.attributes.facadeTile.count,uniqueCount);
  assert.ok(g.attributes.surfaceRole.array.includes(S.ROOF));assert.ok(g.attributes.surfaceRole.array.includes(S.WALL));assert.ok(g.attributes.surfaceRole.array.includes(S.GABLE));
  g.dispose();a.dispose();b.dispose();
 });

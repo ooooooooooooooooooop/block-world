@@ -192,7 +192,8 @@ test('city-water 合批一致性、2048m 原点重定位与相位 2π 连续回�
   const merged = group.children[0];
   assert.equal(merged.material, water.material);
   assert.equal(merged.receiveShadow, true);
-  assert.equal(merged.geometry.attributes.position.count / 3, beforeTris);
+  const afterTris = (merged.geometry.index ? merged.geometry.index.count : merged.geometry.attributes.position.count) / 3;
+  assert.equal(afterTris, beforeTris);
   const afterBox = new THREE.Box3().setFromObject(group);
   assert.ok(beforeBox.min.distanceTo(afterBox.min) < 1e-6);
   assert.ok(beforeBox.max.distanceTo(afterBox.max) < 1e-6);

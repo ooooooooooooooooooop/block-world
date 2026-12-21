@@ -509,7 +509,7 @@ export function useInstancedSurfaceUV(material,repeatMetres) {
   material.userData={...material.userData,uCityPartRepeat:repeatUniform};
   const uv='facePosition*faceSize/uCityPartRepeat';
   material.onBeforeCompile=shader=>{
-    shader.uniforms.uCityPartRepeat=repeatUniform;
+    (shader.uniforms??={}).uCityPartRepeat=repeatUniform;
     shader.vertexShader='uniform float uCityPartRepeat;\nattribute vec3 instancePartSize;\n'+shader.vertexShader;
     shader.vertexShader=shader.vertexShader.replace('#include <uv_vertex>',`#include <uv_vertex>
       #ifdef USE_MAP

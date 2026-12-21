@@ -30,8 +30,9 @@ test('role overrides require provenance and valid dates, record conflicts and le
 test('chunk batching keeps different building palettes in Uint16 storage and preserves original role/UV channels',()=>{
  const surfaces=createPixelPalette(),kit=createBuildingKit({surfaces}),entry={originX:0,originZ:0},group=new THREE.Group();
  for(const tags of [{'building:material':'brick'},{'building:material':'cement_block'}]){const b=fixture(tags),d=resolveBuildingDimensions(b);group.add(kit.create(b,createBuildingGeometry(b,entry,d).geometry,0,entry,d));}
- const expected={};for(const name of ['facadePalette','facadeTile','facadeBays','surfaceRole','uv'])expected[name]=group.children.flatMap(m=>[...m.geometry.attributes[name].array]);mergeStaticMeshes(group,group.children[0].material);assert.equal(group.children.length,1);const geometry=group.children[0].geometry;
- for(const [name,values]of Object.entries(expected))assert.deepEqual([...geometry.attributes[name].array],values);assert.equal(geometry.attributes.facadePalette.array.constructor,Uint16Array);assert.equal(new Set(geometry.attributes.facadePalette.array).size,2);geometry.dispose();kit.dispose();surfaces.dispose();
+ const expand=(geom,name)=>{const a=geom.attributes[name];if(!geom.index)return [...a.array];const out=[],idx=geom.index,item=a.itemSize;for(let i=0;i<idx.count;i++){const base=idx.getX(i)*item;for(let k=0;k<item;k++)out.push(a.array[base+k]);}return out;};
+ const expected={};for(const name of ['facadePalette','facadeTile','facadeBays','surfaceRole','uv'])expected[name]=group.children.flatMap(m=>expand(m.geometry,name));mergeStaticMeshes(group,group.children[0].material);assert.equal(group.children.length,1);const geometry=group.children[0].geometry;
+ for(const [name,values]of Object.entries(expected))assert.deepEqual(expand(geometry,name),values);assert.equal(geometry.attributes.facadePalette.array.constructor,Uint16Array);assert.equal(new Set(geometry.attributes.facadePalette.array).size,2);geometry.dispose();kit.dispose();surfaces.dispose();
 });
 test('linear factors hit the modal pigment and separate walls, windows, roofs and plinths; table growth keeps earlier indices',()=>{
  const pixels=facadeAtlasPixels({separateRoles:true}),palette=createBuildingMaterialPalette({pixels}),input=resolveBuildingMaterials(fixture({'building:colour':'#b86c48','roof:colour':'#3366aa'}));

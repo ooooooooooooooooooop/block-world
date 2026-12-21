@@ -216,7 +216,7 @@ test('WP-P31 #3: boot() schedules first 3D welcome frame before backgroundSystem
   const idxBindEconomy = bootBody.indexOf('await bindEconomy();');
   const idxReleaseGarage = bootBody.indexOf('await releaseStaleGarageVehicles();');
   const idxAudio = bootBody.indexOf('audio=createCityAudio(');
-  const idxHud = bootBody.indexOf('hud=createGameHud(');
+  const idxHud = bootBody.indexOf('await ensureGameplayHud();');
   const idxOverlays = bootBody.indexOf('mountV7Overlays();');
 
   assert.ok(idxDrive > 0, 'Expected driveStartupFrames in boot()');
@@ -226,17 +226,18 @@ test('WP-P31 #3: boot() schedules first 3D welcome frame before backgroundSystem
   assert.ok(idxBindEconomy > idxBgPromise, 'await bindEconomy() must be inside backgroundSystemsPromise, not blocking scheduleTick()');
   assert.ok(idxReleaseGarage > idxBgPromise, 'await releaseStaleGarageVehicles() must be inside backgroundSystemsPromise');
   assert.ok(idxAudio > idxBgPromise, 'createCityAudio() must be inside backgroundSystemsPromise');
-  assert.ok(idxHud > idxBgPromise, 'createGameHud() must be inside backgroundSystemsPromise');
+  assert.ok(idxHud > idxBgPromise, 'ensureGameplayHud() must be inside backgroundSystemsPromise');
+  assert.ok(appSrc.includes('hud=createGameHud('), 'ensureGameplayHud() helper must wire createGameHud()');
   assert.ok(idxOverlays > idxBgPromise, 'mountV7Overlays() must be inside backgroundSystemsPromise');
 
   // Entry guards in start() and continueJourney()
   const startMatch = appSrc.match(/async function start\(\)\{[\s\S]*?\n\}/);
   assert.ok(startMatch, 'Expected async function start()');
-  assert.match(startMatch[0], /await backgroundSystemsPromise/, 'start() must await backgroundSystemsPromise if background systems are not yet ready');
+  assert.match(startMatch[0], /await \(hudReadyPromise\|\|backgroundSystemsPromise\)/, 'start() must await hudReadyPromise/backgroundSystemsPromise if background systems are not yet ready');
 
   const continueMatch = appSrc.match(/async function continueJourney\(\)\{[\s\S]*?\n\}/);
   assert.ok(continueMatch, 'Expected async function continueJourney()');
-  assert.match(continueMatch[0], /await backgroundSystemsPromise/, 'continueJourney() must await backgroundSystemsPromise if background systems are not yet ready');
+  assert.match(continueMatch[0], /await \(hudReadyPromise\|\|backgroundSystemsPromise\)/, 'continueJourney() must await hudReadyPromise/backgroundSystemsPromise if background systems are not yet ready');
 
   // Tick null-guards while background systems initialize
   const tickMatch = appSrc.match(/function tick\(rafTimestamp\)\{[\s\S]*?\n\}/);
@@ -246,16 +247,15 @@ test('WP-P31 #3: boot() schedules first 3D welcome frame before backgroundSystem
   assert.match(tickMatch[0], /!preparingWelcome\s*&&\s*hud\s*&&\s*journey\s*&&/, 'tick() must null-guard hud and journey before backgroundSystemsPromise resolves');
 });
 
-test('WP-P31 #4: boot() fires T=0ms non-blocking HTTP cache warmups for texture-manifest.json and far-skyline.json', () => {
+test('WP-P31 #4: boot() fires T=0ms non-blocking HTTP cache warmup for texture-manifest.json without congesting far-skyline.json', () => {
   const bootBody = extractBootBody(appSrc);
   const idxTexWarmup = bootBody.indexOf("fetch('./data/texture-manifest.json').catch(()=>null)");
-  const idxSkyWarmup = bootBody.indexOf("fetch('./data/far-skyline.json').catch(()=>null)");
   const idxManifest = bootBody.indexOf("const manifestPromise=loadJson('./data/world-manifest.json');");
   const idxFirstAwait = bootBody.indexOf('await ');
 
   assert.ok(idxTexWarmup > 0, 'Expected texture-manifest.json T=0ms warmup in boot()');
-  assert.ok(idxSkyWarmup > 0, 'Expected far-skyline.json T=0ms warmup in boot()');
   assert.ok(idxTexWarmup < idxManifest, 'texture-manifest.json warmup should fire at T=0ms alongside core fetches');
-  assert.ok(idxSkyWarmup < idxManifest, 'far-skyline.json warmup should fire at T=0ms alongside core fetches');
-  assert.ok(idxTexWarmup < idxFirstAwait && idxSkyWarmup < idxFirstAwait, 'warmups must fire before any await in boot()');
+  assert.ok(idxTexWarmup < idxFirstAwait, 'warmup must fire before any await in boot()');
+  // Wave 25 intentionally removed eager T=0ms far-skyline.json warmup to avoid first-screen congestion / duplicate downloads
+  assert.equal(bootBody.indexOf("fetch('./data/far-skyline.json')"), -1, 'far-skyline.json should not be eagerly fetched at T=0ms');
 });

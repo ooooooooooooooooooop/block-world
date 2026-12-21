@@ -173,9 +173,10 @@ test('tiny wall returns retain solid wall texture coordinates and source roof/fo
 });
 test('static batching preserves per-wall bay bounds and all aligned surface attributes',()=>{
   const surfaces=createPixelPalette(),kit=createBuildingKit({surfaces}),group=new THREE.Group(),a=make(record(13.83),kit),b=make(record(27.6),kit);
-  b.position.x=25;group.add(a,b);const expected=[...a.geometry.attributes.facadeBays.array,...b.geometry.attributes.facadeBays.array];
+  const expandBays=geom=>{const attr=geom.attributes.facadeBays;if(!geom.index)return [...attr.array];const out=[];for(let i=0;i<geom.index.count;i++)out.push(attr.array[geom.index.getX(i)]);return out;};
+  b.position.x=25;group.add(a,b);const expected=[...expandBays(a.geometry),...expandBays(b.geometry)];
   mergeStaticMeshes(group,a.material);assert.equal(group.children.length,1);const g=group.children[0].geometry;
-  assert.deepEqual([...g.attributes.facadeBays.array],expected);
+  assert.deepEqual(expandBays(g),expected);
   for(const attr of ['normal','uv','color','facadeTile','facadeBays','surfaceRole'])assert.equal(g.attributes[attr].count,g.attributes.position.count);
   g.dispose();kit.dispose();surfaces.dispose();
 });

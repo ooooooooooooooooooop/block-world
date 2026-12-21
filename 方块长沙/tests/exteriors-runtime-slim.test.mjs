@@ -215,10 +215,11 @@ test('validateBuildingExteriors rejects malformed inputs and never trusts extern
   assert.throws(() => validateBuildingExteriors('invalid'), TypeError);
 });
 
-test('build.mjs emits runtime exteriors JSON, index.html drops full preload, and app.mjs falls back only on 404', async () => {
+test('build.mjs emits runtime exteriors JSON & chunked index, index.html drops full preload, and app.mjs falls back only on 404', async () => {
   const buildSrc = readFileSync(new URL('../scripts/build.mjs', import.meta.url), 'utf8');
   assert.match(buildSrc, /data\/building-exteriors\.json/);
   assert.match(buildSrc, /data\/building-exteriors\.runtime\.json/);
+  assert.match(buildSrc, /data\/building-exteriors-index\.json/);
   assert.match(buildSrc, /slimBuildingExteriorsCatalog/);
 
   const htmlSrc = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
@@ -229,6 +230,7 @@ test('build.mjs emits runtime exteriors JSON, index.html drops full preload, and
   );
 
   const appSrc = readFileSync(new URL('../src/app.mjs', import.meta.url), 'utf8');
+  assert.match(appSrc, /building-exteriors-index\.json/);
   assert.match(appSrc, /building-exteriors\.runtime\.json/);
   assert.match(appSrc, /loadBuildingExteriorsJson\(\)/);
   assert.doesNotMatch(appSrc, /building-exteriors\.runtime\.json['"]\)\.catch\(/);
@@ -247,35 +249,62 @@ test('build.mjs emits runtime exteriors JSON, index.html drops full preload, and
     );
   };
 
-  // 200 uses runtime JSON directly
+  // Index 200 uses chunked exterior index directly
+  const callsIdx200 = [];
+  const loadIdx200 = buildLoader(async (path) => {
+    callsIdx200.push(path);
+    return { ok: true, status: 200, json: async () => ({ schemaVersion: 1, chunks: {} }) };
+  });
+  const resIdx200 = await loadIdx200();
+  assert.deepEqual(callsIdx200, ['./data/building-exteriors-index.json']);
+  assert.equal(resIdx200.__chunkedExteriorConfig, true);
+  assert.deepEqual(resIdx200.index, { schemaVersion: 1, chunks: {} });
+  assert.equal(typeof resIdx200.loadChunkExteriors, 'function');
+
+  // Index 404 + runtime 200 falls back to runtime JSON
   const calls200 = [];
   const load200 = buildLoader(async (path) => {
     calls200.push(path);
+    if (path.endsWith('-index.json')) return { ok: false, status: 404 };
     return { ok: true, status: 200, json: async () => ({ schemaVersion: 1, records: [] }) };
   });
   const res200 = await load200();
-  assert.deepEqual(calls200, ['./data/building-exteriors.runtime.json']);
+  assert.deepEqual(calls200, ['./data/building-exteriors-index.json', './data/building-exteriors.runtime.json']);
   assert.deepEqual(res200, { schemaVersion: 1, records: [] });
 
-  // 404 falls back to full JSON
+  // Index 404 + runtime 404 falls back to full JSON
   const calls404 = [];
   const load404 = buildLoader(async (path) => {
     calls404.push(path);
-    if (path.endsWith('.runtime.json')) return { ok: false, status: 404 };
+    if (path.endsWith('-index.json') || path.endsWith('.runtime.json')) return { ok: false, status: 404 };
     return { ok: true, status: 200, json: async () => ({ schemaVersion: 1, records: ['full'] }) };
   });
   const res404 = await load404();
-  assert.deepEqual(calls404, ['./data/building-exteriors.runtime.json', './data/building-exteriors.json']);
+  assert.deepEqual(calls404, [
+    './data/building-exteriors-index.json',
+    './data/building-exteriors.runtime.json',
+    './data/building-exteriors.json',
+  ]);
   assert.deepEqual(res404, { schemaVersion: 1, records: ['full'] });
 
-  // 500 does NOT fall back
+  // Index 500 does NOT fall back
   const calls500 = [];
   const load500 = buildLoader(async (path) => {
     calls500.push(path);
     return { ok: false, status: 500 };
   });
   await assert.rejects(() => load500(), /500/);
-  assert.deepEqual(calls500, ['./data/building-exteriors.runtime.json']);
+  assert.deepEqual(calls500, ['./data/building-exteriors-index.json']);
+
+  // Index 404 + runtime 500 does NOT fall back to full JSON
+  const callsRuntime500 = [];
+  const loadRuntime500 = buildLoader(async (path) => {
+    callsRuntime500.push(path);
+    if (path.endsWith('-index.json')) return { ok: false, status: 404 };
+    return { ok: false, status: 500 };
+  });
+  await assert.rejects(() => loadRuntime500(), /500/);
+  assert.deepEqual(callsRuntime500, ['./data/building-exteriors-index.json', './data/building-exteriors.runtime.json']);
 
   // Network error does NOT fall back
   const callsNet = [];
@@ -284,7 +313,7 @@ test('build.mjs emits runtime exteriors JSON, index.html drops full preload, and
     throw new TypeError('Failed to fetch');
   });
   await assert.rejects(() => loadNet(), /Failed to fetch/);
-  assert.deepEqual(callsNet, ['./data/building-exteriors.runtime.json']);
+  assert.deepEqual(callsNet, ['./data/building-exteriors-index.json']);
 
   // JSON parse error does NOT fall back
   const callsJson = [];
@@ -299,5 +328,5 @@ test('build.mjs emits runtime exteriors JSON, index.html drops full preload, and
     };
   });
   await assert.rejects(() => loadBadJson(), SyntaxError);
-  assert.deepEqual(callsJson, ['./data/building-exteriors.runtime.json']);
+  assert.deepEqual(callsJson, ['./data/building-exteriors-index.json']);
 });

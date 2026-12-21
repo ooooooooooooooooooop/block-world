@@ -570,7 +570,13 @@ test('4. GLSL 与雾契约：旧 API 原串不变；增强 shader 双路径合�
     assert.ok(dyMatches[0].index < firstCityIf, 'dFdy must be before any pixel branch');
     const beforeDerivatives = fs.slice(fs.indexOf('void main'),dyMatches[0].index);
     assert.equal([...beforeDerivatives].reduce((depth,char)=>depth+(char==='{'?1:char==='}'?-1:0),0),1);
-    for(let swatch=10;swatch<16;swatch++)assert.match(fs,new RegExp(`if \\(swatch == ${swatch}u\\)`));
+    assert.match(fs, /uniform sampler2D citySwatchLut;/);
+    assert.match(fs, /texelFetch\(citySwatchLut,\s*ivec2\(min\(int\(swatch\),\s*15\),\s*0\),\s*0\)\.rgb/);
+    assert.match(fs, /texelFetch\(citySwatchLut,\s*ivec2\(min\(int\(swatch\),\s*15\),\s*1\),\s*0\)\.rgb/);
+    assert.match(fs, /texelFetch\(citySwatchLut,\s*ivec2\(min\(int\(swatch\),\s*15\),\s*2\),\s*0\)\.rgb/);
+    assert.ok(shader.uniforms.citySwatchLut?.value?.isDataTexture, 'citySwatchLut uniform must bind a DataTexture');
+    assert.equal(shader.uniforms.citySwatchLut.value.image.width, 16);
+    assert.equal(shader.uniforms.citySwatchLut.value.image.height, 3);
     for(const call of fs.matchAll(/cityFacadeSeam\([^,]+,\s*(0\.\d+)\)/g))assert.ok(Number(call[1])>0);
 
     // 校验所有 smoothstep(edge0, edge1, x) 严格升序（edge0 < edge1）
@@ -770,9 +776,21 @@ test('5. 合批与编码精度：Float32 精确无舍入、合批前后 color/Ui
     mesh.position.x = i * 25;
     group.add(mesh);
   }
+  const expandAttr = (geom, attrName) => {
+    const a = geom.attributes[attrName];
+    if (!geom.index) return [...a.array];
+    const out = [];
+    const idx = geom.index;
+    const item = a.itemSize;
+    for (let i = 0; i < idx.count; i += 1) {
+      const base = idx.getX(i) * item;
+      for (let k = 0; k < item; k += 1) out.push(a.array[base + k]);
+    }
+    return out;
+  };
   const expected = {};
   for (const attr of ['color', 'facadePalette', 'facadeTile', 'facadeBays', 'surfaceRole', 'uv']) {
-    expected[attr] = group.children.flatMap((m) => [...m.geometry.attributes[attr].array]);
+    expected[attr] = group.children.flatMap((m) => expandAttr(m.geometry, attr));
   }
   const sharedMaterial = group.children[0].material;
   assert.ok(group.children.every((m) => m.material === sharedMaterial));
@@ -781,7 +799,7 @@ test('5. 合批与编码精度：Float32 精确无舍入、合批前后 color/Ui
   const merged = group.children[0].geometry;
   assert.equal(merged.attributes.facadePalette.array.constructor, Uint16Array);
   for (const [attr, values] of Object.entries(expected)) {
-    assert.deepEqual([...merged.attributes[attr].array], values, `merged ${attr} mismatch`);
+    assert.deepEqual(expandAttr(merged, attr), values, `merged ${attr} mismatch`);
   }
   merged.dispose();
   kit.dispose();
