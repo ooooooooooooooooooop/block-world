@@ -104,6 +104,8 @@ export const FACADE_DETAIL=Object.freeze(Object.fromEntries(Object.entries({
   warm:[1.0,0.76,0.48], domesticRamp:[0.18,0.78], domesticGain:[0.62,0.65],
   accent:[0.14,0.21,0.43,0.51], accentGain:[0.12,0.10],
   shopHeight:[0.20,0.85], shopGain:[1.04,0.68], shopVariation:[0.64,0.13], shopRamp:[0.08,0.34],
+  podiumWarm:[1.0,0.79,0.54], podiumGain:[0.80,0.62], podiumOccupancy:[0.68], podiumVariation:[0.58,0.10], podiumRamp:[0.12,0.40],
+  podiumBelt:[0.86,0.91,0.96,1.0], spandrelBelt:[0.0,0.03,0.08,0.12],
   signWarm:[1.0,0.80,0.54], signGain:[0.70,0.90], signRamp:[0.10,0.33], signInset:[0.08,0.15,0.85,0.92],
   office:[0.52,0.81,0.55], officeRgb:[0.84,0.93,1.0], officeOnset:[0.12,0.40,0.10],
   crownRim:[0.018,0.042,0.095,0.145], crownFade:[0.045,0.14], crownRamp:[0.42,0.83],
@@ -418,7 +420,10 @@ export function evaluateFacadeDetail({
   const splitUpper=!unsplitGround&&tileZone===1;
   const allowed=(bays>0&&u>=0&&u<bays)||(bays<-0.5&&unsplitGround);
   const skyline=nightClass===c.WUYI_SKYLINE;
-  const shop=swatch>0&&allowed&&ground&&(nightClass===c.COMMERCIAL||nightClass===c.COMMERCIAL_OFFICE||skyline);
+  const commercialClass=nightClass===c.COMMERCIAL||nightClass===c.COMMERCIAL_OFFICE||skyline;
+  const shop=swatch>0&&allowed&&ground&&commercialClass;
+  const isPodiumUpper=hasGroundFloor&&(unsplitGround?(v>=1&&v<2&&topFloorCount>=3):(splitUpper&&v>=0&&v<1&&topFloorCount>=2));
+  const podiumShop=swatch>0&&allowed&&isPodiumUpper&&commercialClass;
   const fascia=shop?band(d.fascia,z):0;
   if(swatch>0&&allowed){
     const F=clamp01(frameAlpha),L=F*band(d.lintel,y),W=F*band(d.sill,y);
@@ -458,6 +463,11 @@ export function evaluateFacadeDetail({
       const gain=on<FACADE_NIGHT_OCCUPANCY.commercialGround
         ?mix(d.shopVariation[0],1,windowHash(wallSeed,bay,floor,s.onset)):d.shopVariation[1];
       intensity=gain*d.shopGain[0]*mix(1,d.shopGain[1],ramp(d.shopHeight,y))*ramp(d.shopRamp,g)*g;
+    }else if(podiumShop){
+      rgb=d.podiumWarm;
+      const gain=on<d.podiumOccupancy[0]
+        ?mix(d.podiumVariation[0],1,windowHash(wallSeed,bay,floor,s.onset)):d.podiumVariation[1];
+      intensity=gain*d.podiumGain[0]*mix(1,d.podiumGain[1],ramp(d.shopHeight,y))*ramp(d.podiumRamp,g)*g;
     }else if(swatch>0&&!ground&&isOfficeFacade(nightClass)&&officeMarker<0){
       const seed=(-officeMarker-1)&FACADE_OFFICE_SEED_MASK;
       const start=d.officeOnset[0]+d.officeOnset[1]*windowHash(seed,0,floor,s.officeOnset);

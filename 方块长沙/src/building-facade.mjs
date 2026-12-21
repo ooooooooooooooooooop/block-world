@@ -932,16 +932,44 @@ vec3 citySignColor(highp uint wallSeed, bool emission) {
       if (cityProcedural) {
         int cityReferenceTile = clamp(int(floor(vFacadeTile+0.5)),0,textureSize(cityFacadeReferences,0).y-1);
         bool cityRoofReference = cityReferenceTile % 3 == 2;
-        bool cityHasWindows = vCityFacadeWall > 0.5 && ((vCityFacadeMeta.y >> 6u) & 7u) != ${nightClass.SHELTER}u
+        uint cityProcClass = (vCityFacadeMeta.y >> 6u) & 7u;
+        uint cityProcFlags = (vCityFacadeMeta.y >> 4u) & 3u;
+        uint cityProcTopFloors = vCityFacadeMeta.y >> 9u;
+        int cityProcTileZone = int(mod(floor(vFacadeTile + 0.5), 3.0));
+        bool cityProcHasGround = (cityProcFlags & 1u) != 0u;
+        bool cityProcUnsplit = (cityProcFlags & 2u) != 0u;
+        bool cityProcIsGround = cityProcUnsplit ? (cityProcHasGround && vMapUv.y >= 0.0 && vMapUv.y < 1.0) : (cityProcTileZone == 0);
+        bool cityProcIsPodium2 = cityProcHasGround && (cityProcUnsplit
+          ? (vMapUv.y >= 1.0 && vMapUv.y < 2.0 && cityProcTopFloors >= 3u)
+          : (!cityProcUnsplit && cityProcTileZone == 1 && vMapUv.y >= 0.0 && vMapUv.y < 1.0 && cityProcTopFloors >= 2u));
+        bool cityProcComm = cityProcClass == ${nightClass.COMMERCIAL}u || cityProcClass == ${nightClass.COMMERCIAL_OFFICE}u || cityProcClass == ${nightClass.WUYI_SKYLINE}u;
+        bool cityProcCurtain = cityProcComm || cityProcClass == ${nightClass.OFFICE}u || cityProcClass == ${nightClass.CIVIC}u;
+        bool cityHasWindows = vCityFacadeWall > 0.5 && cityProcClass != ${nightClass.SHELTER}u
           && ((vFacadeBays > 0.0 && vMapUv.x >= 0.0 && vMapUv.x < vFacadeBays)
-            || (vFacadeBays < -0.5 && ((vCityFacadeMeta.y >> 4u) & 2u) != 0u));
+            || (vFacadeBays < -0.5 && cityProcUnsplit));
         vec2 cityFloorCell = fract(vMapUv);
         vec2 aa = cityWindowAA;
         vec2 paneLo = vec2(0.16,0.28), paneHi = vec2(0.84,0.85);
+        vec2 frameLo = vec2(0.125,0.22), frameHi = vec2(0.875,0.886);
+        if (cityProcComm && cityProcIsGround) {
+          paneLo = vec2(0.08,0.10); paneHi = vec2(0.92,0.80);
+          frameLo = vec2(0.05,0.06); frameHi = vec2(0.95,0.84);
+        } else if (cityProcComm && cityProcIsPodium2) {
+          paneLo = vec2(0.10,0.16); paneHi = vec2(0.90,0.86);
+          frameLo = vec2(0.07,0.12); frameHi = vec2(0.93,0.90);
+        } else if (cityProcCurtain) {
+          paneLo = vec2(0.10,0.22); paneHi = vec2(0.90,0.86);
+          frameLo = vec2(0.07,0.18); frameHi = vec2(0.93,0.895);
+        }
         float windowFade = cityHasWindows ? 1.0-smoothstep(0.25,0.75,max(cityFw.x,cityFw.y)) : 0.0;
         float glass = windowFade*cityWindowBox(cityFloorCell,paneLo,paneHi,aa);
-        float frame = windowFade*cityWindowBox(cityFloorCell,vec2(0.125,0.22),vec2(0.875,0.886),aa);
-        float sill = windowFade*cityWindowBox(cityFloorCell,vec2(0.10,0.20),vec2(0.90,0.245),aa);
+        float frame = windowFade*cityWindowBox(cityFloorCell,frameLo,frameHi,aa);
+        if (cityProcCurtain && !cityProcIsGround) {
+          float mullion = windowFade * cityWindowBox(cityFloorCell, vec2(0.485, paneLo.y), vec2(0.515, paneHi.y), aa);
+          glass *= 1.0 - 0.85 * mullion;
+          frame = max(frame, mullion);
+        }
+        float sill = windowFade*cityWindowBox(cityFloorCell,vec2(frameLo.x-0.02,frameLo.y-0.02),vec2(frameHi.x+0.02,frameLo.y+0.025),aa);
         frame = max(frame,sill);
         vec2 recess = vec2(0.0);
         if (cityHasWindows && abs(cityUvDet)>1e-10) {
@@ -1013,10 +1041,15 @@ vec3 citySignColor(highp uint wallSeed, bool emission) {
       bool cityUnsplit = (cityFlags & 2u) != 0u;
       bool citySplitUpper = !cityUnsplit && cityTileZone == 1;
       bool cityIsGround = cityUnsplit ? (cityHasGround && vMapUv.y >= 0.0 && vMapUv.y < 1.0) : (cityTileZone == 0);
+      bool cityIsPodiumUpper = cityHasGround && (cityUnsplit
+        ? (vMapUv.y >= 1.0 && vMapUv.y < 2.0 && cityTopFloors >= 3u)
+        : (citySplitUpper && vMapUv.y >= 0.0 && vMapUv.y < 1.0 && cityTopFloors >= 2u));
+      bool cityCommercialClass = citySkyline || cityNightClass == ${nightClass.COMMERCIAL}u || cityNightClass == ${nightClass.COMMERCIAL_OFFICE}u;
+      bool cityCurtainClass = cityCommercialClass || cityNightClass == ${nightClass.OFFICE}u || cityNightClass == ${nightClass.CIVIC}u;
       bool cityNearTop = cityUnsplit || citySplitUpper || (cityTileZone == 0 && cityTopFloors == 1u);
       bool cityWindowAllowed = (vFacadeBays > 0.0 && vMapUv.x >= 0.0 && vMapUv.x < vFacadeBays) || (vFacadeBays < -0.5 && cityUnsplit);
-      bool cityShop = vCityFacadeWall > 0.5 && citySwatch > 0u && cityWindowAllowed && cityIsGround
-        && (citySkyline || cityNightClass == ${nightClass.COMMERCIAL}u || cityNightClass == ${nightClass.COMMERCIAL_OFFICE}u);
+      bool cityShop = vCityFacadeWall > 0.5 && citySwatch > 0u && cityWindowAllowed && cityIsGround && cityCommercialClass;
+      bool cityPodiumShop = vCityFacadeWall > 0.5 && citySwatch > 0u && cityWindowAllowed && cityIsPodiumUpper && cityCommercialClass;
       float cityDetailFade = 1.0 - ${rampGlsl('fade','max(cityFw.x, cityFw.y)')};
       float cityFy = fract(vMapUv.y);
       float cityTopLimit = float(max(cityTopFloors, 1u));
@@ -1036,6 +1069,15 @@ vec3 citySignColor(highp uint wallSeed, bool emission) {
           }
           float cityCourse = cityFacadeSeam(cityFy - 0.035, 0.025);
           cityTrim *= 1.0 - 0.1 * cityCourse * (1.0 - smoothstep(0.025, 0.11, cityFw.y));
+          if (cityCurtainClass && !cityIsGround) {
+            float citySpandrel = ${bandGlsl('spandrelBelt','cityFy')};
+            float cityMajorBand = mod(floor(vMapUv.y), 4.0) < 0.5 ? 1.0 : 0.45;
+            cityTrim *= 1.0 - 0.075 * cityMajorBand * citySpandrel * cityDetailFade;
+          }
+          if (cityPodiumShop) {
+            float cityPodiumCornice = ${bandGlsl('podiumBelt','cityFy')};
+            cityTrim *= 1.0 - 0.11 * cityPodiumCornice * cityDetailFade;
+          }
           if (cityNearTop) {
             float cityCornice = mix(1.0, 0.90, smoothstep(cityTopLimit - 0.18, cityTopLimit, vMapUv.y));
             cityTrim *= mix(1.0, cityCornice, cityDetailFade);
@@ -1209,13 +1251,14 @@ vec3 citySignColor(highp uint wallSeed, bool emission) {
           float cityHorizonBand = 1.0 - smoothstep(0.02, 0.48, abs(cityReflection.y - 0.08));
           citySky += uFacadeSunColor * uFacadeSunset * cityHorizonBand * (0.22 + 0.78 * pow(cityTowardSun, 4.0));
           float cityGlint = pow(cityTowardSun, 32.0) * clamp(dot(cityNormal, uCitySunDirection), 0.0, 1.0);
-          vec3 cityDayGlass = citySky * (0.065 + 0.30 * cityFresnel + 0.12 * uFacadeSunset)
-            + uFacadeSunColor * (0.14 * cityGlint);
-          vec3 cityNightGlass = citySky * vec3(0.28, 0.32, 0.55) * (0.038 + 0.09 * cityFresnel);
+          float cityCurtainSheen = cityCurtainClass ? (1.0 + 0.24 * smoothstep(0.15, 0.85, cityRepeatUv.y) * (0.85 + 0.15 * cityFacadeSeam(vMapUv.x * 2.0, 0.12))) : 1.0;
+          vec3 cityDayGlass = (citySky * (0.065 + 0.30 * cityFresnel + 0.12 * uFacadeSunset)
+            + uFacadeSunColor * (0.14 * cityGlint)) * cityCurtainSheen;
+          vec3 cityNightGlass = citySky * vec3(0.28, 0.32, 0.55) * (0.038 + 0.09 * cityFresnel) * (cityCurtainClass ? 1.18 : 1.0);
           float citySkyGlassCoverage = cityArcadeUpper
             ? mix(cityGlassCoverage, cityArcadeUpperPane, uCityNight) : cityGlassCoverage;
           totalEmissiveRadiance += clamp(citySkyGlassCoverage, 0.0, 1.0)
-            * min(mix(cityDayGlass, cityNightGlass, uCityNight), vec3(0.40));
+            * min(mix(cityDayGlass, cityNightGlass, uCityNight), vec3(0.42));
         }
       }`:''}
       if (cityVisual == ${FACADE_VISUAL_TRIM.planter}u && vFacadeBays < -2.5 && uFacadeVisualQuality < 0.5) {
@@ -1283,6 +1326,12 @@ vec3 citySignColor(highp uint wallSeed, bool emission) {
               cityGain *= 1.0 + cityCommercialBoost;
               cityEnabled = cityRandOn < cityOcc ? mix(${coefficient('shopVariation',0)}, 1.0, cityRandOnset) : ${coefficient('shopVariation',1)};
               cityOnset = ${rampGlsl('shopRamp','cityNightGlow')};
+            } else if (cityPodiumShop) {
+              cityLightRgb = ${glslVec(detail.podiumWarm)};
+              cityGain = ${coefficient('podiumGain',0)} * mix(1.0, ${coefficient('podiumGain',1)}, ${rampGlsl('shopHeight','cityRepeatUv.y')});
+              cityGain *= 1.0 + 0.55 * cityCommercialBoost;
+              cityEnabled = cityRandOn < ${coefficient('podiumOccupancy',0)} ? mix(${coefficient('podiumVariation',0)}, 1.0, cityRandOnset) : ${coefficient('podiumVariation',1)};
+              cityOnset = ${rampGlsl('podiumRamp','cityNightGlow')};
             } else if (cityOffice && !cityIsGround) {
               highp uint cityBuildingSeed = cityOfficeData & ${FACADE_OFFICE_SEED_MASK}u;
               float cityFloorHash = cityWindowHash(cityBuildingSeed, 0, cityFloor, ${FACADE_WINDOW_SALTS.officeFloor}u);
@@ -1321,6 +1370,10 @@ vec3 citySignColor(highp uint wallSeed, bool emission) {
             * cityDetailFade * cityFascia * ${bandGlsl('signInset','cityRepeatUv.x')} * (citySkyline ? ${coefficient('skylineFascia',0)} : 1.0);
           cityEmission += mix(${glslVec(detail.signWarm)}, citySignColor(vCityFacadeMeta.x, true), ${coefficient('signGain',1)})
             * citySignIntensity * (1.0 + 1.6 * cityCommercialBoost);
+        }
+        if (cityPodiumShop && !cityArcadeGround && !cityArcadeUpper) {
+          float cityPodiumWash = ${bandGlsl('podiumBelt','cityFy')} * cityDetailFade * ${rampGlsl('podiumRamp','cityNightGlow')} * cityNightGlow;
+          cityEmission += ${glslVec(detail.podiumWarm)} * (0.22 * cityPodiumWash * (1.0 + 0.45 * cityCommercialBoost));
         }
         uint cityTotalFloors = cityTopFloors + ((citySplitUpper && cityHasGround) ? 1u : 0u);
         bool cityCrownFloors = citySkyline ? cityTotalFloors >= ${detail.skylineCrown[0]}u : cityTotalFloors >= ${detail.crown[0]}u;
@@ -1400,6 +1453,8 @@ vec3 citySignColor(highp uint wallSeed, bool emission) {
     ?`city-facade-atlas-${BUILDING_ASSETS.version}-wall-plan-2-wave4-material-roles-${BUILDING_MATERIAL_VERSION}${glassSky?'-sky-relief-1':''}-lut-1-vmask-1-enhanced-3-emissive-${hasEmissiveMap?1:0}${contactLook?'-contact-1':''}${referencePalette?'-procedural-2':''}`
     :`city-facade-atlas-${BUILDING_ASSETS.version}-wall-plan-2-material-roles-${BUILDING_MATERIAL_VERSION}-emissive-${hasEmissiveMap?1:0}${contactLook?'-contact-1':''}`;
   if(contactLook)material.defaultAttributeValues={facadeContactHeight:[0]};
+  // Uses only vertex attributes, world/view coordinates, and shared uniforms.
+  material.userData.renderPageBatchable=true;
   material.userData.bloomRole='facade';
   material.userData.cityFacadeAtlas=true;material.userData.cityAtlasRows=cityAtlasRows;
   material.userData.cityNightGlow=cityNightGlow;material.userData.cityEmissiveMap=cityEmissiveMap;

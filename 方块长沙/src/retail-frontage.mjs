@@ -286,7 +286,13 @@ export function createRetailFrontage({retail,entry,baseElevation,materials:m,box
     appleMark(group,0,retail.height*.72,.16,2.2);
   }
   if(record.fascia){box(group,m.red,0,retail.height-.88,.15,rw,.64,.2);sign(group,record.fascia,0,retail.height-.55,.27,12,.58,0,'#c52c36','#ffffff');}
-  for(const logo of record.upperLogos??[])sign(group,logo.text,rw*logo.xFraction,logo.y,.2,logo.width,logo.height,0,'#e52432','#ffffff');
+  for(const logo of record.upperLogos??[]){
+    const lx=rw*logo.xFraction,lw=logo.width,lh=logo.height;
+    box(group,m.dark,lx,logo.y-(lh+.12)/2,.12,lw+.14,lh+.12,.16);
+    box(group,m.trim,lx,logo.y+lh/2+.03,.18,lw+.18,.06,.12);
+    box(group,m.trim,lx,logo.y-lh/2-.09,.18,lw+.18,.06,.12);
+    sign(group,logo.text,lx,logo.y,.23,Math.max(.5,lw-.14),Math.max(.5,lh-.14),0,'#b82630','#f8f6f2',true);
+  }
   // Path width is physical clear space, like ordinary footways. The common
   // pedestrian layout subtracts body radius; doing it here again collapses
   // a two-way doorway to one lane and traps opposing walkers at the threshold.

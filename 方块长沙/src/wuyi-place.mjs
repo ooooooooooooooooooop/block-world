@@ -21,9 +21,15 @@ export const WUYI_CLADDING=freeze({
    {id:'upper-glazing',from:'L5',to:'L6',material:'podiumGlass',module:{pattern:'glazing',floorHeight:{from:'L1',to:'L2'}}},
    {id:'upper-panels',from:'L6',to:'ROOF',material:'podiumStone',repeatWidth:4,repeatHeight:3}]},
  '52072595':{name:'Heiwado retail podium',source:'https://www.fastretailing.com/jp/about/photolibrary/images/photolib_uqChangshaHeiwado01.jpg',
-  basis:'official 2025 storefront photo: dark lower frontage and finely patterned pale cladding, separately glazed three-storey UNIQLO; tile scale estimated',dimensionsEstimated:true,
-  bands:[{id:'dark-base',from:'L1',to:{id:'L2',offset:2.75},material:'dark',repeatWidth:4,repeatHeight:4},
-   {id:'porcelain-panels',from:{id:'L2',offset:2.75},to:'ROOF',material:'heiwadoWhite',repeatWidth:1.2,repeatHeight:1.2}]}
+  basis:'official 2025 storefront photo: warm retail glazing lower levels, banded porcelain/stone cladding with alternating curtain-wall ribbons and cornice cap, separately glazed three-storey UNIQLO; band extents estimated',dimensionsEstimated:true,
+  bands:[{id:'street-glazing',from:'L1',to:{id:'L2',offset:.65},material:'heiwadoGlass',module:{pattern:'glazing',floorHeight:{from:'L1',to:'L2'}}},
+   {id:'podium-belt',from:{id:'L2',offset:.65},to:'L3',material:'heiwadoWhite',repeatWidth:4.2,repeatHeight:3.8},
+   {id:'mid-glazing',from:'L3',to:{id:'RETAIL_TOP',offset:-.75},material:'heiwadoGlass',module:{pattern:'glazing',floorHeight:{from:'L1',to:'L2'}}},
+   {id:'mid-stone-lower',from:{id:'RETAIL_TOP',offset:-.75},to:{id:'RETAIL_TOP',offset:3.2},material:'heiwadoWhite',repeatWidth:4.2,repeatHeight:3.8},
+   {id:'upper-glazing-lower',from:{id:'RETAIL_TOP',offset:3.2},to:{id:'ROOF',offset:-15.2},material:'heiwadoGlass',module:{pattern:'glazing',floorHeight:{from:'L1',to:'L2'}}},
+   {id:'mid-stone-upper',from:{id:'ROOF',offset:-15.2},to:{id:'ROOF',offset:-9.2},material:'heiwadoWhite',repeatWidth:4.2,repeatHeight:3.8},
+   {id:'upper-glazing-top',from:{id:'ROOF',offset:-9.2},to:{id:'ROOF',offset:-3.8},material:'heiwadoGlass',module:{pattern:'glazing',floorHeight:{from:'L1',to:'L2'}}},
+   {id:'crown-parapet',from:{id:'ROOF',offset:-3.8},to:'ROOF',material:'heiwadoWhite',repeatWidth:4.2,repeatHeight:3.8}]}
 });
 export function wuyiFacadeBands(id,height,levels=WUYI_LEVELS[id]){
  const record=WUYI_CLADDING[id];if(!record||!levels||!Number.isFinite(height)||Math.abs(height-levels.topMeters)>1e-6)throw new RangeError('Invalid place facade level dimensions');

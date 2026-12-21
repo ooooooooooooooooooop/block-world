@@ -1341,3 +1341,42 @@ test('分区上下文对 null/undefined 高度与空对象安全且 Z-条带索�
     assert.deepEqual(fast, ref);
   }
 });
+
+test('WP-B1：全图商业双层裙楼暖光橱窗与腰线/幕墙分节着色器契约', () => {
+  const C = FACADE_NIGHT_CLASS;
+  const meta = (nightClass, topFloorCount = 4, flags = 1, swatch = 4) =>
+    unpackFacadeVertexMetadata(...packFacadeVertexMetadata({ wallSeed: 29, topFloorCount, nightClass, flags, swatch }));
+  const bay = Array.from({ length: 64 }, (_, i) => i).find(
+    i => windowHash(29, i, 1, FACADE_WINDOW_SALTS.enabled) < 0.68,
+  );
+  const podiumComm = evaluateFacadeDetail({
+    u: bay + 0.5, v: 0.5, bays: 8, tileZone: 1, glassAlpha: 1, cityNightGlow: 1,
+    metadata: meta(C.COMMERCIAL, 4, 1, 4),
+  });
+  const groundComm = evaluateFacadeDetail({
+    u: bay + 0.5, v: 0.5, bays: 8, tileZone: 0, glassAlpha: 1, cityNightGlow: 1,
+    metadata: meta(C.COMMERCIAL, 4, 1, 4),
+  });
+  assert.ok(podiumComm.emissive[0] > 0.25 && podiumComm.emissive[0] > podiumComm.emissive[2], '2F 商业裙楼应呈暖光橱窗');
+  assert.ok(podiumComm.emissive[0] < groundComm.emissive[0] + 0.35, '2F 商业裙楼亮度应克制不过曝');
+
+  const surfaces = createPixelPalette();
+  const palette = createBuildingMaterialPalette();
+  const mat = useFacadeAtlas(
+    createCityMaterial(0xffffff, { map: surfaces.texture('buildingAtlas'), vertexColors: true }),
+    { layers: surfaces.texture('buildingRoles'), palette, rows: 12, enhancedFacades: true, skyUniforms: {} },
+  );
+  const shader = {
+    uniforms: {},
+    vertexShader: THREE.ShaderLib.lambert.vertexShader,
+    fragmentShader: THREE.ShaderLib.lambert.fragmentShader,
+  };
+  mat.onBeforeCompile(shader);
+  assert.match(shader.fragmentShader, /bool cityPodiumShop =/);
+  assert.match(shader.fragmentShader, /bool cityCurtainClass =/);
+  assert.match(shader.fragmentShader, /float citySpandrel =/);
+  assert.match(shader.fragmentShader, /float cityCurtainSheen =/);
+  mat.dispose();
+  palette.dispose();
+  surfaces.dispose();
+});
