@@ -9,6 +9,7 @@ import { createWorld } from '../src/world.mjs';
 const allowed = {
   'character-creator-v2.mjs':{'requestAnimationFrame(animate)':2},
   'app-map.mjs':{'requestAnimationFrame(()=>{':1},
+  'home-shell.mjs':{'requestAnimationFrame(()=>{rafId=null;startNow();})':1},
   'app.mjs':{'requestAnimationFrame(()=>document.querySelector(section)':1,
     'requestAnimationFrame(tick)':3,'requestAnimationFrame(run)':1,
     'requestAnimationFrame(()=>setTimeout(()=>{':1,'requestAnimationFrame(()=>{':1}

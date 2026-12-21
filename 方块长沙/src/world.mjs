@@ -2833,7 +2833,7 @@ let g4WaterMicroDetailLoading = null;
     act:(...args)=>streetToysReal?.act?.(...args),
     update:(...args)=>streetToysReal?.update?.(...args),
     restoreEquipment:(eq)=>{if(streetToysReal)return streetToysReal.restoreEquipment?.(eq)??false;pendingStreetToyEquipment=eq;return false;},
-    applyPeerAction:(...args)=>streetToysReal?.applyPeerAction?.(...args),
+    applyPeerAction:(id,...rest)=>streetToysReal?.applyPeerAction?.(id,...rest),
     dispose:()=>streetToysReal?.dispose?.(),
   };
   const streetPeers=new Set();
