@@ -319,3 +319,185 @@ test('continuous playback holds PMREM generation, material versions and program 
   assert.equal(managed.customProgramCacheKey(),'authored');
   water.dispose();lighting.dispose();materials.dispose();
 });
+
+test('deferEnvironment=true 构造时不触发同步 PMREM 烘焙且缓存为空', (t) => {
+  let bakeCount = 0;
+  t.mock.method(THREE.PMREMGenerator.prototype, 'fromScene', () => {
+    bakeCount += 1;
+    const texture = new THREE.Texture();
+    texture.mapping = THREE.CubeUVReflectionMapping;
+    return { texture, dispose() { texture.dispose(); } };
+  });
+  t.mock.method(THREE.PMREMGenerator.prototype, 'dispose', () => {});
+
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color();
+  scene.fog = new THREE.Fog(0x000000, 600, 2100);
+  const sun = new THREE.DirectionalLight();
+  const materials = createCityMaterialLibrary();
+  const lighting = createCityLighting(scene, sun, {
+    renderer: {},
+    materials,
+    initialHour: 19.05,
+    deferEnvironment: true,
+  });
+
+  assert.equal(bakeCount, 0, 'deferEnvironment=true 构造期间严禁调用 fromScene');
+  assert.deepEqual(lighting.evidence().environment.cachedModes, []);
+  assert.equal(lighting.evidence().environment.deferred, true);
+  assert.equal(lighting.evidence().environment.warmed, false);
+  lighting.dispose();
+  materials.dispose();
+});
+
+test('deferEnvironment 期间连续 setTime / setTimeOfDay 不触发同步烘焙且仅保留最新请求时段', (t) => {
+  const bakedModes = [];
+  t.mock.method(THREE.PMREMGenerator.prototype, 'fromScene', function (envScene) {
+    const topHex = envScene.children[0].material.uniforms.top.value.getHex();
+    const matched = ['day', 'sunset', 'night'].find(
+      (m) => new THREE.Color(CITY_LIGHTING[m].top).multiplyScalar(0.6).getHex() === topHex,
+    );
+    bakedModes.push(matched);
+    const texture = new THREE.Texture();
+    texture.mapping = THREE.CubeUVReflectionMapping;
+    return { texture, dispose() { texture.dispose(); } };
+  });
+  t.mock.method(THREE.PMREMGenerator.prototype, 'dispose', () => {});
+
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color();
+  const sun = new THREE.DirectionalLight();
+  let blendCalls = 0;
+  let singleCalls = 0;
+  const materials = createCityMaterialLibrary();
+  const trackedMaterials = {
+    ...materials,
+    setEnvironment(tex) { singleCalls += 1; return materials.setEnvironment(tex); },
+    setEnvironmentBlend(a, b, w) { blendCalls += 1; return materials.setEnvironmentBlend(a, b, w); },
+  };
+  const lighting = createCityLighting(scene, sun, {
+    renderer: {},
+    materials: trackedMaterials,
+    initialHour: 19.05,
+    deferEnvironment: true,
+  });
+
+  lighting.setTime('day');
+  lighting.setTimeOfDay(21.5);
+  assert.equal(bakedModes.length, 0, '延迟期间 setTime 与 setTimeOfDay（含 world-clock 路径）均不得同步烘焙');
+  assert.equal(blendCalls, 0);
+  assert.equal(singleCalls, 0);
+
+  // 21.5 属于纯夜段（night-night），一次 warmEnvironmentStep 即可完成且只烘焙 night
+  const done = lighting.warmEnvironmentStep();
+  assert.equal(done, true);
+  assert.deepEqual(bakedModes, ['night']);
+  assert.equal(blendCalls, 1);
+  assert.equal(singleCalls, 0);
+  assert.equal(lighting.evidence().environment.warmed, true);
+
+  lighting.dispose();
+  materials.dispose();
+});
+
+test('warmEnvironmentStep 每次最多烘焙 1 个时段并在全部完成后绑定最新时段贴图', (t) => {
+  let bakeCount = 0;
+  t.mock.method(THREE.PMREMGenerator.prototype, 'fromScene', () => {
+    bakeCount += 1;
+    const texture = new THREE.Texture();
+    texture.mapping = THREE.CubeUVReflectionMapping;
+    return { texture, dispose() { texture.dispose(); } };
+  });
+  t.mock.method(THREE.PMREMGenerator.prototype, 'dispose', () => {});
+
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color();
+  const sun = new THREE.DirectionalLight();
+  let blendCalls = 0;
+  const materials = createCityMaterialLibrary();
+  const trackedMaterials = {
+    ...materials,
+    setEnvironment(tex) { return materials.setEnvironment(tex); },
+    setEnvironmentBlend(a, b, w) { blendCalls += 1; return materials.setEnvironmentBlend(a, b, w); },
+  };
+  // 18.75 处于 sunset -> night 混合区间，需烘焙 2 张
+  const lighting = createCityLighting(scene, sun, {
+    renderer: {},
+    materials: trackedMaterials,
+    initialHour: 18.75,
+    deferEnvironment: true,
+  });
+
+  const step1 = lighting.warmEnvironmentStep();
+  assert.equal(step1, false, '双贴图混合区间第一步后应返回 false');
+  assert.equal(bakeCount, 1, '第一步最多烘焙 1 张 PMREM');
+  assert.equal(blendCalls, 0, '未全部就绪前不绑定 blend');
+
+  const step2 = lighting.warmEnvironmentStep();
+  assert.equal(step2, true, '第二步完成后应返回 true');
+  assert.equal(bakeCount, 2, '第二步再烘焙第 2 张 PMREM');
+  assert.equal(blendCalls, 1, '全部完成后绑定一次 setEnvironmentBlend');
+
+  // 幂等再调用不再烘焙
+  assert.equal(lighting.warmEnvironmentStep(), true);
+  assert.equal(bakeCount, 2);
+
+  lighting.dispose();
+  materials.dispose();
+});
+
+test('deferEnvironment 调度后调用 dispose() 会取消待执行定时器并不再触发烘焙', async (t) => {
+  let bakeCount = 0;
+  t.mock.method(THREE.PMREMGenerator.prototype, 'fromScene', () => {
+    bakeCount += 1;
+    const texture = new THREE.Texture();
+    texture.mapping = THREE.CubeUVReflectionMapping;
+    return { texture, dispose() { texture.dispose(); } };
+  });
+  t.mock.method(THREE.PMREMGenerator.prototype, 'dispose', () => {});
+
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color();
+  const sun = new THREE.DirectionalLight();
+  const materials = createCityMaterialLibrary();
+  const lighting = createCityLighting(scene, sun, {
+    renderer: {},
+    materials,
+    initialHour: 19.05,
+    deferEnvironment: true,
+  });
+
+  lighting.scheduleEnvironmentWarmup(5);
+  lighting.dispose();
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  assert.equal(bakeCount, 0, 'dispose 后待执行的后台烘焙定时器必须被取消');
+  assert.equal(lighting.warmEnvironmentStep(), true);
+  assert.equal(bakeCount, 0);
+  materials.dispose();
+});
+
+test('city-materials prepareContinuous 先于 setEnvironmentBlend 调用时 cityEnvironmentReady=0，绑定后切为 1 且零 needsUpdate 翻转', () => {
+  const lib = createCityMaterialLibrary();
+  lib.prepareContinuous();
+  const mat = lib.create(0x8899aa, { roughness: 0.4, metalness: 0.2 });
+  const versionBefore = mat.version;
+  const shader = { uniforms: {}, fragmentShader: '#include <envmap_physical_pars_fragment>' };
+  mat.onBeforeCompile(shader);
+
+  assert.equal(shader.uniforms.cityEnvironmentReady.value, 0, '无有效贴图前 cityEnvironmentReady 必须为 0 避免采样 null');
+  assert.match(shader.fragmentShader, /cityEnvironmentReady\s*>\s*0\.5/);
+
+  const envA = new THREE.Texture();
+  envA.mapping = THREE.CubeUVReflectionMapping;
+  const envB = new THREE.Texture();
+  envB.mapping = THREE.CubeUVReflectionMapping;
+
+  lib.setEnvironmentBlend(envA, envB, 0.35);
+  assert.equal(shader.uniforms.cityEnvironmentReady.value, 1, '绑定有效贴图后 cityEnvironmentReady 应切为 1');
+  assert.equal(mat.version, versionBefore, '切为 1 时不得触发 material.needsUpdate 翻转');
+
+  lib.dispose();
+  assert.equal(shader.uniforms.cityEnvironmentReady.value, 0, 'dispose 后重置 cityEnvironmentReady 为 0');
+  envA.dispose();
+  envB.dispose();
+});

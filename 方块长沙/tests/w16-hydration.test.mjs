@@ -104,7 +104,7 @@ test('world.mjs and app.mjs wire WP16-01, WP16-02, and coalesced spawn hydration
   const worldSrc = fs.readFileSync(path.join(rootDir, 'src/world.mjs'), 'utf8');
   assert.match(worldSrc, /import\s*\{createPlacementIndex\}\s*from\s*'\.\/placement-index\.mjs'/);
   assert.match(worldSrc, /import\s*\{compactRenderGeometry\}\s*from\s*'\.\/exact-index\.mjs'/);
-  assert.match(worldSrc, /const placementIndex=createPlacementIndex\(/);
+  assert.match(worldSrc, /(?:const\s+)?placementIndex=createPlacementIndex\(/);
   assert.match(worldSrc, /const compacted=compactRenderGeometry\(part\)/);
   assert.match(worldSrc, /placementIndex,/);
 

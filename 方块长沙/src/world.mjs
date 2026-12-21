@@ -2019,7 +2019,9 @@ let g4WaterMicroDetailLoading = null;
   for(const material of Object.values(bridgeStructureMaterials))material.userData.worldShared=true;
   const archStructureMaterial=ARCH_BRIDGES.length?colorMaterial(0xa2a398,{colourSource:{state:'reference-estimate',source:ARCH_BRIDGES[0].source}}):null;
   const archLighting=archStructureMaterial?createArchBridgeLighting(archStructureMaterial):null;
-  const lighting=createCityLighting(scene,sun,{renderer,materials,cascades,artProfile:activeArtProfileConfig(),initialHour:initialWelcomePreview?19.05:null,initialWeather:'clear'});
+  const lighting=createCityLighting(scene,sun,{renderer,materials,cascades,artProfile:activeArtProfileConfig(),initialHour:initialWelcomePreview?19.05:null,initialWeather:'clear',deferEnvironment:Boolean(initialWelcomePreview)});
+  const yieldMacrotask=()=>new Promise(resolve=>setTimeout(resolve,0));
+  let deferredEnvTimer=null;
   const heightRiverFog=createHeightRiverFog(waterBodies,lighting.atmosphereUniforms);
   const farAtmosphere=createFarAtmospherePass(scene,camera,lighting.sky);
   const cityClouds=createCityClouds(farAtmosphere.scene);
@@ -2066,6 +2068,7 @@ let g4WaterMicroDetailLoading = null;
     skylineData,
     surfaces.loadExternalTextures().catch(e=>{console.warn('外部材质未加载：',e.message);return {loaded:0,fallback:true};}),
   ]);
+  if(initialWelcomePreview)await yieldMacrotask();
   const nonGeoPropStart=(()=>{
     const rawStart=manifest.start??null;
     if(!rawStart)return null;
@@ -7628,15 +7631,26 @@ let g4WaterMicroDetailLoading = null;
   }
   let spawnChunkHydrated = true;
   let spawnChunkHydratePromise = null;
+  let spawnChunkHydrateMeta = null;
+  function clearSpawnHydrateCache() {
+    spawnChunkHydratePromise = null;
+    spawnChunkHydrateMeta = null;
+  }
   function hydrateSpawnChunk() {
     if (spawnChunkHydrated || disposed) return Promise.resolve(true);
-    if (spawnChunkHydratePromise) return spawnChunkHydratePromise;
+    const currentKey = keyAt(player.x, player.z);
+    if (
+      spawnChunkHydratePromise &&
+      spawnChunkHydrateMeta?.version === travelVersion &&
+      spawnChunkHydrateMeta?.key === currentKey
+    ) {
+      return spawnChunkHydratePromise;
+    }
     const hydrateVersion = travelVersion;
-    const [ix, iz] = toIndex(player.x, player.z);
-    const key = `${ix}_${iz}`;
-    spawnChunkHydratePromise = Promise.all([loadChunkKey(key, true), hydrateWorldGameplayModules().catch(()=>null)]).then(([entry]) => {
+    const key = currentKey;
+    const selfPromise = Promise.all([loadChunkKey(key, true), hydrateWorldGameplayModules().catch(()=>null)]).then(([entry]) => {
       if (disposed || spawnChunkHydrated || travelVersion !== hydrateVersion || keyAt(player.x, player.z) !== key) {
-        spawnChunkHydratePromise = null;
+        if (spawnChunkHydratePromise === selfPromise) clearSpawnHydrateCache();
         return false;
       }
       const groundY = sampleTerrain(entry, player.x, player.z);
@@ -7647,10 +7661,11 @@ let g4WaterMicroDetailLoading = null;
           message: chunkSources[key] ? '起点地形未能加载，无法安全移动。' : `起点分块 ${key} 不在 manifest 中，无法安全移动。`,
         };
         emitNotice(blocked.message, blocked);
-        spawnChunkHydratePromise = null;
+        if (spawnChunkHydratePromise === selfPromise) clearSpawnHydrateCache();
         return false;
       }
       spawnChunkHydrated = true;
+      if (spawnChunkHydratePromise === selfPromise) clearSpawnHydrateCache();
       blocked = null;
       player.y = groundY;
       player.groundY = groundY;
@@ -7665,10 +7680,12 @@ let g4WaterMicroDetailLoading = null;
       notifyState(true);
       return true;
     }).catch((error) => {
-      spawnChunkHydratePromise = null;
+      if (spawnChunkHydratePromise === selfPromise) clearSpawnHydrateCache();
       throw error;
     });
-    return spawnChunkHydratePromise;
+    spawnChunkHydratePromise = selfPromise;
+    spawnChunkHydrateMeta = { version: hydrateVersion, key };
+    return selfPromise;
   }
 
   function setWelcomePreview(active, options = undefined) {
@@ -9215,6 +9232,7 @@ let g4WaterMicroDetailLoading = null;
   async function quickTravelTo(target,{isCurrent=()=>true,signal}={}){
     if(blocksVehicleOrTravel())return {ok:false,reason:'activity_busy'};
     const version=++travelVersion,current=()=>!disposed&&travelVersion===version&&!signal?.aborted&&isCurrent();
+    clearSpawnHydrateCache();
     const poi=pois.find(p=>p.id===(target?.id??target));
     if(!poi)return {ok:false,reason:'unknown-place'};
     await hydrateWorldGameplayModules().catch(()=>null);
@@ -9222,20 +9240,30 @@ let g4WaterMicroDetailLoading = null;
     const place=requested?{...poi,destinationAnchorId:requested}:poi;
     try{return await destinationReadiness.run(place,async retain=>{
       const anchor=scenicDestination(place,player,placeBindings)??placeBindings.destination(place,{records:fittedConnections(),from:player});
-      if(!anchor?.public||!['entrance','observation'].includes(anchor.role)||requested&&anchor.id!==requested)return {ok:false,reason:'unverified-anchor'};
+      if(!anchor?.public||!['entrance','observation'].includes(anchor.role)||requested&&anchor.id!==requested){
+        if(spawnChunkHydrateMeta?.version!==travelVersion)clearSpawnHydrateCache();
+        return {ok:false,reason:'unverified-anchor'};
+      }
       const {x,y,z}=anchor.world;
       await retain([...supportChunkKeys(x,z),...compoundSupportOwners(findEntry(x,z),x,z)].filter(k=>chunkSources[k]));
-      if(!current())return {ok:false,reason:'navigation-cancelled'};
+      if(!current()){
+        if(spawnChunkHydrateMeta?.version!==travelVersion)clearSpawnHydrateCache();
+        return {ok:false,reason:'navigation-cancelled'};
+      }
       const road=nearestRoadSurface(findEntry(x,z),x,z,y);
       const floor=standingSupport({x,y,z},{maxVertical:.2});
-      if(!floor||road?.role==='carriageway'&&Math.abs(road.y-y)<.6)return {ok:false,reason:'unsafe-landing'};
+      if(!floor||road?.role==='carriageway'&&Math.abs(road.y-y)<.6){
+        if(spawnChunkHydrateMeta?.version!==travelVersion)clearSpawnHydrateCache();
+        return {ok:false,reason:'unsafe-landing'};
+      }
       const trafficFrame={renderOriginX,renderOriginZ,weather,signalSeconds:streetscapeKit.getSignalTime()};
       traffic.sync({...trafficFrame,cameraWorld:{x,y:floor.y,z}});
       const occupied=vehicleAt(x,z,floor.y);
       if(occupied||
         refreshActorBodies().some(a=>a.id!=='player'&&a.y<floor.y+ACTOR_BODY.height&&a.y+ACTOR_BODY.height>floor.y&&Math.hypot(a.x-x,a.z-z)<2*ACTOR_BODY.radius+ACTOR_BODY.gap)){
         traffic.sync({...trafficFrame,cameraWorld:player});
-        return {ok:false,reason:'unsafe-landing'};
+        if(spawnChunkHydrateMeta?.version!==travelVersion)clearSpawnHydrateCache();
+        return {ok:false,reason:'landing-occupied'};
       }
       const facingSculpture=(anchor.source?.observationId??anchor.id)==='orange-isle:sculpture:arrival';
       const subjectPoi=facingSculpture?pois.find(p=>p.id==='cs-prd-65a73941e5'):poi;
@@ -9249,8 +9277,13 @@ let g4WaterMicroDetailLoading = null;
       if(renderOriginX!==trafficFrame.renderOriginX||renderOriginZ!==trafficFrame.renderOriginZ)
         traffic.sync({...trafficFrame,renderOriginX,renderOriginZ,cameraWorld:player});
       cameraRig.reset();requestNeighborhood();updateCamera();setRoute(null);
+      spawnChunkHydrated=true;
+      clearSpawnHydrateCache();
       return {ok:true,reason:null,anchorId:anchor.id};
-    },{isCurrent:current});}catch(error){return {ok:false,reason:error.message};}
+    },{isCurrent:current});}catch(error){
+      if(spawnChunkHydrateMeta?.version!==travelVersion)clearSpawnHydrateCache();
+      return {ok:false,reason:error.message};
+    }
   }
   async function restore(state,{alternativeSpawns=[]}={}) {
     if(venues.instance)return false;
@@ -9259,7 +9292,7 @@ let g4WaterMicroDetailLoading = null;
     holdStreetItem(null);
     streetLineTime=bitePuff=benchBlend=0;
     spawnChunkHydrated=true;
-    spawnChunkHydratePromise=null;
+    clearSpawnHydrateCache();
     travelVersion++;
     cancelSpawnCameraWarmup();
     streaming.clearStartup();
@@ -9424,7 +9457,11 @@ let g4WaterMicroDetailLoading = null;
       expansionBridges=null;
     }
     expansionBridgesPromise=null;
-    spawnChunkHydratePromise=null;
+    clearSpawnHydrateCache();
+    if(deferredEnvTimer!==null){
+      clearTimeout(deferredEnvTimer);
+      deferredEnvTimer=null;
+    }
     wave6TransitPisLive=null;wave6TransitPisLastRefreshS=-Infinity;
     gradingModels.clear();
     contactShadows.dispose();
@@ -9471,6 +9508,7 @@ let g4WaterMicroDetailLoading = null;
       playerMade.root.position.set(player.x, player.y, player.z);
       playerMade.root.rotation.y = -player.yaw;
       const welcomeEntry = await loadChunkKey(welcomeChunkKey, true);
+      if (!disposed) await yieldMacrotask();
       if (welcomeEntry && (frameScheduler || typeof startupWindow?.requestAnimationFrame === 'function')) {
         streaming.beginStartup(welcomeEntry.key);
       }
@@ -9498,6 +9536,17 @@ let g4WaterMicroDetailLoading = null;
   syncRealtimeClock(undefined, false);
   syncG4Environment(0);
   notifyState(true);
+  if (initialWelcomePreview && !disposed && typeof lighting.warmEnvironmentStep === 'function') {
+    const runDeferredEnvStep = () => {
+      deferredEnvTimer = null;
+      if (disposed) return;
+      const done = lighting.warmEnvironmentStep();
+      if (!done && !disposed) {
+        deferredEnvTimer = setTimeout(runDeferredEnvStep, 0);
+      }
+    };
+    deferredEnvTimer = setTimeout(runDeferredEnvStep, 0);
+  }
   function setCameraFov(value){
     camera.fov=clamp(Number(value)||65,32,85);
     if(!photoMode)baseFov=camera.fov;

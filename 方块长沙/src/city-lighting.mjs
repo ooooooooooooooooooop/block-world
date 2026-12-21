@@ -159,7 +159,7 @@ export function snapShadowTarget(position, shadow, out = new THREE.Vector3(), ba
   return out;
 }
 
-export function createCityLighting(scene, sun, { renderer, materials, cascades, artProfile = null, initialHour = null, initialWeather = 'clear' }) {
+export function createCityLighting(scene, sun, { renderer, materials, cascades, artProfile = null, initialHour = null, initialWeather = 'clear', deferEnvironment = false }) {
   const hemi = new THREE.HemisphereLight();
   const fill = new THREE.AmbientLight(0xffffff);
   scene.add(hemi, fill, sun.target);
@@ -248,14 +248,22 @@ export function createCityLighting(scene, sun, { renderer, materials, cascades, 
   environmentSky.frustumCulled = false;
   environmentScene.add(environmentSky);
 
-  const generator = new THREE.PMREMGenerator(renderer);
+  let generator = null;
   const environments = new Map();
   let environmentBuildMs = 0;
   let mode = 'day';
   let disposed = false;
+  let envWarmed = !deferEnvironment;
+  let pendingEnvRequest = null;
+  let deferredEnvTimer = null;
 
   let palette = CITY_LIGHTING.day;
   let boundEnvironment, continuousBasis;
+
+  function ensureGenerator() {
+    if (!generator) generator = new THREE.PMREMGenerator(renderer);
+    return generator;
+  }
 
   function setSkyUniforms(uniforms, p, basis) {
     uniforms.top.value.setHex(p.top);
@@ -274,7 +282,7 @@ export function createCityLighting(scene, sun, { renderer, materials, cascades, 
         environmentUniforms[name].value.multiplyScalar(PMREM_RADIANCE);
       }
       const start = performance.now();
-      environments.set(mode, generator.fromScene(environmentScene, 0, 0.1, 10, { size: 64 }));
+      environments.set(mode, ensureGenerator().fromScene(environmentScene, 0, 0.1, 10, { size: 64 }));
       environmentBuildMs += performance.now() - start;
     }
     return environments.get(mode).texture;
@@ -404,6 +412,8 @@ export function createCityLighting(scene, sun, { renderer, materials, cascades, 
     lastHour = value === 'morning' ? 8.5 : value === 'sunset' ? 17.5 : value === 'night' ? 21 : 12;
     continuousBasis = undefined;
     applyPalette(p, MODE_SHADOW_BASES[mode], false, weather === 'rain' ? 0.04 : 1, undefined, weather);
+    pendingEnvRequest = { kind: 'discrete', mode };
+    if (deferEnvironment && !envWarmed) return;
     const environment = getEnvironment(mode);
     if (environment !== boundEnvironment) {
       materials.setEnvironment(environment);
@@ -421,11 +431,54 @@ export function createCityLighting(scene, sun, { renderer, materials, cascades, 
     continuousBasis = createShadowBasis(setCelestialDirection(p.azimuthDeg, Math.max(p.elevationDeg, 12)));
     applyPalette(p, continuousBasis, true, sample.keyScale * (weather === 'rain' ? 0.04 : 1), skyDirection, weather);
     const { a, b, weight } = sample.pmrem;
+    pendingEnvRequest = { kind: 'continuous', a, b, weight };
+    if (deferEnvironment && !envWarmed) return sample;
     const envA = getEnvironment(a);
     const envB = getEnvironment(b);
     materials.setEnvironmentBlend(envA, envB, weight);
     boundEnvironment = undefined;
     return sample;
+  }
+
+  function warmEnvironmentStep() {
+    if (disposed || envWarmed) return true;
+    const req = pendingEnvRequest ?? { kind: 'discrete', mode };
+    if (req.kind === 'continuous') {
+      if (!environments.has(req.a)) {
+        getEnvironment(req.a);
+        if (!environments.has(req.b)) return false;
+      } else if (!environments.has(req.b)) {
+        getEnvironment(req.b);
+      }
+      const latest = pendingEnvRequest ?? req;
+      if (latest.kind === 'continuous' && environments.has(latest.a) && environments.has(latest.b)) {
+        materials.setEnvironmentBlend(environments.get(latest.a).texture, environments.get(latest.b).texture, latest.weight);
+        boundEnvironment = undefined;
+        envWarmed = true;
+        return true;
+      }
+      return false;
+    }
+    const environment = getEnvironment(req.mode);
+    if (environment !== boundEnvironment) {
+      materials.setEnvironment(environment);
+      boundEnvironment = environment;
+    }
+    envWarmed = true;
+    return true;
+  }
+
+  function scheduleEnvironmentWarmup(stepDelayMs = 0) {
+    if (disposed || envWarmed || deferredEnvTimer !== null) return;
+    const runStep = () => {
+      deferredEnvTimer = null;
+      if (disposed || envWarmed) return;
+      const done = warmEnvironmentStep();
+      if (!done && !disposed) {
+        deferredEnvTimer = setTimeout(runStep, stepDelayMs);
+      }
+    };
+    deferredEnvTimer = setTimeout(runStep, stepDelayMs);
   }
 
   function setArtProfile(profileConfig) {
@@ -444,6 +497,8 @@ export function createCityLighting(scene, sun, { renderer, materials, cascades, 
     setTime,
     setTimeOfDay,
     setArtProfile,
+    warmEnvironmentStep,
+    scheduleEnvironmentWarmup,
     sky,
     atmosphereUniforms: { ...sharedSkyUniforms, uCityRainNight: skyMaterial.uniforms.uCityRainNight },
     facadeSkyUniforms: {
@@ -495,6 +550,8 @@ export function createCityLighting(scene, sun, { renderer, materials, cascades, 
           resolution: 64,
           cachedModes: [...environments.keys()],
           buildMs: environmentBuildMs,
+          deferred: Boolean(deferEnvironment),
+          warmed: envWarmed,
           target: 'managed-standard-materials-only',
           source: 'existing authored sky; not captured building reflections',
           radianceScale: PMREM_RADIANCE,
@@ -507,10 +564,15 @@ export function createCityLighting(scene, sun, { renderer, materials, cascades, 
     dispose() {
       if (disposed) return;
       disposed = true;
+      if (deferredEnvTimer !== null) {
+        clearTimeout(deferredEnvTimer);
+        deferredEnvTimer = null;
+      }
       scene.remove(sky, hemi, fill, sun.target);
       for (const envTarget of environments.values()) envTarget.dispose();
       environments.clear();
-      generator.dispose();
+      generator?.dispose();
+      generator = null;
       skyGeometry.dispose();
       skyMaterial.dispose();
       envSkyMaterial.dispose();

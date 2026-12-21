@@ -49,7 +49,7 @@ export function createCityMaterial(color,options={}){
 // sky only to managed physical materials; diffuse lights are not counted twice.
 const dualEnvironmentGLSL = THREE.ShaderChunk.envmap_physical_pars_fragment.replace(
   /textureCubeUV\( envMap, ([^,]+), ([^)]+) \)/g,
-  'mix(textureCubeUV(cityEnvironmentA, $1, $2), textureCubeUV(cityEnvironmentB, $1, $2), cityEnvironmentBlend)',
+  '(cityEnvironmentReady > 0.5 ? mix(textureCubeUV(cityEnvironmentA, $1, $2), textureCubeUV(cityEnvironmentB, $1, $2), cityEnvironmentBlend) : vec4(0.0))',
 );
 
 function validateEnvironment(texture) {
@@ -63,7 +63,7 @@ export function createCityMaterialLibrary({pool=null}={}){
  const renderPool=pool??createImmutableRenderPool();
  const managed=m=>m.userData.cityMaterial.environmentManaged;
  let continuous=false;
- const uniforms={cityEnvironmentA:{value:null},cityEnvironmentB:{value:null},cityEnvironmentBlend:{value:0}};
+ const uniforms={cityEnvironmentA:{value:null},cityEnvironmentB:{value:null},cityEnvironmentBlend:{value:0},cityEnvironmentReady:{value:0}};
  function bindShaderHooks(material) {
   let compile=material.onBeforeCompile,cacheKey=material.customProgramCacheKey;
   const compileWithBlend=function(shader,renderer) {
@@ -71,7 +71,7 @@ export function createCityMaterialLibrary({pool=null}={}){
    Object.assign(shader.uniforms,uniforms);
    if (!continuous) return;
    shader.fragmentShader=shader.fragmentShader.replace('#include <envmap_physical_pars_fragment>',
-    'uniform sampler2D cityEnvironmentA, cityEnvironmentB;\nuniform float cityEnvironmentBlend;\n'+dualEnvironmentGLSL);
+    'uniform sampler2D cityEnvironmentA, cityEnvironmentB;\nuniform float cityEnvironmentBlend;\nuniform float cityEnvironmentReady;\n'+dualEnvironmentGLSL);
   };
   const keyWithBlend=function(){
    const base=cacheKey===THREE.Material.prototype.customProgramCacheKey?compile.toString():cacheKey.call(this);
@@ -117,12 +117,13 @@ export function createCityMaterialLibrary({pool=null}={}){
     uniforms.cityEnvironmentA.value=environment;
     uniforms.cityEnvironmentB.value=environment;
     uniforms.cityEnvironmentBlend.value=0;
+    uniforms.cityEnvironmentReady.value=1;
    }
    continuous=true;
    for(const m of materials)if(managed(m))m.needsUpdate=true;
   },setEnvironment(texture){
    validateEnvironment(texture);
-   continuous=false;environment=texture;for(const m of materials)if(managed(m)){m.envMap=texture;m.needsUpdate=true;}
+   continuous=false;environment=texture;uniforms.cityEnvironmentReady.value=0;for(const m of materials)if(managed(m)){m.envMap=texture;m.needsUpdate=true;}
   },setEnvironmentBlend(a,b,weight){
    validateEnvironment(a);
    validateEnvironment(b);
@@ -131,6 +132,7 @@ export function createCityMaterialLibrary({pool=null}={}){
    uniforms.cityEnvironmentA.value=a;
    uniforms.cityEnvironmentB.value=b;
    uniforms.cityEnvironmentBlend.value=weight;
+   uniforms.cityEnvironmentReady.value=1;
    if(activate)for(const m of materials)if(managed(m))m.needsUpdate=true;
   },evidence(){
    const counts={diffuse:0,standard:0};const physical=[];
@@ -145,6 +147,7 @@ export function createCityMaterialLibrary({pool=null}={}){
    uniforms.cityEnvironmentA.value=null;
    uniforms.cityEnvironmentB.value=null;
    uniforms.cityEnvironmentBlend.value=0;
+   uniforms.cityEnvironmentReady.value=0;
   }};
 }
 

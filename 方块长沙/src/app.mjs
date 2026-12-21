@@ -41,6 +41,7 @@ import {quoteTaxiFare} from './taxi-service.mjs';
 // lazy-loaded via gameplay-runtime-loader.mjs: food-purchase-handoff.mjs
 import {prefetchSpawnChunk} from './chunk-streaming.mjs';
 import {createAdaptiveStartupBudget,createStartupStages,driveStartupFrames} from './startup-scheduler.mjs';
+import {createSpawnHydrationCoordinator} from './spawn-hydration-coordinator.mjs';
 import {BOOT_PHASES,createBootPrefetchStateMachine} from './world/welcome-director.mjs';
 import {createFrameBudgetScheduler,DEFAULT_FRAME_BUDGET_MS,DEFAULT_STAGE_QUOTAS_MS} from './frame-budget.mjs';
 import {createFrameMetrics} from './frame-metrics.mjs';
@@ -2326,24 +2327,25 @@ if(typeof document!=='undefined'&&document.addEventListener){
     if(snap.phase===BOOT_PHASES.WELCOME_IDLE_PREFETCH&&!snap.paused)driveWelcomeIdlePrefetch(snap);
   });
 }
-let spawnHydrationPromise=null;
+const spawnHydrationCoordinator=createSpawnHydrationCoordinator({
+  getWorld:()=>world,
+  onBeforeHydrate:()=>{
+    const enterSnap=bootPrefetchMachine.enterWorld({isMobile:isMobileDevice});
+    return startupBudgetController.authorize('spawn',{phase:enterSnap.phase,isMobile:isMobileDevice});
+  },
+  onHydrateSuccess:()=>{
+    bootPrefetchMachine.completeEnter({isMobile:isMobileDevice});
+    releaseWelcomeBudgetAuth();
+  },
+  onHydrateFinally:({token})=>{
+    startupBudgetController.release(token);
+  },
+});
+function invalidateSpawnHydration(){
+  return spawnHydrationCoordinator.invalidate();
+}
 function hydrateSpawnChunkCoalesced(){
-  if(!world?.ensureSpawnChunkHydrated)return Promise.resolve(false);
-  if(spawnHydrationPromise)return spawnHydrationPromise;
-  const enterSnap=bootPrefetchMachine.enterWorld({isMobile:isMobileDevice});
-  const auth=startupBudgetController.authorize('spawn',{phase:enterSnap.phase,isMobile:isMobileDevice});
-  spawnHydrationPromise=Promise.resolve()
-    .then(()=>world.ensureSpawnChunkHydrated())
-    .then(result=>{
-      bootPrefetchMachine.completeEnter({isMobile:isMobileDevice});
-      releaseWelcomeBudgetAuth();
-      return result;
-    })
-    .finally(()=>{
-      startupBudgetController.release(auth);
-      spawnHydrationPromise=null;
-    });
-  return spawnHydrationPromise;
+  return spawnHydrationCoordinator.hydrateCoalesced();
 }
 function bindWelcomeStarts(requireAccount){
   function enterSinglePlayer(){
@@ -2424,25 +2426,37 @@ async function start(){
   }
   const home=phoneEconomy?.homeSpawnId&&housingSpec(phoneEconomy.homeSpawnId);
   if(firstSpawn?.target.kind==='anchor'&&!readProgress()){
-    resumingJourney=true;
-    setWelcomeEntryDisabled(true);
-    world.setWelcomePreview?.(false,{skipSpawnHydrate:true});
-    try{
-      const {poiId,anchorId}=firstSpawn.target;
-      const result=await world.quickTravelTo({id:poiId,destinationAnchorId:anchorId});
-      if(!result.ok)toast(t('所选落点暂不可用，将从城市起点进入。'),{safety:true});
-    }finally{
-      resumingJourney=false;
-      setWelcomeEntryDisabled(false);
+    const travelOutcome=await spawnHydrationCoordinator.runFirstSpawnTravel({
+      target:firstSpawn.target,
+      quickTravel:params=>world.quickTravelTo(params),
+      setWelcomePreview:(enabled,opts)=>world.setWelcomePreview?.(enabled,opts),
+      onBeforeStart:()=>{resumingJourney=true;setWelcomeEntryDisabled(true);},
+      onPermanentFailure:({poiId,anchorId,reason})=>{
+        console.warn('[v3-spawn] 所选出生点锚点不可用，降级默认出生点:',{poiId,anchorId,reason});
+        firstSpawn=null;
+        toast(t('所选落点暂不可用，将从城市起点进入。'),{safety:true});
+      },
+      onTransientFailure:({poiId,anchorId,reason,error})=>{
+        if(error)console.warn('[v3-spawn] 首次出生点传送异常，保留选点待重试:',error);
+        else console.warn('[v3-spawn] 首次出生点传送临时失败，保留选点待重试:',{poiId,anchorId,reason});
+      },
+      onFinally:()=>{resumingJourney=false;setWelcomeEntryDisabled(false);},
+    });
+    if(travelOutcome.abortStart){
+      setWelcomeBootStatus(t('起点地形暂未就绪，请稍后重试。'));
+      toast(t('起点地形暂未就绪，请稍后重试。'),{safety:true});
+      return;
     }
   }else if(home){
     resumingJourney=true;
     setWelcomeEntryDisabled(true);
+    invalidateSpawnHydration();
     world.setWelcomePreview?.(false,{skipSpawnHydrate:true});
     try{
       const refreshed=await scooterSession.commit(store=>store.refreshHousingLeases());
       if(refreshed.ok&&refreshed.snapshot.homeSpawnId===home.id)await world.restoreHomeSpawn(home.id);
     }finally{
+      invalidateSpawnHydration();
       resumingJourney=false;
       setWelcomeEntryDisabled(false);
     }
@@ -3515,6 +3529,7 @@ async function quickTravel(p,target){
     selectPoi(p);
     const reason={
       'unsafe-landing':'入口暂时无法安全抵达，请稍后再试。',
+      'landing-occupied':'入口落点暂时被占用，请稍后再试。',
       'unverified-anchor':'此处暂时没有可用的公共入口或观景点。',
       'navigation-cancelled':'已取消快速前往。',
     }[result.reason]??'目的地暂时无法加载，请稍后再试。';
@@ -6362,7 +6377,21 @@ async function boot(){try{
   const worldReady=createWorld({canvas:$('world'),manifest,pois,playerAppearance,environmentObjects,waterBodies,streetLifeCatalog,spawnPrefetch,publicAreas:publicAreaCatalog,buildingHeightEvidence:resolvedHeightEvidence,buildingHeightEvidenceResolver,buildingSourceSha256:buildingAssets.sourceSha256,buildingExteriorCatalog:resolvedExteriorCatalog,buildingExteriorResolver,facadeLookOptions:{districtContext},visualDetails:{streamingRenderDetails:true},budgetNpcCorridorWidths:perfOptions.get('npcCorridorBudget')!=='0',welcomePreview:true,onStreetFind:(kind,id)=>{if(journey?.recordStreetFind(kind,id))saveProgress();},onFootstep:step=>audio?.footstep(step),
   rendererFactory:options=>{
     const renderer=new WebGLRenderer(options),render=renderer.render.bind(renderer);
-    renderer.render=(scene,camera)=>{refreshSignTextures(scene);render(scene,camera);startup.mark('first-3d-frame');};
+    let firstFrameMarked=false;
+    renderer.render=(scene,camera)=>{
+      if(!firstFrameMarked){
+        firstFrameMarked=true;
+        if(typeof performance?.mark==='function')performance.mark('v3-first-3d-render-start');
+        refreshSignTextures(scene);render(scene,camera);
+        if(typeof performance?.mark==='function'){
+          performance.mark('v3-first-3d-render-end');
+          try{performance.measure('v3-first-3d-render','v3-first-3d-render-start','v3-first-3d-render-end');}catch{}
+        }
+        startup.mark('first-3d-frame');
+        return;
+      }
+      refreshSignTextures(scene);render(scene,camera);startup.mark('first-3d-frame');
+    };
     return renderer;
   },
   frameScheduler,useWorker:perfOptions.get('useWorker')!=='0',useSlicedPipeline:perfOptions.get('useSlicedPipeline')!=='0',
