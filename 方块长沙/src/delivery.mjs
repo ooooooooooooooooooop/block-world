@@ -68,8 +68,10 @@ export function createDeliveryProgress(route, rawRun) {
   }
 
   function sample(state, dtMs, kind = 'bike') {
+    const allowWalk = route.walkable === true;
+    const isFoot = allowWalk && (kind === 'foot' || state.mobility?.mode === 'walk');
     const vehicle = vehicleSpec(kind);
-    if (!positionOK(state) || !vehicle || !canCarryDelivery(kind, run.cargoTier ?? 'single') ||
+    if (!positionOK(state) || (!vehicle && !isFoot) || !canCarryDelivery(kind, run.cargoTier ?? 'single') ||
         !Number.isFinite(dtMs) ||
         dtMs <= 0 || dtMs > MAX_WORLD_TICK_MS || unavailable.has(state.mobility?.stopReason) ||
         unavailable.has(state.blocked?.code)) {
@@ -78,24 +80,30 @@ export function createDeliveryProgress(route, rawRun) {
     }
     const last = previous;
     const {mode, speed, distanceRidden} = state.mobility ?? {};
-    if (!Number.isFinite(speed) || speed < 0 || !Number.isFinite(distanceRidden) || distanceRidden < 0) {
+    const safeDistanceRidden = isFoot && !Number.isFinite(distanceRidden) ? 0 : distanceRidden;
+    if (!Number.isFinite(speed) || speed < 0 || !Number.isFinite(safeDistanceRidden) || safeDistanceRidden < 0) {
       reset();
       return;
     }
-    previous = {x:state.x, y:state.y, z:state.z, kind, mode, distanceRidden};
+    previous = {x:state.x, y:state.y, z:state.z, kind, mode, distanceRidden:safeDistanceRidden};
     if (!last || last.kind !== kind) {
       parkedMs = 0;
       return;
     }
     const displacement = Math.hypot(state.x - last.x, state.z - last.z);
-    const delta = distanceRidden - last.distanceRidden;
-    const maxDistance = vehicle.dynamics.boostSpeed * dtMs / 1000 + .01;
+    const rawDelta = safeDistanceRidden - last.distanceRidden;
+    const delta = isFoot && rawDelta === 0 ? displacement : rawDelta;
+    const maxSpeed = vehicle ? vehicle.dynamics.boostSpeed : 6.5;
+    const maxDistance = maxSpeed * dtMs / 1000 + .01;
     if (delta < 0 || delta > maxDistance || displacement > maxDistance ||
         Math.abs(state.y - last.y) > .35 || (delta + .005 < displacement && mode === 'ride')) {
       reset();
       return;
     }
-    if (last.mode === 'ride' && mode === 'ride' && displacement >= MIN_MOVE && delta >= MIN_MOVE) {
+    const movingModeOk = allowWalk
+      ? (last.mode === 'ride' || last.mode === 'walk') && (mode === 'ride' || mode === 'walk')
+      : last.mode === 'ride' && mode === 'ride';
+    if (movingModeOk && displacement >= MIN_MOVE && delta >= MIN_MOVE) {
       started = true;
       rideMs += dtMs;
       ridden += delta;
@@ -107,7 +115,8 @@ export function createDeliveryProgress(route, rawRun) {
           evidence:{activeRideMs:Math.floor(rideMs), riddenDistance:ridden}});
       }
     }
-    if (started && mode === 'ride' && speed <= STOP_SPEED && displacement < MIN_MOVE &&
+    const parkModeOk = allowWalk ? (mode === 'ride' || mode === 'walk') : mode === 'ride';
+    if (started && parkModeOk && speed <= STOP_SPEED && displacement < MIN_MOVE &&
         delta < MIN_MOVE && inZone(state, route.checkpoints.at(-1))) {
       parkedMs += dtMs;
     } else {

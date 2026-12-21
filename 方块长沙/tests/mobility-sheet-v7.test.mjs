@@ -289,3 +289,81 @@ test('getNearestVehicle enforces maxRadius for mobility.parked', () => {
   const edge = makeQuery({ x: 250, z: 0, y: 0, vehicleKind: 'bike' });
   assert.equal(edge(250)?.distance, 250, 'parked vehicle at maxRadius must be returned');
 });
+
+test('buildSharedRideSheet distinguishes unloaded, empty, out-of-range with rate, and insufficient-balance', () => {
+  const doc = createMockDocument();
+
+  const unloaded = buildSharedRideSheet(doc, { loaded: false, onRefresh: () => {}, t: s => s });
+  assert.equal(unloaded.dataset.mode, 'unloaded');
+  assert.equal(unloaded.queryAll(n => n.className.includes('v7-mobility-pill'))[0].dataset.status, 'loading');
+  assert.match(unloaded.queryAll(n => n.tagName === 'H3')[0].textContent, /加载中/);
+
+  const zeroBalance = buildSharedRideSheet(doc, {
+    candidate: {
+      vehicleKind: 'scooter',
+      label: '共享电驴',
+      shared: true,
+      distance: 1.5,
+      quote: { hourlyRate: 4 },
+    },
+    balance: 0,
+    loaded: true,
+    t: s => s,
+  });
+  assert.equal(zeroBalance.dataset.mode, 'insufficient-balance');
+  const zeroBtn = zeroBalance.queryAll(n => n.tagName === 'BUTTON')[0];
+  assert.equal(zeroBtn.disabled, true);
+
+  const appSrc = readFileSync('src/app.mjs', 'utf8');
+  assert.match(appSrc, /phoneEconomy\?\.balance/);
+  assert.doesNotMatch(appSrc, /phoneEconomy\?\.coins/);
+  assert.match(appSrc, /isSpawnChunkHydrated/);
+
+  const worldSrc = readFileSync('src/world.mjs', 'utf8');
+  assert.match(worldSrc, /isSpawnChunkHydrated:\s*\{\s*value:\s*\(\)\s*=>\s*spawnChunkHydrated\s*\}/);
+
+  const hydratedWithVehicle = buildSharedRideSheet(doc, {
+    candidate: {
+      vehicleKind: 'scooter',
+      label: '共享电驴',
+      shared: true,
+      distance: 1.5,
+      quote: { hourlyRate: 4 },
+    },
+    balance: 10,
+    loaded: true,
+    onRide: () => {},
+    t: s => s,
+  });
+  assert.notEqual(hydratedWithVehicle.dataset.mode, 'unloaded');
+  assert.equal(hydratedWithVehicle.queryAll(n => n.dataset?.mobilityAction === 'ride')[0].disabled, false);
+
+  const empty = buildSharedRideSheet(doc, { candidate: null, loaded: true, onRefresh: () => {}, t: s => s });
+  assert.equal(empty.dataset.mode, 'empty');
+  assert.equal(empty.queryAll(n => n.className.includes('v7-mobility-pill'))[0].dataset.status, 'empty');
+  assert.match(empty.queryAll(n => n.className.includes('v7-mobility-hint'))[0].textContent, /250 米/);
+
+  const outOfRange = buildSharedRideSheet(doc, {
+    candidate: { nearestVehicle: { label: '共享电单车', direction: '东北', distance: 38, vehicleKind: 'scooter', shared: true } },
+    onRefresh: () => {},
+    t: s => s,
+  });
+  assert.equal(outOfRange.dataset.mode, 'out-of-range');
+  assert.equal(outOfRange.queryAll(n => n.className.includes('v7-mobility-pill'))[0].dataset.status, 'out-of-range');
+  assert.match(outOfRange.queryAll(n => n.className.includes('v7-mobility-hint'))[0].textContent, /东北/);
+  assert.match(outOfRange.queryAll(n => n.className.includes('v7-mobility-hint'))[0].textContent, /38 米/);
+  assert.ok(outOfRange.queryAll(n => n.className.includes('v7-mobility-billing'))[0], 'out-of-range should show rate');
+
+  const lowBalance = buildSharedRideSheet(doc, {
+    candidate: { vehicleKind: 'scooter', label: '共享电单车', distance: 1.5, shared: true },
+    balance: 0,
+    requiredFare: 2,
+    onRide: () => {},
+    t: s => s,
+  });
+  assert.equal(lowBalance.dataset.mode, 'insufficient-balance');
+  assert.equal(lowBalance.queryAll(n => n.className.includes('v7-mobility-pill'))[0].dataset.status, 'insufficient-balance');
+  const btn = lowBalance.queryAll(n => n.dataset?.mobilityAction === 'ride')[0];
+  assert.equal(btn.disabled, true);
+  assert.match(btn.textContent, /余额不足/);
+});

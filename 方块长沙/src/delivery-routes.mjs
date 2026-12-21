@@ -34,7 +34,7 @@ export function quoteDeliveryRoute(route, {cargoTier = 'single', pricingContext}
 
 // Pickup and handoff are roadside zones on source graph nodes. Coordinates are
 // copied from data/graph.json in world metres, with the source elevation datum.
-function route({routeId, name, experience, roadId, chunkKeys, length, reward, auditSpeed, anchors}) {
+function route({routeId, name, experience, roadId, chunkKeys, length, reward, auditSpeed, anchors, walkable = false, minRideMs = 20_000}) {
   const [pickup, ...checkpoints] = anchors.map(([id, sourceNodeId, x, y, z, radius]) =>
     Object.freeze({id, sourceNodeId, x, y, z, radius, verticalTolerance:1.25}));
   return Object.freeze({
@@ -42,8 +42,9 @@ function route({routeId, name, experience, roadId, chunkKeys, length, reward, au
     sourceNodeIds:Object.freeze(anchors.map(anchor => anchor[1])),
     roadIds:Object.freeze([roadId]), chunkKeys:Object.freeze(chunkKeys), length, reward, auditSpeed,
     cargoTier:'single',
+    ...(walkable && {walkable:true}),
     pickup, checkpoints:Object.freeze(checkpoints),
-    minRideDistance:Math.floor(length * .72), minRideMs:20_000,
+    minRideDistance:Math.floor(length * .72), minRideMs,
     verifiedAt:'2026-12-15',
   });
 }
@@ -101,6 +102,26 @@ export const DELIVERY_ROUTES = Object.freeze([
       ['pickup', 14122857416, -5071.050076728963, 36.375140454773025, -599.1190922982696, 4],
       ['bend', 11939060948, -4969.065006719333, 36.60771402768051, -510.2631036838451, 9],
       ['handoff', 11939060950, -4853.399610223071, 38.81588142097934, -427.23373727340555, 4],
+    ],
+  }),
+  route({
+    routeId:'wuyi-walk-starter', name:'五一广场街口短单', experience:'徒步可接·街口顺路',
+    roadId:'wuyi-walk-starter', chunkKeys:['-3_0'], length:135.1, reward:8, auditSpeed:1.5,
+    walkable:true, minRideMs:8_000,
+    anchors:[
+      ['pickup', 3945060379, -2853.4260349200063, 62.420942698546256, 97.48472684064662, 4],
+      ['mid-street', 14124364844, -2857.296900938449, 62.08568898319873, 3.1357012624906204, 9],
+      ['handoff', 14124364845, -2816.589109948471, 62.13985449638505, 3.4915255194456796, 4],
+    ],
+  }),
+  route({
+    routeId:'pozi-walk-starter', name:'坡子街巷口短单', experience:'徒步可接·老街顺路',
+    roadId:'pozi-walk-starter', chunkKeys:['-4_0'], length:182.0, reward:10, auditSpeed:1.5,
+    walkable:true, minRideMs:10_000,
+    anchors:[
+      ['pickup', 1955253290, -3171.777815870923, 51.61061900123503, 708.9131145208198, 4],
+      ['mid-street', 1955253561, -3094.1057043209216, 51.98897598511019, 723.924450352371, 9],
+      ['handoff', 1955253527, -3118.212869904696, 52.66465890110585, 823.9333055141876, 4],
     ],
   }),
 ]);

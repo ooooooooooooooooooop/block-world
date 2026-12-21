@@ -207,6 +207,10 @@ export function buildSharedRideSheet(doc, {
   sharedRide = null,
   nowMs,
   busy = false,
+  loaded = true,
+  status = null,
+  balance = null,
+  requiredFare = null,
   t,
   formatCoins = defaultFormatCoins,
   onRide,
@@ -305,27 +309,84 @@ export function buildSharedRideSheet(doc, {
   }
 
   const hasVehicle = Boolean(candidate?.vehicleKind);
+  const nearest = candidate?.nearestVehicle ?? null;
+  const hasNearest = Boolean(!hasVehicle && nearest && Number.isFinite(nearest.distance));
+  const isUnloaded = !hasVehicle && (
+    loaded === false || status === 'unloaded' || status === 'loading' || candidate?.unloaded === true
+  );
+  const sharedRateKind = hasVehicle ? resolveSharedRateKind(candidate) : null;
+  const minStartFare = Number.isFinite(requiredFare)
+    ? requiredFare
+    : (sharedRateKind ? quoteSharedRideFee(sharedRateKind, 1) : null);
+  const isInsufficientBalance = Boolean(
+    hasVehicle &&
+    candidate?.shared !== false &&
+    (candidate?.insufficientBalance === true ||
+      status === 'insufficient-balance' ||
+      (Number.isFinite(balance) && Number.isFinite(minStartFare) && balance < minStartFare))
+  );
+
   const card = createEl(doc, 'section', 'v7-mobility-card v7-mobility-shared');
   card.dataset.sheet = 'shared-ride';
+  card.dataset.mode = isUnloaded
+    ? 'unloaded'
+    : isInsufficientBalance
+      ? 'insufficient-balance'
+      : hasVehicle
+        ? 'ready'
+        : hasNearest
+          ? 'out-of-range'
+          : 'empty';
 
   const head = createEl(doc, 'header', 'v7-mobility-head');
-  const icon = createVehicleIcon(doc, hasVehicle ? candidate.vehicleKind : 'none');
-  const titleText = hasVehicle
-    ? translateExisting(candidate.label ?? candidate.name ?? '停放的车辆', t)
-    : tr('附近暂无可用车辆', 'No nearby vehicle', t);
+  const icon = createVehicleIcon(doc, hasVehicle ? candidate.vehicleKind : (hasNearest ? (nearest.vehicleKind || 'none') : 'none'));
+  const titleText = isUnloaded
+    ? tr('区块加载中', 'Loading area', t)
+    : hasVehicle
+      ? translateExisting(candidate.label ?? candidate.name ?? '停放的车辆', t)
+      : hasNearest
+        ? tr('附近有车（超出扫码距离）', 'Vehicle nearby (out of range)', t)
+        : tr('附近暂无可用车辆', 'No nearby vehicle', t);
   const title = createEl(doc, 'h3', 'v7-mobility-title', titleText);
   const statusPill = createEl(
     doc,
     'span',
     'v7-mobility-pill',
-    hasVehicle ? tr('可骑', 'Ready', t) : tr('无车', 'Empty', t)
+    isUnloaded
+      ? tr('加载中', 'Loading', t)
+      : isInsufficientBalance
+        ? tr('余额不足', 'Low balance', t)
+        : hasVehicle
+          ? tr('可骑', 'Ready', t)
+          : hasNearest
+            ? tr('超距', 'Too far', t)
+            : tr('无车', 'Empty', t)
   );
-  statusPill.dataset.status = hasVehicle ? 'ready' : 'empty';
+  statusPill.dataset.status = isUnloaded
+    ? 'loading'
+    : isInsufficientBalance
+      ? 'insufficient-balance'
+      : hasVehicle
+        ? 'ready'
+        : hasNearest
+          ? 'out-of-range'
+          : 'empty';
   head.append(icon, title, statusPill);
   card.append(head);
 
   const meta = createEl(doc, 'div', 'v7-mobility-meta');
-  if (hasVehicle) {
+  if (isUnloaded) {
+    meta.append(createEl(
+      doc,
+      'p',
+      'v7-mobility-hint',
+      tr(
+        '当前街区与车辆数据仍在加载，请稍候或点击刷新重试。',
+        'Nearby block and vehicle data are still loading. Wait a moment or tap refresh.',
+        t
+      )
+    ));
+  } else if (hasVehicle) {
     const details = [];
     const battery = candidate.batteryPercent ?? candidate.battery;
     if (Number.isFinite(battery)) {
@@ -338,7 +399,6 @@ export function buildSharedRideSheet(doc, {
       meta.append(createEl(doc, 'p', 'v7-mobility-stats v7-mobility-num', details.join(' · ')));
     }
     const billingSource = candidate.quote ?? candidate.billing;
-    const sharedRateKind = resolveSharedRateKind(candidate);
     const billingText = candidate.shared === false
       ? tr('自有车辆 · 免费骑行', 'Owned · Free ride', t)
       : sharedRateKind
@@ -349,33 +409,58 @@ export function buildSharedRideSheet(doc, {
             ? `${formatCoins(candidate.hourlyRate)}/${tr('小时', 'hr', t)}`
             : tr('按实际计费规则结算', 'Billed at standard rate', t);
     meta.append(createEl(doc, 'p', 'v7-mobility-billing v7-mobility-num', billingText));
-  } else {
-    const nearest = candidate?.nearestVehicle ?? null;
-    if (nearest && Number.isFinite(nearest.distance)) {
-      const dirText = nearest.direction ? `${nearest.direction} · ` : '';
-      const label = nearest.label ? `${translateExisting(nearest.label, t)} ` : '';
-      meta.append(createEl(
-        doc,
-        'p',
-        'v7-mobility-hint v7-mobility-num',
-        tr(
-          `最近可用车：${label}${dirText}约 ${Math.round(nearest.distance)} 米`,
-          `Nearest vehicle: ${label}${dirText}~${Math.round(nearest.distance)} m`,
-          t
-        )
-      ));
-    } else {
-      meta.append(createEl(
-        doc,
-        'p',
-        'v7-mobility-hint',
-        tr(
-          '当前附近暂未发现可用车辆或停放点，可步行或点击刷新重新定位。',
-          'No available vehicles or docks found nearby. Walk ahead or tap refresh to re-scan.',
-          t
-        )
-      ));
+    if (isInsufficientBalance) {
+      const hintText = Number.isFinite(balance) && Number.isFinite(minStartFare)
+        ? tr(
+            `当前余额 ${formatCoins(balance)}，起步需 ${formatCoins(minStartFare)}，请先挣钱再扫码。`,
+            `Balance ${formatCoins(balance)} is below the ${formatCoins(minStartFare)} start fare.`,
+            t
+          )
+        : tr(
+            '当前余额不足以支付起步费用，可先去附近完成一单配送或打工。',
+            'Insufficient balance for the start fare. Earn coins nearby first.',
+            t
+          );
+      meta.append(createEl(doc, 'p', 'v7-mobility-hint v7-mobility-num', hintText));
     }
+  } else if (hasNearest) {
+    const dirText = nearest.direction ? `${nearest.direction} · ` : '';
+    const label = nearest.label ? `${translateExisting(nearest.label, t)} ` : '';
+    meta.append(createEl(
+      doc,
+      'p',
+      'v7-mobility-hint v7-mobility-num',
+      tr(
+        `最近可用车：${label}${dirText}约 ${Math.round(nearest.distance)} 米`,
+        `Nearest vehicle: ${label}${dirText}~${Math.round(nearest.distance)} m`,
+        t
+      )
+    ));
+    const nearestRateKind = resolveSharedRateKind(nearest);
+    const nearestBillingSource = nearest.quote ?? nearest.billing;
+    const nearestRateText = nearest.shared === false
+      ? tr('自有车辆 · 免费骑行', 'Owned · Free ride', t)
+      : nearestRateKind
+        ? describeSharedRateRule(nearestRateKind, { t, formatCoins })
+        : nearestBillingSource
+          ? describeBilling(nearestBillingSource, t)
+          : Number.isFinite(nearest.hourlyRate)
+            ? `${formatCoins(nearest.hourlyRate)}/${tr('小时', 'hr', t)}`
+            : '';
+    if (nearestRateText) {
+      meta.append(createEl(doc, 'p', 'v7-mobility-billing v7-mobility-num', nearestRateText));
+    }
+  } else {
+    meta.append(createEl(
+      doc,
+      'p',
+      'v7-mobility-hint',
+      tr(
+        '当前半径 250 米内无可用共享车辆，可步行前往主街停放点或点击刷新。',
+        'No shared vehicles within 250 m. Walk to a main-street dock or tap refresh.',
+        t
+      )
+    ));
   }
   card.append(meta);
 
@@ -385,19 +470,21 @@ export function buildSharedRideSheet(doc, {
     doc,
     'button',
     'v7-mobility-primary',
-    hasVehicle
-      ? tr('扫码骑走', 'Scan & Ride', t)
-      : canRefresh
-        ? tr('刷新附近车辆', 'Refresh Nearby Vehicles', t)
-        : tr('走近停放点或已停放的车辆再扫码。', 'Walk closer to a dock or parked vehicle to scan.', t)
+    isInsufficientBalance
+      ? tr('余额不足', 'Insufficient Balance', t)
+      : hasVehicle
+        ? tr('扫码骑走', 'Scan & Ride', t)
+        : canRefresh
+          ? tr('刷新附近车辆', 'Refresh Nearby Vehicles', t)
+          : tr('走近停放点或已停放的车辆再扫码。', 'Walk closer to a dock or parked vehicle to scan.', t)
   );
   primaryBtn.type = 'button';
   primaryBtn.dataset.mobilityAction = hasVehicle ? 'ride' : 'refresh';
-  primaryBtn.disabled = Boolean(busy);
+  primaryBtn.disabled = Boolean(busy) || isInsufficientBalance;
   if (busy) {
     primaryBtn.setAttribute('aria-busy', 'true');
   }
-  if (hasVehicle && typeof onRide === 'function') {
+  if (hasVehicle && !isInsufficientBalance && typeof onRide === 'function') {
     primaryBtn.onclick = () => {
       if (busy) return;
       onRide(candidate);

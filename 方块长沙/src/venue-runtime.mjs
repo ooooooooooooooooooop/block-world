@@ -2,10 +2,14 @@ import { getVenue, VENUES } from './venue-registry.mjs';
 import { vehicleSpec } from './vehicle-contract.mjs';
 import { createVehicleModel as buildVehicleModel } from './vehicle-models.mjs';
 import {
+  buildClerkNpcMesh,
+  buildCounterDrinkDisplay,
   createInteriorPolish,
+  createInteriorSignageTexture,
   createSharedMaterialPool,
   resolveSurfaceForFloorFinish,
 } from './venue-interior-polish.mjs';
+import { YUEFANG_MILKTEA_DISPLAY_SPEC } from './changsha-building-interiors.mjs';
 
 const domain = 'mutable-slot';
 const skin = 0.0001;
@@ -307,11 +311,80 @@ export function createVenueInstance(THREE, {
           piece('bowl-broth', x, 1.153, counterZ, 0.18, 0.013, 0.18, 0xc58e4b, { geometry: round ?? cube, surface: 'ceramic' });
         }
       }
+      if (kind === 'tea') {
+        const clerkSpec = YUEFANG_MILKTEA_DISPLAY_SPEC.clerk;
+        mountInteriorCounterShowcase({
+          counterX: -0.45,
+          counterY: 1.04,
+          counterZ,
+          wallZ: -depth / 2 + 0.19,
+          signY: 2.35,
+          clerkX: clerkSpec.offsetFromCounterM.x,
+          clerkZ: counterZ + clerkSpec.offsetFromCounterM.z,
+          clerkYaw: 0,
+        });
+      }
       piece('pickup-tray', 1.25, 1.052, counterZ, 0.76, 0.028, 0.53, dark, { surface: 'metal' });
       const tableX = width / 2 - 0.92;
       piece('side-table', tableX, 0.73, 0.9, 0.94, 0.12, 1.6, light, { solid: true, surface: 'wood' });
       piece('table-leg', tableX, 0.33, 0.9, 0.21, 0.66, 0.21, dark, { surface: 'metal' });
       polish.addContactShadow('side-table-shadow', tableX, 0.9, 1.16, 1.82, { opacity: 0.22 });
+    }
+  }
+
+  function mountInteriorCounterShowcase({
+    counterX = 0,
+    counterY = 1.04,
+    counterZ = 0,
+    wallZ = 0,
+    signY = 2.35,
+    clerkX = 0,
+    clerkZ = 0,
+    clerkYaw = 0,
+  } = {}) {
+    const identityText = `${venue.id ?? ''} ${venue.name ?? ''} ${venue.buildingName ?? ''}`;
+    const isYuefang = /yuefang|悦方/i.test(identityText);
+    const title = isYuefang
+      ? YUEFANG_MILKTEA_DISPLAY_SPEC.signboard.title
+      : (venue.name || '茶饮铺子');
+    const subtitle = isYuefang
+      ? YUEFANG_MILKTEA_DISPLAY_SPEC.signboard.subtitle
+      : '现制茶饮 · 柜台点单';
+    const items = isYuefang
+      ? YUEFANG_MILKTEA_DISPLAY_SPEC.menuItems
+      : [
+          { name: '鲜萃茶', price: '12元' },
+          { name: '招牌奶茶', price: '16元' },
+          { name: '果茶', price: '15元' },
+        ];
+
+    const clerkMesh = buildClerkNpcMesh(THREE, materialPool, {
+      x: clerkX,
+      y: 0,
+      z: clerkZ,
+      yaw: clerkYaw,
+    });
+    if (clerkMesh) root.add(clerkMesh);
+
+    const drinkDisplay = buildCounterDrinkDisplay(THREE, materialPool, {
+      x: counterX,
+      y: counterY,
+      z: counterZ,
+      count: 4,
+      spacing: 0.24,
+    });
+    if (drinkDisplay) root.add(drinkDisplay);
+
+    const signageTex = createInteriorSignageTexture(THREE, { title, subtitle, items });
+    if (signageTex && typeof THREE.PlaneGeometry === 'function' && typeof THREE.MeshBasicMaterial === 'function') {
+      const signMat = new THREE.MeshBasicMaterial({ map: signageTex });
+      const signMesh = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 1.2), signMat);
+      signMesh.name = 'interior-signboard-menu';
+      signMesh.userData.signTitle = title;
+      signMesh.userData.signSubtitle = subtitle;
+      signMesh.userData.isYuefang = isYuefang;
+      signMesh.position.set(counterX, signY, wallZ);
+      root.add(signMesh);
     }
   }
 
@@ -618,6 +691,39 @@ export function createVenueInstance(THREE, {
         );
         buildMultiRoomFixture(fixture, fx, fz, !blocksWalkway);
       }
+    }
+
+    // 5b. Mount counter showcase (clerk NPC, drink cup display, identity-aware signboard) for tea / Yuefang multi-room venues
+    const multiIdentity = `${venue.id ?? ''} ${venue.name ?? ''} ${venue.buildingName ?? ''} ${venue.archetypeId ?? ''}`;
+    if (venue.kind === 'tea' || /yuefang|悦方|tea|milk|cafe|beverage/i.test(multiIdentity)) {
+      let counterFixture = null;
+      let counterRoom = null;
+      for (const room of layout.rooms) {
+        for (const fixture of room.fixtures ?? []) {
+          if (/counter|bar|pass|pos|tea-extractor|espresso|reception|concierge|island/i.test(fixture.kind || '')) {
+            counterFixture = fixture;
+            counterRoom = room;
+            break;
+          }
+        }
+        if (counterFixture) break;
+      }
+      const targetRoom = counterRoom ?? layout.rooms[0];
+      const cx = counterFixture ? toLocalX(counterFixture.x) : toLocalX(targetRoom.bounds.x + targetRoom.bounds.width / 2);
+      const cz = counterFixture ? toLocalZ(counterFixture.z) : toLocalZ(targetRoom.bounds.z + targetRoom.bounds.depth * 0.35);
+      const cy = counterFixture ? Math.min(0.96, counterFixture.height * 0.86) + 0.07 : 1.03;
+      const roomBackWallZ = toLocalZ(targetRoom.bounds.z) + 0.2;
+      const clerkSpec = YUEFANG_MILKTEA_DISPLAY_SPEC.clerk;
+      mountInteriorCounterShowcase({
+        counterX: cx,
+        counterY: cy,
+        counterZ: cz,
+        wallZ: Math.min(roomBackWallZ, cz - 0.6),
+        signY: Math.min(targetRoom.floorHeightM - 0.65, 2.35),
+        clerkX: cx + clerkSpec.offsetFromCounterM.x,
+        clerkZ: cz + clerkSpec.offsetFromCounterM.z,
+        clerkYaw: 0,
+      });
     }
 
     // 6. Soft ambient lighting only (strictly 0 PointLight)

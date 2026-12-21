@@ -63,7 +63,7 @@ export function createBudgetedChunkStreaming({
     active.delete(task);
   }
   return {
-    request(key, explicit = false) {
+    request(key, explicit = false, { replace = false } = {}) {
       const source = sources[key];
       if (!source) return Promise.resolve(null);
       const rank = rankFor(key, explicit);
@@ -89,7 +89,7 @@ export function createBudgetedChunkStreaming({
         const [payload] = await Promise.all([data, dependency]);
         task.phase = 'building';
         return payload;
-      }, { priority: rank }).catch(error => {
+      }, { priority: rank, replace }).catch(error => {
         if (error.name !== 'AbortError') onError?.(key, error, task.phase);
         return null;
       }).finally(() => {

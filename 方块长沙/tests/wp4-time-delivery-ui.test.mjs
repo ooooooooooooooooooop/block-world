@@ -395,7 +395,7 @@ test('delivery HUD sorts cross-district pickup distances for Wuyi Square and Du 
   delivery = { loading: false, offers: makeOffers(dufu) };
   hud.update(dufu);
   const dufuOrder = [...get('delivery-offers').innerHTML.matchAll(/data-delivery-route="([^"]+)"/g)].map(m => m[1]);
-  assert.equal(dufuOrder[0], 'yichang-street');
+  assert.equal(dufuOrder[0], 'pozi-walk-starter');
   hud.dispose();
 });
 

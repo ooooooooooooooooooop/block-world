@@ -251,26 +251,43 @@ export function mountVehicleComparison(container, { onLocate, selection, onChang
     ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[char]);
   const options = Object.values(VEHICLE_CATALOG).map(({ id, name }) =>
     `<option value="${id}">${escape(t(name))}</option>`).join('');
-  container.innerHTML = `<section class="phone-vehicle-compare">
-    <h3>${escape(t('双车参数对比'))}</h3>
-    <div class="phone-compare-pickers">
-      <label>${escape(t('车辆 A'))}<select data-compare-a>${options}</select></label>
-      <label>${escape(t('车辆 B'))}<select data-compare-b>${options}</select></label>
-    </div>
-    <div data-compare-result></div>
-    <p class="phone-compare-note">${escape(t('购车、租车和试驾均在对应门店办理。'))}</p>
-  </section>`;
-  const left = container.querySelector('[data-compare-a]');
-  const right = container.querySelector('[data-compare-b]');
-  const result = container.querySelector('[data-compare-result]');
-  left.value = selection?.a ?? 'supercar';
-  right.value = selection?.b ?? 'luxury-sedan';
   const number = new Intl.NumberFormat(getLocale(), { maximumFractionDigits: 2 });
   const display = (value, unit) => unit === '¥' ? '¥' + number.format(value) :
     number.format(unit === '%' ? value * 100 : value) + unit;
   const powertrains = { pedal:'人力', electric:'纯电', 'gas-cvt':'燃油无级变速',
     hybrid:'混合动力', 'sport-high-rev':'高转速燃油' };
   const steering = { lean:'倾身转向', trike:'三轮转向', ackermann:'阿克曼转向' };
+  const catalogCards = Object.values(VEHICLE_CATALOG).map(car => {
+    const typeLabel = escape(t(powertrains[car.powertrain] ?? car.powertrain ?? ''));
+    const buyPrice = car.purchasePrice > 0 ? display(car.purchasePrice, '¥') : escape(t('不可购买'));
+    const rentPrice = car.dailyRent > 0 ? `${display(car.dailyRent, '¥')}/${escape(t('天'))}` : escape(t('仅售'));
+    const shopBtn = car.shopId
+      ? `<button type="button" data-compare-shop="${car.shopId}">${escape(t('前往门店'))}</button>`
+      : '';
+    return `<article class="phone-dealer-card" data-dealer-vehicle="${car.id}">
+      <div class="phone-dealer-card-head"><strong>${escape(t(car.name))}</strong><span>${typeLabel}</span></div>
+      <div class="phone-dealer-card-prices"><span>${escape(t('购车'))} ${buyPrice}</span><span>${escape(t('日租'))} ${rentPrice}</span></div>
+      <div class="phone-dealer-card-actions">${shopBtn}</div>
+    </article>`;
+  }).join('');
+  container.innerHTML = `<section class="phone-vehicle-compare">
+    <h3>${escape(t('在售车型浏览'))}</h3>
+    <p class="phone-compare-note">${escape(t('以下为 1:1 长沙真实参考价；购车、租车和试驾均在对应门店办理。'))}</p>
+    <div class="phone-dealer-catalog" data-dealer-catalog>${catalogCards}</div>
+    <details class="phone-compare-details">
+      <summary>${escape(t('双车参数对比'))}</summary>
+      <div class="phone-compare-pickers">
+        <label>${escape(t('车辆 A'))}<select data-compare-a>${options}</select></label>
+        <label>${escape(t('车辆 B'))}<select data-compare-b>${options}</select></label>
+      </div>
+      <div data-compare-result></div>
+    </details>
+  </section>`;
+  const left = container.querySelector('[data-compare-a]');
+  const right = container.querySelector('[data-compare-b]');
+  const result = container.querySelector('[data-compare-result]');
+  left.value = selection?.a ?? 'supercar';
+  right.value = selection?.b ?? 'luxury-sedan';
   const textRow = (label, a, b) => `<tr><th scope="row">${escape(t(label))}</th><td>${a}</td><td>${b}</td><td>—</td></tr>`;
   function render() {
     const { a, b, metrics } = compareVehicles(left.value, right.value);
@@ -297,7 +314,7 @@ export function mountVehicleComparison(container, { onLocate, selection, onChang
     onChange?.({ a:left.value, b:right.value });
     render();
   };
-  result.onclick = event => {
+  container.onclick = event => {
     const button = event.target.closest('[data-compare-shop]');
     if (button) onLocate?.(button.dataset.compareShop);
   };

@@ -139,8 +139,11 @@ const isNearNoodleShop=(...args)=>_noodleShopMod?.isNearNoodleShop?.(...args)??f
 const isNearMilkTeaShop=(...args)=>_milkTeaMod?.isNearMilkTeaShop?.(...args)??false;
 const createFoodPurchaseHandoff=(...args)=>_foodPurchaseHandoffMod?.createFoodPurchaseHandoff?.(...args);
 const applyCameraFilterToImageData=(...args)=>_phoneAppFeaturesMod?.applyCameraFilterToImageData?.(...args);
-const cameraFilterLabel=(...args)=>_phoneAppFeaturesMod?.cameraFilterLabel?.(...args)??'';
-const getAvailableCameraFilters=(...args)=>_phoneAppFeaturesMod?.getAvailableCameraFilters?.(...args)??[];
+const cameraFilterLabel=(...args)=>_phoneAppFeaturesMod?.cameraFilterLabel?.(...args)??(args[0]==='natural'?'原图自然':'');
+const getAvailableCameraFilters=(...args)=>{
+  const list=_phoneAppFeaturesMod?.getAvailableCameraFilters?.(...args);
+  return Array.isArray(list)&&list.length?list:['natural'];
+};
 const resolveSplitViewState=(...args)=>_phoneAppFeaturesMod?.resolveSplitViewState?.(...args)??{ok:false,splitView:null};
 const createDialoguePicker=(...args)=>_npcDialogueMod?.createDialoguePicker?.(...args)??null;
 const representativeDialogue=(...args)=>_npcDialogueMod?.representativeDialogue?.(...args)??null;
@@ -225,6 +228,7 @@ function hydrateGameplayRuntime(rt){
   }
   _foodPurchaseHandoffMod=rt.foodPurchaseHandoff;
   _phoneAppFeaturesMod=rt.phoneAppFeatures;
+  syncPhoneCameraControl();
   _npcDialogueMod=rt.npcDialogue;DIALOGUE_ZONE_LABELS=rt.npcDialogue?.DIALOGUE_ZONE_LABELS??{};
   if(!dialoguePicker&&_npcDialogueMod?.createDialoguePicker){dialoguePicker=_npcDialogueMod.createDialoguePicker(npcDialoguesV2,npcDialogues,{useLocalFallback:true});}
   _economyStoreMod=rt.economyStore;
@@ -1837,6 +1841,9 @@ function bindSmartphone(listen){
           sharedTransition=reportScooterResult(settleSharedScooter(liveRide,sharedEndAt))
             .finally(()=>{sharedTransition=undefined;});
         };
+        const balance=Number.isFinite(phoneEconomy?.balance)?phoneEconomy.balance:null;
+        const worldHydrated=typeof world.isSpawnChunkHydrated==='function'?world.isSpawnChunkHydrated()===true:true;
+        const loaded=worldHydrated&&typeof world.getStreetPlayState==='function'&&typeof world.getNearestVehicle==='function';
         const sheet=buildSharedRideSheet(document,{
           candidate,
           nearShop:nearVehicleShop(),
@@ -1845,6 +1852,8 @@ function bindSmartphone(listen){
           sharedRide,
           nowMs,
           busy:Boolean(sharedTransition),
+          loaded,
+          balance,
           onPark,
           t,
           onRide:()=>{clearSharedRideMeterTimer();closePhone();void toggleRide();},
@@ -3108,6 +3117,7 @@ function enterPhoto({companionId=null,view=world?.getStreetPlayState?.().held?'s
   if(hudPresenter)hudPresenter.present({photography:true},performance.now());
   else hud?.updateBuildingPlate?.(null);
   $('photo-weather').value=currentWeather;$('photo-time').value='custom';$('photo-view').value=view;
+  syncPhoneCameraControl();
   syncPhotoHour(world.getClockState().hour);
   const companionName=npcConversation?.dialogue?.role||npcConversation?.persona?.role||npcConversation?.name||t('路人');
   $('photo-context').textContent=companionId?message`与${companionName}合影`:t('摄影模式');
@@ -5242,8 +5252,10 @@ function streetAction(action,value){
           if(kind==='fashion'||kind==='barber')openAppearanceShop(serviceId);
           else{
             showPanel('shop-panel');
-            if(kind==='tea'||kind==='noodles')void economyUi.handleAction('open-food',kind==='tea'?'milk-tea':kind);
-            else economyUi.focusDealership?.();
+            if(kind==='tea'||kind==='noodles'||kind==='shop'||portal.venue.archetypeId==='shop-milktea-bar'){
+              const foodKind=kind==='noodles'?'noodles':'milk-tea';
+              void economyUi.handleAction('open-food',foodKind);
+            }else economyUi.focusDealership?.();
           }
         }
       }

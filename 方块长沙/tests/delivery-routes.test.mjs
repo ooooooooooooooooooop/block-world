@@ -17,14 +17,18 @@ const pose = (x, z, distanceRidden, {mode = 'ride', speed = 4, stopReason = null
   ({x, y, z, mobility:{mode,speed,stopReason,distanceRidden}});
 
 test('delivery routes expose bounded rewards and ledger IDs with source anchors', () => {
-  assert.equal(DELIVERY_ROUTES.length, 6);
+  assert.equal(DELIVERY_ROUTES.length, 8);
   assert.equal(new Set(DELIVERY_ROUTES.map(route => route.routeId)).size, DELIVERY_ROUTES.length);
   assert.equal(new Set(DELIVERY_ROUTES.flatMap(route => route.roadIds)).size, DELIVERY_ROUTES.length);
-  for (const id of ['fuqing-street', 'yichang-street', 'xuetangpo-road']) assert.ok(getDeliveryRoute(id), id);
+  for (const id of ['wuyi-walk-starter', 'pozi-walk-starter', 'fuqing-street', 'yichang-street', 'xuetangpo-road']) assert.ok(getDeliveryRoute(id), id);
   assert.ok(DELIVERY_ROUTES.some(route => route.chunkKeys.length > 1));
   for (const route of DELIVERY_ROUTES) {
     assert.equal(getDeliveryRoute(route.routeId), route);
-    assert.ok(route.reward >= 45 && route.reward <= 80);
+    if (route.walkable) {
+      assert.ok(route.reward >= 5 && route.reward <= 12, route.routeId);
+    } else {
+      assert.ok(route.reward >= 45 && route.reward <= 80, route.routeId);
+    }
     assert.deepEqual(route.sourceNodeIds, [route.pickup, ...route.checkpoints].map(zone => zone.sourceNodeId));
     assert.equal(new Set(route.checkpoints.map(zone => zone.id)).size, route.checkpoints.length);
     assert.ok(Date.parse(route.verifiedAt) > 0);
@@ -145,4 +149,80 @@ test('stationary input, walk, resets, jumps, missing chunks and wall time earn n
   progress.sample(pose(3.8,0,910), 50);
   progress.sample(pose(4,0,910.2), 50);
   assert.equal(progress.getAdvanceInput().checkpointId, 'turn');
+});
+
+test('wuyi and pozi spawns have nearby walkable starter deliveries with full walk settlement and idempotency', () => {
+  const wuyiSpawn = {x:-2863.980269607032, z:124.30498019312871};
+  const poziSpawn = {x:-3094.543, z:723.84};
+
+  const wuyiStarter = getDeliveryRoute('wuyi-walk-starter');
+  const poziStarter = getDeliveryRoute('pozi-walk-starter');
+  assert.ok(wuyiStarter?.walkable);
+  assert.ok(poziStarter?.walkable);
+
+  const wuyiDist = Math.hypot(wuyiStarter.pickup.x - wuyiSpawn.x, wuyiStarter.pickup.z - wuyiSpawn.z);
+  const poziDist = Math.hypot(poziStarter.pickup.x - poziSpawn.x, poziStarter.pickup.z - poziSpawn.z);
+  assert.ok(wuyiDist <= 120, `wuyi pickup too far: ${wuyiDist}`);
+  assert.ok(poziDist <= 120, `pozi pickup too far: ${poziDist}`);
+  assert.ok(wuyiStarter.length >= 100 && wuyiStarter.length <= 250);
+  assert.ok(poziStarter.length >= 100 && poziStarter.length <= 250);
+
+  // Zero-yuan foot pickup works without any vehicle.
+  assert.deepEqual(
+    qualifyDeliveryPickup(wuyiStarter, wuyiStarter.pickup, 'walk-run-1', {vehicleKind:'foot'}),
+    {operationId:'walk-run-1', routeId:'wuyi-walk-starter'},
+  );
+  assert.deepEqual(
+    qualifyDeliveryPickup(poziStarter, poziStarter.pickup, 'walk-run-2', {vehicleKind:'foot'}),
+    {operationId:'walk-run-2', routeId:'pozi-walk-starter'},
+  );
+
+  // Full walk lifecycle: pickup -> mid-street -> handoff -> pause -> settle once.
+  const ledger = {getRoute:id => getDeliveryRoute(id)};
+  let state = createEconomyState();
+  let began = beginDelivery(state, {operationId:'walk-run-1', routeId:wuyiStarter.routeId}, ledger);
+  assert.ok(began.ok, began.code);
+  const progress = createDeliveryProgress(wuyiStarter, began.snapshot.delivery);
+  Object.assign(ledger, {verifyCheckpoint:progress.verifyCheckpoint, canComplete:progress.canComplete});
+
+  const walkSegment = (from, to, steps) => {
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      progress.sample({
+        x: from.x + (to.x - from.x) * t,
+        y: from.y + (to.y - from.y) * t,
+        z: from.z + (to.z - from.z) * t,
+        mobility: {mode:'walk', speed:1.4, stopReason:null, distanceRidden:0},
+      }, 100, 'foot');
+    }
+  };
+  walkSegment(wuyiStarter.pickup, wuyiStarter.checkpoints[0], 680);
+  const midPending = progress.getAdvanceInput();
+  assert.equal(midPending?.checkpointId, 'mid-street');
+  let adv = advanceDelivery(began.snapshot, midPending, ledger);
+  assert.ok(adv.ok, adv.code);
+  assert.ok(progress.acknowledge(adv.snapshot.delivery));
+
+  walkSegment(wuyiStarter.checkpoints[0], wuyiStarter.checkpoints[1], 320);
+  const endPending = progress.getAdvanceInput();
+  assert.equal(endPending?.checkpointId, 'handoff');
+  adv = advanceDelivery(adv.snapshot, endPending, ledger);
+  assert.ok(adv.ok, adv.code);
+  assert.ok(progress.acknowledge(adv.snapshot.delivery));
+
+  // Pause at handoff zone for PARK_MS (600ms).
+  const end = wuyiStarter.checkpoints[1];
+  for (let i = 0; i < 6; i++) {
+    progress.sample({x:end.x, y:end.y, z:end.z, mobility:{mode:'walk', speed:0, stopReason:null, distanceRidden:0}}, 100, 'foot');
+  }
+  const complete = progress.getCompleteInput();
+  assert.ok(complete);
+  const paid = completeDelivery(adv.snapshot, complete, ledger);
+  assert.ok(paid.ok, paid.code);
+  assert.equal(paid.snapshot.balance, wuyiStarter.reward);
+
+  // Duplicate settlement must be rejected and balance unchanged.
+  const dup = completeDelivery(paid.snapshot, complete, ledger);
+  assert.equal(dup.ok, false);
+  assert.equal(paid.snapshot.balance, wuyiStarter.reward);
 });

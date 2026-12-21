@@ -41,6 +41,18 @@ export function compoundAirClearances(entry){
  const x=entry.originX,z=entry.originZ,size=entry.terrain.size;
  return COMPOUND_BINDINGS.flatMap(s=>s.extras.filter(e=>e.kind==='gondola-span').flatMap((e,j)=>e.points.slice(1).map((to,i)=>({id:s.id+':air:'+j+':'+i,objectId:s.objectId,source:s.source,from:e.points[i],to,width:5.6,below:4.1,above:.3})))).filter(c=>Math.max(c.from[0],c.to[0])+12>=x&&Math.min(c.from[0],c.to[0])-12<x+size&&Math.max(c.from[2],c.to[2])+12>=z&&Math.min(c.from[2],c.to[2])-12<z+size);
 }
+function withGroundedRoofSupports(site){
+ if(site.id!=='academy-hexi'||!Array.isArray(site.roofs)||site.roofs.length<2)return site;
+ const centerRoof=site.roofs[1],ring=centerRoof?.region?.polygon;
+ if(!Array.isArray(ring)||ring.length<4)return site;
+ const verts=ring.slice(0,4),cx=verts.reduce((a,p)=>a+p[0],0)/4,cz=verts.reduce((a,p)=>a+p[1],0)/4;
+ const existing=site.columns??[],inset=0.82;
+ const added=verts.map(([x,z])=>{
+  const dx=x-cx,dz=z-cz,len=Math.hypot(dx,dz)||1,scale=Math.max(0.5,(len-inset)/len);
+  return{point:[cx+dx*scale,cz+dz*scale],from:site.baseY,to:centerRoof.from,radius:0.22};
+ }).filter(c=>!existing.some(e=>Math.hypot(e.point[0]-c.point[0],e.point[1]-c.point[1])<0.6));
+ return added.length?{...site,columns:[...existing,...added]}:site;
+}
 export function compoundSitesForEntry(entry){
  if(!hasScenicCompoundOverlap(entry))return[];
  if(!isScenicCompoundsLoaded()){
@@ -48,7 +60,7 @@ export function compoundSitesForEntry(entry){
   return[];
  }
  const size=entry.terrain.size,x0=entry.originX,z0=entry.originZ;
- return COMPOUND_BINDINGS.filter(s=>s.sourceBounds[0]-4<x0+size&&s.sourceBounds[2]+4>x0&&s.sourceBounds[1]-4<z0+size&&s.sourceBounds[3]+4>z0).map(s=>({...s,renderOwner:s.owner===entry.key,appearance:{palette:s.palette},levels:compoundLevels(s).levels,platform:{region:s.sourceRegion,mountY:s.baseY-.18,topY:s.baseY,bottomY:Math.min(...s.floors.map(f=>f.bottom))}}));
+ return COMPOUND_BINDINGS.filter(s=>s.sourceBounds[0]-4<x0+size&&s.sourceBounds[2]+4>x0&&s.sourceBounds[1]-4<z0+size&&s.sourceBounds[3]+4>z0).map(s=>{const grounded=withGroundedRoofSupports(s);return{...grounded,renderOwner:grounded.owner===entry.key,appearance:{palette:grounded.palette},levels:compoundLevels(grounded).levels,platform:{region:grounded.sourceRegion,mountY:grounded.baseY-.18,topY:grounded.baseY,bottomY:Math.min(...grounded.floors.map(f=>f.bottom))}};});
 }
 export function compoundGroundCuts(site){
  const cuts=site.floors.filter(f=>f.groundConnection!=='elevated').flatMap(f=>f.regions.map((r,i)=>({id:site.id+':'+f.id+':ground:'+i,...r,layers:['ground'],source:site.source,objectId:site.objectId,role:'source-compound-floor-replacement',estimated:true})));

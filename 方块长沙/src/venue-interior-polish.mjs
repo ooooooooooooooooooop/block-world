@@ -329,3 +329,142 @@ export function createInteriorPolish(THREE, {
     dispose,
   });
 }
+
+export const DEFAULT_MILKTEA_MENU_ITEMS = Object.freeze([
+  Object.freeze({ id: 'yuanyang-milktea', name: '幽兰拿铁', price: 16 }),
+  Object.freeze({ id: 'shengsheng-wulong', name: '声声乌龙', price: 15 }),
+  Object.freeze({ id: 'guifang-longjing', name: '桂花弄', price: 16 }),
+  Object.freeze({ id: 'mango-pomelo', name: '杨枝甘露', price: 18 }),
+]);
+
+export function createInteriorSignageTexture(THREE, {
+  title = '悦方茶饮铺',
+  subtitle = '现萃原叶 · 1:1长沙物价',
+  items = DEFAULT_MILKTEA_MENU_ITEMS,
+  bgColor = '#2b211b',
+  textColor = '#f7ecd8',
+  accentColor = '#d49a5a',
+  width = 512,
+  height = 256,
+} = {}) {
+  if (typeof THREE?.CanvasTexture !== 'function') return null;
+  if (typeof globalThis.document?.createElement !== 'function') return null;
+  try {
+    const canvas = globalThis.document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+
+    ctx.fillStyle = bgColor;
+    ctx.fillRect(0, 0, width, height);
+    ctx.strokeStyle = accentColor;
+    ctx.lineWidth = 8;
+    ctx.strokeRect(10, 10, width - 20, height - 20);
+
+    ctx.fillStyle = accentColor;
+    ctx.font = 'bold 34px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(title, width / 2, 54);
+
+    ctx.fillStyle = textColor;
+    ctx.font = '18px sans-serif';
+    ctx.fillText(subtitle, width / 2, 84);
+
+    ctx.textAlign = 'left';
+    ctx.font = 'bold 20px sans-serif';
+    const list = Array.isArray(items) ? items.slice(0, 4) : [];
+    list.forEach((item, idx) => {
+      const col = idx % 2;
+      const row = Math.floor(idx / 2);
+      const x = col === 0 ? 44 : width / 2 + 16;
+      const y = 136 + row * 48;
+      ctx.fillStyle = textColor;
+      ctx.fillText(String(item.name ?? ''), x, y);
+      ctx.fillStyle = accentColor;
+      ctx.fillText(`¥${item.price ?? 0}`, x + 132, y);
+    });
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.needsUpdate = true;
+    return tex;
+  } catch {
+    return null;
+  }
+}
+
+export function buildClerkNpcMesh(THREE, materialPool, {
+  x = 0,
+  y = 0,
+  z = 0,
+  yaw = 0,
+  shirtColor = 0xc97b42,
+  apronColor = 0xf2ece1,
+  skinColor = 0xd89a73,
+  hairColor = 0x2a2320,
+} = {}) {
+  if (typeof THREE?.Group !== 'function' || typeof THREE?.BoxGeometry !== 'function' || typeof THREE?.Mesh !== 'function') {
+    return null;
+  }
+  const group = new THREE.Group();
+  group.name = 'interior-clerk-npc';
+  group.position.set(x, y, z);
+  group.rotation.y = yaw;
+  const cube = new THREE.BoxGeometry(1, 1, 1);
+
+  const addPart = (name, px, py, pz, w, h, d, color, surface) => {
+    const mat = materialPool.get(color, { surface });
+    const mesh = new THREE.Mesh(cube, mat);
+    mesh.name = name;
+    mesh.position.set(px, py, pz);
+    mesh.scale.set(w, h, d);
+    group.add(mesh);
+    return mesh;
+  };
+
+  addPart('clerk-torso', 0, 1.05, 0, 0.46, 0.58, 0.26, shirtColor, 'fabric');
+  addPart('clerk-apron', 0, 0.92, 0.14, 0.36, 0.56, 0.03, apronColor, 'fabric');
+  addPart('clerk-head', 0, 1.52, 0, 0.28, 0.30, 0.25, skinColor, 'matte');
+  addPart('clerk-cap', 0, 1.69, 0.02, 0.30, 0.09, 0.30, shirtColor, 'fabric');
+  addPart('clerk-hair', 0, 1.58, -0.09, 0.29, 0.18, 0.10, hairColor, 'matte');
+  addPart('clerk-arm-l', -0.29, 1.04, 0.02, 0.12, 0.46, 0.14, shirtColor, 'fabric');
+  addPart('clerk-arm-r', 0.29, 1.04, 0.06, 0.12, 0.46, 0.14, shirtColor, 'fabric');
+  return group;
+}
+
+export function buildCounterDrinkDisplay(THREE, materialPool, {
+  x = 0,
+  y = 1.04,
+  z = 0,
+  count = 4,
+  spacing = 0.24,
+} = {}) {
+  if (typeof THREE?.Group !== 'function' || typeof THREE?.BoxGeometry !== 'function' || typeof THREE?.Mesh !== 'function') {
+    return null;
+  }
+  const group = new THREE.Group();
+  group.name = 'counter-drink-display';
+  group.position.set(x, y, z);
+  const geom = typeof THREE.CylinderGeometry === 'function'
+    ? new THREE.CylinderGeometry(0.065, 0.052, 0.17, 10)
+    : new THREE.BoxGeometry(0.11, 0.17, 0.11);
+  const lidGeom = typeof THREE.CylinderGeometry === 'function'
+    ? new THREE.CylinderGeometry(0.068, 0.068, 0.022, 10)
+    : new THREE.BoxGeometry(0.12, 0.022, 0.12);
+  const cupColors = [0xd8c39e, 0xc78f5f, 0xe8d9be, 0xb8865c];
+  const startX = -((count - 1) * spacing) / 2;
+
+  for (let i = 0; i < count; i += 1) {
+    const cx = startX + i * spacing;
+    const cup = new THREE.Mesh(geom, materialPool.get(cupColors[i % cupColors.length], { surface: 'ceramic' }));
+    cup.name = `display-cup-${i}`;
+    cup.position.set(cx, 0.085, 0);
+    group.add(cup);
+
+    const lid = new THREE.Mesh(lidGeom, materialPool.get(0xf2ece1, { surface: 'ceramic' }));
+    lid.name = `display-cup-lid-${i}`;
+    lid.position.set(cx, 0.18, 0);
+    group.add(lid);
+  }
+  return group;
+}

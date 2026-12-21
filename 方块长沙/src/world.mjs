@@ -4543,10 +4543,10 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
 
   function loadChunkKey(key,explicit=false) {
     const entry=entries.get(key);
+    let replace=false;
     if(entry){
       if((entry.welcomeLite&&!welcomePreview)||isStaleScenicChunk(entry)){
-        if(frameScheduler)void Promise.resolve(inflight.retire(key)).catch(()=>{});
-        else detachChunk(entry);
+        replace=true;
       }else{
         entry.lastUsed=performance.now();
         return Promise.resolve(entry);
@@ -4559,7 +4559,9 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     if(WUYI_DISTRICT_CHUNKS.has(key)&&!realWuyiKit&&(!welcomePreview||inWuyi(player.x,player.z))){
       void ensureWuyiKitLoaded().catch(()=>{});
     }
-    return inflight.request(key,explicit);
+    return frameScheduler&&replace
+      ? inflight.request(key,explicit,{replace:true})
+      : inflight.request(key,explicit);
   }
 
   function pumpStreaming(deadline){
@@ -5113,6 +5115,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   }
 
   function publishChunk(key,entry,trackResource){
+    const previousEntry=entries.get(key);
     const previousGrading=gradingModels.get(key);
     try{
       if(entry.preparedBindings){
@@ -5161,6 +5164,9 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         entry.streetCornersMounted=true;
       }
       artLayerHost.onChunkLoaded({ key, entry });
+      if(previousEntry&&previousEntry!==entry){
+        detachChunk(previousEntry);
+      }
     }catch(error){
       if(gradingModels.get(key)!==previousGrading){
         if(previousGrading)gradingModels.set(key,previousGrading);else gradingModels.delete(key);
@@ -5336,22 +5342,28 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   }
 
   function detachChunk(entry){
+    const isCurrent=entries.get(entry.key)===entry;
     frameScheduler?.cancelTask(entry);
-    if(streetSeat?.chunkKey===entry.key||streetSpot&&keyAt(streetSpot.x,streetSpot.z)===entry.key)exitStreetPlay();
-    else if(fishingCast&&keyAt(fishingCast.water.x,fishingCast.water.z)===entry.key)cancelFishing();
-    seats.releaseChunk(entry.key);
-    streetToys.releaseChunk(entry.key);
-    streetLife.releaseChunk(entry.key);
-    emotePisBridge.unmountChunkTransit(entry.key);
-    pendingStreetCornerChunks.delete(entry);
-    entry.streetCornersMounted=false;
-    streetCorners?.release(entry);
-    if (!disposed) artLayerHost.onChunkDisposed(entry.key);
-    traffic.unregister(entry.key);
-    contactShadows.unregister(entry.key);
+    if(isCurrent){
+      if(streetSeat?.chunkKey===entry.key||streetSpot&&keyAt(streetSpot.x,streetSpot.z)===entry.key)exitStreetPlay();
+      else if(fishingCast&&keyAt(fishingCast.water.x,fishingCast.water.z)===entry.key)cancelFishing();
+      seats.releaseChunk(entry.key);
+      streetToys.releaseChunk(entry.key);
+      streetLife.releaseChunk(entry.key);
+      emotePisBridge.unmountChunkTransit(entry.key);
+      pendingStreetCornerChunks.delete(entry);
+      entry.streetCornersMounted=false;
+      streetCorners?.release(entry);
+      if (!disposed) artLayerHost.onChunkDisposed(entry.key);
+      traffic.unregister(entry.key);
+      contactShadows.unregister(entry.key);
+    }else{
+      pendingStreetCornerChunks.delete(entry);
+      entry.streetCornersMounted=false;
+    }
     renderPages.removeOwner(entry);
     if(!frameScheduler)renderPages.commitDirtyPages();
-    independentShells.delete(entry.key);
+    if(isCurrent)independentShells.delete(entry.key);
     let pagesReleased=false;
     renderPages.afterLastPage(entry,()=>{
       for(const geometry of entry.pooledGeometries??[])resourcePool.release('geometry',geometry.uuid,{owner:entry});
@@ -5359,15 +5371,21 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       pagesReleased=true;
     });
     residentGeometryBytes-=entry.geometryBytes??0;
-    ownedTextureBytes.delete(entry.key);
-    entries.delete(entry.key);if(entry.key===spawnCameraWarmupKey)cancelSpawnCameraWarmup();atmosphereController.removeChunkWaterBounds(entry.key);spatialRevision++;walkingGraphCache=null;lightEmittersDirty=true;shadowDirty=true;
-    if(entry.key===welcomeDirectorConfig.mobileSkylineChunk&&!disposed&&mobileWelcomeSkylineState.status==='loaded'){
-      mobileWelcomeSkylineState.status='idle';
-      mobileWelcomeSkylineState.nextRetryAt=0;
+    if(isCurrent){
+      ownedTextureBytes.delete(entry.key);
+      entries.delete(entry.key);if(entry.key===spawnCameraWarmupKey)cancelSpawnCameraWarmup();atmosphereController.removeChunkWaterBounds(entry.key);spatialRevision++;walkingGraphCache=null;lightEmittersDirty=true;shadowDirty=true;
+      if(entry.key===welcomeDirectorConfig.mobileSkylineChunk&&!disposed&&mobileWelcomeSkylineState.status==='loaded'){
+        mobileWelcomeSkylineState.status='idle';
+        mobileWelcomeSkylineState.nextRetryAt=0;
+      }
+      metroNightGlowUpdaters.delete(entry.key);
     }
-    metroNightGlowUpdaters.delete(entry.key);
     disposePreMergeWalkSurfaces(entry);
-    entry.ambienceRegions?.dispose();entry.walkSurfaceIndex?.dispose();buildingDirectory.evictChunk(entry.key);placeBindings.release(entry.key);wuyiKit.releaseEntry(entry);sourceModelKit.releaseEntry(entry);nonGeoPropKit.releaseEntry(entry);worldRoot.remove(entry.group);
+    entry.ambienceRegions?.dispose();entry.walkSurfaceIndex?.dispose();
+    if(isCurrent){
+      buildingDirectory.evictChunk(entry.key);placeBindings.release(entry.key);wuyiKit.releaseEntry(entry);sourceModelKit.releaseEntry(entry);nonGeoPropKit.releaseEntry(entry);
+    }
+    worldRoot.remove(entry.group);
     if(!frameScheduler||!entry.pipelineResources)disposeTree(entry.group,(_kind,id,release)=>{
       if(!entry.pipelineResources?.has(id)&&!entry.pooledGeometries?.has(id))release();
     });
@@ -5378,7 +5396,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     entry.cameraOccluders?.splice(0);
     if(!frameScheduler)entry.group.clear();
     entry.siteGrading?.clearSamples();
-    for(let i=npcs.length-1;i>=0;i--)if(npcs[i].entryKey===entry.key)parkNpc(i);
+    if(isCurrent)for(let i=npcs.length-1;i>=0;i--)if(npcs[i].entryKey===entry.key)parkNpc(i);
     return ()=>pagesReleased;
   }
 
@@ -5963,8 +5981,10 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     const {instance,position}=venues;
     if(instance){
       const venue=getVenue(instance.venueId)??activeVenueSpec,station=instance.findStation(position);
-      return {venue,inside:true,position,station,atExit:Math.hypot(position.x-instance.entrance.x,
-        position.z-instance.entrance.z)<=1.4};
+      const exitDist=Math.hypot(position.x-instance.entrance.x,position.z-instance.entrance.z);
+      const stationDist=station?.position?Math.hypot(position.x-station.position.x,position.z-station.position.z):Infinity;
+      const atStation=Boolean(station)&&stationDist<=exitDist;
+      return {venue,inside:true,position,station:atStation?station:null,atExit:exitDist<=1.4&&!atStation};
     }
     const at={x:player.x,y:player.groundY,z:player.z};
     const venue=findNearbyStaticVenue(at);
@@ -5987,9 +6007,48 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     }
   }
 
+  function clampIndoorCameraPosition(pos,venue,clearance=0.28){
+    const safeClearance=Math.max(0.18,Number.isFinite(clearance)?clearance:0.28);
+    let x=finite(pos?.x)?pos.x:0;
+    let z=finite(pos?.z)?pos.z:0;
+    const layout=venue?.roomLayout;
+    const width=layout?.footprint?.widthM??venue?.interior?.width??0;
+    const depth=layout?.footprint?.depthM??venue?.interior?.depth??0;
+    if(width>safeClearance*2&&depth>safeClearance*2){
+      const halfW=width/2-safeClearance;
+      const halfD=depth/2-safeClearance;
+      x=clamp(x,-halfW,halfW);
+      z=clamp(z,-halfD,halfD);
+      const rooms=Array.isArray(layout?.rooms)?layout.rooms:[];
+      if(rooms.length){
+        const rawX=pos.x+width/2,rawZ=pos.z+depth/2;
+        const room=rooms.find(r=>r?.bounds&&rawX>=r.bounds.x-0.05&&rawX<=r.bounds.x+r.bounds.width+0.05&&rawZ>=r.bounds.z-0.05&&rawZ<=r.bounds.z+r.bounds.depth+0.05);
+        if(room?.bounds&&room.bounds.width>safeClearance*2&&room.bounds.depth>safeClearance*2){
+          const minX=room.bounds.x+safeClearance-width/2;
+          const maxX=room.bounds.x+room.bounds.width-safeClearance-width/2;
+          const minZ=room.bounds.z+safeClearance-depth/2;
+          const maxZ=room.bounds.z+room.bounds.depth-safeClearance-depth/2;
+          x=clamp(x,minX,maxX);
+          z=clamp(z,minZ,maxZ);
+        }
+      }
+    }
+    return {x,z};
+  }
+
+  let venueCamOffsetX=0,venueCamOffsetZ=0;
   function syncVenueCamera(){
     const {x,y,z}=venues.position;
-    venueCamera.position.set(x,y+1.58,z);
+    const activeVenue=getVenue(venues.instance?.venueId)??activeVenueSpec;
+    const clamped=clampIndoorCameraPosition({x,z},activeVenue,0.28);
+    const targetOX=clamped.x-x;
+    const targetOZ=clamped.z-z;
+    // Clamp immediately when pressed toward a wall; smoothly recover when moving away.
+    const blendX=Math.abs(targetOX)>Math.abs(venueCamOffsetX)?1:0.25;
+    const blendZ=Math.abs(targetOZ)>Math.abs(venueCamOffsetZ)?1:0.25;
+    venueCamOffsetX+=(targetOX-venueCamOffsetX)*blendX;
+    venueCamOffsetZ+=(targetOZ-venueCamOffsetZ)*blendZ;
+    venueCamera.position.set(x+venueCamOffsetX,y+1.58,z+venueCamOffsetZ);
     venueCamera.rotation.set(venuePitch,-venueYaw,0,'YXZ');
   }
 
@@ -8103,13 +8162,22 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         return false;
       }
       const groundY = sampleTerrain(entry, player.x, player.z);
-      if (groundY == null) {
-        blocked = {
-          code: chunkSources[key] ? 'start-chunk-invalid' : 'start-chunk-missing',
-          key,
-          message: chunkSources[key] ? '起点地形未能加载，无法安全移动。' : `起点分块 ${key} 不在 manifest 中，无法安全移动。`,
-        };
-        emitNotice(blocked.message, blocked);
+      const isReadySpawnEntry = Boolean(
+        entry
+        && (!entry.welcomeLite || welcomePreview)
+        && !isStaleScenicChunk(entry)
+        && entries.get(key) === entry
+        && entry.group?.parent === worldRoot
+      );
+      if (groundY == null || !isReadySpawnEntry) {
+        if (groundY == null) {
+          blocked = {
+            code: chunkSources[key] ? 'start-chunk-invalid' : 'start-chunk-missing',
+            key,
+            message: chunkSources[key] ? '起点地形未能加载，无法安全移动。' : `起点分块 ${key} 不在 manifest 中，无法安全移动。`,
+          };
+          emitNotice(blocked.message, blocked);
+        }
         if (spawnChunkHydratePromise === selfPromise) clearSpawnHydrateCache();
         return false;
       }
@@ -9822,7 +9890,10 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       }
       const facingSculpture=(anchor.source?.observationId??anchor.id)==='orange-isle:sculpture:arrival';
       const subjectPoi=facingSculpture?pois.find(p=>p.id==='cs-prd-65a73941e5'):poi;
-      const {yaw,pitch}=resolveQuickTravelView({x,y:floor.y,z},anchor,poi,target,player.yaw,subjectPoi);
+      const resolvedView=resolveQuickTravelView({x,y:floor.y,z},anchor,poi,target,player.yaw,subjectPoi);
+      // Slight rightward yaw offset at Orange Isle south plaza avoids the foreground tree trunk while keeping verified anchor coordinates and trees intact.
+      const yaw=facingSculpture?resolvedView.yaw-0.18:resolvedView.yaw;
+      const pitch=resolvedView.pitch;
       resetBike();endInteraction();moveVelocity={x:0,z:0};stride.reset();footsteps.length=0;
       Object.assign(player,{x,z,y:floor.y,groundY:floor.y,safe:{x,y:floor.y,z},yaw,pitch,jumpOffset:0,jumpVelocity:0,jumpWasDown:false});
     exitStreetPlay();
@@ -10330,6 +10401,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     getSocialEmoteState:{value:getSocialEmoteState},
     createPairEmoteConsent:{value:createPairConsent},
     getTransitPisSummary:{value:getTransitPisSummary},
+    isSpawnChunkHydrated:{value:()=>spawnChunkHydrated},
     scheduleSpawnCameraWarmup:{value:scheduleSpawnCameraWarmup},
   });
 }

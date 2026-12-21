@@ -1359,3 +1359,31 @@ export function verifyRoomLayoutConnectivity(layout) {
     allReachable: unreachableRoomIds.length === 0,
   };
 }
+
+export const YUEFANG_MILKTEA_DISPLAY_SPEC = deepFreeze({
+  archetypeId: 'shop-milktea-bar',
+  venueNameZh: '长沙悦方ID MALL · 茶饮铺',
+  signboard: {
+    title: '悦方茶饮铺',
+    subtitle: '现萃原叶 · 1:1长沙物价',
+    canvasTexture: true,
+  },
+  clerk: {
+    roomId: 'order-counter',
+    labelZh: '茶饮店员',
+    offsetFromCounterM: { x: 0, z: -0.78 },
+  },
+  shelfDisplay: {
+    roomId: 'order-counter',
+    fixtureKind: 'tea-merch-shelf',
+    labelZh: '原叶茶罐与饮品杯陈列架',
+  },
+  menuItems: [
+    { id: 'yuanyang-milktea', name: '幽兰拿铁', price: 16 },
+    { id: 'shengsheng-wulong', name: '声声乌龙', price: 15 },
+    { id: 'guifang-longjing', name: '桂花弄', price: 16 },
+    { id: 'mango-pomelo', name: '杨枝甘露', price: 18 },
+  ],
+  seatingRoomId: 'window-high-seats',
+  pointLightCount: 0,
+});
