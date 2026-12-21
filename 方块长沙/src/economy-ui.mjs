@@ -258,16 +258,26 @@ export function mountVehicleComparison(container, { onLocate, selection, onChang
     hybrid:'混合动力', 'sport-high-rev':'高转速燃油' };
   const steering = { lean:'倾身转向', trike:'三轮转向', ackermann:'阿克曼转向' };
   const catalogCards = Object.values(VEHICLE_CATALOG).map(car => {
-    const typeLabel = escape(t(powertrains[car.powertrain] ?? car.powertrain ?? ''));
-    const buyPrice = car.purchasePrice > 0 ? display(car.purchasePrice, '¥') : escape(t('不可购买'));
-    const rentPrice = car.dailyRent > 0 ? `${display(car.dailyRent, '¥')}/${escape(t('天'))}` : escape(t('仅售'));
-    const shopBtn = car.shopId
-      ? `<button type="button" data-compare-shop="${car.shopId}">${escape(t('前往门店'))}</button>`
+    const compared = compareVehicles(car.id, car.id);
+    const info = compared?.ok ? compared.a : null;
+    const typeLabel = escape(t(powertrains[info?.powertrain ?? car.powertrain] ?? car.powertrain ?? ''));
+    const priceYuan = info?.priceYuan ?? car.price ?? 0;
+    const dayRentYuan = info?.dayRentYuan ?? car.dayRentalPrice ?? 0;
+    const shopId = info?.shopId ?? null;
+    const isSharedBase = car.id === 'bike';
+    const pricesMarkup = isSharedBase
+      ? `<div class="phone-dealer-card-prices phone-dealer-card-prices--shared"><span>${escape(t('街边扫码按小时计费'))}</span></div>`
+      : `<div class="phone-dealer-card-prices">
+          <div class="phone-dealer-price-item"><span class="phone-dealer-price-label">${escape(t('购车'))}</span><strong class="phone-dealer-price-value">${priceYuan > 0 ? display(priceYuan, '¥') : escape(t('不可购买'))}</strong></div>
+          <div class="phone-dealer-price-item"><span class="phone-dealer-price-label">${escape(t('日租'))}</span><strong class="phone-dealer-price-value">${dayRentYuan > 0 ? `${display(dayRentYuan, '¥')}/${escape(t('天'))}` : escape(t('仅售'))}</strong></div>
+        </div>`;
+    const shopBtn = shopId
+      ? `<button type="button" class="phone-dealer-shop-btn" data-compare-shop="${shopId}">${escape(t('前往门店'))}</button>`
       : '';
     return `<article class="phone-dealer-card" data-dealer-vehicle="${car.id}">
-      <div class="phone-dealer-card-head"><strong>${escape(t(car.name))}</strong><span>${typeLabel}</span></div>
-      <div class="phone-dealer-card-prices"><span>${escape(t('购车'))} ${buyPrice}</span><span>${escape(t('日租'))} ${rentPrice}</span></div>
-      <div class="phone-dealer-card-actions">${shopBtn}</div>
+      <div class="phone-dealer-card-head"><strong>${escape(t(car.name))}</strong><span class="phone-dealer-type-tag">${typeLabel}</span></div>
+      ${pricesMarkup}
+      ${shopBtn ? `<div class="phone-dealer-card-actions">${shopBtn}</div>` : ''}
     </article>`;
   }).join('');
   container.innerHTML = `<section class="phone-vehicle-compare">

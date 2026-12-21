@@ -39,7 +39,7 @@ import {createBuildingKit,createBuildingGeometry,buildingSolidFootprint} from '.
 import {createFacadeReliefChunk} from './facade-relief.mjs';
 import {roofHeightAt} from './building-roofs.mjs';
 import {actorReachability,ACTOR_INTERACTION_RULES,formatInteractionPrompt,resolveInteractionTarget} from './actor-interaction.mjs';
-import {describeNearestInteractableHint} from './nearby-interaction.mjs';
+import {classifyRelativeDirection,describeNearestInteractableHint} from './nearby-interaction.mjs';
 import {createSeatOccupancy,findPlaceInteraction,loadedInteractionPlaces,wuyiTransitRoomForPath,WUYI_TRANSIT_EXITS} from './place-interactions.mjs';
 // lazy-loaded via world-gameplay-loader.mjs: npc-dialogue.mjs
 import {LOCAL_PLACES,LOCAL_PLACE_SOURCES,wuyiUndergroundSoundscape} from './place-soundscapes.mjs';
@@ -6523,11 +6523,16 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       maxRadius:Infinity,
     });
     if(!nearest)return null;
+    const dx=nearest.x-player.x;
+    const dz=nearest.z-player.z;
+    const hasRelative=Number.isFinite(dx)&&Number.isFinite(dz)&&Number.isFinite(player.yaw)&&Math.hypot(dx,dz)>1e-6;
+    const relativeDirection=hasRelative?classifyRelativeDirection(dx,dz,player.yaw):'';
     return {
       id:nearest.id,
       label:nearest.name,
       distance:nearest.distance,
       direction:nearest.direction,
+      relativeDirection,
       source:nearest.source,
       vehicleKind:nearest.vehicleKind,
       rateText:nearest.rateText,

@@ -196,6 +196,32 @@ export function updateSharedRideMeter(sheet, { sharedRide = null, nowMs } = {}) 
   return true;
 }
 
+export function formatNearestDockText(nearest, t) {
+  if (!nearest || !Number.isFinite(nearest.distance)) return '';
+  const isCatalog = nearest.source === 'catalog';
+  const rawName = nearest.label ?? nearest.name ?? '';
+  const label = rawName ? `${translateExisting(rawName, t)} ` : '';
+  const compass = typeof nearest.direction === 'string' ? nearest.direction.trim() : '';
+  const relative = typeof nearest.relativeDirection === 'string' ? nearest.relativeDirection.trim() : '';
+  const parts = [
+    compass ? translateExisting(compass, t) : '',
+    relative ? translateExisting(relative, t) : '',
+    tr(`约 ${Math.round(nearest.distance)} 米`, `~${Math.round(nearest.distance)} m`, t),
+  ].filter(Boolean);
+  const guidance = parts.join(' · ');
+  return isCatalog
+    ? tr(
+        `最近停放点：${label}${guidance} · 走近停放点后将自动加载并可扫码骑行`,
+        `Nearest dock: ${label}${guidance} · Walk closer to load and scan.`,
+        t
+      )
+    : tr(
+        `最近可用车：${label}${guidance}`,
+        `Nearest vehicle: ${label}${guidance}`,
+        t
+      );
+}
+
 /**
  * Builds the shared-ride & dealership pickup sheet element using pure DOM APIs.
  */
@@ -432,25 +458,14 @@ export function buildSharedRideSheet(doc, {
       meta.append(createEl(doc, 'p', 'v7-mobility-hint v7-mobility-num', hintText));
     }
   } else if (hasNearest) {
-    const dirText = nearest.direction ? `${nearest.direction} · ` : '';
-    const rawName = nearest.label ?? nearest.name ?? '';
-    const label = rawName ? `${translateExisting(rawName, t)} ` : '';
-    meta.append(createEl(
+    const directionEl = createEl(
       doc,
       'p',
       'v7-mobility-hint v7-mobility-num',
-      isCatalogNearest
-        ? tr(
-            `最近停放点：${label}${dirText}约 ${Math.round(nearest.distance)} 米 · 走近停放点后将自动加载并可扫码骑行`,
-            `Nearest dock: ${label}${dirText}~${Math.round(nearest.distance)} m · Walk closer to load and scan.`,
-            t
-          )
-        : tr(
-            `最近可用车：${label}${dirText}约 ${Math.round(nearest.distance)} 米`,
-            `Nearest vehicle: ${label}${dirText}~${Math.round(nearest.distance)} m`,
-            t
-          )
-    ));
+      formatNearestDockText(nearest, t)
+    );
+    directionEl.setAttribute('data-shared-ride-direction', '');
+    meta.append(directionEl);
     const nearestRateKind = resolveSharedRateKind(nearest);
     const nearestBillingSource = nearest.quote ?? nearest.billing;
     const nearestRateText = nearest.shared === false

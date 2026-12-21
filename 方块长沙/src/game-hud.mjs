@@ -1484,17 +1484,20 @@ export function createRideHud({
       const isLoading = Boolean(delivery?.loading || offer.pickupState === 'loading');
       const isFar = !isLoading && offer.canPickup === false;
       const busy = Boolean(pendingDeliveryRoute) || isLoading;
-      const distText = Number.isFinite(offer.pickupDistance) ? message`距取货点直线 ${formatDistance(offer.pickupDistance)}` : '';
-      const label = `${t(offer.name)} · ${formatDistance(offer.length)} · ${offer.reward} ${t(CURRENCY.name)}${distText ? ` · ${distText}` : ''}`;
-      const buttonText = isPending ? message`接单中… ${t(offer.name)}`
-        : isLoading ? message`加载中… ${t(offer.name)}`
-        : isFar ? message`定位取货：${label}`
-        : message`接单：${label}`;
+      const hasDist = Number.isFinite(offer.pickupDistance);
+      const distBadge = hasDist ? `<span class="delivery-offer-dist">${escape(message`距 ${formatDistance(offer.pickupDistance)}`)}</span>` : '';
+      const actionLabel = isPending ? t('接单中…')
+        : isLoading ? t('加载中…')
+        : isFar ? t('定位取货')
+        : t('接单');
       const pickupAttr = isLoading ? ' data-delivery-pickup="loading"'
         : isFar ? ' data-delivery-pickup="far"'
         : offer.canPickup === true ? ' data-delivery-pickup="ready"'
         : '';
-      return `<button type="button" data-delivery-route="${escape(offer.routeId)}"${pickupAttr}${isPending || isLoading ? ' aria-busy="true"' : ''}${busy ? ' disabled' : ''}>${escape(buttonText)}</button>`;
+      return `<button type="button" class="delivery-offer-card" data-delivery-route="${escape(offer.routeId)}"${pickupAttr}${isPending || isLoading ? ' aria-busy="true"' : ''}${busy ? ' disabled' : ''}>`
+        + `<span class="delivery-offer-head"><span class="delivery-offer-title">${escape(t(offer.name))}</span><span class="delivery-offer-reward">¥${escape(offer.reward)}</span></span>`
+        + `<span class="delivery-offer-meta"><span class="delivery-offer-action">${escape(actionLabel)}</span><span class="delivery-offer-length">${escape(formatDistance(offer.length))}</span>${distBadge}</span>`
+        + `</button>`;
     }).join('') || (insidePhone ? html`<p>附近暂无可接配送单</p>` : '')) : '';
     if (offers && offerMarkup !== lastOffers) {
       offers.innerHTML = offerMarkup;

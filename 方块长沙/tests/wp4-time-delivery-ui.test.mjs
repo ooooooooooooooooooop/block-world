@@ -349,7 +349,7 @@ test('delivery HUD locates far offers without sending begin, sorts nearest first
   hud.update({ x: -3100, y: 45, z: -700, yaw: 0 });
   const html = get('delivery-offers').innerHTML;
   assert.ok(html.indexOf(routeNear.routeId) < html.indexOf(routeFar.routeId), 'nearest offer must appear first');
-  assert.match(html, /定位取货：/);
+  assert.match(html, /定位取货/);
   assert.match(html, /data-delivery-pickup="far"/);
 
   get('delivery-offers').click({ closest: () => ({ dataset: { deliveryRoute: routeNear.routeId, deliveryPickup: 'far' }, disabled: false }) });
@@ -370,7 +370,7 @@ test('delivery HUD locates far offers without sending begin, sorts nearest first
   };
   hud.update(routeNear.pickup);
   assert.match(get('delivery-offers').innerHTML, /data-delivery-pickup="ready"/);
-  assert.match(get('delivery-offers').innerHTML, /接单：/);
+  assert.match(get('delivery-offers').innerHTML, /接单/);
   hud.dispose();
 });
 

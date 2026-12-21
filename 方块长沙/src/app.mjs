@@ -1868,6 +1868,17 @@ function bindSmartphone(listen){
             if(!current||current.rideId!==activeRideId){clearSharedRideMeterTimer();return;}
             mobilitySheetUi.updateSharedRideMeter(sheet,{sharedRide:current,nowMs:Date.now()});
           },1000);
+        }else if(!hasMountable&&nearestVehicle&&typeof mobilitySheetUi.formatNearestDockText==='function'){
+          sharedRideMeterTimer=setInterval(()=>{
+            if(!shell.open||!sheet.isConnected){clearSharedRideMeterTimer();return;}
+            if(phoneEconomy?.sharedRide){clearSharedRideMeterTimer();return;}
+            const dirEl=sheet.querySelector?.('[data-shared-ride-direction]');
+            if(!dirEl){clearSharedRideMeterTimer();return;}
+            const nextNearest=world.getNearestVehicle?.()??null;
+            if(!nextNearest||!Number.isFinite(nextNearest.distance))return;
+            const nextText=mobilitySheetUi.formatNearestDockText(nextNearest,t);
+            if(dirEl.textContent!==nextText)dirEl.textContent=nextText;
+          },500);
         }
       };
       renderSharedRide();
