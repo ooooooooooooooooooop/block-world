@@ -34,7 +34,7 @@ export function createSpawnHydrationCoordinator({
     const currentPromise = Promise.resolve()
       .then(() => world.ensureSpawnChunkHydrated())
       .then((result) => {
-        if (gen === generation) {
+        if (gen === generation && result) {
           onHydrateSuccess?.({ result, generation: gen, token });
         }
         return result;

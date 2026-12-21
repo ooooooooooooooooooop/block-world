@@ -9,9 +9,73 @@ import {drawMetroMarkers} from './metro-map-layer.mjs';
 
 export function createMapController(ui){
 const {mapView,undergroundMapFocus,visible,$}=ui;
-async function ensureMap(){if(!ui.mapPromise)ui.mapPromise=ui.loadJson('/data/map.json').then(value=>{ui.mapData=value;resetMap();return value;}).catch(e=>{ui.mapPromise=null;throw e;});return ui.mapPromise;}
+let needsResetOnPaint=false,zeroRectRetries=0,mapLoadState='idle';
 
-function resetMap(){const b=ui.mapData?.bounds??ui.manifest.bounds;mapView.cx=(b.minX+b.maxX)/2;mapView.cz=(b.minZ+b.maxZ)/2;const rect=$('city-map').getBoundingClientRect();mapView.scale=Math.min((rect.width||800)/(b.maxX-b.minX),(rect.height||500)/(b.maxZ-b.minZ))*.85;drawMap();}
+function getStatusEl(){
+ const canvas=$('city-map');
+ const host=canvas?.parentElement;
+ if(!host||typeof document==='undefined'||typeof document.createElement!=='function')return null;
+ let el=host.querySelector?.('#map-status')??null;
+ if(!el){
+  el=document.createElement('div');
+  el.id='map-status';
+  el.className='map-status';
+  el.setAttribute('role','status');
+  el.setAttribute('aria-live','polite');
+  el.hidden=true;
+  host.appendChild(el);
+ }
+ return el;
+}
+
+function setMapStatus(state,message=''){
+ mapLoadState=state;
+ const el=getStatusEl();
+ if(!el)return;
+ el.dataset.state=state;
+ if(state==='ready'||state==='idle'){
+  el.hidden=true;
+  el.replaceChildren?.();
+  return;
+ }
+ el.hidden=false;
+ const text=document.createElement('span');
+ text.className='map-status-text';
+ if(state==='loading'){
+  const dot=document.createElement('span');
+  dot.className='map-status-spinner';
+  dot.setAttribute('aria-hidden','true');
+  text.textContent=message||t('正在加载长沙城市底图…');
+  el.replaceChildren(dot,text);
+  return;
+ }
+ text.textContent=message?`${t('地图底图加载失败')}：${message}`:t('地图底图加载失败，请检查网络后重试。');
+ const retry=document.createElement('button');
+ retry.type='button';
+ retry.className='map-status-retry';
+ retry.textContent=t('重试加载');
+ retry.onclick=()=>{
+  if(typeof ui.retryMap==='function')void ui.retryMap();
+  else void ensureMap().catch(()=>{});
+ };
+ el.replaceChildren(text,retry);
+}
+
+async function ensureMap(){
+ if(!ui.mapData){setMapStatus('loading');drawMap();}
+ if(!ui.mapPromise)ui.mapPromise=ui.loadJson('/data/map.json').then(value=>{
+  ui.mapData=value;
+  resetMap();
+  return value;
+ }).catch(e=>{
+  ui.mapPromise=null;
+  setMapStatus('error',e?.message||'');
+  throw e;
+ });
+ return ui.mapPromise;
+}
+
+function resetMap(){const b=ui.mapData?.bounds??ui.manifest.bounds;mapView.cx=(b.minX+b.maxX)/2;mapView.cz=(b.minZ+b.maxZ)/2;const rect=$('city-map').getBoundingClientRect();needsResetOnPaint=!rect.width||!rect.height;mapView.scale=Math.min((rect.width||800)/(b.maxX-b.minX),(rect.height||500)/(b.maxZ-b.minZ))*.85;drawMap();}
 
 function syncUndergroundMapFocus(underground=typeof ui.world?.getWuyiUndergroundMap==='function'?ui.world.getWuyiUndergroundMap():null){
  const restored=undergroundMapFocus.sync(underground,mapView);
@@ -40,11 +104,41 @@ function drawMap(){
  });
 }
 
+function paintPlaceholderMap(canvas,w,h,dpr){
+ const c=canvas.getContext?.('2d');
+ if(!c)return;
+ c.setTransform(dpr,0,0,dpr,0,0);
+ c.fillStyle='#e7ecdb';
+ c.fillRect(0,0,w,h);
+ c.strokeStyle='#d4ddc5';
+ c.lineWidth=1;
+ const step=48;
+ c.beginPath();
+ for(let x=step;x<w;x+=step){c.moveTo(x,0);c.lineTo(x,h);}
+ for(let y=step;y<h;y+=step){c.moveTo(0,y);c.lineTo(w,y);}
+ c.stroke();
+}
+
 function paintMap(){
- if(!ui.mapData||!visible('map-panel')||document.hidden||ui.appSuspended)return;
- const canvas=$('city-map'),rect=canvas.getBoundingClientRect(),dpr=Math.min(devicePixelRatio,2),w=rect.width,h=rect.height;
- if(!w||!h)return;
+ if(!visible('map-panel')||document.hidden||ui.appSuspended)return;
+ const canvas=$('city-map'),rect=canvas.getBoundingClientRect(),dpr=Math.min(typeof devicePixelRatio==='number'?devicePixelRatio:1,2),w=rect.width,h=rect.height;
+ if(!w||!h){
+  if(zeroRectRetries<8){zeroRectRetries++;drawMap();}
+  return;
+ }
+ zeroRectRetries=0;
  if(canvas.width!==Math.round(w*dpr)||canvas.height!==Math.round(h*dpr)){canvas.width=Math.round(w*dpr);canvas.height=Math.round(h*dpr);}
+ if(!ui.mapData){
+  paintPlaceholderMap(canvas,w,h,dpr);
+  if(mapLoadState!=='error')setMapStatus('loading');
+  return;
+ }
+ if(needsResetOnPaint){
+  needsResetOnPaint=false;
+  const b=ui.mapData?.bounds??ui.manifest.bounds;
+  mapView.cx=(b.minX+b.maxX)/2;mapView.cz=(b.minZ+b.maxZ)/2;
+  mapView.scale=Math.min(w/(b.maxX-b.minX),h/(b.maxZ-b.minZ))*.85;
+ }
  const xy=mapProjection(mapView.cx,mapView.cz,mapView.scale,w,h);
  const path=(ctx,points)=>{if(!points?.length)return;ctx.beginPath();points.forEach((p,i)=>{const q=xy(Array.isArray(p)?p[0]:p.x,Array.isArray(p)?p[1]:p.z);i?ctx.lineTo(...q):ctx.moveTo(...q);});};
  const elevatedAreas=ui.world.getPublicElevatedAreaMap(),signature=[w,h,dpr,mapView.cx,mapView.cz,mapView.scale,...elevatedAreas.map(a=>a.sourceKey).sort()].join('/');
@@ -149,6 +243,7 @@ function paintMap(){
  }
  if(undergroundActive)drawUndergroundMapBadge(c,underground,{x:12,y:undergroundBadgeY,width:w,font:canvasFont(11,700)});
  $('map-scale').textContent=formatMapScaleText(mapView.scale,80,{underground:undergroundActive});
+ setMapStatus('ready');
 }
-return {ensureMap,resetMap,syncUndergroundMapFocus,focusUndergroundMap,stopMapDrawing,drawMap};
+return {ensureMap,resetMap,syncUndergroundMapFocus,focusUndergroundMap,stopMapDrawing,drawMap,setMapStatus};
 }

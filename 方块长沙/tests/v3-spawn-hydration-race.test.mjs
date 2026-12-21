@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { runInNewContext } from 'node:vm';
 import { fixture } from './helpers/city-route-world.mjs';
 import { createWorld } from '../src/world.mjs';
 import {
@@ -344,4 +345,77 @@ test('V3 生产协调器回归：直接执行 createSpawnHydrationCoordinator �
     staleGate.resolve(false);
     assert.equal(await stalePromise, false);
   }
+});
+
+test('WP1 回归：水合返回假值或抛错时不误触发 onHydrateSuccess 且可重试；app.mjs 延后撤罩', async () => {
+  let successCalls = 0;
+  let releaseCalls = 0;
+  let attempt = 0;
+  const coordinator = createSpawnHydrationCoordinator({
+    getWorld: () => ({
+      async ensureSpawnChunkHydrated() {
+        attempt += 1;
+        if (attempt === 1) return false;
+        if (attempt === 2) throw new Error('chunk-fetch-failed');
+        return true;
+      },
+    }),
+    onBeforeHydrate: () => ({ attempt }),
+    onHydrateSuccess: () => { successCalls += 1; },
+    onHydrateFinally: () => { releaseCalls += 1; },
+  });
+
+  // 1) 返回 false 不应触发 onHydrateSuccess
+  assert.equal(await coordinator.hydrateCoalesced(), false);
+  assert.equal(successCalls, 0);
+  assert.equal(releaseCalls, 1);
+  assert.equal(coordinator.hasInFlight(), false);
+
+  // 2) 抛错不应触发 onHydrateSuccess 且清理在途状态
+  await assert.rejects(() => coordinator.hydrateCoalesced(), /chunk-fetch-failed/);
+  assert.equal(successCalls, 0);
+  assert.equal(releaseCalls, 2);
+  assert.equal(coordinator.hasInFlight(), false);
+
+  // 3) 重试返回 true 正常触发一次 onHydrateSuccess
+  assert.equal(await coordinator.hydrateCoalesced(), true);
+  assert.equal(successCalls, 1);
+  assert.equal(releaseCalls, 3);
+  assert.equal(coordinator.hasInFlight(), false);
+
+  const appSrc = fs.readFileSync(path.join(rootDir, 'src/app.mjs'), 'utf8');
+  const enterWorldStart = appSrc.indexOf('async function enterWorld(){');
+  const enterWorldBody = appSrc.slice(enterWorldStart, enterWorldStart + 900);
+  assert.match(enterWorldBody, /world\.setWelcomePreview\?\.\(false,\{skipSpawnHydrate:true\}\);/);
+  const tickIdx = enterWorldBody.indexOf('scheduleTick();');
+  const waitFrameIdx = enterWorldBody.indexOf('await waitFirstWorldFrame();');
+  const hideWelcomeIdx = enterWorldBody.indexOf("$('welcome').hidden=true;");
+  assert.ok(tickIdx > 0 && waitFrameIdx > tickIdx && hideWelcomeIdx > waitFrameIdx, 'enterWorld 必须在 scheduleTick() 并等待首帧绘制后再隐藏 #welcome');
+
+  const waitStart = appSrc.indexOf('let firstWorldFrameWaiter=null;');
+  const waitEnd = appSrc.indexOf('\nfunction scheduleTick(){', waitStart);
+  assert.ok(waitStart > 0 && waitEnd > waitStart, 'app.mjs 应定义 waitFirstWorldFrame 首帧等待器');
+  const waitApi = runInNewContext(`${appSrc.slice(waitStart, waitEnd)}; ({ waitFirstWorldFrame, notifyFirstWorldFrame });`, {
+    appSuspended: false,
+    graphicsPaused: false,
+    requestAnimationFrame: () => 1,
+    setTimeout,
+    clearTimeout,
+  });
+
+  // 正常首帧渲染通知后立即 resolve
+  let resolvedByFrame = false;
+  const p1 = waitApi.waitFirstWorldFrame(200).then(() => { resolvedByFrame = true; });
+  await Promise.resolve();
+  assert.equal(resolvedByFrame, false, '首帧未绘制完成前不应提前撤罩');
+  waitApi.notifyFirstWorldFrame();
+  await p1;
+  assert.equal(resolvedByFrame, true);
+
+  // 若 rAF 未触发则按超时保底释放，绝不卡死在欢迎遮罩
+  await waitApi.waitFirstWorldFrame(15);
+
+  const startHydrateIdx = appSrc.indexOf('if(world?.ensureSpawnChunkHydrated){');
+  const startHydrateBody = appSrc.slice(startHydrateIdx, startHydrateIdx + 600);
+  assert.match(startHydrateBody, /world\.setWelcomePreview\?\.\(false,\{skipSpawnHydrate:true\}\);/);
 });

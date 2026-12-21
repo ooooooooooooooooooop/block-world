@@ -453,6 +453,8 @@ let portableId,welcomePanel;
 const hudIds=['topbar','compass','minimap-button','toolbar'];
 const modalBackgroundIds=['world','touch-controls','loading','topbar','target-bearing','compass','arrival-banner','minimap-button','welcome','walk-hint','route-card','toolbar','photo-panel','npc-hint','guide-player','street-life-bar','delivery-board','ride-challenge','completion-card','attribution'];
 function syncModalOverlay(){
+  const phoneOpen=Boolean($('smartphone-shell')?.open);
+  if(!phoneOpen)overlays?.close('smartphone-shell');
   const lightboxOpen=visible('postcard-lightbox');
   const confirmOpen=visible('confirm-dialog');
   const activePanel=session.panel??welcomePanel;
@@ -476,7 +478,7 @@ function syncModalOverlay(){
   else overlays?.close('confirm-dialog');
   for(const id of modalBackgroundIds){
     const el=$(id);
-    if(el&&id!=='world')el.inert=hasModal||Boolean($('smartphone-shell')?.open);
+    if(el&&id!=='world')el.inert=hasModal||phoneOpen;
   }
   for(const id of panelIds){
     const el=$(id);
@@ -1270,8 +1272,8 @@ function syncPhoneStatus(){
   const {phone,statusBar}=phoneOS.getState();
   shell.dataset.phoneStyle=phone.frameStyle;
   shell.dataset.screenShape=phone.screenShape;
-  $('phone-time').textContent=clock?.kind==='realtime'||!Number.isFinite(clock?.hour)
-    ?statusBar.time:formatClockHour(clock.hour);
+  $('phone-time').textContent=Number.isFinite(clock?.hour)
+    ?formatClockHour(clock.hour):statusBar.time;
   $('phone-weather').textContent=t({clear:'晴天',mist:'薄雾',rain:'小雨'}[statusBar.weather]);
   $('phone-signal').dataset.bars=String(statusBar.signalBars);
 }
@@ -2440,12 +2442,14 @@ async function enterWorld(){
   world.setPlayerAppearance?.(playerAppearance);
   trail?.reset();lastWalkPosition=null;arrivalBanner.reset();
   announcedDiscoveries=new Set(Object.keys(journey?.snapshot().discoveries??{}));
-  session.start();syncAudioActivity();$('welcome').hidden=true;world.setWelcomePreview?.(false);
+  session.start();syncAudioActivity();world.setWelcomePreview?.(false,{skipSpawnHydrate:true});
   const runtimeReady=ensureGameplayRuntime();
   await runtimeReady;
   if(!hud)await ensureGameplayHud();
   loadGameplayModules();mountV7Overlays();
   last=performance.now();scheduleTick();
+  await waitFirstWorldFrame();
+  $('welcome').hidden=true;
   for(const id of hudIds)$(id).hidden=false;
   hud?.update(world.getState());
   if(!economyUi){
@@ -2523,7 +2527,7 @@ async function start(){
       setWelcomeEntryDisabled(true);
       setWelcomeBootStatus(t('正在加载出生区块…'));
       // Exit welcome preview before hydrating spawn chunk so chunk pipeline prioritizes Wuyi Square.
-      world.setWelcomePreview?.(false);
+      world.setWelcomePreview?.(false,{skipSpawnHydrate:true});
       let hydrated=false;
       try{hydrated=Boolean(await hydrateSpawnChunkCoalesced());}
       catch{hydrated=false;}
@@ -3088,7 +3092,9 @@ function getMapController(){
     mapController=createMapController(mapUiContext());
     return Promise.resolve(mapController);
   }
-  return mapControllerPromise??=import('./app-map.mjs').then(m=>(mapController=m.createMapController(mapUiContext())));
+  return mapControllerPromise??=import('./app-map.mjs')
+    .then(m=>(mapController=m.createMapController(mapUiContext())))
+    .catch(err=>{mapControllerPromise=null;throw err;});
 }
 const ensureMap=()=>getMapController().then(c=>c.ensureMap());
 const resetMap=()=>mapController?.resetMap();
@@ -3110,6 +3116,43 @@ async function openMap(district=null,trigger){
  const undergroundNow=typeof world?.getWuyiUndergroundMap==='function'?world.getWuyiUndergroundMap():null;
  syncUndergroundMapFocus(undergroundNow);
  if(typeof district==='string'&&mapData&&!isUndergroundMapActive(undergroundNow))resetMap();
+ const renderMapStatusOverlay=(state,errorMessage='')=>{
+  const host=$('city-map')?.parentElement;
+  if(!host)return;
+  let el=host.querySelector('#map-status');
+  if(!el){
+   el=document.createElement('div');
+   el.id='map-status';
+   el.className='map-status';
+   el.setAttribute('role','status');
+   el.setAttribute('aria-live','polite');
+   host.appendChild(el);
+  }
+  el.dataset.state=state;
+  if(state==='ready'){el.hidden=true;el.replaceChildren();return;}
+  el.hidden=false;
+  const text=document.createElement('span');
+  text.className='map-status-text';
+  if(state==='loading'){
+   const dot=document.createElement('span');
+   dot.className='map-status-spinner';
+   dot.setAttribute('aria-hidden','true');
+   text.textContent=t('正在加载长沙城市底图…');
+   el.replaceChildren(dot,text);
+   return;
+  }
+  text.textContent=errorMessage?`${t('地图底图加载失败')}：${errorMessage}`:t('地图底图加载失败，请检查网络后重试。');
+  const retry=document.createElement('button');
+  retry.type='button';
+  retry.className='map-status-retry';
+  retry.textContent=t('重试加载');
+  retry.onclick=()=>{void openMap(null,trigger);};
+  el.replaceChildren(text,retry);
+ };
+ if(!mapData){
+  if(mapController?.setMapStatus)mapController.setMapStatus('loading');
+  else renderMapStatusOverlay('loading');
+ }
  try{
   await ensureMap();
   if(panelRevision!==openRevision||!visible('map-panel'))return;
@@ -3117,7 +3160,13 @@ async function openMap(district=null,trigger){
   syncUndergroundMapFocus(underground);
   if(undergroundMapFocus.shouldAutoFocus(underground))focusUndergroundMap(underground);
   drawMap();
- }catch(e){toast(e.message,{safety:true});}
+ }catch(e){
+  if(panelRevision===openRevision&&visible('map-panel')){
+   if(mapController?.setMapStatus)mapController.setMapStatus('error',e?.message||'');
+   else renderMapStatusOverlay('error',e?.message||'');
+  }
+  toast(e.message,{safety:true});
+ }
 }
 function filteredPois(){
  const places=world?.getMapPlaces()??pois;
@@ -3341,7 +3390,25 @@ function selectPoi(p){
   if(quickTarget){
    actions.insertAdjacentHTML('beforeend',html`<button type="button" class="detail-action quick-travel-btn" data-action="quick-travel">快速前往</button>`);
    const quickButton=actions.querySelector('.quick-travel-btn');
-   if(quickTravelRequest)quickButton.textContent=t('取消快速前往');
+   if(quickTravelRequest){
+    quickButton.textContent=t('取消快速前往');
+    quickButton.classList.add('is-loading');
+    quickButton.setAttribute('aria-busy','true');
+    const status=document.createElement('p');
+    status.className='quick-travel-status';
+    status.setAttribute('role','status');
+    status.setAttribute('aria-live','polite');
+    const spinner=document.createElement('span');
+    spinner.className='quick-travel-spinner';
+    spinner.setAttribute('aria-hidden','true');
+    const label=document.createElement('span');
+    label.textContent=localizedText({
+     zh:`正在准备前往「${t(p.name)}」，加载目的地地形与入口…（点击“取消快速前往”可随时中止）`,
+     en:`Preparing quick travel to ${t(p.name)}, loading destination terrain and entrance… (Click Cancel to stop)`
+    });
+    status.append(spinner,label);
+    actions.insertAdjacentElement('afterend',status);
+   }
    quickButton.onclick=()=>quickTravelRequest?cancelQuickTravel():void quickTravel(p,quickTarget);
   }
  }
@@ -5310,10 +5377,25 @@ async function deliveryAction(action,value){
   const command=action==='complete'?'delivery-action':`delivery-${action}`;
   const result=await handleAction(command,value);
   if(result?.ok){
-    if(action!=='complete'&&result.effects?.every(effect=>effect.type!=='reward-settled'))deliveryFeedback=undefined;
+    if(action==='begin'){
+      const route=getDeliveryRoute(value);
+      const notice=route?message`已接单：${t(route.name)}，按指引前往配送。`:t('已接单，按指引前往配送。');
+      deliveryFeedback={notice};
+      if(!economyDisposed&&!document.hidden)toast(notice);
+    }else if(action==='cancel'){
+      deliveryFeedback={notice:t('已取消当前配送单。')};
+    }else if(action!=='complete'&&result.effects?.every(effect=>effect.type!=='reward-settled')){
+      deliveryFeedback=undefined;
+    }
   }else if(result&&result.code!==economyCodes.DUPLICATE_SETTLEMENT){
     deliveryFeedback={errorCode:result.code};
+    if(result.code==='activity_busy'&&!economyDisposed&&!document.hidden)toast(formatEconomyError(result.code));
+  }else if(!result){
+    const notice=t('当前暂时无法接单，请返回街道后重试。');
+    deliveryFeedback={notice};
+    if(!economyDisposed&&!document.hidden)toast(notice);
   }
+  hud?.syncRideHud?.({...world?.getTravelState?.(),photoMode:!explorationVisible()});
   return result;
 }
 
@@ -5839,6 +5921,28 @@ function mountV7Overlays(){
   }
 }
 let frameMetrics,frameScheduler,lastFrameChunk;
+let firstWorldFrameWaiter=null;
+function notifyFirstWorldFrame(){
+  const done=firstWorldFrameWaiter;
+  if(!done)return;
+  firstWorldFrameWaiter=null;
+  done();
+}
+function waitFirstWorldFrame(timeoutMs=120){
+  if(appSuspended||graphicsPaused||typeof requestAnimationFrame!=='function')return Promise.resolve();
+  return new Promise(resolve=>{
+    let settled=false,timer=0;
+    const finish=()=>{
+      if(settled)return;
+      settled=true;
+      if(timer)clearTimeout(timer);
+      if(firstWorldFrameWaiter===finish)firstWorldFrameWaiter=null;
+      resolve();
+    };
+    firstWorldFrameWaiter=finish;
+    timer=setTimeout(finish,timeoutMs);
+  });
+}
 
 function scheduleTick(){
   if(tickFrame||appSuspended||graphicsPaused)return;
@@ -5847,7 +5951,8 @@ function scheduleTick(){
 
 function tick(rafTimestamp){
   tickFrame=0;
-  if(appSuspended||graphicsPaused)return;
+  if(appSuspended||graphicsPaused){notifyFirstWorldFrame();return;}
+  try{
   frameScheduler.beginFrame(rafTimestamp);
   const now=performance.now(),start=Math.max(last,now-250);last=now;
   const welcomeReducedMotion=Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
@@ -6111,6 +6216,7 @@ function tick(rafTimestamp){
     if(now-lastSave>30000){lastSave=now;saveProgress();}
   });
   if(!welcomeStaticCover)scheduleTick();
+  }finally{notifyFirstWorldFrame();}
 }
 
 async function loadEnvironmentObjects(manifest,preloaded=undefined){

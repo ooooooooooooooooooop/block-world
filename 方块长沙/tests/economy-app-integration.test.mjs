@@ -21,6 +21,7 @@ import {FOOD_RECIPES,NOODLE_STYLES} from '../src/food-play.mjs';
 import {createUndergroundMapFocusState,streetPlayControls,updateFishingMeter} from '../src/game-hud.mjs';
 import {createExportLock} from '../src/postcard-zip.mjs';
 import {createAdaptiveStartupBudget} from '../src/startup-scheduler.mjs';
+import {createSpawnHydrationCoordinator} from '../src/spawn-hydration-coordinator.mjs';
 import {BOOT_PHASES,createBootPrefetchStateMachine} from '../src/world/welcome-director.mjs';
 import {loadGameplayRuntime} from '../src/gameplay-runtime-loader.mjs';
 import {applyStreetActionPriority,pickPrimaryStreetAction} from '../src/street-action-priority.mjs';
@@ -174,7 +175,7 @@ export function fixture(ledger=ledgerFixture(),extendWorld){
     openEconomyStore:ledger.open,createEconomyUi:options=>createEconomyUi({...options,doc:document}),
     createScooterSession,DELIVERY_ROUTES,getDeliveryRoute,qualifyDeliveryPickup,isWeatherMode,
     economyCodes,economyResult,formatCoins,formatEconomyError,DEFAULT_FISHING_LOADOUT,PRODUCTS,streetPlayControls,updateFishingMeter,
-    createUndergroundMapFocusState,createExportLock,createAdaptiveStartupBudget,BOOT_PHASES,createBootPrefetchStateMachine,
+    createUndergroundMapFocusState,createExportLock,createAdaptiveStartupBudget,createSpawnHydrationCoordinator,BOOT_PHASES,createBootPrefetchStateMachine,
     applyStreetActionPriority,pickPrimaryStreetAction,
     loadGameplayRuntime:async()=>{
       const rt=await loadGameplayRuntime();

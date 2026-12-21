@@ -1236,6 +1236,7 @@ export function createRideHud({
   const challengeAction = el('ride-challenge-action');
   let expanded = false, directionHidden = false, runId = null, lastState = null;
   let challenge = null, acceptedChallenge = null, dismissedChallenge = null, lastOffers = null, deliveryAction = null;
+  let pendingDeliveryRoute = null, localDeliveryFeedback = null;
   const listen = (node, fn) => node?.addEventListener('click', fn, {signal: listeners.signal});
   const visible = (node, show) => { if (node && node.hidden === show) node.hidden = !show; };
   const attribute = (node, name, value) => {
@@ -1244,11 +1245,81 @@ export function createRideHud({
   };
   listen(toggle, () => { expanded = !expanded; update(lastState); });
   listen(direction, () => { directionHidden = !directionHidden; update(lastState); });
-  listen(cancel, () => { if (runId) void onDeliveryAction('cancel', runId); });
+  listen(cancel, () => {
+    if (!runId) return;
+    if (localDeliveryFeedback?.state === 'success') localDeliveryFeedback = null;
+    void onDeliveryAction('cancel', runId);
+  });
   listen(action, () => { if (deliveryAction && runId) void onDeliveryAction(deliveryAction, runId); });
   listen(offers, event => {
     const button = event.target.closest('[data-delivery-route]');
-    if (button && !button.disabled) void onDeliveryAction('begin', button.dataset.deliveryRoute);
+    if (!button || button.disabled || pendingDeliveryRoute) return;
+    const routeId = button.dataset.deliveryRoute;
+    pendingDeliveryRoute = routeId;
+    localDeliveryFeedback = { state: 'pending', routeId, runId: null, text: t('正在接单…') };
+    update(lastState);
+    let task;
+    try {
+      task = onDeliveryAction('begin', routeId);
+    } catch {
+      pendingDeliveryRoute = null;
+      localDeliveryFeedback = { state: 'error', routeId, runId: null, text: t('接单失败，请稍后重试。') };
+      update(lastState);
+      return;
+    }
+    if (task && typeof task.then === 'function') {
+      void task.then(result => {
+        if (pendingDeliveryRoute === routeId) pendingDeliveryRoute = null;
+        if (result && typeof result === 'object') {
+          if (result.ok) {
+            const route = getDeliveryRoute(routeId);
+            localDeliveryFeedback = {
+              state: 'success',
+              routeId,
+              runId: null,
+              text: route ? message`已接单：${t(route.name)}，按指引前往配送。` : t('已接单，按指引前往配送。'),
+            };
+          } else {
+            localDeliveryFeedback = {
+              state: 'error',
+              routeId,
+              runId: null,
+              text: result.code ? formatEconomyError(result.code) : t('接单失败，请稍后重试。'),
+            };
+          }
+        } else {
+          localDeliveryFeedback = null;
+        }
+        update(lastState);
+      }, () => {
+        if (pendingDeliveryRoute === routeId) pendingDeliveryRoute = null;
+        localDeliveryFeedback = { state: 'error', routeId, runId: null, text: t('接单失败，请稍后重试。') };
+        update(lastState);
+      });
+    } else {
+      pendingDeliveryRoute = null;
+      if (task && typeof task === 'object' && Object.hasOwn(task, 'ok')) {
+        if (task.ok) {
+          const route = getDeliveryRoute(routeId);
+          localDeliveryFeedback = {
+            state: 'success',
+            routeId,
+            runId: null,
+            text: route ? message`已接单：${t(route.name)}，按指引前往配送。` : t('已接单，按指引前往配送。'),
+          };
+        } else {
+          localDeliveryFeedback = {
+            state: 'error',
+            routeId,
+            runId: null,
+            text: task.code ? formatEconomyError(task.code) : t('接单失败，请稍后重试。'),
+          };
+        }
+      } else {
+        localDeliveryFeedback = null;
+      }
+      update(lastState);
+    }
   });
   listen(challengeAction, () => {
     if (!challenge) return;
@@ -1267,22 +1338,51 @@ export function createRideHud({
     const delivery = getDeliveryState();
     const {run, route = getDeliveryRoute(run?.routeId)} = delivery ?? {};
     const active = run?.status === 'active';
+    const completed = delivery?.completed;
     const insidePhone = Boolean(board?.closest?.('#smartphone-shell') || board?.parentElement?.id === 'phone-app-content');
     const nextRunId = active ? run.runId : null;
     if (runId !== nextRunId) {
       if (el('delivery-details')?.contains?.(doc.activeElement)) toggle?.focus();
       expanded = false;
       directionHidden = false;
+      const previousRunId = runId;
       runId = nextRunId;
+      if (active) {
+        if (localDeliveryFeedback?.state === 'error') {
+          localDeliveryFeedback = null;
+        } else if (localDeliveryFeedback?.state === 'success') {
+          const sameRoute = !localDeliveryFeedback.routeId || !run.routeId || localDeliveryFeedback.routeId === run.routeId;
+          const sameRun = !localDeliveryFeedback.runId || localDeliveryFeedback.runId === run.runId;
+          if (sameRoute && sameRun) {
+            localDeliveryFeedback = { ...localDeliveryFeedback, runId: run.runId, routeId: run.routeId ?? localDeliveryFeedback.routeId };
+          } else {
+            localDeliveryFeedback = null;
+          }
+        }
+      } else if (previousRunId && localDeliveryFeedback?.state === 'success') {
+        localDeliveryFeedback = null;
+      }
+    } else if (active && localDeliveryFeedback?.state === 'success') {
+      const sameRoute = !localDeliveryFeedback.routeId || !run.routeId || localDeliveryFeedback.routeId === run.routeId;
+      const sameRun = !localDeliveryFeedback.runId || localDeliveryFeedback.runId === run.runId;
+      if (sameRoute && sameRun) {
+        if (!localDeliveryFeedback.runId) {
+          localDeliveryFeedback = { ...localDeliveryFeedback, runId: run.runId, routeId: run.routeId ?? localDeliveryFeedback.routeId };
+        }
+      } else {
+        localDeliveryFeedback = null;
+      }
+    }
+    if (!pendingDeliveryRoute && localDeliveryFeedback?.state === 'success' && (completed || (!active && localDeliveryFeedback.runId))) {
+      localDeliveryFeedback = null;
     }
     const availableOffers = delivery?.offers ?? [];
-    board?.toggleAttribute?.('data-delivery-idle', !active && !delivery?.completed && !delivery?.errorCode);
-    visible(board, Boolean(insidePhone || active || availableOffers.length || delivery?.errorCode || delivery?.completed));
+    board?.toggleAttribute?.('data-delivery-idle', !active && !completed && !delivery?.errorCode);
+    visible(board, Boolean(insidePhone || active || availableOffers.length || delivery?.errorCode || completed || delivery?.notice || localDeliveryFeedback?.text));
     visible(el('delivery-details'), insidePhone || expanded);
     attribute(toggle, 'aria-expanded', String(insidePhone || expanded));
     const target = active && !directionHidden ? deliveryHudTarget(state, run, route) : null;
     const status = el('delivery-status');
-    const completed = delivery?.completed;
     const line = target?.line ?? (active && !directionHidden ? t('配送进行中') : completed
       ? message`配送完成，获得 ${completed.reward} ${t(CURRENCY.name)}。` : '');
     visible(status, Boolean(line));
@@ -1296,12 +1396,24 @@ export function createRideHud({
     visible(action, Boolean(deliveryAction));
     write(action, t(deliveryAction === 'retry' ? '重试检查点' : '交货'));
     const feedback = el('delivery-feedback');
-    const error = delivery?.errorCode ? formatEconomyError(delivery.errorCode) : '';
-    visible(feedback, Boolean(error));
-    write(feedback, error);
+    const feedbackState = pendingDeliveryRoute ? 'pending'
+      : delivery?.errorCode ? 'error'
+      : delivery?.notice ? 'success'
+      : localDeliveryFeedback?.state ?? '';
+    const feedbackText = pendingDeliveryRoute ? t('正在接单…')
+      : delivery?.errorCode ? formatEconomyError(delivery.errorCode)
+      : delivery?.notice ? delivery.notice
+      : localDeliveryFeedback?.text ?? '';
+    visible(feedback, Boolean(feedbackText));
+    write(feedback, feedbackText);
+    attribute(feedback, 'data-delivery-feedback-state', feedbackState);
     const offerMarkup = !active ? availableOffers.map(offer => {
+      const isPending = pendingDeliveryRoute === offer.routeId;
+      const busy = Boolean(pendingDeliveryRoute);
       const label = `${t(offer.name)} · ${formatDistance(offer.length)} · ${offer.reward} ${t(CURRENCY.name)}`;
-      return `<button type="button" data-delivery-route="${escape(offer.routeId)}"${offer.canPickup === false ? ' disabled' : ''}>${escape(message`接单：${label}`)}</button>`;
+      const buttonText = isPending ? message`接单中… ${t(offer.name)}` : message`接单：${label}`;
+      const pickupAttr = offer.canPickup === false ? ' data-delivery-pickup="far"' : '';
+      return `<button type="button" data-delivery-route="${escape(offer.routeId)}"${pickupAttr}${isPending ? ' aria-busy="true"' : ''}${busy ? ' disabled' : ''}>${escape(buttonText)}</button>`;
     }).join('') || (insidePhone ? html`<p>附近暂无可接配送单</p>` : '') : '';
     if (offers && offerMarkup !== lastOffers) {
       offers.innerHTML = offerMarkup;

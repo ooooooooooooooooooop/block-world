@@ -75,8 +75,9 @@ export function sampleTimeOfDay(value, weather, resolveLighting) {
   const hour = wrapHour(value);
   const ringHour = hour < points[0][0] ? hour + 24 : hour;
   const end = points.findIndex(point => point[0] > ringHour);
-  const [from, phase, a, azA, elA, keyA, glowA] = points[end - 1];
+  const [from, rawPhase, a, azA, elA, keyA, glowA] = points[end - 1];
   const [to, , b, azB, elB, keyB, glowB] = points[end];
+  const phase = hour >= 14 && hour < 17.5 ? '下午' : rawPhase;
   const s = smooth((ringHour - from) / (to - from));
   const x = resolveLighting(a, weather), y = resolveLighting(b, weather);
   const palette = {};

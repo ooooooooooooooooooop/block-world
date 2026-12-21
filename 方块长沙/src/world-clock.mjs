@@ -24,8 +24,8 @@ export function createWorldClock({
   function getClockState({ roaming = false } = {}) {
     if (roaming && clockState.photoClock) return {...clockState.photoClock.state};
     if (roaming && clockState.clockTransition) return {...clockState.clock,hour:clockState.clockTransition.to,time:clockState.timeMode,weather:clockState.weather,phase:null};
-    // Dawn shares the sunset lighting mode. Only its evening interval is dusk.
-    const phase=clockState.clockSample?.time==='sunset'&&clockState.clock.hour>=12?'黄昏':clockState.clockSample?.phase??null;
+    // Dawn shares the sunset lighting mode. Afternoon stays 下午 until 17:30; only evening dusk becomes 黄昏.
+    const phase=clockState.clockSample?.time==='sunset'&&clockState.clock.hour>=17.5?'黄昏':clockState.clockSample?.phase??null;
     return {...clockState.clock,time:clockState.timeMode,weather:clockState.weather,phase};
   }
 

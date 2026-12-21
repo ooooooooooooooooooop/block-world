@@ -206,11 +206,11 @@ test('the real world clock, HUD and photo preview agree on the full dusk interva
   t.after(()=>world.dispose());
   assert.equal(world.getClockState().kind,'realtime');
   assert.match(formatWorldTimeText(world.getClockState()),/^\d{2}:\d{2} · [^·]+$/);
-  world.setClockHour(17.25);
+  world.setClockHour(17.5);
   for(let i=0;i<9;i++)world.update(.1,{},false);
   const dusk=world.getClockState();
-  assert.match(formatWorldTimeText(dusk),/^17:15 · 黄昏/);
-  for(const [hour,phase,period] of [[16.99,'正午','day'],[17,'黄昏','sunset'],[18+59/60,'黄昏','sunset'],[19,'蓝调时分','twilight']]){
+  assert.match(formatWorldTimeText(dusk),/^17:30 · 黄昏/);
+  for(const [hour,phase,period] of [[16+59/60,'下午','day'],[17,'下午','sunset'],[17+29/60,'下午','sunset'],[17.5,'黄昏','sunset'],[18+59/60,'黄昏','sunset'],[19,'蓝调时分','twilight']]){
     world.setTimeOfDay(hour);
     const timeOfDay=world.getClockState();
     assert.equal(timeOfDay.phase,phase);
