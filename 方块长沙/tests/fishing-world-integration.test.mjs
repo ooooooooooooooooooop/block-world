@@ -191,3 +191,34 @@ test('exit invalidates old receipts and riding, turning, blur and disconnect cle
     assert.equal(await world.restore(start),true);
   }
 });
+
+test('rejected or failed beginFishingCast clears fishingCast and resets river.phase from charging to idle',async t=>{
+  const responses=[
+    ()=>Promise.resolve(false),
+    ()=>Promise.resolve({ok:false,error:'INSUFFICIENT_STOCK'}),
+    ()=>Promise.reject(new Error('network-fail')),
+  ];
+  let attempt=0;
+  const {world,renderCounts}=await setup(t,{
+    onFishingAction:method=>method==='beginFishingCast'?responses[attempt++]():{ok:true},
+  });
+  const idle=renderCounts();
+  const river=()=>world.getStreetPlayState().river;
+
+  for(let i=0;i<responses.length;i++){
+    assert.equal(world.actStreetPlay('charge-start'),true);
+    advance(world,()=>river().rod?.charge>0.2,5);
+    assert.equal(river().phase,'charging');
+    assert.equal(world.actStreetPlay('cast'),true);
+    assert.equal(river().pending,'beginFishingCast');
+    await flush();
+    await flush();
+    assert.equal(river().phase,'idle');
+    assert.equal(river().pending,null);
+    assert.equal(river().castId,null);
+    assert.equal(river().rod,null);
+    assert.equal(river().spot?.id,spot.id);
+    world.render();
+    assert.deepEqual(renderCounts(),idle);
+  }
+});

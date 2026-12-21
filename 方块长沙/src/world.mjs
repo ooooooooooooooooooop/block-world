@@ -6813,7 +6813,11 @@ let g4WaterMicroDetailLoading = null;
         return;
       }
       if(ok)accept();
-      else if(method==='beginFishingCast')fishingCast=null;
+      else if(method==='beginFishingCast'){
+        fishingCast=null;
+        riverPlay.act('reset');
+        syncStreetEffects(cameraMode==='first');
+      }
     };
     if(!onFishingAction){
       finish(method!=='keepCatch'&&cast.loadout.baitSku===DEFAULT_FISHING_LOADOUT.baitSku

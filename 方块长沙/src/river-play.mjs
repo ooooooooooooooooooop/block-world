@@ -349,6 +349,8 @@ export function createRiverPlay(options = {}) {
     if (action === 'charge-start' && (phase === 'idle' || phase === 'escaped')) {
       reset();
       setPhase('charging');
+    } else if (action === 'reset') {
+      reset();
     } else if (action === 'cast' && ['idle', 'charging', 'escaped'].includes(phase)) {
       startCast(options ?? {});
     } else if (action === 'hook' && phase === 'biting') {
