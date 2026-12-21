@@ -13,10 +13,10 @@
 
 | 维度 | 当前值 | 说明 |
 | --- | --- | --- |
-| **线上前端 (`https://play.wurank.top/`)** | `f83070bc` (`version: 0.1.0`，`target: public`，`dirty: false`) | 实测线上前端、账号服、城市服三端对齐代码基线 `f83070bcf27ab3efe4ea46bc4d6481c09b78c6c3`（`driftFlags: []`，`rawSourceVerified: true`） |
-| **线上账号服 (`/v1/health`)** | `ok: true` / `commit: f83070bc...` | `serviceName: "account"`，`protocolVersion: 1`；**systemd（`block-world-account.service`）** 通过 `/opt/block-world/dist/build-info.json -> /var/www/block-world/build-info.json` 软链读取最新 `commit` 并已重启刷新 |
-| **线上城市服 (`/health`)** | `ok: true` / `commit: f83070bc...` | `serviceName: "city"`，`protocolVersion: 2`；**systemd（`block-world-city.service`）** 通过 `/opt/block-world/dist/build-info.json -> /var/www/block-world/build-info.json` 软链读取最新 `commit` 并已重启刷新 |
-| **本地 `main`（唯一发版/开发真源）** | 代码基线 `f83070bc`（含 R200 文档收口提交并已推送 `origin/main`） | 完成 V3.1 欢迎页轻量流式竞态与出生点衔接修复（`64993d24`）及 V3.2 `quickTravelTo` 景区水合统一与 CPU 原生 `336×256` CubeUV 烘焙（`f83070bc`）；工作区干净（`dirty=false`、`hasNul=false`、`hasReferences=false`） |
+| **线上前端 (`https://play.wurank.top/`)** | `480bb738` (`version: 0.1.0`，`target: public`，`dirty: false`) | 实测线上前端、账号服、城市服三端对齐代码基线 `480bb73834080e0f104de9bae9fd6b4a125decac`（`driftFlags: []`，`rawSourceVerified: true`） |
+| **线上账号服 (`/v1/health`)** | `ok: true` / `commit: 480bb738...` | `serviceName: "account"`，`protocolVersion: 1`；**systemd（`block-world-account.service`）** 通过 `/opt/block-world/dist/build-info.json -> /var/www/block-world/build-info.json` 软链读取最新 `commit` 并已重启刷新 |
+| **线上城市服 (`/health`)** | `ok: true` / `commit: 480bb738...` | `serviceName: "city"`，`protocolVersion: 2`；**systemd（`block-world-city.service`）** 通过 `/opt/block-world/dist/build-info.json -> /var/www/block-world/build-info.json` 软链读取最新 `commit` 并已重启刷新 |
+| **本地 `main`（唯一发版/开发真源）** | 代码基线 `480bb738`（含 R201 文档收口提交并已推送 `origin/main`） | 完成 V3.3 欢迎页单变体截断解除、HDR `main` renderTarget 预编译与三处懒加载泄漏封堵（`629ca0b6`）及 V3.4 封面下 4 阶段独立分帧预热状态机与四组懒加载拆包（`480bb738`）；工作区干净（`dirty=false`、`hasNul=false`、`hasReferences=false`） |
 | **远端 `origin/main`** | 与本地 `main` 同步（`ahead=0 / behind=0`） | 已常规 `git push origin main` 同步最新主干（严禁 `git push --force`） |
 | **远端 `origin/wave7-aesthetic-release`** | `70d78600` | 2026-12-18 五层架构生产接线专项快照，**不作为现行发版真源** |
 | **远端 `origin/gh-pages`** | `b86fbe24` | 停留在 Wave 15（`57243a4b`）历史快照，**不作为现行发版真源** |
@@ -27,7 +27,7 @@
 - **分支真源**：当前发版与开发真源为**本地 `main`**，并已常规推送至 **`origin/main`**（`ahead=0 / behind=0`，严禁 `git push --force`）。`origin/gh-pages` 与 `origin/wave7-aesthetic-release` 为历史/专项快照，不作为现行发版真源。
 - **工作区卫生**：根目录 0 字节异常文件 `nul` 已清理（`hasNul=false`），`references/` 已加入 `.gitignore`（`e1dfd488`，目录本身完整保留，`hasReferences=false`），工作区干净（`dirty=false`）。
 - **后端部署架构与 `commit` 注入（三层口径，已实测更正）**：
-  - **生产运行时真实架构（`systemd` + `nginx`，非 Docker）**：主机 `129.146.35.57` 无 Docker，运行 `block-world-account.service`、`block-world-city.service` 与 `nginx.service`（`WorkingDirectory=/opt/block-world`，前端静态目录 `/var/www/block-world`）。已增量同步最新公网前端包并重启 `systemd` 服务，**实测三端对齐 `f83070bcf27ab3efe4ea46bc4d6481c09b78c6c3`（`driftFlags: []`）**。
+  - **生产运行时真实架构（`systemd` + `nginx`，非 Docker）**：主机 `129.146.35.57` 无 Docker，运行 `block-world-account.service`、`block-world-city.service` 与 `nginx.service`（`WorkingDirectory=/opt/block-world`，前端静态目录 `/var/www/block-world`）。已增量同步最新公网前端包并重启 `systemd` 服务，**实测三端对齐 `480bb73834080e0f104de9bae9fd6b4a125decac`（`driftFlags: []`）**。
   - **Docker Compose 静态模板（`deploy/Dockerfile`、`deploy/compose.yaml`）**：`account`/`city-official`/`city` 三服务显式 `target`、`build.args` 与 `environment.BLOCK_WORLD_COMMIT` 已完成**静态配置层（L1）**接入及合并字段/端口契约单测（`edda612b`）；**Docker 镜像构建层（L2）**本机未实测（当前生产未使用 Docker）。
 - **`art-profile` 漂移策略**：`src/art-profile.mjs:1`（`DEFAULT_ART_PROFILE_ID`）与 `src/world.mjs:1264` 已于 `0cae40f7` 统一为 `'next-gen4-preview'`（`aligned: true`），`'legacy-gen1'` 与 `'route-b-2024'` 冻结档案保留不变。
 
@@ -54,6 +54,7 @@
 | **工程尾项全清与线上三端同步发版（R198）** | 2026-12-21 / `0bd28e54` → `03ce36b7` | ✅ 已上线 | 4 项 `perf-contract` 基线失败与 32 条历史单测全部清零，含 3 处真实源码修复（`pixel-surfaces.mjs` uniforms 守卫、`app.mjs` 欢迎页应用便携档案回归、`world.mjs` 分块提交 `neonTrim` 初始状态），`bbb1f892`/`0b620453`/`03ce36b7` 全线过异族审查；`architecture-guard`（`pointLights=0/0`）、`npm run build`（515 分块）、`repo-guard --all`（19494 文件）、`export-public.test.mjs`（2/2 PASS，18786 文件）全过；前后端同步发版 `play.wurank.top`（含 `/opt/block-world/server/account/` 2 处补丁），三端实测对齐 `03ce36b7`（见[其他.md](台账/其他.md#r198-工程尾项全清与线上三端同步发版2026-12-21)） |
 | **全图 515 块画质/性能升级与 V3 出生点水合竞态根治发版（R199）** | 2026-12-21 / `72eb0263` → `9a9a9504` | ✅ 已上线 | 全图 515 块商业裙楼立面/512px 草坪树冠/路灯 Bloom 治理/首屏预载 46→6/江岸减面与主角轮廓光升级（`72eb0263`..`0a7ec311`）叠加 V3 主题提交 `9a9a9504`（新增 `spawn-hydration-coordinator.mjs` 根治首次建角出生点水合竞态、优化欢迎页延迟 PMREM 与切片加载，异族复审 R2 PASS `rcpt_3b3d5360e4284a8590dc`，12 组定向单测 81/81）；`guard:architecture`（`checkedFiles=375, pointLights=0/0`）、`npm run build`（515 分块）、`repo-guard --all`（19494 文件）、`build:beta`（6925 文件，508.09 MiB，`audit:static` PASS）全过；增量同步 13 文件至 `play.wurank.top` 并重启双服务，三端实测对齐 `9a9a9504`（见[其他.md](台账/其他.md#r199-全图-515-块画质性能升级v3-出生点水合竞态根治与线上三端对齐发版2026-12-21)） |
 | **V3.1/V3.2 首次建角 3/3 一次进入与 CPU CubeUV 线上实测（R200）** | 2026-12-21 / `64993d24` → `f83070bc` | ✅ 已上线 | V3.1（`64993d24`，异族复审 R2 PASS `rcpt_c1fd0e7c78844cf286e7`）根治 `welcomeLite` 在途任务复用竞态与 `wuyi` 浏览器延迟景区水合竞态，落地欢迎页分帧着色器预编译；V3.2（`f83070bc`，异族审查 MINOR 放行 `rcpt_08e3ff70ddd24c8f9f51`）统一 `quickTravelTo()` `await ensureWorldScenicCompounds()`，以 CPU 原生 `336×256` `CubeUVReflectionMapping` `DataTexture` 替代运行时 `PMREMGenerator.fromScene()`（单模式烘焙 `8.0–10.9 ms`，零 `NaN/Inf`）；线上 `play.wurank.top` 三端对齐 `f83070bc`（`driftFlags: []`），RTX 5080 全新无档首次建角 3 锚点（五一 `-3_0` / 杜甫江阁 `-4_1` / 坡子街 `-4_0`）**3/3 一次进入成功、0 回弹、0 报错**，`preReadyMaxLongTaskMs = 316 ms`（达标）；残留 `postReadyMaxLongTaskMs = 6776 ms`（`v3-first-3d-render` 内 `~5.95s` 同步阻塞）及公网 `coldLoadReadyMs` 待 V3.3 专项攻坚（见[其他.md](台账/其他.md#r200-v31v32-首次建角-33-一次进入与-cpu-cubeuv-线上实测2026-12-21)） |
+| **V3.3/V3.4 首帧 346ms 达标、零懒加载泄漏与公网终验（R201）** | 2026-12-21 / `629ca0b6` → `480bb738` | ✅ 已上线 | V3.3（`629ca0b6`，异族复审 R2 MINOR 放行 `rcpt_f2fb17881e834cff9d32`）解除欢迎页单变体截断、对齐 HDR `main` renderTarget 预编译并封堵 `wuyi`/`changsha-building-interiors`/`lan-panel` 三处懒加载泄漏（`chunk-app` `2322.7 KB → 1555.8 KB`）；V3.4（`480bb738`，异族复审 R2 MINOR 放行 `rcpt_1822966952f4407481ba`）引入封面下 4 阶段独立分帧预热状态机（`materials → shadow → planar → post → ready`，全阶段异常隔离）并拆出 `g4-city-life-micro`/`g4-cinema-hud`/`g4-water-micro-detail`/`i18n-en` 懒加载（`chunk-app` 降至 `1533.2 KiB`）；公网 RTX 5080 终极实机验收（`play.wurank.top` 三端对齐 `480bb738`，`driftFlags: []`）：`preReadyMaxLongTaskMs = 232 ms`（`< 800 ms` PASS）、`postReadyMaxLongTaskMs = 346 ms`（`< 500 ms` PASS，较 V3 `6846 ms` 降幅 `94.9%`）、`v3-first-3d-render = 8.2 ms`（`-99.9%`）、7/7 懒加载 chunk 欢迎页请求全为 `0`、全新无档首次建角 3 锚点（五一 / 杜甫江阁 / 坡子街）**3/3 一次进入成功、0 回弹、0 报错**（见[其他.md](台账/其他.md#r201-v33v34-首帧-346ms-达标零懒加载泄漏与公网终验2026-12-21)） |
 
 > **早期 v0.2–v0.4 验收口径说明**：数据来自对应提交正文回执及 2026-12-15 实施工作树；配送审计入口为 [audit-delivery-routes.mjs](../../方块长沙/scripts/audit-delivery-routes.mjs)，电驴性能脚本为 [benchmark-scooter.mjs](../../方块长沙/scripts/benchmark-scooter.mjs)。
 
@@ -63,7 +64,7 @@
 
 1. **Docker Compose 镜像构建层（L2）**：本机未实测（当前生产为 `systemd` + `nginx`；`/opt/block-world/server/account/` 2 处小改动已于 R198 同步上线）。
 2. **软件 WebGL 吞吐限制**：SwiftShader 软件 WebGL 下 `browser-scooter` 仍受软件渲染吞吐限制超时；RTX 5080 原生 WebGL2 已实测通过（1m24s，0 控制台/页面错误）。
-3. **V3.3 待攻坚残留瓶颈（基于 `f83070bc` 线上 RTX 5080 实测）**：① `postReadyMaxLongTaskMs = 6776 ms`（`v3-first-3d-render` 内 `~5.95s` 同步阻塞）；② 公网 `coldLoadReadyMs`（跨洋 TTFB + `chunk-app` 896 KB 下载）。
+3. **公网冷加载与流式观测备注（基于 `480bb738` 线上 RTX 5080 终验）**：V3.3/V3.4 已将首帧长任务压至 `postReadyMaxLongTaskMs = 346 ms`（`< 500 ms` PASS，较 V3 `6846 ms` 降幅 `94.9%`）；公网冷加载 `13.56s` 中跨洋 TTFB `1.53s` + DCL `3.27s`，且五一 `4.02s` 进场后 `4.5s` 截屏时近景网格仍在公网流式加载中。
 
 ---
 
