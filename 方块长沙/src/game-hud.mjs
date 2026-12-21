@@ -1196,17 +1196,92 @@ export function deliveryHudTarget(state, run, route) {
   return {point, destination, line: `${name} · ${t(label)} · ${formatDistance(distance)}`};
 }
 
-export function deliveryPickupTarget(state, route) {
+const RELATIVE_DIRECTION_EN = Object.freeze({
+  '正前方': 'Ahead',
+  '右前方': 'Front-right',
+  '右侧': 'Right',
+  '右后方': 'Back-right',
+  '身后': 'Behind',
+  '左后方': 'Back-left',
+  '左侧': 'Left',
+  '左前方': 'Front-left',
+});
+
+function classifyPickupRelativeDirection(dx, dz, yaw) {
+  const fx = Math.sin(yaw);
+  const fz = -Math.cos(yaw);
+  const rx = Math.cos(yaw);
+  const rz = Math.sin(yaw);
+  const forward = dx * fx + dz * fz;
+  const right = dx * rx + dz * rz;
+  const angle = Math.atan2(right, forward);
+  const octant = Math.PI / 8;
+  if (Math.abs(angle) <= octant) return '正前方';
+  if (angle > octant && angle <= 3 * octant) return '右前方';
+  if (angle > 3 * octant && angle <= 5 * octant) return '右侧';
+  if (angle > 5 * octant && angle <= 7 * octant) return '右后方';
+  if (angle < -octant && angle >= -3 * octant) return '左前方';
+  if (angle < -3 * octant && angle >= -5 * octant) return '左侧';
+  if (angle < -5 * octant && angle >= -7 * octant) return '左后方';
+  return '身后';
+}
+
+const PICKUP_LEVEL_HINTS = Object.freeze({
+  underground: Object.freeze({
+    zh: '你在地下通道，请返回地面取货',
+    en: 'You are in the underground passage; return to street level to pick up',
+  }),
+  sunken: Object.freeze({
+    zh: '你在下沉广场，请返回地面取货',
+    en: 'You are in the sunken plaza; return to street level to pick up',
+  }),
+  stairs: Object.freeze({
+    zh: '你在地下通道楼梯，请返回地面取货',
+    en: 'You are on the passage stairs; return to street level to pick up',
+  }),
+});
+
+function pickupLocaleText(zh, en) {
+  return getLocale() === 'en' ? en : zh;
+}
+
+export function deliveryPickupTarget(state, route, options = {}) {
   const point = route?.pickup;
-  if (!point || !Number.isFinite(state?.x) || !Number.isFinite(state?.z)) return null;
+  if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.z) || !Number.isFinite(state?.x) || !Number.isFinite(state?.z)) return null;
   const {label, distance} = bearingTo(state, point);
+  const dx = point.x - state.x;
+  const dz = point.z - state.z;
+  const hasRelative = Number.isFinite(state?.yaw) && Math.hypot(dx, dz) > 1e-6;
+  const relativeDirection = hasRelative ? classifyPickupRelativeDirection(dx, dz, state.yaw) : '';
+  const relativeText = relativeDirection
+    ? pickupLocaleText(relativeDirection, RELATIVE_DIRECTION_EN[relativeDirection] ?? relativeDirection)
+    : '';
+  const isGroundPickup = Boolean(
+    route?.level !== 'underground'
+    && route?.surface !== false
+    && (route?.groundPickup === true
+      || Number.isFinite(point.sourceNodeId)
+      || Number.isFinite(point.nodeId)
+      || (Array.isArray(route?.roadIds) && route.roadIds.length > 0))
+  );
+  const rawLevel = options?.location?.level ?? null;
+  const level = rawLevel && Object.hasOwn(PICKUP_LEVEL_HINTS, rawLevel) ? rawLevel : null;
+  const levelHint = level ? pickupLocaleText(PICKUP_LEVEL_HINTS[level].zh, PICKUP_LEVEL_HINTS[level].en) : '';
   const routeName = t(route.name);
+  const titlePart = pickupLocaleText(`${routeName}取货点`, `${routeName} pickup`);
+  const groundTag = isGroundPickup ? pickupLocaleText('地面取货', 'Street-level pickup') : '';
+  const distancePart = pickupLocaleText(`直线 ${formatDistance(distance)}`, `Straight ${formatDistance(distance)}`);
+  const parts = [titlePart, groundTag, relativeText, t(label), distancePart, levelHint].filter(Boolean);
   return {
     point,
     destination: point,
     distance,
     label,
-    line: `${routeName}取货点 · ${t(label)} · 直线 ${formatDistance(distance)}`,
+    relativeDirection,
+    level,
+    levelHint,
+    isGroundPickup,
+    line: parts.join(' · '),
   };
 }
 
@@ -1247,6 +1322,7 @@ const keysSig=obj=>{
 export function createRideHud({
   doc = globalThis.document, getDeliveryState = () => null, onDeliveryAction = () => {},
   getRideChallenge = () => null, onRideChallengeAction = () => {},
+  getPlayerLocation = () => null, onPickupMarkerChange = () => {},
 } = {}) {
   const listeners = new AbortController();
   const el = id => doc?.getElementById(id);
@@ -1256,6 +1332,22 @@ export function createRideHud({
   let expanded = false, directionHidden = false, runId = null, lastState = null;
   let challenge = null, acceptedChallenge = null, dismissedChallenge = null, lastOffers = null, deliveryAction = null;
   let pendingDeliveryRoute = null, localDeliveryFeedback = null, locatedRouteId = null;
+  let lastPickupMarkerKey = null;
+  const syncPickupMarker = (route, target) => {
+    const point = route && target?.point ? target.point : null;
+    const nextKey = point ? `${route.routeId}:${point.x}:${point.y ?? ''}:${point.z}` : null;
+    if (nextKey === lastPickupMarkerKey) return;
+    lastPickupMarkerKey = nextKey;
+    try {
+      onPickupMarkerChange(point ? {
+        routeId: route.routeId,
+        name: route.name,
+        point: { x: point.x, y: point.y, z: point.z, radius: point.radius ?? 4 },
+      } : null);
+    } catch {
+      // Keep HUD updates resilient if optional marker callback throws.
+    }
+  };
   const listen = (node, fn) => node?.addEventListener('click', fn, {signal: listeners.signal});
   const visible = (node, show) => { if (node && node.hidden === show) node.hidden = !show; };
   const attribute = (node, name, value) => {
@@ -1295,9 +1387,13 @@ export function createRideHud({
     if (pickupState === 'far') {
       locatedRouteId = routeId;
       const route = getDeliveryRoute(routeId);
-      const pickupInfo = route && lastState ? deliveryPickupTarget(lastState, route) : null;
+      const location = lastState ? getPlayerLocation(lastState) : null;
+      const pickupInfo = route && lastState ? deliveryPickupTarget(lastState, route, { location }) : null;
+      const dirSummary = pickupInfo
+        ? [pickupInfo.relativeDirection && t(pickupInfo.relativeDirection), t(pickupInfo.label), `直线 ${formatDistance(pickupInfo.distance)}`].filter(Boolean).join(' · ')
+        : '';
       const text = pickupInfo
-        ? message`已定位${t(route.name)}取货点（${t(pickupInfo.label)} · 直线 ${formatDistance(pickupInfo.distance)}），抵达后可接单。`
+        ? message`已定位${t(route.name)}取货点（${dirSummary}），抵达后可接单。${pickupInfo.levelHint ? ` ${pickupInfo.levelHint}。` : ''}`
         : route ? message`已定位${t(route.name)}取货点，抵达后可接单。` : t('已定位取货点，抵达后可接单。');
       localDeliveryFeedback = { state: 'located', routeId, runId: null, text };
       update(lastState);
@@ -1448,9 +1544,11 @@ export function createRideHud({
     visible(board, Boolean(insidePhone || active || availableOffers.length || delivery?.errorCode || completed || delivery?.notice || localDeliveryFeedback?.text || locatedRoute));
     visible(el('delivery-details'), insidePhone || expanded);
     attribute(toggle, 'aria-expanded', String(insidePhone || expanded));
+    const playerLocation = locatedRoute && !active && state ? getPlayerLocation(state) : null;
     const target = active && !directionHidden
       ? deliveryHudTarget(state, run, route)
-      : (locatedRoute && !directionHidden ? deliveryPickupTarget(state, locatedRoute) : null);
+      : (locatedRoute && !directionHidden ? deliveryPickupTarget(state, locatedRoute, { location: playerLocation }) : null);
+    syncPickupMarker(!active && !directionHidden ? locatedRoute : null, !active ? target : null);
     const status = el('delivery-status');
     const line = target?.line ?? (active && !directionHidden ? t('配送进行中') : completed
       ? message`配送完成，获得 ${completed.reward} ${t(CURRENCY.name)}。` : '');
@@ -1528,7 +1626,13 @@ export function createRideHud({
     }
     return target;
   }
-  return {update, dispose: () => listeners.abort()};
+  return {
+    update,
+    dispose: () => {
+      syncPickupMarker(null, null);
+      listeners.abort();
+    },
+  };
 }
 
 const BUILDING_PLATE_USAGE_LABELS = Object.freeze({
@@ -2111,7 +2215,14 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
   let buildingPlateSignature=null,buildingPlateMounted=false,buildingPlateNode=null;
   const selectedChapters=new Map();
   const listeners=new AbortController();
-  const rideHud=createRideHud({getDeliveryState,onDeliveryAction,getRideChallenge,onRideChallengeAction});
+  const rideHud=createRideHud({
+    getDeliveryState,
+    onDeliveryAction,
+    getRideChallenge,
+    onRideChallengeAction,
+    getPlayerLocation: state => world?.getWuyiLocationAt?.(state) ?? world?.debug?.getWuyiLocationAt?.(state) ?? null,
+    onPickupMarkerChange: target => world?.setDeliveryPickupMarker?.(target),
+  });
   const audioControls=audio?bindAudioControls({doc:globalThis.document,audio,storage:audioStorage}):null;
   let lastHudState;
   const phone=bindPhone(listeners,()=>rideHud.update(lastHudState));

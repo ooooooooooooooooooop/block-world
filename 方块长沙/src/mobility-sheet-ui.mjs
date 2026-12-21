@@ -5,6 +5,37 @@ import { vehicleSpec } from './vehicle-contract.mjs';
 const ACTIVE_TAXI_STATUSES = new Set(['dispatching', 'arriving', 'boarding', 'riding']);
 const CANCELLABLE_TAXI_STATUSES = new Set(['dispatching', 'arriving', 'boarding']);
 const SHARED_RIDE_METERS = new WeakMap();
+const DOC_REFRESH_STATES = new WeakMap();
+
+function getDocRefreshState(doc) {
+  if (!doc || typeof doc !== 'object') return null;
+  let state = DOC_REFRESH_STATES.get(doc);
+  if (!state) {
+    state = { seq: 0, lastExternalSeq: 0, inFlight: null, statusEl: null };
+    DOC_REFRESH_STATES.set(doc, state);
+  }
+  return state;
+}
+
+function createRefreshStatusEl(doc) {
+  const el = createEl(doc, 'p', 'v7-mobility-status v7-mobility-refresh-status');
+  el.setAttribute('role', 'status');
+  el.setAttribute('aria-live', 'polite');
+  el.setAttribute('aria-atomic', 'true');
+  el.dataset.refreshStatus = 'true';
+  applyRefreshFeedback(el, null, 0);
+  return el;
+}
+
+function resetDocRefreshState(state) {
+  if (!state) return;
+  if (state.statusEl) {
+    applyRefreshFeedback(state.statusEl, null, 0);
+  }
+  state.seq = 0;
+  state.lastExternalSeq = 0;
+  state.statusEl = null;
+}
 
 function tr(zh, en, tFn) {
   if (typeof tFn === 'function') {
@@ -222,6 +253,115 @@ export function formatNearestDockText(nearest, t) {
       );
 }
 
+function classifyRefreshSnapshot({
+  isUnloaded,
+  hasVehicle,
+  isInsufficientBalance,
+  hasNearest,
+  isCatalogNearest,
+  candidate,
+  nearest,
+}) {
+  if (isUnloaded) {
+    return { kind: 'unloaded', distance: null, source: null, isInsufficientBalance: false };
+  }
+  if (hasVehicle) {
+    const distance = Number.isFinite(candidate?.distance) ? Math.round(candidate.distance) : null;
+    return { kind: 'ready', distance, source: 'active', isInsufficientBalance: Boolean(isInsufficientBalance) };
+  }
+  if (isCatalogNearest) {
+    return { kind: 'catalog', distance: Math.round(nearest.distance), source: 'catalog', isInsufficientBalance: false };
+  }
+  if (hasNearest) {
+    return { kind: 'active-far', distance: Math.round(nearest.distance), source: nearest.source || 'active', isInsufficientBalance: false };
+  }
+  return { kind: 'empty', distance: null, source: null, isInsufficientBalance: false };
+}
+
+function formatRefreshFeedback(snapshot, { seq = 1, sameOutcome = false, balance = null, t, formatCoins = defaultFormatCoins } = {}) {
+  const prefix = seq > 1
+    ? tr(`已刷新（第 ${seq} 次）`, `Refreshed (#${seq})`, t)
+    : tr('已刷新', 'Refreshed', t);
+  const zeroBalanceNote = (!snapshot || snapshot.kind !== 'ready') && balance === 0
+    ? tr(` · 当前余额 ${formatCoins(0)}`, ` · Balance ${formatCoins(0)}`, t)
+    : '';
+
+  if (!snapshot || snapshot.kind === 'error') {
+    return {
+      kind: 'error',
+      text: tr('刷新失败，未能读取附近车辆状态，请稍后重试', 'Refresh failed. Could not read nearby vehicle status. Try again.', t),
+    };
+  }
+  if (snapshot.kind === 'unloaded') {
+    return {
+      kind: 'unloaded',
+      text: `${prefix} · ${tr('当前街区仍在加载，暂未获取到附近车辆', 'Current block is still loading; no vehicles available yet.', t)}${zeroBalanceNote}`,
+    };
+  }
+  if (snapshot.kind === 'ready') {
+    if (snapshot.isInsufficientBalance) {
+      return {
+        kind: 'ready',
+        text: `${prefix} · ${tr('附近车辆已在可扫码范围内，但当前余额不足以支付起步费', 'Vehicle is within scan range, but balance is below the start fare.', t)}`,
+      };
+    }
+    const distPart = Number.isFinite(snapshot.distance)
+      ? tr(`（约 ${snapshot.distance} 米）`, ` (~${snapshot.distance} m)`, t)
+      : '';
+    return {
+      kind: 'ready',
+      text: `${prefix} · ${tr(`车辆已在可扫码范围内${distPart}，可直接扫码骑行`, `Vehicle is within scan range${distPart}. Ready to scan.`, t)}`,
+    };
+  }
+  if (snapshot.kind === 'catalog') {
+    const dist = snapshot.distance;
+    const detail = sameOutcome
+      ? tr(`最近停放点仍在 ${dist} 米外，街区尚未加载`, `Nearest dock is still ${dist} m away; block not loaded yet.`, t)
+      : tr(`最近停放点在 ${dist} 米外，街区尚未加载`, `Nearest dock is ${dist} m away; block not loaded yet.`, t);
+    return {
+      kind: 'catalog',
+      text: `${prefix} · ${detail}${zeroBalanceNote}`,
+    };
+  }
+  if (snapshot.kind === 'active-far') {
+    const dist = snapshot.distance;
+    const detail = sameOutcome
+      ? tr(`最近已加载车辆仍在 ${dist} 米外，走近至 3 米内可扫码`, `Nearest loaded vehicle is still ${dist} m away; walk within 3 m to scan.`, t)
+      : tr(`最近已加载车辆在 ${dist} 米外，走近至 3 米内可扫码`, `Nearest loaded vehicle is ${dist} m away; walk within 3 m to scan.`, t);
+    return {
+      kind: 'active-far',
+      text: `${prefix} · ${detail}${zeroBalanceNote}`,
+    };
+  }
+  return {
+    kind: 'empty',
+    text: `${prefix} · ${tr('附近暂未发现停放点或可用车辆', 'No nearby docks or available vehicles found.', t)}${zeroBalanceNote}`,
+  };
+}
+
+function applyRefreshFeedback(statusEl, feedback, seq) {
+  if (!statusEl) return;
+  if (!feedback || !feedback.text) {
+    statusEl.dataset.refreshState = 'idle';
+    statusEl.dataset.refreshSeq = '0';
+    delete statusEl.dataset.refreshKind;
+    statusEl.textContent = '';
+    return;
+  }
+  statusEl.dataset.refreshState = 'reported';
+  statusEl.dataset.refreshKind = feedback.kind;
+  statusEl.dataset.refreshSeq = String(seq);
+  statusEl.textContent = feedback.text;
+}
+
+function restoreRefreshFocus(doc, target, hadFocus, previousButton) {
+  if (!target || typeof target.focus !== 'function') return;
+  const active = doc?.activeElement;
+  if (hadFocus || !active || active === previousButton || active === doc?.body) {
+    target.focus({ preventScroll: true });
+  }
+}
+
 /**
  * Builds the shared-ride & dealership pickup sheet element using pure DOM APIs.
  */
@@ -237,6 +377,8 @@ export function buildSharedRideSheet(doc, {
   status = null,
   balance = null,
   requiredFare = null,
+  refreshSeq = 0,
+  refreshError = null,
   t,
   formatCoins = defaultFormatCoins,
   onRide,
@@ -244,10 +386,14 @@ export function buildSharedRideSheet(doc, {
   onPark,
   onRefresh,
 } = {}) {
+  const docRefreshState = getDocRefreshState(doc);
   const isRiding = Boolean(
     mobility && ((typeof mobility.mode === 'string' && mobility.mode !== 'walk') || mobility.riding === true)
   );
   if (isRiding) {
+    if (docRefreshState && !docRefreshState.inFlight) {
+      resetDocRefreshState(docRefreshState);
+    }
     const hasSharedRide = Boolean(
       sharedRide &&
       typeof sharedRide.kind === 'string' &&
@@ -494,6 +640,86 @@ export function buildSharedRideSheet(doc, {
       )
     ));
   }
+
+  const refreshSnapshot = classifyRefreshSnapshot({
+    isUnloaded,
+    hasVehicle,
+    isInsufficientBalance,
+    hasNearest,
+    isCatalogNearest,
+    candidate,
+    nearest,
+  });
+
+  const inFlightRefresh = docRefreshState?.inFlight ?? null;
+  const isExternalRefresh = !inFlightRefresh && (
+    Boolean(refreshError) || (Number.isInteger(refreshSeq) && refreshSeq > 0)
+  );
+  let refreshStatusEl;
+  if (inFlightRefresh) {
+    refreshStatusEl = docRefreshState.statusEl ?? createRefreshStatusEl(doc);
+    docRefreshState.statusEl = refreshStatusEl;
+  } else if (isExternalRefresh && docRefreshState?.statusEl && docRefreshState.statusEl.isConnected !== false) {
+    refreshStatusEl = docRefreshState.statusEl;
+  } else {
+    if (docRefreshState) {
+      resetDocRefreshState(docRefreshState);
+    }
+    refreshStatusEl = createRefreshStatusEl(doc);
+    if (docRefreshState) {
+      docRefreshState.statusEl = refreshStatusEl;
+    }
+  }
+
+  meta.append(refreshStatusEl);
+
+  if (inFlightRefresh) {
+    const prev = inFlightRefresh.prevSnapshot;
+    const sameOutcome = Boolean(
+      prev &&
+      prev.kind === refreshSnapshot.kind &&
+      prev.distance === refreshSnapshot.distance &&
+      prev.source === refreshSnapshot.source
+    );
+    const feedback = refreshError
+      ? formatRefreshFeedback({ kind: 'error' }, { seq: inFlightRefresh.seq, t, formatCoins })
+      : formatRefreshFeedback(refreshSnapshot, {
+          seq: inFlightRefresh.seq,
+          sameOutcome,
+          balance,
+          t,
+          formatCoins,
+        });
+    applyRefreshFeedback(refreshStatusEl, feedback, inFlightRefresh.seq);
+    inFlightRefresh.nextCard = card;
+    inFlightRefresh.nextStatusEl = refreshStatusEl;
+  } else if (refreshError) {
+    const errSeq = Number.isInteger(refreshSeq) && refreshSeq > 0 ? refreshSeq : 1;
+    applyRefreshFeedback(
+      refreshStatusEl,
+      formatRefreshFeedback({ kind: 'error' }, { seq: errSeq, t, formatCoins }),
+      errSeq
+    );
+  } else if (Number.isInteger(refreshSeq) && refreshSeq > 0) {
+    if (docRefreshState) {
+      docRefreshState.seq = refreshSeq;
+      docRefreshState.lastExternalSeq = refreshSeq;
+    }
+    applyRefreshFeedback(
+      refreshStatusEl,
+      formatRefreshFeedback(refreshSnapshot, {
+        seq: refreshSeq,
+        sameOutcome: false,
+        balance,
+        t,
+        formatCoins,
+      }),
+      refreshSeq
+    );
+  } else {
+    applyRefreshFeedback(refreshStatusEl, null, 0);
+  }
+
   card.append(meta);
 
   const actions = createEl(doc, 'div', 'v7-mobility-actions');
@@ -516,6 +742,9 @@ export function buildSharedRideSheet(doc, {
   if (busy) {
     primaryBtn.setAttribute('aria-busy', 'true');
   }
+  if (inFlightRefresh) {
+    inFlightRefresh.nextFocusTarget = primaryBtn;
+  }
   if (hasVehicle && !isInsufficientBalance && typeof onRide === 'function') {
     primaryBtn.onclick = () => {
       if (busy) return;
@@ -524,7 +753,93 @@ export function buildSharedRideSheet(doc, {
   } else if (canRefresh) {
     primaryBtn.onclick = () => {
       if (busy) return;
-      onRefresh();
+      const hadFocus = Boolean(doc && doc.activeElement === primaryBtn);
+      const nextSeq = docRefreshState ? (docRefreshState.seq += 1) : 1;
+      const attempt = {
+        seq: nextSeq,
+        prevSnapshot: refreshSnapshot,
+        hadFocus,
+        nextCard: null,
+        nextStatusEl: null,
+        nextFocusTarget: null,
+      };
+      if (docRefreshState) {
+        docRefreshState.inFlight = attempt;
+      }
+      let result;
+      try {
+        result = onRefresh();
+      } catch (_err) {
+        if (docRefreshState && docRefreshState.inFlight === attempt) {
+          docRefreshState.inFlight = null;
+        }
+        if (card.isConnected !== false) {
+          applyRefreshFeedback(
+            refreshStatusEl,
+            formatRefreshFeedback({ kind: 'error' }, { seq: nextSeq, t, formatCoins }),
+            nextSeq
+          );
+          restoreRefreshFocus(doc, primaryBtn, hadFocus, primaryBtn);
+        }
+        return;
+      }
+      if (docRefreshState && docRefreshState.inFlight === attempt) {
+        docRefreshState.inFlight = null;
+      }
+
+      if (result && typeof result.then === 'function') {
+        result.then(
+          () => {
+            if (docRefreshState && docRefreshState.seq !== nextSeq) return;
+            if (!attempt.nextCard && card.isConnected !== false) {
+              applyRefreshFeedback(
+                refreshStatusEl,
+                formatRefreshFeedback(refreshSnapshot, {
+                  seq: nextSeq,
+                  sameOutcome: true,
+                  balance,
+                  t,
+                  formatCoins,
+                }),
+                nextSeq
+              );
+              restoreRefreshFocus(doc, primaryBtn, hadFocus, primaryBtn);
+            }
+          },
+          () => {
+            if (docRefreshState && docRefreshState.seq !== nextSeq) return;
+            const targetCard = attempt.nextCard ?? card;
+            const targetStatusEl = attempt.nextStatusEl ?? refreshStatusEl;
+            const targetFocus = attempt.nextFocusTarget ?? primaryBtn;
+            if (targetCard.isConnected !== false) {
+              applyRefreshFeedback(
+                targetStatusEl,
+                formatRefreshFeedback({ kind: 'error' }, { seq: nextSeq, t, formatCoins }),
+                nextSeq
+              );
+              restoreRefreshFocus(doc, targetFocus, hadFocus, primaryBtn);
+            }
+          }
+        );
+        return;
+      }
+
+      if (attempt.nextCard) {
+        restoreRefreshFocus(doc, attempt.nextFocusTarget, hadFocus, primaryBtn);
+      } else if (card.isConnected !== false) {
+        applyRefreshFeedback(
+          refreshStatusEl,
+          formatRefreshFeedback(refreshSnapshot, {
+            seq: nextSeq,
+            sameOutcome: true,
+            balance,
+            t,
+            formatCoins,
+          }),
+          nextSeq
+        );
+        restoreRefreshFocus(doc, primaryBtn, hadFocus, primaryBtn);
+      }
     };
   } else if (!hasVehicle) {
     primaryBtn.disabled = true;
@@ -561,6 +876,10 @@ export function buildTaxiSheet(doc, {
   onRequest,
   onCancel,
 } = {}) {
+  const docRefreshState = getDocRefreshState(doc);
+  if (docRefreshState && !docRefreshState.inFlight) {
+    resetDocRefreshState(docRefreshState);
+  }
   const status = state?.status ?? 'idle';
   const isActive = ACTIVE_TAXI_STATUSES.has(status);
   const canCancel = CANCELLABLE_TAXI_STATUSES.has(status) || Boolean(state?.cancellable);

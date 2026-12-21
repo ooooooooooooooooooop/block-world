@@ -1345,6 +1345,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   let stepSequence=0,stepClock=0;
   const footsteps=[];
   const worldRoot = new THREE.Group();
+  let deliveryPickupMarker = null;
+  let deliveryPickupMarkerTarget = null;
   const dealerships = new Map();
   const dealershipRevisions = new Map();
   const dealerDeliveries = new Map();
@@ -4788,6 +4790,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     syncDealerships();
     syncRealtimeClock(nowMs);
     if(routeLine)routeLine.visible=!photoMode;
+    if(deliveryPickupMarker)deliveryPickupMarker.visible=!photoMode&&Boolean(deliveryPickupMarkerTarget);
     prepareFrame(true);
     if(renderer.shadowMap?.enabled && typeof renderer.shadowMap.render==='function'){
       const shadowLights=[];
@@ -4887,6 +4890,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
           welcomePrewarmPrepDone=true;
           syncRealtimeClock(nowMs);
           if(routeLine)routeLine.visible=!photoMode;
+    if(deliveryPickupMarker)deliveryPickupMarker.visible=!photoMode&&Boolean(deliveryPickupMarkerTarget);
           prepareFrame(false);
           syncG4Environment(0);
         }
@@ -7936,6 +7940,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     const support=inWuyi(player.x,player.z)?authoredSurface(player.x,player.z,player.groundY):null;
     const passage=support && (support.id==='wuyi-court-lower'||support.id==='wuyi-court-gallery'||
       support.id==='south-grand-stair'||support.id==='north-commercial-stair'||
+      support.kind==='stairs'||support.acoustics?.enclosure==='interior'||
       support.spaceId==='wuyi-station-ne'||support.spaceId==='wuyi-portal-6C'||support.spaceId==='wuyi-portal-6D');
     const blend=dt>0?1-Math.exp(-dt/.25):1;
     if(dt>0&&!photoMode)orbitDistance+=(orbitTarget-orbitDistance)*(1-Math.exp(-12*dt));
@@ -9589,6 +9594,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     if(!frameScheduler)resourcePool.drainEvictions(4);
     syncRealtimeClock(frame);
     if(routeLine)routeLine.visible=!photoMode;
+    if(deliveryPickupMarker)deliveryPickupMarker.visible=!photoMode&&Boolean(deliveryPickupMarkerTarget);
     prepareFrame();renderOutdoor();
     streaming.markFirstFrameRendered();
   }
@@ -9692,6 +9698,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
 
   function setRoute(route) {
     if (routeLine) { worldRoot.remove(routeLine); disposeTree(routeLine); routeLine = null; }
+    disposeDeliveryPickupMarker();
     routePoints = route?.reachable && Array.isArray(route.points) ? route.points.map(point3).filter((p) => [p.x, p.y, p.z].every(Number.isFinite)) : [];
     spawnChunkHydrated=true;
     spawnChunkHydratePromise=null;
@@ -9764,6 +9771,112 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     if(support.id==='wuyi-court-lower'||support.id==='wuyi-court-gallery')return {level:'sunken',support};
     if(GROUND_FLIGHTS.some(f=>f.id===support.id))return {level:'stairs',support};
     return null;
+  }
+
+  function ensureDeliveryPickupMarker() {
+    if (deliveryPickupMarker) return deliveryPickupMarker;
+    // Lazy-created, zero PointLight, depth-tested ground ring + low pickup diamond.
+    const group = new THREE.Group();
+    group.name = 'delivery-pickup-marker';
+    group.userData.decorativeVisual = true;
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: 0x56d9ee,
+      transparent: true,
+      opacity: 0.85,
+      side: THREE.DoubleSide,
+      depthTest: true,
+      depthWrite: false,
+      toneMapped: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    const coreMat = new THREE.MeshBasicMaterial({
+      color: 0xfff4cc,
+      transparent: true,
+      opacity: 0.92,
+      side: THREE.DoubleSide,
+      depthTest: true,
+      depthWrite: false,
+      toneMapped: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
+    });
+    const beaconMat = new THREE.MeshBasicMaterial({
+      color: 0xffd978,
+      transparent: true,
+      opacity: 0.9,
+      side: THREE.DoubleSide,
+      depthTest: true,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    const outerRing = new THREE.Mesh(new THREE.RingGeometry(1.55, 1.95, 32), ringMat);
+    outerRing.rotation.x = -Math.PI / 2;
+    outerRing.name = 'delivery-pickup-outer-ring';
+    outerRing.raycast = () => {};
+    outerRing.userData.decorativeVisual = true;
+
+    const innerRing = new THREE.Mesh(new THREE.RingGeometry(0.42, 0.68, 24), coreMat);
+    innerRing.rotation.x = -Math.PI / 2;
+    innerRing.position.y = 0.01;
+    innerRing.name = 'delivery-pickup-inner-ring';
+    innerRing.raycast = () => {};
+    innerRing.userData.decorativeVisual = true;
+
+    const beacon = new THREE.Mesh(new THREE.OctahedronGeometry(0.28, 0), beaconMat);
+    beacon.position.y = 1.15;
+    beacon.scale.set(0.85, 1.35, 0.85);
+    beacon.name = 'delivery-pickup-beacon';
+    beacon.raycast = () => {};
+    beacon.userData.decorativeVisual = true;
+
+    group.add(outerRing, innerRing, beacon);
+    deliveryPickupMarker = group;
+    return group;
+  }
+
+  function setDeliveryPickupMarker(target) {
+    const point = target?.point ?? target;
+    const valid = Boolean(point && Number.isFinite(point.x) && Number.isFinite(point.z));
+    if (!valid) {
+      deliveryPickupMarkerTarget = null;
+      if (deliveryPickupMarker) {
+        if (deliveryPickupMarker.parent === worldRoot) worldRoot.remove(deliveryPickupMarker);
+        deliveryPickupMarker.visible = false;
+        deliveryPickupMarker.userData.routeId = null;
+      }
+      return null;
+    }
+    const sampledY = sampleAt(point.x, point.z);
+    const baseY = Number.isFinite(point.y)
+      ? (Number.isFinite(sampledY) && Math.abs(sampledY - point.y) < 1.5 ? Math.max(sampledY, point.y) : point.y)
+      : (Number.isFinite(sampledY) ? sampledY : player.groundY);
+    const marker = ensureDeliveryPickupMarker();
+    const radius = Number.isFinite(point.radius) && point.radius > 0 ? point.radius : 4;
+    const ringScale = clamp(radius / 4, 0.5, 2.0);
+    marker.position.set(point.x, baseY + 0.06, point.z);
+    if (marker.children[0]) marker.children[0].scale.setScalar(ringScale);
+    marker.userData.routeId = target?.routeId ?? null;
+    marker.userData.worldPoint = { x: point.x, y: baseY + 0.06, z: point.z };
+    deliveryPickupMarkerTarget = {
+      routeId: target?.routeId ?? null,
+      x: point.x,
+      y: baseY + 0.06,
+      z: point.z,
+    };
+    if (marker.parent !== worldRoot) worldRoot.add(marker);
+    marker.visible = !photoMode;
+    return deliveryPickupMarkerTarget;
+  }
+
+  function disposeDeliveryPickupMarker() {
+    deliveryPickupMarkerTarget = null;
+    if (!deliveryPickupMarker) return;
+    if (deliveryPickupMarker.parent === worldRoot) worldRoot.remove(deliveryPickupMarker);
+    disposeTree(deliveryPickupMarker);
+    deliveryPickupMarker = null;
   }
 
   function getWuyiLocationAt(point){
@@ -10143,6 +10256,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     npcs.length = 0;citizens.clear();npcWidthTasks.clear();corridors.clear();
     bodies.length=0;localNpcBodies.length=0;frameContext.beginFrame();
     if (routeLine) { worldRoot.remove(routeLine); disposeTree(routeLine); routeLine = null; }
+    disposeDeliveryPickupMarker();
     playerDecorations.dispose();
     playerMade.disposeFoodProps?.();
     worldRoot.remove(playerMade.root); disposeTree(playerMade.root);
@@ -10273,7 +10387,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   }
 
   function controls(){
-    const api={ update, render, resize, pumpStreaming:pumpStreaming, retryStreaming, setWelcomePreview, hasBuiltNeighborhood:()=>neighborhood.size>0 && [...neighborhood].every(key=>entries.has(key)), quickTravelTo, setClockHour, resetRealtimeClock, setClockPlaying:setTimeFlow, setTimeMode:setTime, planWuyiReturnToSurface, requestBikeToggle, ringBikeBell, requestBikeDismount, planWalkingRoute, planPlaceRoute, stopMovement, setCameraFov, setPhotoAspect, setTime, setTimeFlow, setTimeOfDay, restoreClock:restoreClockState, setClockSuspended(value){clockSuspended=Boolean(value);}, setWeather, setQuality, setCameraMode, setPhotoMode, setPhotoView, setPlayerAppearance, endInteraction, capture, setRoute, setAutoWalk, restore, interact, dispose };
+    const api={ update, render, resize, pumpStreaming:pumpStreaming, retryStreaming, setWelcomePreview, hasBuiltNeighborhood:()=>neighborhood.size>0 && [...neighborhood].every(key=>entries.has(key)), quickTravelTo, setClockHour, resetRealtimeClock, setClockPlaying:setTimeFlow, setTimeMode:setTime, planWuyiReturnToSurface, getWuyiLocationAt, setDeliveryPickupMarker, requestBikeToggle, ringBikeBell, requestBikeDismount, planWalkingRoute, planPlaceRoute, stopMovement, setCameraFov, setPhotoAspect, setTime, setTimeFlow, setTimeOfDay, restoreClock:restoreClockState, setClockSuspended(value){clockSuspended=Boolean(value);}, setWeather, setQuality, setCameraMode, setPhotoMode, setPhotoView, setPlayerAppearance, endInteraction, capture, setRoute, setAutoWalk, restore, interact, dispose };
     Object.defineProperty(api,'getExpansionBridges',{
       value:()=>expansionBridges,
       enumerable:false,

@@ -306,7 +306,8 @@ export function createThirdPersonRig(camera) {
     const passage=passageEyeY!==null;
     anchor.set(x, passageEyeY??y+anchorHeight, z);
     let horizontalOrbit = orbit * Math.cos(pitch);
-    const desiredY = y + effectiveEyeHeight - Math.sin(pitch) * orbit;
+    const baseEyeY = passage ? Math.min(y + effectiveEyeHeight, passageEyeY) : y + effectiveEyeHeight;
+    const desiredY = baseEyeY - Math.sin(pitch) * orbit;
     let groundLift = 0;
     if (!passage && pitch > .12) {
       let ground = groundAt(x - fx * horizontalOrbit, z - fz * horizontalOrbit);
@@ -391,6 +392,21 @@ export function createThirdPersonRig(camera) {
       }
     }
     target.set(x + fx * aimAhead, y + aimHeight + groundLift + horizonLiftY, z + fz * aimAhead);
+    // When squeezed closer than the avatar-hide threshold (e.g. narrow passages or stairs),
+    // smoothly steer gaze forward along player yaw/pitch instead of staring down at the steps.
+    const tightForwardBlend = photo ? 0 : 1 - THREE.MathUtils.smoothstep(solvedDistance, 0.35, 1.05);
+    if (tightForwardBlend > 0) {
+      const forwardLookDist = Math.max(lookAhead, 4);
+      const cosPitch = Math.cos(pitch);
+      const forwardX = x + fx * cosPitch * forwardLookDist;
+      const forwardY = anchor.y + Math.sin(pitch) * forwardLookDist + horizonLiftY;
+      const forwardZ = z + fz * cosPitch * forwardLookDist;
+      target.set(
+        THREE.MathUtils.lerp(target.x, forwardX, tightForwardBlend),
+        THREE.MathUtils.lerp(target.y, forwardY, tightForwardBlend),
+        THREE.MathUtils.lerp(target.z, forwardZ, tightForwardBlend),
+      );
+    }
     camera.lookAt(target);
     evidence = { orbitMeters: orbit, idealDistance, solvedDistance,
       blocked: limit < idealDistance - 1e-5, hideAvatar: distance < 1.05, hitRays: hitCount, candidateMeshes: meshes.length, rayCount: 5, performedRayCount:queryReused?0:5,queryReused:Boolean(queryReused),
