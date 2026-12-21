@@ -20,6 +20,10 @@ import {createStreetOrders,STREET_ORDER_COOK_DURATION_SECONDS} from '../src/stre
 import {FOOD_RECIPES,NOODLE_STYLES} from '../src/food-play.mjs';
 import {createUndergroundMapFocusState,streetPlayControls,updateFishingMeter} from '../src/game-hud.mjs';
 import {createExportLock} from '../src/postcard-zip.mjs';
+import {createAdaptiveStartupBudget} from '../src/startup-scheduler.mjs';
+import {BOOT_PHASES,createBootPrefetchStateMachine} from '../src/world/welcome-director.mjs';
+import {loadGameplayRuntime} from '../src/gameplay-runtime-loader.mjs';
+import {applyStreetActionPriority,pickPrimaryStreetAction} from '../src/street-action-priority.mjs';
 import * as i18n from '../src/i18n.mjs';
 import * as clientModule from '../src/multiplayer-client.mjs';
 import * as protocol from '../src/room-protocol.mjs';
@@ -146,6 +150,8 @@ export function fixture(ledger=ledgerFixture(),extendWorld){
     if(id.endsWith('room-protocol.mjs'))return protocol;
     if(id.endsWith('multiplayer-client.mjs'))return {...clientModule,
       createMultiplayerClient:options=>clientModule.createMultiplayerClient({...options,WebSocketType:Socket})};
+    if(id.endsWith('food-play.mjs'))return {FOOD_RECIPES,NOODLE_STYLES};
+    if(id.endsWith('delivery.mjs'))return {qualifyDeliveryPickup};
     assert.equal(id,'./multiplayer-peers.mjs');
     return {createMultiplayerPeers:()=>({
       receive(member,event){roomEvents.push([event,member.peerId,member.state?.fishing]);},
@@ -153,7 +159,7 @@ export function fixture(ledger=ledgerFixture(),extendWorld){
     })};
   };
   const api=runInNewContext(app+`
-    world=worldMock; syncPhotoFilter=()=>{};
+    world=worldMock; syncPhotoFilter=()=>{}; _foodPlayMod={FOOD_RECIPES,NOODLE_STYLES};
     ({bindEconomy,settleStreetActivity,commitEconomyAction,commitFishingAction,streetAction,syncStreetPlay,showPanel,closePanels,handleAction,
       dealerPickup,deliveryAction,deliveryHudState,rideChallengeHudState,get scooter(){return scooterSession;},
       bindStreetInput(){bindStreetActionInput((target,type,fn,options)=>target.addEventListener(type,fn,options));},
@@ -168,7 +174,17 @@ export function fixture(ledger=ledgerFixture(),extendWorld){
     openEconomyStore:ledger.open,createEconomyUi:options=>createEconomyUi({...options,doc:document}),
     createScooterSession,DELIVERY_ROUTES,getDeliveryRoute,qualifyDeliveryPickup,isWeatherMode,
     economyCodes,economyResult,formatCoins,formatEconomyError,DEFAULT_FISHING_LOADOUT,PRODUCTS,streetPlayControls,updateFishingMeter,
-    createUndergroundMapFocusState,createExportLock,FOOD_RECIPES,NOODLE_STYLES,RENTAL_SHOPS,
+    createUndergroundMapFocusState,createExportLock,createAdaptiveStartupBudget,BOOT_PHASES,createBootPrefetchStateMachine,
+    applyStreetActionPriority,pickPrimaryStreetAction,
+    loadGameplayRuntime:async()=>{
+      const rt=await loadGameplayRuntime();
+      return {
+        ...rt,
+        economyStore:{...rt.economyStore,openEconomyStore:ledger.open},
+        economyUi:{...rt.economyUi,createEconomyUi:options=>createEconomyUi({...options,doc:document})},
+      };
+    },
+    FOOD_RECIPES,NOODLE_STYLES,RENTAL_SHOPS,
     loadModule,worldMock,Option:class{constructor(label,value){Object.assign(this,{label,value});}},
     encodePlayerAppearance:()=>undefined,setTimeout:()=>0,clearTimeout(){},focusModal(){},restoreModalFocus(target){target?.focus();},
   });
