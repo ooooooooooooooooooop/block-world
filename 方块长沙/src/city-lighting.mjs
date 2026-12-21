@@ -1,4 +1,4 @@
-import { SKY_VERTEX_SHADER, VISIBLE_SKY_VERTEX_SHADER, ENV_SKY_FRAGMENT_SHADER, VISIBLE_SKY_FRAGMENT_SHADER, YUELU_SKYLINE } from './sky-dome.mjs';
+import { VISIBLE_SKY_VERTEX_SHADER, VISIBLE_SKY_FRAGMENT_SHADER, YUELU_SKYLINE } from './sky-dome.mjs';
 export { sampleCitySkyGLSL, YUELU_SKYLINE } from './sky-dome.mjs';
 import * as THREE from 'three';
 import { cityShadowMode, sampleTimeOfDay } from './time-of-day.mjs';
@@ -7,6 +7,94 @@ import { computeNightSkyAmbient } from './night-city-atmosphere.mjs';
 import { resolveSkyPalette } from './sky-sunset-palette.mjs';
 
 const PMREM_RADIANCE = .6;
+const CUBEUV_CUBE_SIZE = 64;
+const CUBEUV_LOD_MAX = 6;
+const CUBEUV_LOD_MIN = 4;
+const CUBEUV_EXTRA_LODS = 6;
+const CUBEUV_TOTAL_LODS = CUBEUV_LOD_MAX - CUBEUV_LOD_MIN + 1 + CUBEUV_EXTRA_LODS;
+const CUBEUV_WIDTH = 3 * Math.max(CUBEUV_CUBE_SIZE, 16 * 7);
+const CUBEUV_HEIGHT = 4 * CUBEUV_CUBE_SIZE;
+const HALF_ONE = THREE.DataUtils.toHalfFloat(1.0);
+const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
+
+function smoothstep(edge0, edge1, x) {
+  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
+const CUBEUV_FILTER_KERNELS = Array.from({ length: CUBEUV_TOTAL_LODS }, (_, lodIndex) => {
+  if (lodIndex === 0) return null;
+  const roughness = lodIndex / (CUBEUV_TOTAL_LODS - 1);
+  const maxTheta = roughness * (Math.PI * 0.5);
+  const cosMax = Math.cos(maxTheta);
+  const sampleCount = lodIndex === 1 ? 5 : lodIndex <= 4 ? 9 : 13;
+  const kernel = new Float32Array(sampleCount * 4);
+  let weightSum = 1;
+  kernel[0] = 0;
+  kernel[1] = 0;
+  kernel[2] = 1;
+  kernel[3] = 1;
+  for (let k = 1; k < sampleCount; k++) {
+    const u = k / sampleCount;
+    const cosTheta = 1 - u * (1 - cosMax);
+    const sinTheta = Math.sqrt(Math.max(0, 1 - cosTheta * cosTheta));
+    const phi = k * GOLDEN_ANGLE;
+    const w = cosTheta;
+    const base = k * 4;
+    kernel[base] = sinTheta * Math.cos(phi);
+    kernel[base + 1] = sinTheta * Math.sin(phi);
+    kernel[base + 2] = cosTheta;
+    kernel[base + 3] = w;
+    weightSum += w;
+  }
+  const invWeight = 1 / weightSum;
+  for (let k = 0; k < sampleCount; k++) {
+    kernel[k * 4 + 3] *= invWeight;
+  }
+  return kernel;
+});
+
+function sampleCitySkyDir(
+  dx, dy, dz,
+  sunX, sunY, sunZ,
+  topR, topG, topB,
+  horR, horG, horB,
+  botR, botG, botB,
+  haloR, haloG, haloB,
+  haloStrength, sunsetBand,
+  out,
+) {
+  const h = dy;
+  let cr, cg, cb;
+  if (h >= 0) {
+    const t = Math.pow(h, 0.39);
+    cr = horR + (topR - horR) * t;
+    cg = horG + (topG - horG) * t;
+    cb = horB + (topB - horB) * t;
+  } else {
+    const t = Math.min(1, -h * 2);
+    cr = horR + (botR - horR) * t;
+    cg = horG + (botG - horG) * t;
+    cb = horB + (botB - horB) * t;
+  }
+  const horizonBlend = 1 - smoothstep(0, 0.025, Math.abs(h));
+  cr += (horR - cr) * horizonBlend;
+  cg += (horG - cg) * horizonBlend;
+  cb += (horB - cb) * horizonBlend;
+
+  const mu = dx * sunX + dy * sunY + dz * sunZ;
+  const mieDenom = Math.max(1.64 - 1.6 * mu, 1e-4);
+  const mieRatio = 0.04 / mieDenom;
+  const M = mieRatio * Math.sqrt(mieRatio);
+  const muPos = mu > 0 ? mu : 0;
+  const mu2 = muPos * muPos;
+  const band = Math.exp(-Math.abs(h - 0.08) / 0.09) * (mu2 * mu2) * sunsetBand;
+  const aboveHorizon = smoothstep(0, 0.035, h);
+  const haloFactor = (M * haloStrength + band) * aboveHorizon;
+  out[0] = cr + haloR * haloFactor;
+  out[1] = cg + haloG * haloFactor;
+  out[2] = cb + haloB * haloFactor;
+}
 
 // One authored light palette for exploring and photographs, in linear working space.
 // Values are art direction choices, not measured illumination of Changsha.
@@ -148,6 +236,140 @@ const MODE_SHADOW_BASES = Object.freeze({
   night: createShadowBasis(setCelestialDirection(CITY_LIGHTING.night.azimuthDeg, CITY_LIGHTING.night.elevationDeg)),
 });
 
+export function bakeCitySkyCubeUV(mode) {
+  const p = CITY_LIGHTING[mode];
+  const basis = MODE_SHADOW_BASES[mode];
+  if (!p || !basis) throw new RangeError(`Unsupported city lighting mode: ${mode}`);
+
+  const topColor = new THREE.Color(p.top).multiplyScalar(PMREM_RADIANCE);
+  const horColor = new THREE.Color(p.horizon).multiplyScalar(PMREM_RADIANCE);
+  const botColor = new THREE.Color(p.bottom).multiplyScalar(PMREM_RADIANCE);
+  const haloColor = new THREE.Color(p.haloColor).multiplyScalar(PMREM_RADIANCE);
+  const { x: sunX, y: sunY, z: sunZ } = basis.direction;
+  const { r: topR, g: topG, b: topB } = topColor;
+  const { r: horR, g: horG, b: horB } = horColor;
+  const { r: botR, g: botG, b: botB } = botColor;
+  const { r: haloR, g: haloG, b: haloB } = haloColor;
+  const { haloStrength, sunsetBand } = p;
+
+  const data = new Uint16Array(CUBEUV_WIDTH * CUBEUV_HEIGHT * 4);
+  const sampleRgb = new Float32Array(3);
+  const toHalfFloat = THREE.DataUtils.toHalfFloat;
+
+  let lod = CUBEUV_LOD_MAX;
+  for (let lodIndex = 0; lodIndex < CUBEUV_TOTAL_LODS; lodIndex++) {
+    const faceSize = 1 << lod;
+    const baseX = 3 * faceSize * (lodIndex > CUBEUV_LOD_MAX - CUBEUV_LOD_MIN ? lodIndex - CUBEUV_LOD_MAX + CUBEUV_LOD_MIN : 0);
+    const baseY = 4 * (CUBEUV_CUBE_SIZE - faceSize);
+    const invSpan = 2 / (faceSize - 2);
+    const kernel = CUBEUV_FILTER_KERNELS[lodIndex];
+    const kernelLen = kernel ? kernel.length : 0;
+
+    for (let face = 0; face < 6; face++) {
+      const faceBaseX = baseX + (face % 3) * faceSize;
+      const faceBaseY = baseY + (face > 2 ? faceSize : 0);
+
+      for (let ly = 0; ly < faceSize; ly++) {
+        const v = (ly - 0.5) * invSpan - 1;
+        const rowOffset = (faceBaseY + ly) * CUBEUV_WIDTH + faceBaseX;
+
+        for (let lx = 0; lx < faceSize; lx++) {
+          const u = (lx - 0.5) * invSpan - 1;
+          let rx, ry, rz;
+          if (face === 0) {
+            rx = 1; ry = v; rz = u;
+          } else if (face === 1) {
+            rx = -u; ry = 1; rz = -v;
+          } else if (face === 2) {
+            rx = -u; ry = v; rz = 1;
+          } else if (face === 3) {
+            rx = -1; ry = v; rz = -u;
+          } else if (face === 4) {
+            rx = -u; ry = -1; rz = v;
+          } else {
+            rx = u; ry = v; rz = -1;
+          }
+          const invLen = 1 / Math.hypot(rx, ry, rz);
+          const dx = rx * invLen;
+          const dy = ry * invLen;
+          const dz = rz * invLen;
+
+          let outR = 0, outG = 0, outB = 0;
+          if (!kernel) {
+            sampleCitySkyDir(
+              dx, dy, dz, sunX, sunY, sunZ,
+              topR, topG, topB, horR, horG, horB, botR, botG, botB,
+              haloR, haloG, haloB, haloStrength, sunsetBand, sampleRgb,
+            );
+            outR = sampleRgb[0];
+            outG = sampleRgb[1];
+            outB = sampleRgb[2];
+          } else {
+            let tx, ty, tz;
+            if (Math.abs(dy) < 0.99) {
+              const tInv = 1 / Math.hypot(dz, dx);
+              tx = dz * tInv;
+              ty = 0;
+              tz = -dx * tInv;
+            } else {
+              const tInv = 1 / Math.hypot(dz, dy);
+              tx = 0;
+              ty = -dz * tInv;
+              tz = dy * tInv;
+            }
+            const bx = dy * tz - dz * ty;
+            const by = dz * tx - dx * tz;
+            const bz = dx * ty - dy * tx;
+
+            for (let k = 0; k < kernelLen; k += 4) {
+              const klx = kernel[k];
+              const kly = kernel[k + 1];
+              const klz = kernel[k + 2];
+              const kw = kernel[k + 3];
+              const sx = tx * klx + bx * kly + dx * klz;
+              const sy = ty * klx + by * kly + dy * klz;
+              const sz = tz * klx + bz * kly + dz * klz;
+              sampleCitySkyDir(
+                sx, sy, sz, sunX, sunY, sunZ,
+                topR, topG, topB, horR, horG, horB, botR, botG, botB,
+                haloR, haloG, haloB, haloStrength, sunsetBand, sampleRgb,
+              );
+              outR += sampleRgb[0] * kw;
+              outG += sampleRgb[1] * kw;
+              outB += sampleRgb[2] * kw;
+            }
+          }
+
+          const dst = (rowOffset + lx) * 4;
+          data[dst] = toHalfFloat(outR);
+          data[dst + 1] = toHalfFloat(outG);
+          data[dst + 2] = toHalfFloat(outB);
+          data[dst + 3] = HALF_ONE;
+        }
+      }
+    }
+
+    if (lod > CUBEUV_LOD_MIN) lod--;
+  }
+
+  const texture = new THREE.DataTexture(
+    data,
+    CUBEUV_WIDTH,
+    CUBEUV_HEIGHT,
+    THREE.RGBAFormat,
+    THREE.HalfFloatType,
+  );
+  texture.mapping = THREE.CubeUVReflectionMapping;
+  texture.colorSpace = THREE.LinearSRGBColorSpace;
+  texture.minFilter = THREE.LinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  texture.generateMipmaps = false;
+  texture.flipY = false;
+  texture.name = `city-sky-cubeuv-${mode}`;
+  texture.needsUpdate = true;
+  return texture;
+}
+
 export function snapShadowTarget(position, shadow, out = new THREE.Vector3(), basis = legacyBasis) {
   out.copy(position);
   const dx = (shadow.camera.right - shadow.camera.left) / shadow.mapSize.x;
@@ -217,19 +439,6 @@ export function createCityLighting(scene, sun, { renderer, materials, cascades, 
     toneMapped: true,
   });
 
-  const environmentUniforms = THREE.UniformsUtils.clone(sharedSkyUniforms);
-
-  // Independent PMREM sky material without sun/moon disc or stars to prevent low-res cube jitter.
-  const envSkyMaterial = new THREE.ShaderMaterial({
-    uniforms: environmentUniforms,
-    vertexShader: SKY_VERTEX_SHADER,
-    fragmentShader: ENV_SKY_FRAGMENT_SHADER,
-    side: THREE.BackSide,
-    depthWrite: false,
-    fog: false,
-    toneMapped: false,
-  });
-
   const skyGeometry = new THREE.SphereGeometry(5000, 24, 12);
   const sky = new THREE.Mesh(skyGeometry, skyMaterial);
   sky.raycast = () => {};
@@ -239,16 +448,10 @@ export function createCityLighting(scene, sun, { renderer, materials, cascades, 
   sky.renderOrder = -100;
   scene.add(sky);
 
-  // Use the authored clear sky colours. Bind this PMREM to physical
+  // Use the authored clear sky colours pre-baked on CPU directly into Three.js
+  // native CubeUVReflectionMapping layout. Bind this PMREM to physical
   // materials only: r186 Lambert also consumes a global scene.environment,
   // which would duplicate its existing hemisphere/ambient illumination.
-  const environmentScene = new THREE.Scene();
-  const environmentSky = new THREE.Mesh(skyGeometry, envSkyMaterial);
-  environmentSky.scale.setScalar(1 / 5000);
-  environmentSky.frustumCulled = false;
-  environmentScene.add(environmentSky);
-
-  let generator = null;
   const environments = new Map();
   let environmentBuildMs = 0;
   let mode = 'day';
@@ -259,11 +462,6 @@ export function createCityLighting(scene, sun, { renderer, materials, cascades, 
 
   let palette = CITY_LIGHTING.day;
   let boundEnvironment, continuousBasis;
-
-  function ensureGenerator() {
-    if (!generator) generator = new THREE.PMREMGenerator(renderer);
-    return generator;
-  }
 
   function setSkyUniforms(uniforms, p, basis) {
     uniforms.top.value.setHex(p.top);
@@ -277,15 +475,11 @@ export function createCityLighting(scene, sun, { renderer, materials, cascades, 
 
   function getEnvironment(mode) {
     if (!environments.has(mode)) {
-      setSkyUniforms(environmentUniforms, CITY_LIGHTING[mode], MODE_SHADOW_BASES[mode]);
-      for (const name of ['top', 'horizon', 'bottom', 'uHaloColor']) {
-        environmentUniforms[name].value.multiplyScalar(PMREM_RADIANCE);
-      }
       const start = performance.now();
-      environments.set(mode, ensureGenerator().fromScene(environmentScene, 0, 0.1, 10, { size: 64 }));
+      environments.set(mode, bakeCitySkyCubeUV(mode));
       environmentBuildMs += performance.now() - start;
     }
-    return environments.get(mode).texture;
+    return environments.get(mode);
   }
 
   function applyPalette(p, basis, continuous = false, keyScale = 1, skyDirection = basis.direction, weather = 'clear') {
@@ -452,7 +646,7 @@ export function createCityLighting(scene, sun, { renderer, materials, cascades, 
       }
       const latest = pendingEnvRequest ?? req;
       if (latest.kind === 'continuous' && environments.has(latest.a) && environments.has(latest.b)) {
-        materials.setEnvironmentBlend(environments.get(latest.a).texture, environments.get(latest.b).texture, latest.weight);
+        materials.setEnvironmentBlend(environments.get(latest.a), environments.get(latest.b), latest.weight);
         boundEnvironment = undefined;
         envWarmed = true;
         return true;
@@ -569,13 +763,10 @@ export function createCityLighting(scene, sun, { renderer, materials, cascades, 
         deferredEnvTimer = null;
       }
       scene.remove(sky, hemi, fill, sun.target);
-      for (const envTarget of environments.values()) envTarget.dispose();
+      for (const envTexture of environments.values()) envTexture.dispose();
       environments.clear();
-      generator?.dispose();
-      generator = null;
       skyGeometry.dispose();
       skyMaterial.dispose();
-      envSkyMaterial.dispose();
     },
   };
 }

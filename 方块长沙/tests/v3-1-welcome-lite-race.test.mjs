@@ -537,3 +537,81 @@ test('WP-1 已发布 welcomeLite entry 升级：欢迎页期间已落盘的 welc
     world.dispose();
   }
 });
+
+test('V3.2 回归（dufu -4_1 / pozi -4_0）：还原浏览器 scenicCompounds 延迟加载，setWelcomePreview(false, { skipSpawnHydrate: true }) 后立即 quickTravelTo 一次成功', async (t) => {
+  const cases = [
+    {
+      name: 'dufu',
+      chunkKey: '-4_1',
+      poiId: 'cs-prd-8fd28c3acb',
+      anchorId: 'xiangjiang-night:cs-prd-8fd28c3acb:arrival',
+    },
+    {
+      name: 'pozi',
+      chunkKey: '-4_0',
+      poiId: 'cs-prd-713a4d0628',
+      anchorId: 'old-town:cs-prd-713a4d0628:arrival',
+    },
+  ];
+
+  for (const tc of cases) {
+    await t.test(`首次建角直传 ${tc.name} (${tc.chunkKey})`, async () => {
+      const script = `
+        globalThis.__SCENIC_COMPOUNDS_DEFER_LOAD__ = true;
+        const assert = (await import('node:assert/strict')).default;
+        const { createFrameBudgetScheduler } = await import('./src/frame-budget.mjs');
+        const { createWorld } = await import('./src/world.mjs');
+        const { fixture } = await import('./tests/helpers/city-route-world.mjs');
+        const { isScenicCompoundsLoaded } = await import('./src/scenic-compounds-loader.mjs');
+
+        assert.equal(isScenicCompoundsLoaded(), false, '初始必须模拟浏览器端 scenicCompounds 未加载');
+        const cleanups = [];
+        const { options } = fixture({ after: fn => cleanups.push(fn) });
+        const scheduler = createFrameBudgetScheduler({ now: () => performance.now() });
+        options.welcomePreview = true;
+        options.frameScheduler = scheduler;
+        options.useWorker = false;
+        const pump = (w, budget = 64) => {
+          scheduler.beginFrame(performance.now());
+          scheduler.drainBudget('chunks', { budgetMs: budget });
+          w?.pumpStreaming?.();
+        };
+
+        let created = false;
+        const wp = createWorld(options);
+        wp.finally(() => { created = true; });
+        for (let i = 0; i < 600 && !created; i++) {
+          pump(null, 64);
+          await new Promise(r => setImmediate(r));
+        }
+        const world = await wp;
+        try {
+          assert.equal(isScenicCompoundsLoaded(), false, '切出欢迎页前 scenicCompounds 必须仍处于延迟态');
+          world.setWelcomePreview(false, { skipSpawnHydrate: true });
+          const travelPromise = world.quickTravelTo({
+            id: ${JSON.stringify(tc.poiId)},
+            destinationAnchorId: ${JSON.stringify(tc.anchorId)},
+          });
+          let settled = false;
+          travelPromise.finally(() => { settled = true; });
+          for (let i = 0; i < 600 && !settled; i++) {
+            pump(world, 64);
+            await new Promise(r => setImmediate(r));
+          }
+          const travel = await travelPromise;
+          assert.equal(travel.ok, true, ${JSON.stringify(`${tc.name} (${tc.chunkKey}) 首次 quickTravelTo 必须一次成功`)} + ': ' + JSON.stringify(travel));
+          assert.equal(travel.reason, null);
+          assert.equal(world.getState().blocked, null);
+          assert.equal(isScenicCompoundsLoaded(), true, '传送完成后 scenicCompounds 必须已加载');
+        } finally {
+          world.dispose();
+          for (const fn of cleanups.reverse()) fn();
+        }
+      `;
+      await execFileAsync(process.execPath, ['--input-type=module', '-e', script], {
+        cwd: projectRoot,
+        timeout: 30000,
+      });
+    });
+  }
+});

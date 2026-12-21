@@ -2458,6 +2458,41 @@ let g4WaterMicroDetailLoading = null;
     if(memoryGovernor?.getSnapshot().stopPrefetch)return false;
     return key===welcomeDirectorConfig.mobileSkylineChunk&&getWelcomeChunkPlan().keepKeys.includes(key);
   };
+  let scenicCompoundsLoadFailed = false;
+  let scenicCompoundsGen = 0;
+  let scenicCompoundsInflight = null;
+  function ensureWorldScenicCompounds({ retry = false } = {}) {
+    if (isScenicCompoundsLoaded()) {
+      scenicCompoundsLoadFailed = false;
+      return Promise.resolve(true);
+    }
+    if (scenicCompoundsInflight) {
+      return scenicCompoundsInflight;
+    }
+    if (scenicCompoundsLoadFailed && !retry) {
+      return Promise.resolve(false);
+    }
+    if (retry) scenicCompoundsLoadFailed = false;
+    const reqGen = ++scenicCompoundsGen;
+    const request = Promise.resolve()
+      .then(() => ensureScenicCompoundsLoaded({ force: true }))
+      .then(() => {
+        if (!disposed && reqGen === scenicCompoundsGen) {
+          scenicCompoundsLoadFailed = false;
+        }
+        return true;
+      }, () => {
+        if (!disposed && reqGen === scenicCompoundsGen) {
+          scenicCompoundsLoadFailed = true;
+        }
+        return false;
+      })
+      .finally(() => {
+        if (reqGen === scenicCompoundsGen) scenicCompoundsInflight = null;
+      });
+    scenicCompoundsInflight = request;
+    return request;
+  }
   const queueOptions={
     sources:chunkSources,build:commitChunk,keep:key=>{
       if(welcomePreview&&canUseWelcomeDirector()){
@@ -2472,8 +2507,8 @@ let g4WaterMicroDetailLoading = null;
       const [ix,iz]=key.split('_').map(Number);
       const originX=ix*size,originZ=iz*size;
       const modelDep=sourceModelKit.ensureChunk?.(originX,originZ,size);
-      const scenicDep=!welcomePreview&&!isScenicCompoundsLoaded()&&hasScenicCompoundOverlap({key,originX,originZ,terrain:{size}})
-        ?ensureScenicCompoundsLoaded()
+      const scenicDep=!welcomePreview&&!isScenicCompoundsLoaded()&&!scenicCompoundsLoadFailed&&hasScenicCompoundOverlap({key,originX,originZ,terrain:{size}})
+        ?ensureWorldScenicCompounds()
         :null;
       const exteriorDep=typeof exteriorResolver.ensureChunk==='function'
         &&(!exteriorResolver.hasChunk||exteriorResolver.hasChunk(key))
@@ -2517,9 +2552,6 @@ let g4WaterMicroDetailLoading = null;
       return fetchChunkBytes(source,signal,priority);
     },
   };
-  let scenicCompoundsLoadFailed = false;
-  let scenicCompoundsGen = 0;
-  let scenicCompoundsInflight = null;
   const isStaleScenicChunk = entry => !welcomePreview
     && !scenicCompoundsLoadFailed
     && entry?.scenicCompoundsHydrated === false
@@ -2580,7 +2612,13 @@ let g4WaterMicroDetailLoading = null;
     hasNeighborhoodInflight:()=>[...neighborhood].some(key=>inflight.has(key)),
     currentChunkKey:()=>keyAt(player.x,player.z),
   });
-  const destinationReadiness=createDestinationReadiness({limit:maxCache,load:key=>loadChunkKey(key,true),evict:evictChunks,
+  const destinationReadiness=createDestinationReadiness({limit:maxCache,load:async key=>{
+    let entry=await loadChunkKey(key,true);
+    if(!entry&&!disposed&&!welcomePreview&&!failed.has(key)){
+      entry=await loadChunkKey(key,true);
+    }
+    return entry;
+  },evict:evictChunks,
     initialKeys:poi=>{
       const destination=scenicDestination(poi,player,placeBindings)??placeBindings.destination(poi,{from:player}),binding=heritageBindingForPoi(poi);
       const points=[...sourceModelKit.destinationPoints(poiObjectId(poi))];
@@ -4431,7 +4469,7 @@ let g4WaterMicroDetailLoading = null;
   function loadChunkKey(key,explicit=false) {
     const entry=entries.get(key);
     if(entry){
-      if(entry.welcomeLite&&!welcomePreview){
+      if((entry.welcomeLite&&!welcomePreview)||isStaleScenicChunk(entry)){
         if(frameScheduler)void Promise.resolve(inflight.retire(key)).catch(()=>{});
         else detachChunk(entry);
       }else{
@@ -7863,24 +7901,11 @@ let g4WaterMicroDetailLoading = null;
       if (isScenicCompoundsLoaded()) {
         scenicCompoundsLoadFailed = false;
         reloadStaleScenicChunks();
-      } else if (scenicCompoundsInflight) {
-        // Reuse the in-flight scenic compounds load instead of issuing a duplicate request.
-      } else if (!scenicCompoundsLoadFailed || options?.retryScenicCompounds) {
-        if (options?.retryScenicCompounds) scenicCompoundsLoadFailed = false;
-        const reqGen = ++scenicCompoundsGen;
-        const request = Promise.resolve(ensureScenicCompoundsLoaded({ force: Boolean(options?.retryScenicCompounds) || !scenicCompoundsLoadFailed }));
-        scenicCompoundsInflight = request;
-        void request.then(() => {
-          if (disposed || reqGen !== scenicCompoundsGen) return;
-          scenicCompoundsLoadFailed = false;
-          if (welcomePreview) return;
-          reloadStaleScenicChunks();
-        }, () => {
-          if (disposed || reqGen !== scenicCompoundsGen) return;
-          scenicCompoundsLoadFailed = true;
-          reloadMissingScenicChunks();
-        }).finally(() => {
-          if (reqGen === scenicCompoundsGen) scenicCompoundsInflight = null;
+      } else if (scenicCompoundsInflight || !scenicCompoundsLoadFailed || options?.retryScenicCompounds) {
+        void ensureWorldScenicCompounds({ retry: Boolean(options?.retryScenicCompounds) }).then(loaded => {
+          if (disposed || welcomePreview) return;
+          if (loaded) reloadStaleScenicChunks();
+          else reloadMissingScenicChunks();
         });
       } else {
         reloadMissingScenicChunks();
@@ -9341,6 +9366,17 @@ let g4WaterMicroDetailLoading = null;
     const poi=pois.find(p=>p.id===(target?.id??target));
     if(!poi)return {ok:false,reason:'unknown-place'};
     await hydrateWorldGameplayModules().catch(()=>null);
+    if(!current()){
+      if(spawnChunkHydrateMeta?.version!==travelVersion)clearSpawnHydrateCache();
+      return {ok:false,reason:'navigation-cancelled'};
+    }
+    if(!welcomePreview&&!isScenicCompoundsLoaded()&&!scenicCompoundsLoadFailed){
+      await ensureWorldScenicCompounds();
+      if(!current()){
+        if(spawnChunkHydrateMeta?.version!==travelVersion)clearSpawnHydrateCache();
+        return {ok:false,reason:'navigation-cancelled'};
+      }
+    }
     const requested=target.itineraryStopKey??target.destinationAnchorId;
     const place=requested?{...poi,destinationAnchorId:requested}:poi;
     try{return await destinationReadiness.run(place,async retain=>{

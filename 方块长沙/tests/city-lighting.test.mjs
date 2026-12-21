@@ -11,6 +11,7 @@ import {
   createShadowBasis,
   snapShadowTarget,
   sampleCitySkyGLSL,
+  bakeCitySkyCubeUV,
   createCityLighting,
 } from '../src/city-lighting.mjs';
 import { createCityClouds } from '../src/city-clouds.mjs';
@@ -146,23 +147,12 @@ test('共用天空着色、浮云色板同步与 createCityLighting 幂等单次
   assert.equal(clouds.mesh.material.color.getHex(), CITY_LIGHTING.sunset.cloud.color);
   clouds.dispose();
 
-  // Stub PMREMGenerator.prototype to test createCityLighting in Node without WebGL
-  const createdTargets = [];
-  let genDisposeCount = 0;
-  t.mock.method(THREE.PMREMGenerator.prototype, 'fromScene', function mockFromScene(envScene) {
-    const tex = new THREE.Texture();
-    tex.mapping = THREE.CubeUVReflectionMapping;
-    const rt = {
-      texture: tex,
-      envScene,
-      skyTop: envScene.children[0].material.uniforms.top.value.getHex(),
-      disposed: 0,
-      dispose() { this.disposed += 1; },
-    };
-    createdTargets.push(rt);
-    return rt;
+  // Guard: CPU CubeUV baking must never invoke THREE.PMREMGenerator.prototype.fromScene
+  let pmremFromSceneCalls = 0;
+  t.mock.method(THREE.PMREMGenerator.prototype, 'fromScene', () => {
+    pmremFromSceneCalls += 1;
+    throw new Error('PMREMGenerator.fromScene must not be called when using CPU CubeUV baking');
   });
-  t.mock.method(THREE.PMREMGenerator.prototype, 'dispose', () => { genDisposeCount += 1; });
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color();
@@ -176,12 +166,7 @@ test('共用天空着色、浮云色板同步与 createCityLighting 幂等单次
 
   const skyMesh = scene.getObjectByName('city-sky');
   assert.ok(skyMesh, 'visible sky mesh must exist');
-  const envSkyMesh = createdTargets[0].envScene.children[0];
-  assert.notEqual(skyMesh.material, envSkyMesh.material, 'PMREM must use independent material');
-  assert.equal(skyMesh.geometry, envSkyMesh.geometry, 'visible sky and PMREM share sphere geometry');
   assert.match(skyMesh.material.fragmentShader, /cityStarHash/);
-  assert.doesNotMatch(envSkyMesh.material.fragmentShader, /cityStarHash/);
-  assert.doesNotMatch(envSkyMesh.material.fragmentShader, /uDiscCosInner/);
 
   // GLSL ES 3.00 safety: no reversed smoothstep(edge0 >= edge1) and no fwidth/dFdx/dFdy inside star branches
   const skyFrag = skyMesh.material.fragmentShader;
@@ -195,11 +180,17 @@ test('共用天空着色、浮云色板同步与 createCityLighting 幂等单次
 
   lighting.setTime('sunset', 'rain');
   lighting.setTime('night', 'mist');
-  assert.equal(createdTargets.length, 3);
+  assert.equal(pmremFromSceneCalls, 0, 'CPU CubeUV 预烘焙严禁调用 PMREMGenerator.fromScene');
+  assert.deepEqual(lighting.evidence().environment.cachedModes, ['day', 'sunset', 'night']);
   assert.equal(boundEnvs.length, 3);
-
-  assert.deepEqual(createdTargets.map(rt => rt.skyTop), ['day','sunset','night'].map(mode =>
-    new THREE.Color(CITY_LIGHTING[mode].top).multiplyScalar(.6).getHex()));
+  for (const tex of boundEnvs) {
+    assert.equal(tex.isDataTexture, true);
+    assert.equal(tex.mapping, THREE.CubeUVReflectionMapping);
+    assert.equal(tex.image.width, 336);
+    assert.equal(tex.image.height, 256);
+    assert.equal(tex.type, THREE.HalfFloatType);
+    assert.equal(tex.colorSpace, THREE.LinearSRGBColorSpace);
+  }
   const version = skyMesh.material.version;
   for (const weather of ['rain', 'mist', 'clear']) {
     lighting.setTime('night', weather);
@@ -241,7 +232,7 @@ test('共用天空着色、浮云色板同步与 createCityLighting 幂等单次
   assert.doesNotThrow(() => lighting.setTime('toString'));
   assert.doesNotThrow(() => lighting.setTime('constructor'));
   assert.equal(lighting.evidence().mode, 'night');
-  assert.equal(createdTargets.length, 3);
+  assert.equal(lighting.evidence().environment.cachedModes.length, 3);
   assert.equal(boundEnvs.length, boundBeforeInvalidModes);
 
   const cloudGuardScene = new THREE.Scene();
@@ -254,42 +245,70 @@ test('共用天空着色、浮云色板同步与 createCityLighting 幂等单次
 
   let geomDisposed = 0;
   let skyMatDisposed = 0;
-  let envMatDisposed = 0;
+  const uniqueEnvs = [...new Set(boundEnvs)];
+  assert.equal(uniqueEnvs.length, 3);
+  const envDisposed = uniqueEnvs.map(() => 0);
   skyMesh.geometry.addEventListener('dispose', () => { geomDisposed += 1; });
   skyMesh.material.addEventListener('dispose', () => { skyMatDisposed += 1; });
-  envSkyMesh.material.addEventListener('dispose', () => { envMatDisposed += 1; });
+  uniqueEnvs.forEach((tex, idx) => {
+    tex.addEventListener('dispose', () => { envDisposed[idx] += 1; });
+  });
 
   lighting.dispose();
   lighting.dispose();
 
   assert.equal(geomDisposed, 1);
   assert.equal(skyMatDisposed, 1);
-  assert.equal(envMatDisposed, 1);
-  assert.equal(genDisposeCount, 1);
-  assert.deepEqual(createdTargets.map((rt) => rt.disposed), [1, 1, 1]);
+  assert.deepEqual(envDisposed, [1, 1, 1]);
+  assert.equal(pmremFromSceneCalls, 0);
+});
+
+test('CPU CubeUV 单模式烘焙耗时 < 20ms 且返回原生 CubeUVReflectionMapping DataTexture', (t) => {
+  let pmremFromSceneCalls = 0;
+  t.mock.method(THREE.PMREMGenerator.prototype, 'fromScene', () => {
+    pmremFromSceneCalls += 1;
+    throw new Error('PMREMGenerator.fromScene must not be called');
+  });
+  // Warm up JIT once, then measure each mode
+  bakeCitySkyCubeUV('day').dispose();
+  for (const mode of ['day', 'sunset', 'night']) {
+    const start = performance.now();
+    const tex = bakeCitySkyCubeUV(mode);
+    const elapsedMs = performance.now() - start;
+    assert.equal(tex.isDataTexture, true);
+    assert.equal(tex.mapping, THREE.CubeUVReflectionMapping);
+    assert.equal(tex.image.width, 336);
+    assert.equal(tex.image.height, 256);
+    assert.equal(tex.type, THREE.HalfFloatType);
+    assert.equal(tex.colorSpace, THREE.LinearSRGBColorSpace);
+    assert.equal(tex.minFilter, THREE.LinearFilter);
+    assert.equal(tex.magFilter, THREE.LinearFilter);
+    assert.equal(tex.generateMipmaps, false);
+    assert.equal(tex.flipY, false);
+    assert.ok(elapsedMs < 20, `CPU CubeUV ${mode} 烘焙耗时 ${elapsedMs.toFixed(2)}ms 超过 20ms 上限`);
+    tex.dispose();
+  }
+  assert.equal(pmremFromSceneCalls, 0);
 });
 
 test('continuous playback holds PMREM generation, material versions and program keys constant',t=>{
-  let generations=0;
+  let pmremFromSceneCalls=0;
   t.mock.method(THREE.PMREMGenerator.prototype,'fromScene',()=>{
-    generations++;
-    const texture=new THREE.Texture();
-    texture.mapping=THREE.CubeUVReflectionMapping;
-    return {texture,dispose(){}};
+    pmremFromSceneCalls++;
+    throw new Error('PMREMGenerator.fromScene must not be called');
   });
-  t.mock.method(THREE.PMREMGenerator.prototype,'dispose',()=>{});
   const scene=new THREE.Scene(),sun=new THREE.DirectionalLight(),materials=createCityMaterialLibrary();
   scene.background=new THREE.Color();
   scene.fog=new THREE.Fog(0,10,100);
   const lighting=createCityLighting(scene,sun,{renderer:{},materials});
-  assert.equal(generations,1);
+  assert.equal(lighting.evidence().environment.cachedModes.length,1);
   const managed=materials.create(0xffffff,{roughness:.5});
   let compileCount=0;
   managed.onBeforeCompile=shader=>{compileCount++;shader.uniforms.authored={value:1};};
   managed.customProgramCacheKey=()=> 'authored';
   const water=createCityWater({material:new THREE.MeshLambertMaterial()});
   water.setLightingSample(lighting.setTimeOfDay(8));
-  assert.equal(generations,2);
+  assert.equal(lighting.evidence().environment.cachedModes.length,2);
   const contracts=[managed,water.material].map(m=>[m.version,m.customProgramCacheKey()]);
   const shader={uniforms:{},fragmentShader:'#include <envmap_physical_pars_fragment>'};
   managed.onBeforeCompile(shader);
@@ -304,7 +323,8 @@ test('continuous playback holds PMREM generation, material versions and program 
     assert.deepEqual([managed,water.material].map(m=>[m.version,m.customProgramCacheKey()]),contracts);
     assert.equal(managed.envMap,initialMap);
   }
-  assert.equal(generations,3);
+  assert.equal(lighting.evidence().environment.cachedModes.length,3);
+  assert.equal(pmremFromSceneCalls,0);
   assert.equal(compileCount,1);
   lighting.setTimeOfDay(21);
   assert.notEqual(shader.uniforms.cityEnvironmentA.value,initiallyBound);
@@ -321,14 +341,11 @@ test('continuous playback holds PMREM generation, material versions and program 
 });
 
 test('deferEnvironment=true 构造时不触发同步 PMREM 烘焙且缓存为空', (t) => {
-  let bakeCount = 0;
+  let pmremFromSceneCalls = 0;
   t.mock.method(THREE.PMREMGenerator.prototype, 'fromScene', () => {
-    bakeCount += 1;
-    const texture = new THREE.Texture();
-    texture.mapping = THREE.CubeUVReflectionMapping;
-    return { texture, dispose() { texture.dispose(); } };
+    pmremFromSceneCalls += 1;
+    throw new Error('PMREMGenerator.fromScene must not be called');
   });
-  t.mock.method(THREE.PMREMGenerator.prototype, 'dispose', () => {});
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color();
@@ -342,7 +359,7 @@ test('deferEnvironment=true 构造时不触发同步 PMREM 烘焙且缓存为空
     deferEnvironment: true,
   });
 
-  assert.equal(bakeCount, 0, 'deferEnvironment=true 构造期间严禁调用 fromScene');
+  assert.equal(pmremFromSceneCalls, 0, 'deferEnvironment=true 构造期间严禁调用 fromScene');
   assert.deepEqual(lighting.evidence().environment.cachedModes, []);
   assert.equal(lighting.evidence().environment.deferred, true);
   assert.equal(lighting.evidence().environment.warmed, false);
@@ -351,18 +368,11 @@ test('deferEnvironment=true 构造时不触发同步 PMREM 烘焙且缓存为空
 });
 
 test('deferEnvironment 期间连续 setTime / setTimeOfDay 不触发同步烘焙且仅保留最新请求时段', (t) => {
-  const bakedModes = [];
-  t.mock.method(THREE.PMREMGenerator.prototype, 'fromScene', function (envScene) {
-    const topHex = envScene.children[0].material.uniforms.top.value.getHex();
-    const matched = ['day', 'sunset', 'night'].find(
-      (m) => new THREE.Color(CITY_LIGHTING[m].top).multiplyScalar(0.6).getHex() === topHex,
-    );
-    bakedModes.push(matched);
-    const texture = new THREE.Texture();
-    texture.mapping = THREE.CubeUVReflectionMapping;
-    return { texture, dispose() { texture.dispose(); } };
+  let pmremFromSceneCalls = 0;
+  t.mock.method(THREE.PMREMGenerator.prototype, 'fromScene', () => {
+    pmremFromSceneCalls += 1;
+    throw new Error('PMREMGenerator.fromScene must not be called');
   });
-  t.mock.method(THREE.PMREMGenerator.prototype, 'dispose', () => {});
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color();
@@ -384,14 +394,15 @@ test('deferEnvironment 期间连续 setTime / setTimeOfDay 不触发同步烘焙
 
   lighting.setTime('day');
   lighting.setTimeOfDay(21.5);
-  assert.equal(bakedModes.length, 0, '延迟期间 setTime 与 setTimeOfDay（含 world-clock 路径）均不得同步烘焙');
+  assert.deepEqual(lighting.evidence().environment.cachedModes, [], '延迟期间 setTime 与 setTimeOfDay（含 world-clock 路径）均不得同步烘焙');
   assert.equal(blendCalls, 0);
   assert.equal(singleCalls, 0);
 
   // 21.5 属于纯夜段（night-night），一次 warmEnvironmentStep 即可完成且只烘焙 night
   const done = lighting.warmEnvironmentStep();
   assert.equal(done, true);
-  assert.deepEqual(bakedModes, ['night']);
+  assert.deepEqual(lighting.evidence().environment.cachedModes, ['night']);
+  assert.equal(pmremFromSceneCalls, 0);
   assert.equal(blendCalls, 1);
   assert.equal(singleCalls, 0);
   assert.equal(lighting.evidence().environment.warmed, true);
@@ -401,14 +412,11 @@ test('deferEnvironment 期间连续 setTime / setTimeOfDay 不触发同步烘焙
 });
 
 test('warmEnvironmentStep 每次最多烘焙 1 个时段并在全部完成后绑定最新时段贴图', (t) => {
-  let bakeCount = 0;
+  let pmremFromSceneCalls = 0;
   t.mock.method(THREE.PMREMGenerator.prototype, 'fromScene', () => {
-    bakeCount += 1;
-    const texture = new THREE.Texture();
-    texture.mapping = THREE.CubeUVReflectionMapping;
-    return { texture, dispose() { texture.dispose(); } };
+    pmremFromSceneCalls += 1;
+    throw new Error('PMREMGenerator.fromScene must not be called');
   });
-  t.mock.method(THREE.PMREMGenerator.prototype, 'dispose', () => {});
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color();
@@ -430,31 +438,29 @@ test('warmEnvironmentStep 每次最多烘焙 1 个时段并在全部完成后绑
 
   const step1 = lighting.warmEnvironmentStep();
   assert.equal(step1, false, '双贴图混合区间第一步后应返回 false');
-  assert.equal(bakeCount, 1, '第一步最多烘焙 1 张 PMREM');
+  assert.equal(lighting.evidence().environment.cachedModes.length, 1, '第一步最多烘焙 1 张 CubeUV');
   assert.equal(blendCalls, 0, '未全部就绪前不绑定 blend');
 
   const step2 = lighting.warmEnvironmentStep();
   assert.equal(step2, true, '第二步完成后应返回 true');
-  assert.equal(bakeCount, 2, '第二步再烘焙第 2 张 PMREM');
+  assert.equal(lighting.evidence().environment.cachedModes.length, 2, '第二步再烘焙第 2 张 CubeUV');
   assert.equal(blendCalls, 1, '全部完成后绑定一次 setEnvironmentBlend');
 
   // 幂等再调用不再烘焙
   assert.equal(lighting.warmEnvironmentStep(), true);
-  assert.equal(bakeCount, 2);
+  assert.equal(lighting.evidence().environment.cachedModes.length, 2);
+  assert.equal(pmremFromSceneCalls, 0);
 
   lighting.dispose();
   materials.dispose();
 });
 
 test('deferEnvironment 调度后调用 dispose() 会取消待执行定时器并不再触发烘焙', async (t) => {
-  let bakeCount = 0;
+  let pmremFromSceneCalls = 0;
   t.mock.method(THREE.PMREMGenerator.prototype, 'fromScene', () => {
-    bakeCount += 1;
-    const texture = new THREE.Texture();
-    texture.mapping = THREE.CubeUVReflectionMapping;
-    return { texture, dispose() { texture.dispose(); } };
+    pmremFromSceneCalls += 1;
+    throw new Error('PMREMGenerator.fromScene must not be called');
   });
-  t.mock.method(THREE.PMREMGenerator.prototype, 'dispose', () => {});
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color();
@@ -470,9 +476,10 @@ test('deferEnvironment 调度后调用 dispose() 会取消待执行定时器并�
   lighting.scheduleEnvironmentWarmup(5);
   lighting.dispose();
   await new Promise((resolve) => setTimeout(resolve, 25));
-  assert.equal(bakeCount, 0, 'dispose 后待执行的后台烘焙定时器必须被取消');
+  assert.deepEqual(lighting.evidence().environment.cachedModes, [], 'dispose 后待执行的后台烘焙定时器必须被取消');
   assert.equal(lighting.warmEnvironmentStep(), true);
-  assert.equal(bakeCount, 0);
+  assert.deepEqual(lighting.evidence().environment.cachedModes, []);
+  assert.equal(pmremFromSceneCalls, 0);
   materials.dispose();
 });
 
