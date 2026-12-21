@@ -564,17 +564,51 @@ export function createNonGeoPropKit({
   async function loadAll() {
     let gltf = null;
     try {
-      catalog = await loadCatalog(catalogUrl);
-      if (disposed) return;
-      const definition = catalog.models[0];
+      let gltfLoaderMod = null;
       if (typeof loadGltf === 'function') {
-        gltf = await loadGltf(definition.url, definition);
+        catalog = await loadCatalog(catalogUrl);
       } else {
-        const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js');
-        const loader = new GLTFLoader();
-        gltf = await loader.loadAsync(definition.url);
+        const [loadedCatalog, loaderMod] = await Promise.all([
+          loadCatalog(catalogUrl),
+          import('three/addons/loaders/GLTFLoader.js'),
+        ]);
+        catalog = loadedCatalog;
+        gltfLoaderMod = loaderMod;
       }
       if (disposed) return;
+      const definition = catalog.models[0];
+
+      const gltfTask =
+        typeof loadGltf === 'function'
+          ? loadGltf(definition.url, definition)
+          : new gltfLoaderMod.GLTFLoader().loadAsync(definition.url);
+
+      if (definition.collisionUrl) {
+        const collisionTask = (async () => {
+          try {
+            let col = null;
+            if (typeof loadCollision === 'function') {
+              col = await loadCollision(definition.collisionUrl, definition);
+            } else if (typeof fetch === 'function') {
+              const resp = await fetch(definition.collisionUrl);
+              if (disposed) return null;
+              if (resp.ok) col = await resp.json();
+            }
+            return Array.isArray(col?.boxes) ? col.boxes : null;
+          } catch (err) {
+            console.warn('Nongeo prop collision metadata unavailable:', err?.message ?? err);
+            return null;
+          }
+        })();
+        const [loadedGltf, loadedCollisionBoxes] = await Promise.all([gltfTask, collisionTask]);
+        gltf = loadedGltf;
+        if (disposed) return;
+        if (Array.isArray(loadedCollisionBoxes)) collisionBoxes = loadedCollisionBoxes;
+      } else {
+        gltf = await gltfTask;
+        if (disposed) return;
+      }
+
       if (gltf.animations?.length) {
         throw new TypeError(`Animated nongeo prop unsupported: ${definition.id}`);
       }
@@ -585,24 +619,6 @@ export function createNonGeoPropKit({
       disposeObject3DResources(gltf.scene, preparedModel.textures);
       gltf = null;
       applyEmissiveIntensity(currentEmissiveIntensity);
-
-      if (definition.collisionUrl) {
-        try {
-          let col = null;
-          if (typeof loadCollision === 'function') {
-            col = await loadCollision(definition.collisionUrl, definition);
-          } else if (typeof fetch === 'function') {
-            const resp = await fetch(definition.collisionUrl);
-            if (disposed) return;
-            if (resp.ok) col = await resp.json();
-          }
-          if (disposed) return;
-          if (Array.isArray(col?.boxes)) collisionBoxes = col.boxes;
-        } catch (err) {
-          console.warn('Nongeo prop collision metadata unavailable:', err?.message ?? err);
-        }
-      }
-      if (disposed) return;
 
       for (const [key, pending] of pendingEntries.entries()) {
         pendingEntries.delete(key);
@@ -643,6 +659,67 @@ export function createNonGeoPropKit({
     return loadingPromise;
   }
 
+  function isWelcomeStillBlocking() {
+    const welcome = globalThis.document?.getElementById?.('welcome');
+    return Boolean(welcome && !welcome.hidden && welcome.dataset?.sceneReady !== 'true');
+  }
+
+  let welcomeObserver = null;
+  let deferredTimer = null;
+  let deferredIdleId = null;
+
+  function clearDeferredHandles() {
+    if (welcomeObserver) {
+      welcomeObserver.disconnect();
+      welcomeObserver = null;
+    }
+    if (deferredTimer !== null) {
+      clearTimeout(deferredTimer);
+      deferredTimer = null;
+    }
+    if (deferredIdleId !== null && typeof globalThis.cancelIdleCallback === 'function') {
+      globalThis.cancelIdleCallback(deferredIdleId);
+      deferredIdleId = null;
+    }
+  }
+
+  function scheduleBackgroundLoad() {
+    if (disposed || preparedModel || loadingPromise) return;
+    if (!isWelcomeStillBlocking()) {
+      clearDeferredHandles();
+      if (typeof globalThis.requestIdleCallback === 'function') {
+        deferredIdleId = globalThis.requestIdleCallback(() => {
+          deferredIdleId = null;
+          if (!disposed) void ensureLoaded();
+        }, { timeout: 2500 });
+      } else {
+        deferredTimer = setTimeout(() => {
+          deferredTimer = null;
+          if (!disposed) void ensureLoaded();
+        }, 0);
+      }
+      return;
+    }
+    if (welcomeObserver || deferredTimer !== null) return;
+    const welcome = globalThis.document?.getElementById?.('welcome');
+    if (welcome && typeof globalThis.MutationObserver === 'function') {
+      welcomeObserver = new globalThis.MutationObserver(() => {
+        if (!isWelcomeStillBlocking()) {
+          scheduleBackgroundLoad();
+        }
+      });
+      welcomeObserver.observe(welcome, {
+        attributes: true,
+        attributeFilter: ['data-scene-ready', 'hidden'],
+      });
+    } else {
+      deferredTimer = setTimeout(() => {
+        deferredTimer = null;
+        scheduleBackgroundLoad();
+      }, 250);
+    }
+  }
+
   const onOnline = typeof shouldDeferLoad === 'function'
     ? () => {
         if (!disposed && !preparedModel && deferredOffline) {
@@ -654,13 +731,20 @@ export function createNonGeoPropKit({
     globalThis.addEventListener?.('online', onOnline);
   }
 
-  const ready = ensureLoaded();
-  if (!defer) {
-    // Callers can await kit.ready; sync return keeps kit interface uniform.
+  let eagerReady = null;
+  if (defer && isWelcomeStillBlocking()) {
+    scheduleBackgroundLoad();
+  } else {
+    eagerReady = ensureLoaded();
   }
 
   return {
-    ready,
+    get ready() {
+      if (eagerReady) return eagerReady;
+      clearDeferredHandles();
+      eagerReady = ensureLoaded();
+      return eagerReady;
+    },
     decorate(entry, heightAt) {
       if (disposed || !entry) return null;
       if (targetChunkKey && entry.key !== targetChunkKey) return null;
@@ -675,6 +759,8 @@ export function createNonGeoPropKit({
         !shouldDeferLoad()
       ) {
         void ensureLoaded();
+      } else if (!loadingPromise && !eagerReady && defer) {
+        scheduleBackgroundLoad();
       }
       return null;
     },
@@ -730,6 +816,7 @@ export function createNonGeoPropKit({
     dispose() {
       if (disposed) return;
       disposed = true;
+      clearDeferredHandles();
       if (onOnline) {
         globalThis.removeEventListener?.('online', onOnline);
       }

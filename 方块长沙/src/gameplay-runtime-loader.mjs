@@ -105,6 +105,34 @@ export function loadHudMotionA11y() {
   return loadOnce('hud-motion-a11y', () => import('./hud-motion-a11y.mjs'));
 }
 
+export function loadHousingCatalog() {
+  return loadOnce('housing-catalog', () => import('./housing-catalog.mjs'));
+}
+
+export function loadDeliveryRoutes() {
+  return loadOnce('delivery-routes', () => import('./delivery-routes.mjs'));
+}
+
+export function loadStoryQuests() {
+  return loadOnce('story-quests', () => import('./story-quests.mjs'));
+}
+
+export function loadPhotoScoring() {
+  return loadOnce('photo-scoring', () => import('./photo-scoring.mjs'));
+}
+
+export function loadPoiVisualsMod() {
+  return loadOnce('poi-visuals', () => import('./poi-visuals.mjs'));
+}
+
+export function loadAudioGuideV2() {
+  return loadOnce('audio-guide-v2', () => import('./audio-guide-v2.mjs'));
+}
+
+export function loadCityStories() {
+  return loadOnce('city-stories', () => import('./city-stories.mjs'));
+}
+
 export function loadGameplayRuntime() {
   return Promise.all([
     loadMobilitySheetUi(),
@@ -121,6 +149,13 @@ export function loadGameplayRuntime() {
     loadEconomyCore(),
     loadScooterSession(),
     loadHudMotionA11y(),
+    loadHousingCatalog(),
+    loadDeliveryRoutes(),
+    loadStoryQuests(),
+    loadPhotoScoring(),
+    loadPoiVisualsMod(),
+    loadAudioGuideV2(),
+    loadCityStories(),
   ]).then(([
     mobilitySheetUi,
     fashionBarber,
@@ -136,6 +171,13 @@ export function loadGameplayRuntime() {
     economyCore,
     scooterSession,
     hudMotionA11y,
+    housingCatalog,
+    deliveryRoutes,
+    storyQuests,
+    photoScoring,
+    poiVisualsMod,
+    audioGuideV2,
+    cityStories,
   ]) => ({
     mobilitySheetUi,
     fashionBarber,
@@ -151,5 +193,12 @@ export function loadGameplayRuntime() {
     economyCore,
     scooterSession,
     hudMotionA11y,
+    housingCatalog,
+    deliveryRoutes,
+    storyQuests,
+    photoScoring,
+    poiVisualsMod,
+    audioGuideV2,
+    cityStories,
   }));
 }

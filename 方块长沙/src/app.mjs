@@ -13,7 +13,7 @@ import {normalizePortableProfile} from './profile-portable.mjs';
 import {resolveUniversalVehicleEntitlement,vehicleSpec} from './vehicle-contract.mjs';
 // lazy-loaded via gameplay-runtime-loader.mjs: economy-store.mjs
 import {createDriverSession,getDriverVehicleEligibility} from './driver-session.mjs';
-import {HOUSING_CATALOG,housingSpec} from './housing-catalog.mjs';
+// lazy-loaded via gameplay-runtime-loader.mjs: housing-catalog.mjs
 import {createOverlayManager,resolvePhoneLayoutMode} from './overlay-manager.mjs';
 import {computeSafeTouchLayout} from './touch-controls.mjs';
 import {copyDiagnosticsReport,createBetaDiagnostics} from './beta-diagnostics.mjs';
@@ -35,7 +35,7 @@ import {RENTAL_SHOPS} from './rental-shop.mjs';
 // lazy-loaded via gameplay-runtime-loader.mjs: fashion-barber.mjs
 import streetLifeCatalog from '../data/street-life.json' with {type:'json'};
 import {quoteTaxiFare} from './taxi-service.mjs';
-import {DELIVERY_ROUTES,getDeliveryRoute} from './delivery-routes.mjs';
+// lazy-loaded via gameplay-runtime-loader.mjs: delivery-routes.mjs
 // lazy-loaded via dynamic import(): delivery.mjs
 // lazy-loaded via dynamic import(): food-play.mjs
 // lazy-loaded via gameplay-runtime-loader.mjs: food-purchase-handoff.mjs
@@ -65,8 +65,8 @@ import {runActorFrame} from './actor-motion.mjs';
 import {buildGraphAsync,routeProjections} from './routes.mjs';
 
 import {createJourney} from './journey.mjs';
-import {applyNamedNpcChoice,getNamedNpcDialog,namedNpcStoryKey} from './story-quests.mjs';
-import {evaluatePhotoShot} from './photo-scoring.mjs';
+// lazy-loaded via gameplay-runtime-loader.mjs: story-quests.mjs
+// lazy-loaded via gameplay-runtime-loader.mjs: photo-scoring.mjs
 import {planCurrentRoute,resumeDestination} from './route-resume.mjs';
 import {CITY_ITINERARIES,createPassportLedger,UNKNOWN_DISTRICT,DISTRICTS} from './itineraries.mjs';
 import {createBreadcrumbTrail} from './map-navigation.mjs';
@@ -85,9 +85,9 @@ import {normalizePhotoFilter} from './photo-filters.mjs';
 import {sha256} from './browser-crypto.mjs';
 import {createCityExperience,bearingTo,canQuickTravel,filterPlacesForVisit,hasMapPosition,placeComponents,playerDistrict,productionPlaces} from './city-experience.mjs';
 // lazy-loaded via gameplay-runtime-loader.mjs: npc-dialogue.mjs
-import {isPoiStampUnlocked,loadPoiVisuals,resolvePoiPostcard,resolvePoiSilhouette,resolvePoiStamp} from './poi-visuals.mjs';
-import {resolveScenicStopGuide,resolveScenicStopGuideEn,validAudioGuidesEn,validAudioGuidesV2} from './audio-guide-v2.mjs';
-import {resolveNpcPortrait,resolvePoiChronicle,resolveRouteBanner,validNpcDialoguesV2,validPack6Art,validPoiChronicles,validPoiNarrativesEn,validWalkStories,validWalkStoriesEn} from './city-stories.mjs';
+// lazy-loaded via gameplay-runtime-loader.mjs: poi-visuals.mjs
+// lazy-loaded via gameplay-runtime-loader.mjs: audio-guide-v2.mjs
+// lazy-loaded via gameplay-runtime-loader.mjs: city-stories.mjs
 // lazy-loaded via gameplay-runtime-loader.mjs: hud-motion-a11y.mjs
 import {createBootOrchestrator} from './app/boot-orchestrator.mjs';
 import {createHudPresenter} from './app/hud-presenter.mjs';
@@ -119,6 +119,13 @@ let _economyUiMod=null;
 let _economyCoreMod=null,economyCodes={};
 let _scooterSessionMod=null;
 let _hudMotionA11yMod=null;
+let _housingCatalogMod=null,HOUSING_CATALOG={};
+let _deliveryRoutesMod=null,DELIVERY_ROUTES=[];
+let _storyQuestsMod=null;
+let _photoScoringMod=null;
+let _poiVisualsMod=null;
+let _audioGuideV2Mod=null;
+let _cityStoriesMod=null;
 let _hudInitPromise=null;
 const buildSharedRideSheet=(...args)=>_mobilitySheetUiMod?.buildSharedRideSheet?.(...args)??'';
 const buildTaxiSheet=(...args)=>_mobilitySheetUiMod?.buildTaxiSheet?.(...args)??'';
@@ -177,6 +184,30 @@ const createLiveAnnouncer=(...args)=>_hudMotionA11yMod?.createLiveAnnouncer?.(..
 const haptic=(...args)=>_hudMotionA11yMod?.haptic?.(...args);
 const resolveMotionPreference=(...args)=>_hudMotionA11yMod?.resolveMotionPreference?.(...args)??{reducedMotion:false,source:'default'};
 const safeAreaInsets=(...args)=>_hudMotionA11yMod?.safeAreaInsets?.(...args)??{top:0,right:0,bottom:0,left:0};
+const housingSpec=(...args)=>_housingCatalogMod?.housingSpec?.(...args)??null;
+const getDeliveryRoute=(...args)=>_deliveryRoutesMod?.getDeliveryRoute?.(...args)??null;
+const applyNamedNpcChoice=(...args)=>_storyQuestsMod?.applyNamedNpcChoice?.(...args)??null;
+const getNamedNpcDialog=(...args)=>_storyQuestsMod?.getNamedNpcDialog?.(...args)??null;
+const namedNpcStoryKey=(...args)=>_storyQuestsMod?.namedNpcStoryKey?.(...args)??null;
+const evaluatePhotoShot=(...args)=>_photoScoringMod?.evaluatePhotoShot?.(...args)??null;
+const isPoiStampUnlocked=(...args)=>_poiVisualsMod?.isPoiStampUnlocked?.(...args)??false;
+const loadPoiVisuals=(...args)=>_poiVisualsMod?.loadPoiVisuals?.(...args)??Promise.resolve(null);
+const resolvePoiPostcard=(...args)=>_poiVisualsMod?.resolvePoiPostcard?.(...args)??null;
+const resolvePoiSilhouette=(...args)=>_poiVisualsMod?.resolvePoiSilhouette?.(...args)??null;
+const resolvePoiStamp=(...args)=>_poiVisualsMod?.resolvePoiStamp?.(...args)??null;
+const resolveScenicStopGuide=(...args)=>_audioGuideV2Mod?.resolveScenicStopGuide?.(...args)??null;
+const resolveScenicStopGuideEn=(...args)=>_audioGuideV2Mod?.resolveScenicStopGuideEn?.(...args)??null;
+const validAudioGuidesEn=(...args)=>_audioGuideV2Mod?.validAudioGuidesEn?.(...args)??false;
+const validAudioGuidesV2=(...args)=>_audioGuideV2Mod?.validAudioGuidesV2?.(...args)??false;
+const resolveNpcPortrait=(...args)=>_cityStoriesMod?.resolveNpcPortrait?.(...args)??null;
+const resolvePoiChronicle=(...args)=>_cityStoriesMod?.resolvePoiChronicle?.(...args)??null;
+const resolveRouteBanner=(...args)=>_cityStoriesMod?.resolveRouteBanner?.(...args)??null;
+const validNpcDialoguesV2=(...args)=>_cityStoriesMod?.validNpcDialoguesV2?.(...args)??false;
+const validPack6Art=(...args)=>_cityStoriesMod?.validPack6Art?.(...args)??false;
+const validPoiChronicles=(...args)=>_cityStoriesMod?.validPoiChronicles?.(...args)??false;
+const validPoiNarrativesEn=(...args)=>_cityStoriesMod?.validPoiNarrativesEn?.(...args)??false;
+const validWalkStories=(...args)=>_cityStoriesMod?.validWalkStories?.(...args)??false;
+const validWalkStoriesEn=(...args)=>_cityStoriesMod?.validWalkStoriesEn?.(...args)??false;
 function hydrateGameplayRuntime(rt){
   if(!rt)return null;
   _mobilitySheetUiMod=rt.mobilitySheetUi;mobilitySheetUi=rt.mobilitySheetUi??{};
@@ -207,6 +238,13 @@ function hydrateGameplayRuntime(rt){
   if(rt.economyCore?.ECONOMY_CODES)economyCodes=rt.economyCore.ECONOMY_CODES;
   _scooterSessionMod=rt.scooterSession;
   _hudMotionA11yMod=rt.hudMotionA11y;
+  _housingCatalogMod=rt.housingCatalog;HOUSING_CATALOG=rt.housingCatalog?.HOUSING_CATALOG??{};
+  _deliveryRoutesMod=rt.deliveryRoutes;DELIVERY_ROUTES=rt.deliveryRoutes?.DELIVERY_ROUTES??[];
+  _storyQuestsMod=rt.storyQuests;
+  _photoScoringMod=rt.photoScoring;
+  _poiVisualsMod=rt.poiVisualsMod;
+  _audioGuideV2Mod=rt.audioGuideV2;
+  _cityStoriesMod=rt.cityStories;
   if(hudMotion?.__stub)hudMotion=null;
   if(liveAnnouncer?.__stub)liveAnnouncer=null;
   if(typeof syncHudAccessibility==='function')syncHudAccessibility();
@@ -5794,7 +5832,7 @@ function tick(rafTimestamp){
     const recentFrameMs=frameMetrics.getSnapshot?.().lastFrameMs;
     const coverStillOpaque=$('welcome')?.dataset?.sceneReady!=='true';
     const budgetMs=coverStillOpaque
-      ? 40
+      ? 12
       : startupBudgetController.computeBudgetMs(frameScheduler,{recentFrameMs});
     frameScheduler.drainBudget('chunks',{forceUrgent:true,budgetMs});
   }else if(session.started){
@@ -5997,9 +6035,19 @@ async function loadEnvironmentObjects(manifest,preloaded=undefined){
  const hash=await sha256(bytes);
  if(hash!==binding.catalogSha256)throw new Error(t('环境资料与当前地图版本不一致'));return JSON.parse(new TextDecoder().decode(bytes));
 }
+function ensureCityFontStylesheet(){
+ if(typeof document==='undefined'||!document.head)return;
+ if(document.head.querySelector('link[data-city-font-sheet],link[href*="city-sans.css"]'))return;
+ const link=document.createElement('link');
+ link.rel='stylesheet';
+ link.href='./assets/fonts/city-sans.css';
+ link.dataset.cityFontSheet='true';
+ document.head.appendChild(link);
+}
 function queueBackgroundCatalogs(){
  const object=data=>data && typeof data==='object';
  const catalog=(id,validate,apply)=>startup.enqueue(id,async()=>{
+   await ensureGameplayRuntime();
    const data=await loadOptionalJson('./data/'+id+'.json',validate);
    if(data){apply(data);refreshGuideContent();}
  });
@@ -6008,17 +6056,19 @@ function queueBackgroundCatalogs(){
    hud?.setGuideContent({narratives:poiNarratives,narrativesEn:poiNarrativesEn,audioGuidesV2,audioGuidesEn,poiVisuals});
    if(session.panel)syncLocale();
  }
+ catalog('pack6-art',validPack6Art,data=>{pack6Art=data;hud?.setPack6Art(data);});
  catalog('poi-narratives',validNarratives,data=>{poiNarratives=data;experience?.setNarratives(data);});
  catalog('npc-dialogues',validNpcDialogues,data=>{npcDialogues=data;dialogue();});
  catalog('npc-dialogues-v2',validNpcDialoguesV2,data=>{npcDialoguesV2=data;dialogue();});
  catalog('audio-guides-v2',validAudioGuidesV2,data=>{audioGuidesV2=data;});
  catalog('walk-stories',validWalkStories,data=>{walkStories=data;});
  catalog('poi-chronicles',validPoiChronicles,data=>{poiChronicles=data;});
- startup.enqueue('poi-visuals',async()=>{poiVisuals=await loadPoiVisuals();refreshGuideContent();});
+ startup.enqueue('poi-visuals',async()=>{await ensureGameplayRuntime();poiVisuals=await loadPoiVisuals();refreshGuideContent();});
  catalog('sources',object,data=>{sources=data.sources??data;});
  catalog('data-report',object,data=>{report=data;});
  catalog('poi-narratives-en',validPoiNarrativesEn,data=>{poiNarrativesEn=data;registerPlaceNames(pois,data);});
  startup.enqueue('audio-guides-en',async()=>{
+   await ensureGameplayRuntime();
    const data=await loadOptionalJson('./data/audio-guides-en.json',validAudioGuidesEn);
    if(data){audioGuidesEn=data;refreshGuideContent();}
  });
@@ -6064,7 +6114,7 @@ async function boot(){try{
  const exteriorCatalogPromise=loadBuildingExteriorsJson();
  const publicAreasPromise=loadJson('./data/public-areas.json');
  const facadeData=Promise.all([
-  loadOptionalJson('./data/district-boundaries.geojson',data=>Array.isArray(data?.features)),
+  Promise.resolve(null),
   loadOptionalJson('./data/water-bodies.json',data=>Array.isArray(data?.bodies)),
  ]);
  const spawnPrefetch=manifestPromise.then(m=>{
@@ -6267,12 +6317,6 @@ async function boot(){try{
    serverStatus.textContent=t(invalidLink?'邀请链接无效。':entryIntent.target.type==='invitation'?'已选择邀请中的好友房间。':'请核对社区服域名。');
  }
  startup.mark('start-button-ready');
- const fontsPromise=loadCityFonts();
- void fontsPromise.catch(()=>{});
- void loadOptionalJson('./data/pack6-art.json',validPack6Art).then(data=>{
-  if(data){pack6Art=data;hud?.setPack6Art(data);}
-  return data;
- });
  const [[worldManifest,poiData,buildingAssets,heightEvidence,exteriorCatalog,publicAreas],environmentObjects,[districtData,waterBodies]]=await Promise.all([
   Promise.all([
    manifestPromise,poisPromise,
@@ -6333,7 +6377,7 @@ async function boot(){try{
     trail.breakSegment();lastWalkPosition=null;input?.clear();scooterSession?.resetPosition();
   },onNotice:message=>{const text=typeof message==='string'?message:message?.message;const safety=Boolean(message&&typeof message==='object'&&(message.safety===true||message.category==='safety'||message.severity==='safety'||message.code==='unsafe-landing'||message.code==='safety-boundary'));if(text)toast(text,safety?{safety:true}:undefined);}});
  world=await driveStartupFrames(worldReady,{scheduler:frameScheduler,
-  budgetController:createAdaptiveStartupBudget({minBudgetMs:40,maxBudgetMs:60,defaultRenderMs:0,safetyMarginMs:0}),
+  budgetController:createAdaptiveStartupBudget({minBudgetMs:12,maxBudgetMs:16,defaultRenderMs:0,safetyMarginMs:0}),
   requestFrame:run=>requestAnimationFrame(run),cancelFrame:id=>cancelAnimationFrame(id),
  });
  if(world.getState().blocked)throw new Error(world.getState().blocked.message||world.getState().blocked.code||'world-blocked');
@@ -6433,6 +6477,13 @@ async function boot(){try{
    if(entry==='continue')void continueJourney();else start();
   }
   runAfterWelcomeReady(()=>{
+   ensureCityFontStylesheet();
+   void loadCityFonts().catch(()=>{});
+   void loadOptionalJson('./data/district-boundaries.geojson',data=>Array.isArray(data?.features)).then(data=>{
+    if(!data)return;
+    districtBoundaries=compileDistrictBoundaries(data,manifest.origin);
+    Object.assign(districtContext,createDistrictFacadeContext({districts:districtBoundaries,waterBodies}));
+   }).catch(()=>{});
    queueBackgroundCatalogs();
    void initDb().then(opened=>{db=opened;return restoreAlbumProgress();}).catch(()=>{});
   });

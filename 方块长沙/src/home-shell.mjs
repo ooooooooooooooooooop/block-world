@@ -26,7 +26,6 @@ export function scheduleAppBoot({
 
   let started = false;
   let cancelled = false;
-  let rafId = null;
   let resolveBoot;
   let rejectBoot;
   const bootPromise = new Promise((resolve, reject) => {
@@ -38,34 +37,19 @@ export function scheduleAppBoot({
   const startNow = () => {
     if (started || cancelled) return bootPromise;
     started = true;
-    if (rafId !== null && typeof win?.cancelAnimationFrame === 'function') {
-      win.cancelAnimationFrame(rafId);
-      rafId = null;
-    }
     Promise.resolve()
       .then(() => loadModule(appEntry))
       .then(resolveBoot, rejectBoot);
     return bootPromise;
   };
 
-  if (typeof win?.requestAnimationFrame === 'function') {
-    rafId = win.requestAnimationFrame(() => {
-      rafId = null;
-      startNow();
-    });
-  } else {
-    startNow();
-  }
+  startNow();
 
   return {
     started: () => started,
     startNow,
     cancel() {
       cancelled = true;
-      if (rafId !== null && typeof win?.cancelAnimationFrame === 'function') {
-        win.cancelAnimationFrame(rafId);
-        rafId = null;
-      }
     },
     promise: () => bootPromise,
   };

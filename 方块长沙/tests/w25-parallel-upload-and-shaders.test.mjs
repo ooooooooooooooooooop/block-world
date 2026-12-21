@@ -77,7 +77,8 @@ test('Wave 25: index.html, public-esm, world.mjs and app.mjs eliminate welcome c
   const world = readFileSync(join(rootDir, 'src', 'world.mjs'), 'utf8');
   const app = readFileSync(join(rootDir, 'src', 'app.mjs'), 'utf8');
 
-  assert.match(html, /city-sans\.css"\s+media="print"\s+onload="this\.media='all'"/);
+  assert.doesNotMatch(html, /city-sans\.css"\s+media="print"\s+onload="this\.media='all'"/);
+  assert.match(app, /ensureCityFontStylesheet\(\)/);
   assert.doesNotMatch(html, /rel="preload"\s+href="\.\/data\/pois\.runtime\.json"/);
   assert.doesNotMatch(html, /rel="preload"\s+href="\.\/data\/environment-objects\.json"/);
   assert.doesNotMatch(html, /rel="preload"\s+href="\.\/data\/texture-manifest\.json"/);
@@ -86,6 +87,6 @@ test('Wave 25: index.html, public-esm, world.mjs and app.mjs eliminate welcome c
   assert.match(world, /if\(welcomePreview&&!welcomeCoverRevealed\)return;/);
   assert.match(world, /const ensureJuzizhouFireworks=\(\)=>\{\s*if\(welcomePreview\)return null;/);
   assert.doesNotMatch(app, /void fetch\('\.\/data\/far-skyline\.json'\)/);
-  assert.match(app, /budgetController:createAdaptiveStartupBudget\(\{minBudgetMs:40,maxBudgetMs:60/);
-  assert.match(app, /runAfterWelcomeReady\(\(\)=>\{\s*queueBackgroundCatalogs\(\);/);
+  assert.match(app, /budgetController:createAdaptiveStartupBudget\(\{minBudgetMs:12,maxBudgetMs:16/);
+  assert.match(app, /runAfterWelcomeReady\(\(\)=>\{[\s\S]*?queueBackgroundCatalogs\(\);/);
 });

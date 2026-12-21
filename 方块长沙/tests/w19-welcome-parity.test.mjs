@@ -7,12 +7,18 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 
-test('WP19-03: index.html preloads district-boundaries.geojson', () => {
+test('WP19-03 / WP-A1: index.html defers district-boundaries.geojson out of critical head preloads', () => {
   const html = read('index.html');
-  assert.match(
+  assert.doesNotMatch(
     html,
     /<link\s+rel="preload"\s+href="\.\/data\/district-boundaries\.geojson"\s+as="fetch"\s+crossorigin\s*>/,
-    'index.html should preload district-boundaries.geojson at t=0'
+    'index.html should defer 323KB district-boundaries.geojson out of critical t=0 preloads'
+  );
+  const appSrc = read('src/app.mjs');
+  assert.match(
+    appSrc,
+    /loadOptionalJson\('\.\/data\/district-boundaries\.geojson'/,
+    'app.mjs should load district-boundaries.geojson asynchronously after welcome is ready'
   );
 });
 

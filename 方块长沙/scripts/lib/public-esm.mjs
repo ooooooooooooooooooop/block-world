@@ -25,6 +25,11 @@ export const LAZY_BUNDLE_MODULES = Object.freeze([
   'changsha-building-interiors',
   'city-stories',
   'audio-guide-v2',
+  'story-quests',
+  'photo-scoring',
+  'delivery-routes',
+  'housing-catalog',
+  'poi-visuals',
   // 既有按需工具模块
   'app-album',
   'app-character-creator',
@@ -113,6 +118,7 @@ export async function bundlePublic(out) {
     files[path] = { bytes: meta.bytes, sha256: sha256(await readFile(resolve(out, path))), imports };
     if (meta.entryPoint?.startsWith('src/')) entries[meta.entryPoint] = path;
   }
+  const MAX_CRITICAL_MODULEPRELOADS = 3;
   const pageEntries = sources.map(src => entries[src]);
   const critical = new Set();
   function visit(path) {
@@ -122,11 +128,23 @@ export async function bundlePublic(out) {
   }
   pageEntries.forEach(visit);
   if (entries['src/app.mjs']) visit(entries['src/app.mjs']);
-  const preloads = [...critical].filter(path => !pageEntries.includes(path) && !isLazyBundleChunk('./' + path) && !isLazyBundleChunk(path));
+  const candidates = [...critical].filter(path => !pageEntries.includes(path) && !isLazyBundleChunk('./' + path) && !isLazyBundleChunk(path));
+  const preloads = [];
+  if (entries['src/app.mjs'] && candidates.includes(entries['src/app.mjs'])) {
+    preloads.push(entries['src/app.mjs']);
+  }
+  const ranked = candidates
+    .filter(path => !preloads.includes(path))
+    .sort((a, b) => (files[b]?.bytes ?? 0) - (files[a]?.bytes ?? 0));
+  for (const path of ranked) {
+    if (preloads.length >= MAX_CRITICAL_MODULEPRELOADS) break;
+    preloads.push(path);
+  }
   // An independent menu may have no static dependencies. Preload its own entry and core app bundle so they download in parallel.
   if (!preloads.length) preloads.push(...pageEntries);
   if (entries['src/app.mjs'] && !preloads.includes(entries['src/app.mjs'])) {
-    preloads.push(entries['src/app.mjs']);
+    preloads.unshift(entries['src/app.mjs']);
+    if (preloads.length > MAX_CRITICAL_MODULEPRELOADS) preloads.length = MAX_CRITICAL_MODULEPRELOADS;
   }
   for (const [index, [tag]] of scripts.entries()) {
     html = html.replace(tag, tag.replace('./' + sources[index], './' + pageEntries[index]));

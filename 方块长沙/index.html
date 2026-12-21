@@ -7,17 +7,11 @@
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%23425f3e' d='M4 8 16 2 28 8v16l-12 6L4 24z'/%3E%3C/svg%3E">
 <title>方块世界 · 方块长沙</title>
   <meta name="description" content="在真实地理街区过长沙日子：逛街、骑车、做配送、到江边钓鱼，和街坊朋友打交道。">
-  <link rel="stylesheet" href="./assets/fonts/city-sans.css" media="print" onload="this.media='all'">
   <noscript><link rel="stylesheet" href="./assets/fonts/city-sans.css"></noscript>
   <link rel="stylesheet" href="./styles.css">
   <link rel="preload" href="./data/world-manifest.json" as="fetch" crossorigin>
   <link rel="preload" href="./data/chunks/-4_1.json" as="fetch" crossorigin>
-  <link rel="preload" href="./data/chunks/-4_0.json" as="fetch" crossorigin>
   <link rel="preload" href="./data/building-exteriors-chunks/-4_1.json" as="fetch" crossorigin>
-  <link rel="preload" href="./data/building-exteriors-chunks/-4_0.json" as="fetch" crossorigin fetchpriority="low">
-  <link rel="preload" href="./data/far-skyline.json" as="fetch" crossorigin>
-  <link rel="preload" href="./data/water-bodies.json" as="fetch" crossorigin>
-  <link rel="preload" href="./data/district-boundaries.geojson" as="fetch" crossorigin>
   <script type="importmap">{"imports":{"three":"./vendor/three/three.module.js","three/addons/":"./vendor/three/addons/"}}</script>
 </head>
 <body>
@@ -347,7 +341,7 @@
     #toolbar[data-hud-layout="narrow"] summary,
     #toolbar[data-hud-layout="landscape"] summary { min-height: 44px; min-width: 44px }
     @media (max-width: 520px), (max-height: 500px) and (orientation: landscape) {
-      #toolbar kbd, #phone-toggle kbd { display: none }
+      #toolbar kbd, #phone-toggle kbd, #hud-sound-button kbd { display: none }
       #hud-sound-button { min-height: 44px; min-width: 44px }
     }
     @media (forced-colors: active) {
@@ -483,6 +477,6 @@
   <button id="graphics-recovery" hidden role="alert">图形上下文丢失，正在恢复。点击刷新页面</button>
   <div id="toast" role="status"></div><div id="flash" hidden></div>
   <footer id="attribution"><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap</a> · <a href="https://registry.opendata.aws/terrain-tiles/" target="_blank" rel="noreferrer">Terrain Tiles</a> · <a href="https://esa-worldcover.org/en" target="_blank" rel="noreferrer">ESA WorldCover 2021</a></footer>
-  <script type="module" src="./src/home-shell.mjs" data-app-entry="./src/app.mjs"></script>
+  <script type="module" src="./src/home-shell.mjs" data-app-entry="./src/app.mjs" fetchpriority="high"></script>
 </body>
 </html>

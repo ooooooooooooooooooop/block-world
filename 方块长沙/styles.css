@@ -373,6 +373,7 @@ body:has(:is(.panel,.dialog,#welcome,#photo-panel,#postcard-lightbox):not([hidde
 [data-touch] #toolbar button svg { width:18px; height:18px; }
 [data-touch] :is(#toolbar kbd,#walk-hint,#npc-hint kbd,#attribution,#photo-panel footer > p),
 [data-touch] #toolbar :is(#map-button,#bike-button,#bike-status) { display:none; }
+[data-touch] #hud-sound-button kbd { display: none; }
 [data-touch] #topbar {
   top:var(--safe-top); left:var(--safe-left); min-height:0;
   width:min(250px,calc(100% - var(--safe-left) - var(--safe-right) - 98px));
