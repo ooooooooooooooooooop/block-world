@@ -25,6 +25,7 @@
     "test:browser": "node scripts/run-browser-tests.mjs",
     "guard:architecture": "node scripts/guard/architecture-guard.mjs",
     "release:manifest": "node scripts/ops/release-manifest.mjs",
+    "status:snapshot": "node scripts/ops/status-snapshot.mjs",
     "ops:invite": "node scripts/ops/issue-beta-invite.mjs",
     "verify": "node scripts/guard/architecture-guard.mjs && npm test && npm run build && node scripts/guard/repo-guard.mjs --all && npm run perf:contract",
     "perf:contract": "node --test tests/perf-contract.test.mjs",
