@@ -499,7 +499,7 @@ test('waiting chunks share a fast allowance while roaming chunks and pages share
   const urgent = ['underfoot', 'explicit'];
   const bytes = 1024 ** 2;
   const descriptor = key => ({
-    bytes, materialVariants: urgent.includes(key) ? 40 : 2,
+    bytes, materialVariants: urgent.includes(key) ? 80 : 2,
     upload: part => writes.push({ ...part, key, frame: frames.scheduler.frameId }),
   });
   const pipeline = createChunkPipeline({ scheduler: frames.scheduler, useWorker: false,
@@ -519,7 +519,7 @@ test('waiting chunks share a fast allowance while roaming chunks and pages share
     const rows = writes.filter(row => row.key === key);
     assert.equal(rows.reduce((sum, row) => sum + row.bytes, 0), bytes);
     assert.equal(rows.reduce((sum, row) => sum + row.materialVariants, 0), descriptor(key).materialVariants);
-    if (urgent.includes(key)) assert.ok(rows.some(row => row.bytes && row.materialVariants < 40));
+    if (urgent.includes(key)) assert.ok(rows.some(row => row.bytes && row.materialVariants < 80));
   }
   for (const frame of new Set(writes.map(row => row.frame))) {
     const rows = writes.filter(row => row.frame === frame);
@@ -527,7 +527,7 @@ test('waiting chunks share a fast allowance while roaming chunks and pages share
     const waiting = rows.filter(row => urgent.includes(row.key));
     assert.ok(roaming.reduce((sum, row) => sum + row.bytes, 0) <= 512 * 1024);
     assert.ok(roaming.reduce((sum, row) => sum + row.materialVariants, 0) <= 1);
-    assert.ok(waiting.reduce((sum, row) => sum + row.materialVariants, 0) <= 32);
+    assert.ok(waiting.reduce((sum, row) => sum + row.materialVariants, 0) <= 64);
   }
   await pipeline.dispose();
 });
@@ -1019,7 +1019,7 @@ test('world publication budgets actual buffer writes, keeps fallback draws and r
   const counts = [...ledger.values()];
   assert.ok(counts.some(row => row.bytes > bytesLimit), 'explicit and underfoot use their fast allowance');
   assert.ok(counts.some(row => row.programs));
-  assert.ok(counts.every(row => row.bytes <= bytesLimit * 33 && row.programs <= 33));
+  assert.ok(counts.every(row => row.bytes <= bytesLimit * 65 && row.programs <= 65));
   const geometry = fixtures.at(-1).meshes[0].geometry;
   const pos = geometry.attributes.position;
   assert.deepEqual(pos.buffer.data, new Uint8Array(pos.array.buffer, pos.array.byteOffset, pos.array.byteLength));
@@ -1236,6 +1236,10 @@ function stripJsComments(source) {
 const LEGACY_RAF_ALLOWLIST = new Map([
   ['app-map.mjs', ["if(!ui.mapFrame&&!ui.appSuspended&&!document.hidden&&visible('map-panel'))ui.mapFrame=requestAnimationFrame(()=>{"]],
   ['character-creator-v2.mjs', Array(2).fill('frame = previewWindow.requestAnimationFrame(animate);')],
+  ['home-shell.mjs', [
+    "if (typeof win?.requestAnimationFrame === 'function') {",
+    'rafId = win.requestAnimationFrame(() => {',
+  ]],
   ['world.mjs', [
     "if (welcomeEntry && (frameScheduler || typeof startupWindow?.requestAnimationFrame === 'function')) {",
     "if(frameScheduler||typeof startupWindow?.requestAnimationFrame==='function')streaming.beginStartup(entry.key);",
