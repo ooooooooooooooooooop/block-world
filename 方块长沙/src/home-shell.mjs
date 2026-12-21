@@ -81,3 +81,5 @@ if (typeof document !== 'undefined') {
     });
   }
 }
+
+globalThis.__BW_BUNDLE_REV__ = 'r3-2';

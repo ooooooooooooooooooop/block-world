@@ -6913,3 +6913,4 @@ async function boot(){try{
  }
 }catch(e){console.error(e);characterCreator?.close({restoreFocus:false});$('welcome').hidden=true;world?.setWelcomePreview?.(false);$('loading').hidden=false;$('loading').innerHTML=html`<strong>城市暂未准备好</strong><p>${escapeHtml(e.message)}</p><p>请确认游戏文件完整、本地服务正在运行，然后刷新重试。</p>`;}}
 boot();
+globalThis.__BW_BUNDLE_REV__ = 'r3-2';
