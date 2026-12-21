@@ -18,8 +18,12 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / '.python-deps'))
-from shapely.geometry import LineString, Point, Polygon, mapping, shape
-from shapely.ops import unary_union
+
+
+def _shapely():
+    from shapely.geometry import LineString, Point, Polygon, mapping, shape
+    from shapely.ops import unary_union
+    return LineString, Point, Polygon, mapping, shape, unary_union
 
 DISTRICTS = ('芙蓉区', '天心区', '岳麓区', '开福区', '雨花区', '望城区', '长沙县', '浏阳市', '宁乡市')
 BOUNDARY_SOURCE_ID = 'osm-changsha-subareas-20261014'
@@ -102,6 +106,7 @@ def extract_districts(data_dir):
     """Follow the city's actual subarea relations, not an assumed admin_level."""
     import osmium
     from extract_region import BoundaryWayPass, polygon_from_members, tags_of
+    _, _, _, mapping, shape, unary_union = _shapely()
     city_path = data_dir / 'raw/changsha-boundary.osm.json'
     city = load(city_path)
     pbf = data_dir / 'raw/hunan-latest.osm.pbf'
@@ -168,6 +173,7 @@ def extract_districts(data_dir):
 
 
 def district_hits(position, features):
+    _, Point, _, _, _, _ = _shapely()
     point = Point(position['lon'], position['lat'])
     return [f for f in features if f[1].covers(point)]
 
@@ -188,6 +194,7 @@ def geometry_district_hits(geometry, features):
 def source_geometries(data_dir, records):
     """Reuse original named-object geometry without altering city chunks."""
     from extract_region import polygon_from_members
+    LineString, _, Polygon, _, _, _ = _shapely()
     raw = load(data_dir / 'raw/changsha-world.osm.json')
     ways = {int(row['id']): row for row in raw['ways']}
     relations = {int(row['id']): row for row in raw['relations']}
@@ -227,6 +234,7 @@ def validate_relationships(records):
 
 
 def reconcile_records(records, boundaries, boundary_sha, curation, geometries=None):
+    _, _, _, _, shape, _ = _shapely()
     apply_curation(records, curation)
     validate_relationships(records)
     overrides = {p['id']: p for p in curation['overrides']}

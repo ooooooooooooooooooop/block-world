@@ -3659,7 +3659,7 @@ async function readLocalPortableProfile(){
   }finally{store.close();}
 }
 function portableProfileReady(){
-  return Boolean(world&&scooterSession)&&!friendsPanel?.joined()&&!cityConnection&&
+  return Boolean(world&&(scooterSession||!session.started))&&!friendsPanel?.joined()&&!cityConnection&&
     !taxiReceipt&&!taxiPlanning&&!phoneEconomy?.vehicleRide&&!phoneEconomy?.sharedRide&&
     (!session.started||activities?.getSnapshot().mode==='walk')&&world.getTravelState().mobility.mode==='walk';
 }
@@ -3674,13 +3674,15 @@ function importedProgress(profile,previous){
 }
 async function applyLocalPortableProfile(profile,backup){
   if(!portableProfileReady())throw Error('Profile is in use');
+  await ensureGameplayRuntime();
+  if(!portableProfileReady())throw Error('Profile is in use');
   const homeSpawnId=profile.cityState.changsha?.homeSpawnId;
   const economy={...profile.economy,vehicleRide:null,sharedRide:null,
     homeSpawnId:Object.hasOwn(profile.economy.homes,homeSpawnId)?homeSpawnId:null};
-  if(!readEconomyState(economy).ok)throw Error('Invalid economy');
+  if(!readEconomyState(economy)?.ok)throw Error('Invalid economy');
   const record={importId:newEconomyOperationId(),profileId:profile.profileId,avatarV2:profile.avatarV2,
     catalogVersion:profile.catalogVersion,cityState:profile.cityState};
-  const result=await scooterSession.commit(async store=>{
+  const writePortable=async store=>{
     await portableLedger('readwrite',ledger=>{
       const current=ledger.get('offline');
       current.onsuccess=()=>{
@@ -3692,8 +3694,16 @@ async function applyLocalPortableProfile(profile,backup){
       };
     });
     return store.snapshot();
-  });
-  if(!result.ok)throw Error('Profile refresh failed');
+  };
+  let result;
+  if(scooterSession){
+    result=await scooterSession.commit(writePortable);
+  }else{
+    const store=openEconomyStore();
+    try{result=await writePortable(store);}
+    finally{store.close();}
+  }
+  if(!result?.ok)throw Error('Profile refresh failed');
   profileMetadata=record;portableId=record.profileId;
   playerAppearance=record.avatarV2;
   world.setPlayerAppearance(playerAppearance);

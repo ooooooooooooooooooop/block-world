@@ -22,7 +22,7 @@ const publicGameDirectories = new Set([
 const privateDirectories = /^(?:\.git|\.openai-cache|\.python-deps|\.venv|__pycache__|\.ssh|\.aws|\.oci|raw|dist|build|node_modules|references|tmp|temp|cache|secrets?|credentials?|backups?)$/i;
 const privateFiles = /^(?:\.gitmodules|\.netrc|\.npmrc|\.pypirc|\.htpasswd|\.ds_store|thumbs\.db|auth\.json|logins\.json|plugin-auth\.json|caller-keys\.json|redact\.key|sync-passphrase.*|cli-identity\.json|id_(?:rsa|dsa|ecdsa|ed25519).*|(?:credentials|secrets|tokens|service-account)(?:[-_.].*)?|.*~)$/i;
 const privateExtensions = /\.(?:tiff?|log|tmp|temp|bak|swp|swo|orig|pem|key|pfx|p12|kdbx|db(?:-wal|-shm)?|sqlite3?(?:-wal|-shm)?|zip|tar|gz|7z|rar|osm|pbf)$/i;
-const credentialSignature = /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----|(?:gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{60,}|AKIA[A-Z0-9]{16}|xox[baprs]-[A-Za-z0-9-]{20,}|sk-(?:proj-|svcacct-)[A-Za-z0-9_-]{32,})/;
+const credentialSignature = /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----(?:\r?\n[A-Za-z0-9+/=]{16,}|[\s\S]{0,8192}-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----)|(?:gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{60,}|AKIA[A-Z0-9]{16}|xox[baprs]-[A-Za-z0-9-]{20,}|sk-(?:proj-|svcacct-)[A-Za-z0-9_-]{32,})/;
 const landmarkDirectory = '方块长沙/assets/models/landmarks/';
 const unpublishedLandmarkFiles = new Set(['orange-isle.glb', 'orange-isle.collision.json', 'orange-isle.provenance.json']);
 const modelDependenciesWithCrlf = [

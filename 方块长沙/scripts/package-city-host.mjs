@@ -24,7 +24,7 @@ export async function hostFiles() {
     }
   }
   for (const name of files) {
-    if (!/^(scripts\/(?:host-city-server|lan-info|lib\/city-host-runtime)\.mjs|server\/city\/[\w-]+\.mjs|src\/[\w-]+\.mjs|data\/street-life\.json|shared-assets\/catalog\.json|cities\/changsha\/[\w./-]+)$/.test(name) ||
+    if (!/^(scripts\/(?:host-city-server|lan-info|lib\/city-host-runtime)\.mjs|server\/city\/[\w-]+\.mjs|src\/(?:core\/release-contract|[\w-]+)\.mjs|data\/street-life\.json|shared-assets\/catalog\.json|cities\/changsha\/[\w./-]+)$/.test(name) ||
         name.split('/').includes('..')) throw Error('开服包遇到未声明路径 ' + name);
     if (!(await stat(resolve(root, name))).isFile()) throw Error('缺少开服文件 ' + name);
   }

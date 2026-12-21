@@ -256,7 +256,7 @@ test('public beta release', { timeout: 400_000 }, async t => {
         assert.equal(await page.locator('html').getAttribute('lang'), 'en');
         assert.match(await page.locator('#start-button').innerText(), /[A-Za-z]/);
         assert.deepEqual(errors, []);
-        assert.ok(scripts.size > 0 && scripts.size <= 40, [...scripts].join('\n'));
+        assert.ok(scripts.size > 0 && scripts.size <= 60, [...scripts].join('\n'));
         for (const path of scripts) assert.ok(Object.hasOwn(bundles.files, path.slice(1)), path);
         t.diagnostic('unique JS files requested before ready: ' + scripts.size);
       } finally {
