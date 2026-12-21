@@ -4,6 +4,8 @@ x-runtime: &runtime
   build: &build
     context: ..
     dockerfile: deploy/Dockerfile
+    args:
+      BLOCK_WORLD_COMMIT: ${BLOCK_WORLD_COMMIT:-unknown}
   init: true
   restart: unless-stopped
   stop_grace_period: 10s
@@ -25,9 +27,13 @@ x-city-env: &city-env
   LINE_CAP: ${LINE_CAP:-30}
   MAX_CONNECTIONS: ${MAX_CONNECTIONS:-120}
   OUTBOX_PATH: /var/lib/block-world/city/outbox.json
+  BLOCK_WORLD_COMMIT: ${BLOCK_WORLD_COMMIT:-unknown}
 
 x-city: &city
   <<: *runtime
+  build:
+    <<: *build
+    target: city-runtime
   command: [node, server/city/start-city.mjs]
   healthcheck:
     test: [CMD, node, -e, "fetch('http://127.0.0.1:4181/health').then(r => { if (!r.ok) process.exitCode = 1 })"]
@@ -61,6 +67,7 @@ services:
       BETA_MODE: ${BETA_MODE:-invite}
       BETA_CAP: ${BETA_CAP:-200}
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-https://${PUBLIC_HOST:-localhost}}
+      BLOCK_WORLD_COMMIT: ${BLOCK_WORLD_COMMIT:-unknown}
     volumes:
       - account-data:/var/lib/block-world/account
     healthcheck:

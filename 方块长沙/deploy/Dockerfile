@@ -1,5 +1,9 @@
 FROM node:24-slim AS runtime
 
+ARG BLOCK_WORLD_COMMIT=unknown
+ENV BLOCK_WORLD_COMMIT=${BLOCK_WORLD_COMMIT}
+LABEL org.opencontainers.image.revision="${BLOCK_WORLD_COMMIT}"
+
 WORKDIR /app
 RUN apt-get update \
     && apt-get install -y --no-install-recommends sqlite3 \
