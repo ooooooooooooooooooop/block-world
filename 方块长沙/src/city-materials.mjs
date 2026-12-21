@@ -77,9 +77,13 @@ export function createCityMaterialLibrary({pool=null}={}){
    const base=cacheKey===THREE.Material.prototype.customProgramCacheKey?compile.toString():cacheKey.call(this);
    return continuous?base+'-city-dual-pmrem-v1':base;
   };
+  // Pure dual-PMREM environment blending uses only shared uniforms and never
+  // depends on per-mesh local coordinates, so it is safe to batch across pages.
+  // Clear the opt-in flag if a kit installs an unverified onBeforeCompile hook.
+  material.userData.renderPageBatchable=compile===THREE.Material.prototype.onBeforeCompile;
   // Kits can install their own shader hooks after acquiring a managed material.
   Object.defineProperties(material,{
-   onBeforeCompile:{configurable:true,get:()=>compileWithBlend,set:value=>{compile=value;}},
+   onBeforeCompile:{configurable:true,get:()=>compileWithBlend,set:value=>{compile=value;material.userData.renderPageBatchable=value===THREE.Material.prototype.onBeforeCompile;}},
    customProgramCacheKey:{configurable:true,get:()=>keyWithBlend,set:value=>{cacheKey=value;}},
   });
  }

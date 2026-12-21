@@ -40,7 +40,8 @@ function prepareItem(item, index, enabled) {
     && material?.isMaterial && typeof materialSignature === 'string' && !material.transparent
     && !material.transmission && material.blending === THREE.NormalBlending && material.depthWrite
     && !material.isShaderMaterial
-    && material.onBeforeCompile === THREE.Material.prototype.onBeforeCompile
+    && (material.onBeforeCompile === THREE.Material.prototype.onBeforeCompile
+      || material.userData?.renderPageBatchable === true)
     && !geometry.isInstancedBufferGeometry && !Object.keys(geometry.morphAttributes).length
     && geometry.drawRange.start === 0 && geometry.drawRange.count === Infinity
     && transform.determinant() > 0;

@@ -579,6 +579,8 @@ function applySourceWindowLook(material,night){
             (1.18 * officeBar * officeBarRgb + 1.36 * officeRail * officeCyan);
         #endif`);
   };
+  // Uses only standard UVs, view-space normal, and shared uSourceOfficeNight uniform.
+  material.userData.renderPageBatchable=true;
 }
 
 export function createFacadeHalos(){

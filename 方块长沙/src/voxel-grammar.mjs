@@ -352,6 +352,7 @@ export function createVoxelEdgeShaderPatch({
       origCompileKey,
     };
 
+    const baseBatchable = !hasCustomCompile || material.userData?.renderPageBatchable === true;
     const wrappedCompile = function onBeforeCompileVoxelEdge(shader, renderer) {
       if (typeof handle.origCompile === 'function') {
         handle.origCompile.call(this, shader, renderer);
@@ -390,6 +391,7 @@ export function createVoxelEdgeShaderPatch({
       voxelEdgeUniforms: handle.uniforms,
       voxelEdgeStrengthMode: strengthMode,
       voxelEdgeProgramKey: handle.programCacheKey,
+      renderPageBatchable: baseBatchable,
     };
     return material;
   }

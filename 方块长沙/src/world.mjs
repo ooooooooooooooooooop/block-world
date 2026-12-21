@@ -4477,7 +4477,7 @@ let g4WaterMicroDetailLoading = null;
           mesh.onBeforeShadow!==THREE.Object3D.prototype.onBeforeShadow||
           mesh.onAfterShadow!==THREE.Object3D.prototype.onAfterShadow||
           geometry.isInstancedBufferGeometry||Object.keys(geometry.morphAttributes).length) return;
-      if(material.isShaderMaterial||material.onBeforeCompile!==THREE.Material.prototype.onBeforeCompile){
+      if(material.isShaderMaterial||(material.onBeforeCompile!==THREE.Material.prototype.onBeforeCompile&&material.userData?.renderPageBatchable!==true)){
         if(mesh.castShadow)separateCasters.push({root:mesh,version:`mesh-${mesh.id}`,castShadow:true});
         return;
       }

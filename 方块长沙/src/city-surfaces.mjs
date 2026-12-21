@@ -392,6 +392,7 @@ export function createRoadWetness({quality='low', mobile=false}={}){
       const skyReflection=Boolean(surface?.uFacadeSkyTop && surface?.uFacadeSkyHorizon);
       const screenReflection=Boolean(surface?.reflections && !ground && !material.transparent && material.depthWrite);
       const compileBase=material.onBeforeCompile;
+      const baseBatchable=compileBase===THREE.Material.prototype.onBeforeCompile||material.userData?.renderPageBatchable===true;
       const baseKey=material.customProgramCacheKey();
       // Three includes defines in its program key. Keep the wet-road hook's
       // public key stable for callers that use it to find weather uniforms.
@@ -405,6 +406,7 @@ export function createRoadWetness({quality='low', mobile=false}={}){
       }
       const groundUniforms=ground?{uGroundGrass:{value:grass?1:0},uGroundEarth:{value:earth?1:0}}:null;
       if(groundUniforms)material.userData={...material.userData,groundWetnessUniforms:groundUniforms};
+      material.userData.renderPageBatchable=baseBatchable&&!terrainCover;
       material.customProgramCacheKey=()=> ground?`ground-wetness-lambert:${baseKey}${terrainCover?':cover':''}`:'road-wetness-lambert-v1';
       material.onBeforeCompile=(shader,renderer)=>{
         compileBase.call(material,shader,renderer);
