@@ -633,6 +633,69 @@ export function createRenderPipeline(renderer) {
   }
 
   let screenWarmupStarted=false;
+  let warmedPostPasses=new WeakSet();
+  let failedPostPasses=new WeakSet();
+
+  function warmupPostPassesStep(scene,camera,options={},maxPasses=2) {
+    if (disposed || lost || !willUseHdrTarget(options)) return true;
+    const gl=renderer.getContext?.();
+    const bloom=useBloom(options);
+    const bloomMipCount=bloom ? resolveBloomMipCount(options) : 0;
+    const taaActive=resolveTaaActive(options);
+    let samples=taaActive ? 0 : Math.min(hdrSamples(options),renderer.capabilities?.maxSamples??4);
+    if (msaaFailed) samples=0;
+    const previous=renderer.getRenderTarget?.() ?? null;
+    const previousTone=renderer.toneMapping;
+    const autoClear=renderer.autoClear;
+    try {
+      ensureTargets(samples,bloomMipCount,gl);
+    } catch {
+      renderer.setRenderTarget?.(previous);
+      return true;
+    }
+    const hasMatrices=Boolean(camera?.projectionMatrix && camera?.matrixWorldInverse);
+    if (hasMatrices) viewProjection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
+    const context={
+      renderer,scene,camera,mainColorTexture:main.texture,depthTexture:main.depthTexture,
+      mainTarget:main,bloomTexture:mips[0]?.texture ?? null,taaActive,jitter:null,
+      viewProjection:hasMatrices ? viewProjection : null,
+      prevViewProjection:null,
+      resolution:size.clone(),
+      colorTexture:main.texture,
+      colorTarget:main,
+    };
+    const skipPlanar=Boolean(options.skipPlanarReflection);
+    let executed=0;
+    let remaining=false;
+    try {
+      for (const stage of stages) {
+        const stagePasses=passes.get(stage);
+        if (!stagePasses?.size) continue;
+        for (const [pass,name] of [...stagePasses]) {
+          if (skipPlanar && name==='planarReflection') continue;
+          if (warmedPostPasses.has(pass) || failedPostPasses.has(pass)) continue;
+          if (!isPassActive(pass,name,options)) continue;
+          if (executed>=maxPasses) {
+            remaining=true;
+            break;
+          }
+          try {
+            pass(context);
+            warmedPostPasses.add(pass);
+          } catch {
+            failedPostPasses.add(pass);
+          }
+          executed++;
+        }
+        if (remaining) break;
+      }
+    } finally {
+      renderer.setRenderTarget?.(previous);
+      renderer.autoClear=autoClear;
+      renderer.toneMapping=previousTone;
+    }
+    return !remaining;
+  }
 
   function warmupScreenPasses(options={}) {
     if (screenWarmupStarted || !willUseHdrTarget(options)) return null;
@@ -674,7 +737,7 @@ export function createRenderPipeline(renderer) {
   }
 
   return {
-    render,release,addPass,removePass,willUseHdrTarget,withWarmupTarget,warmupScreenPasses,
+    render,release,addPass,removePass,willUseHdrTarget,withWarmupTarget,warmupScreenPasses,warmupPostPassesStep,
     setTaaActive(active) {externalTaaActive=Boolean(active);},
     setG4MemoryProviders(providers={}) {
       g4MemoryProviders=providers && typeof providers==='object' ? {...providers} : {};
@@ -685,7 +748,7 @@ export function createRenderPipeline(renderer) {
       if (size.x!==main.width || size.y!==main.height) releaseTargets();
     },
     contextLost() {lost=true;release();releaseScreen();},
-    contextRestored() {release();lost=unavailable=msaaFailed=false;},
+    contextRestored() {release();lost=unavailable=msaaFailed=false;screenWarmupStarted=false;warmedPostPasses=new WeakSet();failedPostPasses=new WeakSet();},
     get bytes() {
       const mainBytes=main ? 12*main.width*main.height*(1+main.samples) : 0;
       return mainBytes+mips.reduce((sum,mip)=>sum+8*mip.width*mip.height,0)+grading.bytes;
@@ -706,6 +769,9 @@ export function createRenderPipeline(renderer) {
       lastTaaActive=false;
       g4MemoryProviders={};
       lastG4AllocatedSnapshot=null;
+      screenWarmupStarted=false;
+      warmedPostPasses=new WeakSet();
+      failedPostPasses=new WeakSet();
       release();
       releaseScreen();
       for (const set of passes.values()) set.clear();

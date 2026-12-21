@@ -155,10 +155,10 @@ export function createPlanarReflection({uniforms, staticMaterials = new Set()}) 
     enabled.value=Number(valid && frame.coverage > 0 && previousCoverage > 0.03 && lastY===frame.waterY);
     if (!resolvePlanarReflectionActive(frame.quality,{mobileWelcome:frame.mobileWelcome})) release();
   }
-  function pass({renderer,scene,camera,resolution}) {
+  function pass({renderer,scene,camera,resolution,force=false}) {
     if (!frame || !resolvePlanarReflectionActive(frame.quality,{mobileWelcome:frame.mobileWelcome})) return;
     const {quality,coverage,waterY,mobileWelcome}=frame;
-    const shouldRender=coverage>0 && previousCoverage>0.03;
+    const shouldRender=force ? coverage>0 : (coverage>0 && previousCoverage>0.03);
     previousCoverage=coverage;
     if (!shouldRender) {
       enabled.value=0;
@@ -169,7 +169,7 @@ export function createPlanarReflection({uniforms, staticMaterials = new Set()}) 
     const scale=isMobileWelcomeScale ? 0.35 : (quality==='ultra' ? 0.75 : 0.5);
     const width=Math.max(1,Math.round(resolution.x*scale)), height=Math.max(1,Math.round(resolution.y*scale));
     const shouldSkipHalfRate=quality==='high' || isMobileWelcomeScale;
-    if (shouldSkipHalfRate && skipNext && lastY===waterY && target?.width===width && target.height===height) {
+    if (!force && shouldSkipHalfRate && skipNext && lastY===waterY && target?.width===width && target.height===height) {
       skipNext=false;
       return;
     }

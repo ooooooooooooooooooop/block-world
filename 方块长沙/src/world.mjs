@@ -107,9 +107,7 @@ import {createG4SimplifiedGI} from './g4-simplified-gi.mjs';
 import {createG4VolumetricAtmosphere} from './g4-volumetric-atmosphere.mjs';
 import {createG4CloudShadows} from './g4-cloud-shadows.mjs';
 import {createG4TaaTiltShift} from './g4-taa-tiltshift.mjs';
-// lazy-loaded via dynamic import(): g4-water-micro-detail.mjs
-import {createG4CityLifeMicro} from './g4-city-life-micro.mjs';
-import {createG4CinemaHud} from './g4-cinema-hud.mjs';
+// lazy-loaded via dynamic import(): g4-water-micro-detail.mjs, g4-city-life-micro.mjs, g4-cinema-hud.mjs
 import {createVoxelEdgeShaderPatch} from './voxel-grammar.mjs';
 import {createBridgeVoxelDetailLayer} from './bridge-voxel-detail.mjs';
 import {createStreetSemanticsLayer} from './street-semantics.mjs';
@@ -1289,9 +1287,11 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   const g4ContactShadows = createG4ContactShadows(selectiveBloom, { quality: qualityMode, enabled: false });
   const g4TaaTiltShift = createG4TaaTiltShift(selectiveBloom, { quality: qualityMode, taaEnabled: false, tiltShiftEnabled: false });
   let g4WaterMicroDetail = null;
-let g4WaterMicroDetailLoading = null;
+  let g4WaterMicroDetailLoading = null;
   let g4WaterMicroRoot = null;
   let g4CityLifeMicro = null;
+  let g4CityLifeMicroLoading = null;
+  let g4SyncGen = 0;
   const g4Toggles = {
     g4aSimplifiedGI: true,
     g4bVolumetricAtmosphere: true,
@@ -1981,8 +1981,12 @@ let g4WaterMicroDetailLoading = null;
   let compiledMaterials=new WeakMap();
   const pendingWelcomeShaderCompiles=new Set();
   let welcomeShadersReady=!renderer.compile;
+  let welcomePrewarmStage=renderer.compile?'materials':'ready';
+  let welcomePrewarmPrepDone=false;
+  let welcomeEnvWarmed=!initialWelcomePreview;
   let welcomeShaderWarmupStartedMs=null;
   let welcomeShaderWarmupTimeoutReason=null;
+  let welcomePrewarmFallbackReason=null;
   const WELCOME_SHADER_WARMUP_TIMEOUT_MS=15000;
   const renderPages=createRenderPages({
     scheduler:frameScheduler, maxPagesPerFrame:visualDetails.maxPagesPerFrame??(mobile?1:2),
@@ -2412,7 +2416,12 @@ let g4WaterMicroDetailLoading = null;
     compiledMaterials=new WeakMap();
     pendingWelcomeShaderCompiles.clear();
     welcomeShadersReady=!renderer.compile;
+    welcomePrewarmStage=renderer.compile?'materials':'ready';
+    welcomePrewarmPrepDone=false;
+    welcomeEnvWarmed=typeof lighting.warmEnvironmentStep!=='function';
     welcomeShaderWarmupStartedMs=null;
+    welcomeShaderWarmupTimeoutReason=null;
+    welcomePrewarmFallbackReason=null;
     releaseShadowTargets(true);
     shadowDirty=true;
     atmosphereController.onContextRestored();
@@ -4743,70 +4752,228 @@ let g4WaterMicroDetailLoading = null;
     return runCompile();
   }
 
+  function materialVariantShape(node,material){
+    return [material.version,node.type,Boolean(node.isInstancedMesh),Boolean(node.instanceColor),
+      Object.keys(node.geometry.attributes).join(','),Object.keys(node.geometry.morphAttributes).join(','),
+      node.receiveShadow,node.geometry.attributes.color?.itemSize,
+      Boolean(material.envMap),Boolean(scene.environment),Boolean(scene.fog)].join('/');
+  }
+
+  function warmWelcomeShadowStage(nowMs){
+    syncVenueFront();
+    syncDealerships();
+    syncRealtimeClock(nowMs);
+    if(routeLine)routeLine.visible=!photoMode;
+    prepareFrame(true);
+    if(renderer.shadowMap?.enabled && typeof renderer.shadowMap.render==='function'){
+      const shadowLights=[];
+      scene.traverse(obj=>{
+        if(obj.isLight && obj.visible && obj.castShadow) shadowLights.push(obj);
+      });
+      if(shadowLights.length){
+        const prevNeedsUpdate=renderer.shadowMap.needsUpdate;
+        renderer.shadowMap.needsUpdate=true;
+        let shadowRendered=false;
+        try{
+          renderer.shadowMap.render(shadowLights,scene,camera);
+          shadowRendered=true;
+        }finally{
+          if(shadowRendered){
+            renderer.shadowMap.needsUpdate=false;
+          }else{
+            shadowDirty=true;
+            renderer.shadowMap.needsUpdate=true;
+          }
+        }
+        if(prevNeedsUpdate && shadowRendered) shadowDirty=false;
+      }
+    }
+  }
+
+  function warmWelcomePlanarStage(){
+    const options=bloomOptions();
+    const mobileWelcomeReflection=Boolean(welcomePreview&&mobile);
+    const supportsFloatRender=Boolean(renderer.extensions?.has?.('EXT_color_buffer_float')||renderer.extensions?.has?.('EXT_color_buffer_half_float'));
+    const reflections=!hdrReflectionsUnavailable&&!options.interior&&supportsFloatRender&&((reflectionTier(options.quality)&&!options.weak)||mobileWelcomeReflection);
+    const river=reflections?riverVisibility(camera,entries.values(),renderOriginX,renderOriginZ):{coverage:0,waterY:0};
+    riverReflection.prepare({...river,quality:reflections?options.quality:'low',mobileWelcome:mobileWelcomeReflection,originX:renderOriginX,originZ:renderOriginZ});
+    const directPlanarReflection=Boolean(mobileWelcomeReflection&&reflections&&river.coverage>0&&(options.quality==='low'||options.weak||!renderer.extensions?.has?.('EXT_color_buffer_float')));
+    if (reflections && river.coverage>0 && !directPlanarReflection) removePlanarPass??=selectiveBloom.addPass('afterScene',riverReflection.pass,'planarReflection');
+    else if (removePlanarPass) {removePlanarPass();removePlanarPass=undefined;if(!directPlanarReflection)riverReflection.release();}
+    const wet=cityWeather.roadWetness.wetness>0.05;
+    const ssr=screenReflections.prepare(options.quality,reflections&&(wet||river.coverage>0));
+    if (ssr && !removeSSRPass) {
+      const removeTrace=selectiveBloom.addPass('beforeBloom',screenReflections.pass,'ssr');
+      const removeComposite=selectiveBloom.addPass('afterBloom',screenReflections.compositePass,'ssrComposite');
+      removeSSRPass=()=>{removeTrace();removeComposite();};
+    }
+    else if (!ssr && removeSSRPass) {removeSSRPass();removeSSRPass=undefined;}
+    cityWeather.roadWetness.setScreenReflections(ssr && wet);
+    cityWater.uniforms.uWaterSSR.value=Number(ssr && river.coverage>0);
+    syncG4Environment(0);
+    const taaActive=g4TaaTiltShift.wantsMsaaDisabled();
+    selectiveBloom.setTaaActive(taaActive);
+    if (typeof renderer.getDrawingBufferSize === 'function') {
+      renderer.getDrawingBufferSize(g4DrawSize);
+    } else if (typeof renderer.getSize === 'function') {
+      renderer.getSize(g4DrawSize);
+    } else {
+      g4DrawSize.set(
+        Math.max(1, Number(renderer.domElement?.width) || 1280),
+        Math.max(1, Number(renderer.domElement?.height) || 720),
+      );
+    }
+    if (reflections && river.coverage>0) {
+      riverReflection.pass({renderer,scene,camera,resolution:g4DrawSize,force:true});
+    }
+  }
+
   function pumpWelcomeShaderWarmup(maxSubmit=mobile?3:6,nowMs=performance.now()){
-    if(!renderer.compile){
+    if(!renderer.compile || welcomePrewarmStage==='ready'){
+      welcomePrewarmStage='ready';
       welcomeShadersReady=true;
       return true;
     }
-    if(pendingWelcomeShaderCompiles.size>0&&welcomeShaderWarmupStartedMs===null){
+    if(welcomeShaderWarmupStartedMs===null){
       welcomeShaderWarmupStartedMs=nowMs;
     }
-    if(welcomeShaderWarmupStartedMs!==null&&nowMs-welcomeShaderWarmupStartedMs>=WELCOME_SHADER_WARMUP_TIMEOUT_MS){
-      welcomeShaderWarmupTimeoutReason=`timeout-${WELCOME_SHADER_WARMUP_TIMEOUT_MS}ms-pending-${pendingWelcomeShaderCompiles.size}`;
+    if(nowMs-welcomeShaderWarmupStartedMs>=WELCOME_SHADER_WARMUP_TIMEOUT_MS){
+      welcomeShaderWarmupTimeoutReason=`timeout-${WELCOME_SHADER_WARMUP_TIMEOUT_MS}ms-stage-${welcomePrewarmStage}-pending-${pendingWelcomeShaderCompiles.size}`;
+      welcomePrewarmStage='ready';
       welcomeShadersReady=true;
       return true;
     }
-    const warmupOptions={...shaderWarmupOptions(),lutEnabled};
-    const screenWarmupPromise=selectiveBloom.warmupScreenPasses?.(warmupOptions);
-    if(screenWarmupPromise){
-      if(welcomeShaderWarmupStartedMs===null)welcomeShaderWarmupStartedMs=nowMs;
-      pendingWelcomeShaderCompiles.add(screenWarmupPromise);
-      void screenWarmupPromise.finally(()=>{
-        if(disposed)return;
-        pendingWelcomeShaderCompiles.delete(screenWarmupPromise);
-      });
-    }
-    const targetSuffix=shaderTargetSuffix(warmupOptions);
-    let submitted=0;
-    let hasRemaining=false;
-    const stack=[scene];
-    while(stack.length){
-      const node=stack.pop();
-      if(!node||node.visible===false)continue;
-      if(node.isMesh&&node.geometry&&node.layers?.isEnabled?.(0)){
-        for(const material of Array.isArray(node.material)?node.material:[node.material]){
-          if(!material||material.visible===false)continue;
-          const shape=[material.version,node.type,Boolean(node.isInstancedMesh),Boolean(node.instanceColor),
-            Object.keys(node.geometry.attributes).join(','),Object.keys(node.geometry.morphAttributes).join(','),
-            node.receiveShadow,node.geometry.attributes.color?.itemSize].join('/');
-          const sides=material.transparent&&material.side===THREE.DoubleSide&&!material.forceSinglePass
-            ?[THREE.BackSide,THREE.FrontSide]:[material.side];
-          for(const side of sides){
-            const variant=shape+'/'+side+targetSuffix;
-            if(compiledMaterials.get(material)?.has(variant))continue;
-            if(welcomeShaderWarmupStartedMs===null)welcomeShaderWarmupStartedMs=nowMs;
-            if(submitted<maxSubmit){
-              compileMaterialVariant(node,material,side,variant,true,warmupOptions);
-              submitted++;
-            }else{
-              hasRemaining=true;
-              break;
+    if(welcomePrewarmStage==='materials'){
+      try{
+        if(!welcomeEnvWarmed){
+          if(typeof lighting.warmEnvironmentStep==='function'){
+            const done=lighting.warmEnvironmentStep();
+            if(!done){
+              welcomeShadersReady=false;
+              return false;
+            }
+          }
+          welcomeEnvWarmed=true;
+          if(deferredEnvTimer!==null){
+            clearTimeout(deferredEnvTimer);
+            deferredEnvTimer=null;
+          }
+        }
+        if(!welcomePrewarmPrepDone){
+          welcomePrewarmPrepDone=true;
+          syncRealtimeClock(nowMs);
+          if(routeLine)routeLine.visible=!photoMode;
+          prepareFrame(false);
+          syncG4Environment(0);
+        }
+        const warmupOptions={...shaderWarmupOptions(),lutEnabled};
+        const screenWarmupPromise=selectiveBloom.warmupScreenPasses?.(warmupOptions);
+        if(screenWarmupPromise){
+          pendingWelcomeShaderCompiles.add(screenWarmupPromise);
+          void screenWarmupPromise.finally(()=>{
+            if(disposed)return;
+            pendingWelcomeShaderCompiles.delete(screenWarmupPromise);
+          });
+        }
+        const targetSuffix=shaderTargetSuffix(warmupOptions);
+        let submitted=0;
+        let hasRemaining=false;
+        const roots=farAtmosphere?.scene ? [scene,farAtmosphere.scene] : [scene];
+        for(const root of roots){
+          const isFarRoot=root===farAtmosphere?.scene;
+          const stack=[root];
+          while(stack.length){
+            const node=stack.pop();
+            if(!node||node.visible===false)continue;
+            const renderable=(node.isMesh||node.isPoints||node.isLine||node.isSprite)&&node.geometry;
+            if(renderable&&(isFarRoot||node.layers?.isEnabled?.(0))){
+              for(const material of Array.isArray(node.material)?node.material:[node.material]){
+                if(!material||material.visible===false)continue;
+                const shape=materialVariantShape(node,material);
+                const sides=material.transparent&&material.side===THREE.DoubleSide&&!material.forceSinglePass
+                  ?[THREE.BackSide,THREE.FrontSide]:[material.side];
+                for(const side of sides){
+                  const variant=shape+'/'+side+targetSuffix;
+                  if(compiledMaterials.get(material)?.has(variant))continue;
+                  if(submitted<maxSubmit){
+                    compileMaterialVariant(node,material,side,variant,true,warmupOptions);
+                    submitted++;
+                  }else{
+                    hasRemaining=true;
+                    break;
+                  }
+                }
+                if(hasRemaining)break;
+              }
+              if(hasRemaining)break;
+            }
+            if(node.children?.length){
+              for(let i=node.children.length-1;i>=0;i--)stack.push(node.children[i]);
             }
           }
           if(hasRemaining)break;
         }
-        if(hasRemaining)break;
+        if(submitted===0&&!hasRemaining&&pendingWelcomeShaderCompiles.size===0){
+          welcomePrewarmStage='shadow';
+        }
+      }catch{
+        welcomePrewarmFallbackReason='materials-error';
+        pendingWelcomeShaderCompiles.clear();
+        welcomePrewarmStage='shadow';
       }
-      if(node.children?.length){
-        for(let i=node.children.length-1;i>=0;i--)stack.push(node.children[i]);
+      welcomeShadersReady=false;
+      return false;
+    }
+    if(welcomePrewarmStage==='shadow'){
+      try{
+        warmWelcomeShadowStage(nowMs);
+      }catch{
+        welcomePrewarmFallbackReason='shadow-error';
+        shadowDirty=true;
+        if(renderer.shadowMap)renderer.shadowMap.needsUpdate=true;
       }
+      welcomePrewarmStage='planar';
+      welcomeShadersReady=false;
+      return false;
     }
-    if(submitted===0&&!hasRemaining&&pendingWelcomeShaderCompiles.size===0){
-      welcomeShadersReady=true;
-      return true;
+    if(welcomePrewarmStage==='planar'){
+      try{
+        warmWelcomePlanarStage();
+      }catch{
+        welcomePrewarmFallbackReason='planar-error';
+      }
+      welcomePrewarmStage='post';
+      welcomeShadersReady=false;
+      return false;
     }
-    welcomeShadersReady=false;
-    return false;
+    if(welcomePrewarmStage==='post'){
+      let postDone=true;
+      try{
+        const options=bloomOptions();
+        postDone=selectiveBloom.warmupPostPassesStep?.(scene,camera,{
+          ...options,
+          toneMapping:selectedToneMapping(),
+          lutEnabled,
+          taaActive:g4TaaTiltShift.wantsMsaaDisabled(),
+          sample:clockSample??{hour:clock.hour,time:timeMode,weather},
+          artProfileConfig:activeArtProfileConfig(),
+          skipPlanarReflection:true,
+        },2) ?? true;
+      }catch{
+        welcomePrewarmFallbackReason='post-error';
+        postDone=true;
+      }
+      if(postDone){
+        welcomePrewarmStage='ready';
+        welcomeShadersReady=true;
+      }else{
+        welcomeShadersReady=false;
+      }
+      return false;
+    }
+    welcomePrewarmStage='ready';
+    welcomeShadersReady=true;
+    return true;
   }
 
   function queueMeshPrograms(mesh,queueUpload,seen){
@@ -4815,9 +4982,7 @@ let g4WaterMicroDetailLoading = null;
     const targetSuffix=shaderTargetSuffix(warmupOptions);
     for(const material of Array.isArray(mesh.material)?mesh.material:[mesh.material]){
       if(!material||material.visible===false)continue;
-      const shape=[material.version,mesh.type,Boolean(mesh.isInstancedMesh),Boolean(mesh.instanceColor),
-        Object.keys(mesh.geometry.attributes).join(','),Object.keys(mesh.geometry.morphAttributes).join(','),
-        mesh.receiveShadow,mesh.geometry.attributes.color?.itemSize].join('/');
+      const shape=materialVariantShape(mesh,material);
       const sides=material.transparent&&material.side===THREE.DoubleSide&&!material.forceSinglePass
         ?[THREE.BackSide,THREE.FrontSide]:[material.side];
       for(const side of sides){
@@ -7936,6 +8101,7 @@ let g4WaterMicroDetailLoading = null;
       inflight.cancelStale();
     }
     if (!next && !disposed) {
+      syncG4ProfileAndQuality();
       void ensureChangshaBuildingInteriors().catch(()=>{});
       for (const entry of [...entries.values()]) {
         if (entry.welcomeLite) {
@@ -8611,6 +8777,7 @@ let g4WaterMicroDetailLoading = null;
   }
   function syncG4ProfileAndQuality() {
     if (disposed) return;
+    const gen = ++g4SyncGen;
     const cfg = activeArtProfileConfig();
     const isGen4 = cfg.profileId === NEXT_GEN4_PROFILE_ID;
     const slots = cfg.nextGenSlots ?? {};
@@ -8678,20 +8845,24 @@ let g4WaterMicroDetailLoading = null;
     });
     selectiveBloom.setTaaActive(g4TaaTiltShift.wantsMsaaDisabled());
 
-    // 5) D1 Xiangjiang Water Micro-Detail (lazy dynamic import so route-b/legacy = 0 DC, 0 bytes)
-    const waterActive = Boolean(isGen4 && tier !== 'low' && g4Toggles.xiangjiangMicroDetail);
+    // 5) D1 Xiangjiang Water Micro-Detail (lazy dynamic import so welcome/route-b/legacy = 0 DC, 0 bytes)
+    const waterActive = Boolean(!welcomePreview && isGen4 && tier !== 'low' && g4Toggles.xiangjiangMicroDetail);
     if (waterActive) {
       if (!g4WaterMicroDetail) {
-        if (!g4WaterMicroDetailLoading) {
-          g4WaterMicroDetailLoading = import('./g4-water-micro-detail.mjs').then((mod) => {
-            g4WaterMicroDetailLoading = null;
-            if (!disposed && isGen4 && tier !== 'low' && g4Toggles.xiangjiangMicroDetail && !g4WaterMicroDetail) {
-              g4WaterMicroDetail = mod.createG4WaterMicroDetail({ quality: tier });
-              g4WaterMicroDetail.attach(worldRoot);
-              g4WaterMicroRoot = worldRoot.getObjectByName('g4-water-micro-detail');
-            }
-          }).catch(() => { g4WaterMicroDetailLoading = null; });
-        }
+        const loadWaterMod = g4WaterMicroDetailLoading ?? (
+          g4WaterMicroDetailLoading = import('./g4-water-micro-detail.mjs').catch(() => null)
+        );
+        void loadWaterMod.then((mod) => {
+          if (g4WaterMicroDetailLoading === loadWaterMod) g4WaterMicroDetailLoading = null;
+          if (!mod || disposed || welcomePreview || gen !== g4SyncGen || g4WaterMicroDetail) return;
+          const liveCfg = activeArtProfileConfig();
+          const liveIsGen4 = liveCfg.profileId === NEXT_GEN4_PROFILE_ID;
+          const liveTier = qualityMode;
+          if (!liveIsGen4 || liveTier === 'low' || !g4Toggles.xiangjiangMicroDetail) return;
+          g4WaterMicroDetail = mod.createG4WaterMicroDetail({ quality: liveTier });
+          g4WaterMicroDetail.attach(worldRoot);
+          g4WaterMicroRoot = worldRoot.getObjectByName('g4-water-micro-detail');
+        });
       } else {
         g4WaterMicroDetail.setQuality(tier);
       }
@@ -8701,12 +8872,23 @@ let g4WaterMicroDetailLoading = null;
       g4WaterMicroRoot = null;
     }
 
-    // 6) D2 City Life Micro-Detail (lazy mount/dispose so route-b/legacy = 0 DC, 0 bytes)
-    const cityLifeActive = Boolean(isGen4 && tier !== 'low');
+    // 6) D2 City Life Micro-Detail (lazy dynamic import so welcome/route-b/legacy = 0 DC, 0 bytes)
+    const cityLifeActive = Boolean(!welcomePreview && isGen4 && tier !== 'low');
     if (cityLifeActive) {
       if (!g4CityLifeMicro) {
-        g4CityLifeMicro = createG4CityLifeMicro({ quality: tier });
-        g4CityLifeMicro.attach(worldRoot);
+        const loadCityLifeMod = g4CityLifeMicroLoading ?? (
+          g4CityLifeMicroLoading = import('./g4-city-life-micro.mjs').catch(() => null)
+        );
+        void loadCityLifeMod.then((mod) => {
+          if (g4CityLifeMicroLoading === loadCityLifeMod) g4CityLifeMicroLoading = null;
+          if (!mod || disposed || welcomePreview || gen !== g4SyncGen || g4CityLifeMicro) return;
+          const liveCfg = activeArtProfileConfig();
+          const liveIsGen4 = liveCfg.profileId === NEXT_GEN4_PROFILE_ID;
+          const liveTier = qualityMode;
+          if (!liveIsGen4 || liveTier === 'low') return;
+          g4CityLifeMicro = mod.createG4CityLifeMicro({ quality: liveTier });
+          g4CityLifeMicro.attach(worldRoot);
+        });
       } else {
         g4CityLifeMicro.setQuality(tier);
       }
@@ -8779,39 +8961,111 @@ let g4WaterMicroDetailLoading = null;
       });
     }
   }
-  const g4CinemaHud = typeof createG4CinemaHud === 'function' ? createG4CinemaHud({
-    hotkey: 'F8',
-    initialArtProfile: activeArtProfileConfig().profileId,
-    initialQualityTier: qualityMode,
-    initialToggles: g4Toggles,
-    initialTiltShift: g4TiltShift,
-    document: canvas.ownerDocument ?? null,
-    keyTarget: canvas.ownerDocument?.defaultView ?? win ?? null,
-    onArtProfileChange(profileId) {
-      if (syncingG4Hud || disposed) return;
-      setArtProfile(profileId);
-    },
-    onQualityTierChange(tier) {
-      if (syncingG4Hud || disposed) return;
-      setQuality(tier);
-    },
-    onToggleChange(key, enabled) {
-      if (syncingG4Hud || disposed) return;
-      if (Object.hasOwn(g4Toggles, key)) {
-        g4Toggles[key] = Boolean(enabled);
-        syncG4ProfileAndQuality();
+  const g4CinemaHud = (() => {
+    let realHud = null;
+    let loadPromise = null;
+    let mountParent = null;
+    let hudDisposed = false;
+    let cinemaHudDesiredVisible = null;
+    let pendingProfile = activeArtProfileConfig().profileId;
+    let pendingQuality = qualityMode;
+    let pendingToggles = { ...g4Toggles };
+    const keyTarget = canvas.ownerDocument?.defaultView ?? win ?? null;
+    function applyHudVisibility(hud, visible) {
+      if (!hud) return;
+      if (typeof hud.setVisible === 'function') hud.setVisible(visible);
+      else if (visible) hud.show?.();
+      else hud.hide?.();
+    }
+    function ensureLoaded() {
+      if (hudDisposed || disposed) return Promise.resolve(null);
+      if (realHud) {
+        if (cinemaHudDesiredVisible !== null) applyHudVisibility(realHud, cinemaHudDesiredVisible);
+        return Promise.resolve(realHud);
       }
-    },
-    onTiltShiftChange(nextTiltShift) {
-      if (syncingG4Hud || disposed) return;
-      Object.assign(g4TiltShift, nextTiltShift);
-      g4TaaTiltShift.setConfig({
-        focusDistanceMeters: g4TiltShift.focusDistanceMeters,
-        apertureFStop: g4TiltShift.apertureFStop,
-        tiltShiftBlurPx: g4TiltShift.tiltShiftBlurPx,
-      });
-    },
-  }) : { mount() {}, setArtProfile() {}, setQualityTier() {}, setToggles() {}, dispose() {} };
+      if (!loadPromise) {
+        loadPromise = import('./g4-cinema-hud.mjs').then((mod) => {
+          loadPromise = null;
+          if (hudDisposed || disposed || typeof mod?.createG4CinemaHud !== 'function') return null;
+          realHud = mod.createG4CinemaHud({
+            hotkey: 'F8',
+            initialArtProfile: pendingProfile,
+            initialQualityTier: pendingQuality,
+            initialToggles: pendingToggles,
+            initialTiltShift: g4TiltShift,
+            document: canvas.ownerDocument ?? null,
+            keyTarget,
+            onArtProfileChange(profileId) {
+              if (syncingG4Hud || disposed) return;
+              setArtProfile(profileId);
+            },
+            onQualityTierChange(tier) {
+              if (syncingG4Hud || disposed) return;
+              setQuality(tier);
+            },
+            onToggleChange(key, enabled) {
+              if (syncingG4Hud || disposed) return;
+              if (Object.hasOwn(g4Toggles, key)) {
+                g4Toggles[key] = Boolean(enabled);
+                syncG4ProfileAndQuality();
+              }
+            },
+            onTiltShiftChange(nextTiltShift) {
+              if (syncingG4Hud || disposed) return;
+              Object.assign(g4TiltShift, nextTiltShift);
+              g4TaaTiltShift.setConfig({
+                focusDistanceMeters: g4TiltShift.focusDistanceMeters,
+                apertureFStop: g4TiltShift.apertureFStop,
+                tiltShiftBlurPx: g4TiltShift.tiltShiftBlurPx,
+              });
+            },
+          });
+          if (mountParent) realHud.mount(mountParent);
+          if (cinemaHudDesiredVisible !== null) applyHudVisibility(realHud, cinemaHudDesiredVisible);
+          return realHud;
+        }).catch(() => { loadPromise = null; return null; });
+      }
+      return loadPromise;
+    }
+    const onLazyHotkey = (e) => {
+      if (hudDisposed || disposed || realHud) return;
+      if (e?.key === 'F8') {
+        e.preventDefault?.();
+        cinemaHudDesiredVisible = !(cinemaHudDesiredVisible ?? false);
+        if (cinemaHudDesiredVisible) void ensureLoaded();
+      }
+    };
+    keyTarget?.addEventListener?.('keydown', onLazyHotkey);
+    return {
+      mount(parent) { mountParent = parent; realHud?.mount?.(parent); },
+      isVisible() { return Boolean(realHud?.isVisible?.()); },
+      setVisible(v) {
+        cinemaHudDesiredVisible = Boolean(v);
+        if (realHud) applyHudVisibility(realHud, cinemaHudDesiredVisible);
+        else if (cinemaHudDesiredVisible) void ensureLoaded();
+      },
+      toggle() {
+        if (realHud) {
+          realHud.toggle?.();
+          cinemaHudDesiredVisible = Boolean(realHud.isVisible?.());
+        } else {
+          cinemaHudDesiredVisible = !(cinemaHudDesiredVisible ?? false);
+          if (cinemaHudDesiredVisible) void ensureLoaded();
+        }
+      },
+      setArtProfile(id) { pendingProfile = id; realHud?.setArtProfile?.(id); },
+      setQualityTier(tier) { pendingQuality = tier; realHud?.setQualityTier?.(tier); },
+      setToggles(t) { pendingToggles = { ...t }; realHud?.setToggles?.(t); },
+      syncTelemetry(data) { realHud?.syncTelemetry?.(data); },
+      dispose() {
+        hudDisposed = true;
+        cinemaHudDesiredVisible = null;
+        keyTarget?.removeEventListener?.('keydown', onLazyHotkey);
+        realHud?.dispose?.();
+        realHud = null;
+      },
+    };
+  })();
   g4CinemaHud.mount(canvas?.ownerDocument?.body ?? null);
   function setArtProfile(id, opts = {}) {
     if (disposed || !hasArtProfile(id)) return activeArtProfileConfig().profileId;
@@ -9146,7 +9400,16 @@ let g4WaterMicroDetailLoading = null;
     }
     if(welcomePreview&&!welcomeCoverRevealed){
       const nowMs=Number.isFinite(frame)?frame:performance.now();
-      if(!pumpWelcomeShaderWarmup(mobile?3:6,nowMs))return;
+      let prewarmReady=false;
+      try{
+        prewarmReady=pumpWelcomeShaderWarmup(mobile?3:6,nowMs);
+      }catch{
+        welcomePrewarmFallbackReason='warmup-error';
+        welcomePrewarmStage='ready';
+        welcomeShadersReady=true;
+        prewarmReady=true;
+      }
+      if(!prewarmReady)return;
     }
     syncVenueFront();
     syncDealerships();
@@ -9617,6 +9880,8 @@ let g4WaterMicroDetailLoading = null;
     doorSign.dispose();
     disposed = true;
     pendingWelcomeShaderCompiles.clear();
+    welcomePrewarmStage='ready';
+    welcomePrewarmPrepDone=false;
     cancelSpawnCameraWarmup();
     taxiSession?.dispose();
     for(const showcase of dealerships.values())showcase.dispose();
