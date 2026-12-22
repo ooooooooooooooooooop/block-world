@@ -169,11 +169,20 @@ export function createPlanarReflection({uniforms, staticMaterials = new Set()}) 
     const scale=isMobileWelcomeScale ? 0.35 : (quality==='ultra' ? 0.75 : 0.5);
     const width=Math.max(1,Math.round(resolution.x*scale)), height=Math.max(1,Math.round(resolution.y*scale));
     const shouldSkipHalfRate=quality==='high' || isMobileWelcomeScale;
-    if (!force && shouldSkipHalfRate && skipNext && lastY===waterY && target?.width===width && target.height===height) {
-      skipNext=false;
-      return;
+    if (!force && valid && lastY===waterY && target?.width===width && target.height===height) {
+      if (renderer.shadowMap?.needsUpdate) {
+        return;
+      }
+      if (shouldSkipHalfRate && skipNext) {
+        skipNext=false;
+        return;
+      }
     }
     if (!configureMirrorCamera(camera,mirror,waterY)) { enabled.value=0; valid=false; return; }
+    if (mirror.far > 700) {
+      mirror.far = 700;
+      mirror.updateProjectionMatrix();
+    }
     target ??= new THREE.WebGLRenderTarget(width,height,{type:THREE.HalfFloatType});
     target.setSize(width,height);
     const priorTarget=renderer.getRenderTarget(), priorClear=renderer.autoClear;

@@ -130,7 +130,7 @@ export function bindTouchControls({ canvas, pad, listen, getContext, onLook, onM
     if (!isMoving && wasMoving) onStop?.();
   });
   listen(canvas, 'pointerdown', e => {
-    if (!canStart(e) || look || e.composedPath?.().includes(pad) || !getContext().look) return;
+    if (!canStart(e) || look || e.composedPath?.().includes(pad) || e.target?.closest?.('#touch-actions') || !getContext().look) return;
     e.preventDefault();
     canvas.setPointerCapture(e.pointerId);
     look = { id: e.pointerId, x: e.clientX, y: e.clientY };

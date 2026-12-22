@@ -64,8 +64,8 @@ export function resolveInteractionTarget({from,yaw=0,npc=null,placeCandidate=nul
 
 function readInteractionPosition(kind, target) {
   if (!target) return null;
-  if (kind === 'npc') return target.root?.position ?? target;
-  return target.anchor ?? target.place?.anchor ?? target.place ?? target;
+  if (kind === 'npc') return target.root?.position ?? target.position ?? target;
+  return target.anchor ?? target.place?.anchor ?? target.place ?? target.position ?? target;
 }
 
 function readInteractionId(kind, target) {
@@ -137,5 +137,278 @@ export function createInteractionTargetLatch({
     resolve,
     clear,
     getState: () => held ? { kind: held.kind, id: held.id, heldUntilSec: held.heldUntilSec } : null,
+  };
+}
+
+const UNIFIED_INTERACTION_PRIORITY = Object.freeze({
+  explicit: 100,
+  delivery: 90,
+  'venue-station': 85,
+  'fishing-spot': 82,
+  'venue-enter': 75,
+  'venue-exit': 70,
+  'taxi-board': 68,
+  'street-stall': 60,
+  'place-object': 50,
+  npc: 40,
+});
+
+function finiteDistance3D(from, pos, fallback = Infinity) {
+  if (Number.isFinite(fallback) && fallback >= 0) return fallback;
+  if (!from || !pos || !Number.isFinite(from.x) || !Number.isFinite(from.z) || !Number.isFinite(pos.x) || !Number.isFinite(pos.z)) {
+    return Infinity;
+  }
+  const dy = Number.isFinite(from.y) && Number.isFinite(pos.y) ? pos.y - from.y : 0;
+  return Math.hypot(pos.x - from.x, dy, pos.z - from.z);
+}
+
+/**
+ * Unifies keyboard, touch, and HUD interaction candidates for a single frame.
+ * Every candidate carries { action, targetId, label, distance, reason, kind, priority, value, available }.
+ * Priority: explicit selection > active task / counter / selected fishing spot > facing shop/stall > reachable NPC.
+ */
+export function resolveUnifiedInteractionFrame({
+  from = null,
+  yaw = 0,
+  explicitSelection = null,
+  delivery = null,
+  venue = null,
+  fishing = null,
+  taxi = null,
+  streetCandidate = null,
+  placeCandidate = null,
+  npc = null,
+  canReachNpc = null,
+  maxNpcDistance = ACTOR_INTERACTION_RULES.radius,
+  maxLevelDifference = ACTOR_INTERACTION_RULES.maxLevelDifference,
+  nowSec = 0,
+  ttlSec = 0.6,
+} = {}) {
+  const candidates = [];
+  const expiresAtSec = Number.isFinite(nowSec) ? nowSec + ttlSec : ttlSec;
+  const push = (entry) => {
+    if (!entry || !entry.action || !entry.targetId) return;
+    candidates.push(Object.freeze({
+      action: entry.action,
+      targetId: String(entry.targetId),
+      label: entry.label ?? '',
+      distance: Number.isFinite(entry.distance) ? entry.distance : 0,
+      reason: entry.reason ?? 'available',
+      kind: entry.kind ?? 'generic',
+      priority: entry.priority ?? 0,
+      value: entry.value ?? null,
+      available: entry.available !== false,
+      expiresAtSec,
+    }));
+  };
+
+  if (delivery?.consume && delivery.action) {
+    push({
+      action: delivery.action === 'complete' ? 'delivery-complete' : 'delivery-begin',
+      targetId: delivery.runId ?? delivery.routeId ?? 'delivery:active',
+      label: delivery.label ?? (delivery.action === 'complete' ? '交货结算' : '取货接单'),
+      distance: Number.isFinite(delivery.distance) ? delivery.distance : 0,
+      reason: delivery.reason ?? 'active-delivery',
+      kind: 'delivery',
+      priority: UNIFIED_INTERACTION_PRIORITY.delivery,
+      value: delivery.runId ?? delivery.routeId ?? null,
+    });
+  }
+
+  if (venue?.inside) {
+    if (venue.station) {
+      push({
+        action: 'venue-service',
+        targetId: `venue:${venue.venue?.portalId ?? venue.venue?.id ?? 'indoor'}:station:${venue.station.id}`,
+        label: venue.station.label ?? (venue.venue?.kind === 'tea' ? '点单' : '柜台服务'),
+        distance: Number.isFinite(venue.station.distance) ? venue.station.distance : (Number.isFinite(venue.counterDistance) ? venue.counterDistance : 0),
+        reason: 'venue-counter-in-range',
+        kind: 'venue-station',
+        priority: UNIFIED_INTERACTION_PRIORITY['venue-station'],
+        value: venue.station.id,
+      });
+    }
+    if (venue.atExit || venue.allowIndependentExit !== false) {
+      push({
+        action: 'venue-exit',
+        targetId: `venue:${venue.venue?.portalId ?? venue.venue?.id ?? 'indoor'}:exit`,
+        label: '出门',
+        distance: Number.isFinite(venue.exitDistance) ? venue.exitDistance : 0,
+        reason: venue.atExit ? 'at-venue-exit' : 'independent-venue-exit',
+        kind: 'venue-exit',
+        priority: venue.atExit && !venue.station ? UNIFIED_INTERACTION_PRIORITY['venue-station'] : UNIFIED_INTERACTION_PRIORITY['venue-exit'],
+        value: venue.venue?.portalId ?? null,
+      });
+    }
+  } else if (venue?.venue) {
+    push({
+      action: 'venue-enter',
+      targetId: `venue:${venue.venue.portalId ?? venue.venue.id ?? venue.venue.name}`,
+      label: `进店 · ${venue.venue.name ?? ''}`.trim(),
+      distance: Number.isFinite(venue.distance) ? venue.distance : 0,
+      reason: 'at-venue-door',
+      kind: 'venue-enter',
+      priority: UNIFIED_INTERACTION_PRIORITY['venue-enter'],
+      value: venue.venue.portalId ?? null,
+    });
+  }
+
+  if (fishing && (fishing.active || fishing.inCircle || fishing.selected)) {
+    const hasGear = fishing.hasPaidGear !== false;
+    push({
+      action: hasGear ? 'fishing-cast' : 'fishing-rent-gear',
+      targetId: `fishing:${fishing.spotId ?? fishing.id ?? 'river'}`,
+      label: hasGear ? (fishing.label ?? '蓄力抛竿') : '租购鱼竿与饵料',
+      distance: Number.isFinite(fishing.distance) ? fishing.distance : 0,
+      reason: hasGear ? 'fishing-gear-ready' : 'fishing-paid-gear-required',
+      kind: 'fishing-spot',
+      priority: UNIFIED_INTERACTION_PRIORITY['fishing-spot'],
+      value: fishing.spotId ?? fishing.id ?? null,
+    });
+  }
+
+  if (taxi?.status === 'boarding') {
+    push({
+      action: 'taxi-board',
+      targetId: `taxi:${taxi.rideId ?? 'boarding'}`,
+      label: '上车',
+      distance: Number.isFinite(taxi.distance) ? taxi.distance : 0,
+      reason: 'taxi-arrived-at-pickup',
+      kind: 'taxi-board',
+      priority: UNIFIED_INTERACTION_PRIORITY['taxi-board'],
+      value: taxi.rideId ?? null,
+    });
+  }
+
+  if (streetCandidate && streetCandidate.interactionKind !== 'river-fishing') {
+    const pos = readInteractionPosition('place', streetCandidate);
+    push({
+      action: streetCandidate.vehicleKind ? 'vehicle-scan' : 'street-interact',
+      targetId: `street:${streetCandidate.id ?? streetCandidate.interactionKind ?? streetCandidate.label ?? 'spot'}`,
+      label: streetCandidate.label ?? streetCandidate.name ?? '街头互动',
+      distance: finiteDistance3D(from, pos, streetCandidate.distance),
+      reason: streetCandidate.vehicleKind ? 'within-3m-scan' : 'facing-street-stall',
+      kind: 'street-stall',
+      priority: UNIFIED_INTERACTION_PRIORITY['street-stall'],
+      value: streetCandidate.id ?? null,
+    });
+  }
+
+  if (placeCandidate?.place) {
+    const pos = readInteractionPosition('place', placeCandidate);
+    push({
+      action: 'place-interact',
+      targetId: `place:${placeCandidate.place.id ?? placeCandidate.place.name}`,
+      label: placeCandidate.place.name ?? '查看地点',
+      distance: finiteDistance3D(from, pos, placeCandidate.distance),
+      reason: 'facing-place-object',
+      kind: 'place-object',
+      priority: UNIFIED_INTERACTION_PRIORITY['place-object'],
+      value: placeCandidate.place.id ?? null,
+    });
+  }
+
+  if (npc) {
+    const npcPos = readInteractionPosition('npc', npc);
+    const dist = finiteDistance3D(from, npcPos, npc.distance);
+    const levelOk = !from || !npcPos || !Number.isFinite(from.y) || !Number.isFinite(npcPos.y)
+      || Math.abs(npcPos.y - from.y) <= maxLevelDifference;
+    const reachOk = dist < maxNpcDistance && levelOk && (typeof canReachNpc !== 'function' || Boolean(canReachNpc(npc, npcPos)));
+    if (reachOk) {
+      const npcId = readInteractionId('npc', npc) ?? 'nearby';
+      push({
+        action: 'npc-talk',
+        targetId: `npc:${npcId}`,
+        label: npc.name ? `和${npc.name}聊聊` : '聊聊长沙',
+        distance: dist,
+        reason: 'same-reachable-standing-level',
+        kind: 'npc',
+        priority: npc.namedNpc ? UNIFIED_INTERACTION_PRIORITY['street-stall'] + 5 : UNIFIED_INTERACTION_PRIORITY.npc,
+        value: npcId,
+      });
+    }
+  }
+
+  const explicitTargetId = explicitSelection?.targetId ? String(explicitSelection.targetId) : null;
+  const explicitAction = explicitSelection?.action ?? null;
+  const sorted = [...candidates].sort((a, b) => {
+    const aExplicit = Boolean(explicitTargetId && a.targetId === explicitTargetId && (!explicitAction || a.action === explicitAction));
+    const bExplicit = Boolean(explicitTargetId && b.targetId === explicitTargetId && (!explicitAction || b.action === explicitAction));
+    if (aExplicit !== bExplicit) return aExplicit ? -1 : 1;
+    if (b.priority !== a.priority) return b.priority - a.priority;
+    const scoreA = a.distance - (a.kind === 'npc' && npc ? facingScore(from, readInteractionPosition('npc', npc), yaw) * 1.2 : 0);
+    const scoreB = b.distance - (b.kind === 'npc' && npc ? facingScore(from, readInteractionPosition('npc', npc), yaw) * 1.2 : 0);
+    return scoreA - scoreB;
+  });
+
+  const primary = sorted[0] ?? null;
+  const hasConflict = sorted.length > 1;
+  return Object.freeze({
+    primary,
+    candidates: Object.freeze(sorted),
+    hasConflict,
+    switchableActions: Object.freeze(sorted.map(c => Object.freeze({
+      action: c.action,
+      targetId: c.targetId,
+      label: c.label,
+      distance: c.distance,
+      reason: c.reason,
+      kind: c.kind,
+      value: c.value,
+      selected: primary?.targetId === c.targetId && primary?.action === c.action,
+    }))),
+  });
+}
+
+/**
+ * Re-verifies a queued/displayed candidate against a fresh frame before executing.
+ * If expired/stale, refreshes candidates without silently falling through to a random NPC.
+ */
+export function reverifyUnifiedCandidate(candidate, freshFrame, { nowSec = 0 } = {}) {
+  if (!candidate || !freshFrame) {
+    return Object.freeze({ ok: false, stale: true, reason: 'missing-candidate-or-frame', refreshedCandidate: null });
+  }
+  const expired = Number.isFinite(candidate.expiresAtSec) && Number.isFinite(nowSec) && nowSec > candidate.expiresAtSec;
+  const matched = !expired
+    ? (freshFrame.candidates ?? []).find(c => c.targetId === candidate.targetId && c.action === candidate.action) ?? null
+    : null;
+  if (matched) {
+    return Object.freeze({ ok: true, stale: false, reason: 'verified', candidate: matched, refreshedCandidate: matched });
+  }
+  // Never fall through from a stale non-NPC candidate to a random NPC.
+  const nonNpcFallback = candidate.kind !== 'npc'
+    ? (freshFrame.candidates ?? []).find(c => c.kind !== 'npc') ?? null
+    : (freshFrame.primary ?? null);
+  return Object.freeze({
+    ok: false,
+    stale: true,
+    reason: expired ? 'candidate-expired-refreshed' : 'candidate-changed-refreshed',
+    refreshedCandidate: nonNpcFallback,
+  });
+}
+
+/**
+ * Prevents accidental instant exit/re-trigger when entering a venue while the interact key is held.
+ */
+export function createVenueEntryInputGuard() {
+  let awaitRelease = false;
+  let enteredAtMs = -Infinity;
+  return {
+    markEntered(nowMs = Date.now()) {
+      awaitRelease = true;
+      enteredAtMs = Number.isFinite(nowMs) ? nowMs : Date.now();
+    },
+    markInputReleased() {
+      awaitRelease = false;
+    },
+    canAcceptInteract({ isRepeat = false } = {}) {
+      if (isRepeat || awaitRelease) return false;
+      return true;
+    },
+    reset() {
+      awaitRelease = false;
+      enteredAtMs = -Infinity;
+    },
+    getState: () => Object.freeze({ awaitRelease, enteredAtMs }),
   };
 }

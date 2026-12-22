@@ -6,6 +6,7 @@ const ACTIVE_TAXI_STATUSES = new Set(['dispatching', 'arriving', 'boarding', 'ri
 const CANCELLABLE_TAXI_STATUSES = new Set(['dispatching', 'arriving', 'boarding']);
 const SHARED_RIDE_METERS = new WeakMap();
 const DOC_REFRESH_STATES = new WeakMap();
+const TAXI_SHEET_BINDINGS = new WeakMap();
 
 function getDocRefreshState(doc) {
   if (!doc || typeof doc !== 'object') return null;
@@ -931,13 +932,28 @@ function formatYuanGap(amount) {
   return Number.isInteger(safe) ? String(safe) : safe.toFixed(2).replace(/\.?0+$/, '');
 }
 
-function resolveTaxiRequiredFare(quote, state) {
+function formatEtaDuration(seconds, t) {
+  if (!Number.isFinite(seconds) || seconds < 0) return '';
+  const rounded = Math.max(0, Math.round(seconds));
+  if (rounded < 60) {
+    return tr(`约 ${rounded} 秒`, `~${rounded}s`, t);
+  }
+  const mins = Math.floor(rounded / 60);
+  const secs = rounded % 60;
+  return secs > 0
+    ? tr(`约 ${mins} 分 ${secs} 秒`, `~${mins}m ${secs}s`, t)
+    : tr(`约 ${mins} 分钟`, `~${mins} min`, t);
+}
+
+function resolveTaxiRequiredFare(quote, state, preflight) {
+  if (Number.isFinite(preflight?.requiredFare) && preflight.requiredFare > 0) return preflight.requiredFare;
   if (typeof quote === 'number' && Number.isFinite(quote) && quote > 0) return quote;
   if (quote && typeof quote === 'object') {
-    for (const key of ['startFare', 'baseFare', 'fareYuan', 'meterFare', 'amount', 'fare']) {
+    for (const key of ['requiredFare', 'startFare', 'baseFare', 'fareYuan', 'meterFare', 'amount', 'fare']) {
       if (Number.isFinite(quote[key]) && quote[key] > 0) return quote[key];
     }
   }
+  if (Number.isFinite(state?.requiredFare) && state.requiredFare > 0) return state.requiredFare;
   if (Number.isFinite(state?.startFare) && state.startFare > 0) return state.startFare;
   if (Number.isFinite(state?.fareYuan) && state.fareYuan > 0) return state.fareYuan;
   return null;
@@ -948,175 +964,637 @@ export function resolveTaxiSheetStatus({
   state = null,
   balance = null,
   serviceAvailable = true,
+  preflight = null,
 } = {}) {
+  const effectivePreflight = preflight ?? state?.preflight ?? null;
   const status = state?.status ?? 'idle';
   const isActive = ACTIVE_TAXI_STATUSES.has(status);
   const effectiveBalance = Number.isFinite(balance)
     ? balance
-    : (Number.isFinite(state?.balance) ? state.balance : null);
-  const requiredFare = resolveTaxiRequiredFare(quote, state);
+    : (Number.isFinite(effectivePreflight?.balance)
+      ? effectivePreflight.balance
+      : (Number.isFinite(state?.balance) ? state.balance : null));
+  const requiredFare = resolveTaxiRequiredFare(quote, state, effectivePreflight);
+  const pickupPoint = effectivePreflight?.pickupPoint ?? state?.pickupPoint ?? null;
+  const pickupWalkMeters = Number.isFinite(effectivePreflight?.pickupWalkMeters)
+    ? effectivePreflight.pickupWalkMeters
+    : (Number.isFinite(state?.pickupWalkMeters) ? state.pickupWalkMeters : null);
+  const dropoffPoint = effectivePreflight?.dropoffPoint ?? state?.dropoffPoint ?? null;
+  const walkRemainderMeters = Number.isFinite(effectivePreflight?.walkRemainderMeters)
+    ? effectivePreflight.walkRemainderMeters
+    : (Number.isFinite(state?.walkRemainderMeters) ? state.walkRemainderMeters : 0);
+  const baseExtras = {
+    reasonText: effectivePreflight?.reasonText ?? state?.reasonText ?? '',
+    pickupPoint,
+    pickupWalkMeters,
+    dropoffPoint,
+    walkRemainderMeters,
+    stale: Boolean(effectivePreflight?.stale),
+    quoteVersion: effectivePreflight?.quoteVersion ?? null,
+  };
   const hasServiceIssue = serviceAvailable === false
     || state?.serviceAvailable === false
     || status === 'unavailable'
     || Boolean(state?.error);
 
   if (isActive) {
-    return { mode: 'active', requiredFare, balance: effectiveBalance, deficit: 0, canRequest: false };
+    return {
+      mode: 'active',
+      preflightStatus: 'active',
+      requiredFare,
+      balance: effectiveBalance,
+      deficit: 0,
+      canRequest: false,
+      ...baseExtras,
+    };
   }
   if (status === 'planning') {
-    return { mode: 'planning', requiredFare, balance: effectiveBalance, deficit: 0, canRequest: false };
+    return {
+      mode: 'planning',
+      preflightStatus: 'checking',
+      requiredFare,
+      balance: effectiveBalance,
+      deficit: 0,
+      canRequest: false,
+      ...baseExtras,
+    };
   }
   if (hasServiceIssue) {
-    return { mode: 'unavailable', requiredFare, balance: effectiveBalance, deficit: 0, canRequest: false };
+    return {
+      mode: 'unavailable',
+      preflightStatus: 'pickup-unavailable',
+      requiredFare,
+      balance: effectiveBalance,
+      deficit: 0,
+      canRequest: false,
+      ...baseExtras,
+    };
+  }
+
+  if (effectivePreflight && typeof effectivePreflight === 'object') {
+    if (effectivePreflight.stale || effectivePreflight.status === 'checking') {
+      return {
+        mode: 'checking',
+        preflightStatus: 'checking',
+        requiredFare,
+        balance: effectiveBalance,
+        deficit: 0,
+        canRequest: false,
+        ...baseExtras,
+      };
+    }
+    if (effectivePreflight.status === 'pickup-unavailable') {
+      return {
+        mode: 'pickup-unavailable',
+        preflightStatus: 'pickup-unavailable',
+        requiredFare,
+        balance: effectiveBalance,
+        deficit: 0,
+        canRequest: false,
+        ...baseExtras,
+      };
+    }
+    if (effectivePreflight.status === 'unreachable') {
+      return {
+        mode: 'unreachable',
+        preflightStatus: 'unreachable',
+        requiredFare,
+        balance: effectiveBalance,
+        deficit: 0,
+        canRequest: false,
+        ...baseExtras,
+      };
+    }
+    if (effectivePreflight.status === 'insufficient-funds') {
+      const deficit = Number.isFinite(effectivePreflight.deficit)
+        ? effectivePreflight.deficit
+        : (requiredFare !== null && effectiveBalance !== null ? Math.max(0, requiredFare - effectiveBalance) : 0);
+      return {
+        mode: 'insufficient-balance',
+        preflightStatus: 'insufficient-funds',
+        requiredFare,
+        balance: effectiveBalance,
+        deficit,
+        canRequest: false,
+        ...baseExtras,
+      };
+    }
+    if (effectivePreflight.status !== 'callable' || !effectivePreflight.callable) {
+      return {
+        mode: 'unavailable',
+        preflightStatus: effectivePreflight.status ?? 'pickup-unavailable',
+        requiredFare,
+        balance: effectiveBalance,
+        deficit: 0,
+        canRequest: false,
+        ...baseExtras,
+      };
+    }
+  }
+
+  if (status === 'checking') {
+    return {
+      mode: 'checking',
+      preflightStatus: 'checking',
+      requiredFare,
+      balance: effectiveBalance,
+      deficit: 0,
+      canRequest: false,
+      ...baseExtras,
+    };
+  }
+  if (state?.pickupAvailable === false || state?.roadEligible === false) {
+    return {
+      mode: 'pickup-unavailable',
+      preflightStatus: 'pickup-unavailable',
+      requiredFare,
+      balance: effectiveBalance,
+      deficit: 0,
+      canRequest: false,
+      ...baseExtras,
+    };
+  }
+  if (state?.reachable === false || state?.routeReachable === false) {
+    return {
+      mode: 'unreachable',
+      preflightStatus: 'unreachable',
+      requiredFare,
+      balance: effectiveBalance,
+      deficit: 0,
+      canRequest: false,
+      ...baseExtras,
+    };
   }
   if (requiredFare === null) {
-    return { mode: 'quote-pending', requiredFare: null, balance: effectiveBalance, deficit: 0, canRequest: false };
+    return {
+      mode: 'quote-pending',
+      preflightStatus: 'checking',
+      requiredFare: null,
+      balance: effectiveBalance,
+      deficit: 0,
+      canRequest: false,
+      ...baseExtras,
+    };
   }
   if (effectiveBalance !== null && effectiveBalance < requiredFare) {
     return {
       mode: 'insufficient-balance',
+      preflightStatus: 'insufficient-funds',
       requiredFare,
       balance: effectiveBalance,
       deficit: requiredFare - effectiveBalance,
       canRequest: false,
+      ...baseExtras,
     };
   }
   if (state?.disabled) {
-    return { mode: 'unavailable', requiredFare, balance: effectiveBalance, deficit: 0, canRequest: false };
+    return {
+      mode: 'unavailable',
+      preflightStatus: 'pickup-unavailable',
+      requiredFare,
+      balance: effectiveBalance,
+      deficit: 0,
+      canRequest: false,
+      ...baseExtras,
+    };
   }
-  return { mode: 'ready', requiredFare, balance: effectiveBalance, deficit: 0, canRequest: true };
+  return {
+    mode: 'ready',
+    preflightStatus: 'callable',
+    requiredFare,
+    balance: effectiveBalance,
+    deficit: 0,
+    canRequest: true,
+    ...baseExtras,
+  };
+}
+
+function getTaxiPillLabel(mode, t) {
+  if (mode === 'active') return tr('行程中', 'In Trip', t);
+  if (mode === 'planning') return tr('规划中', 'Planning', t);
+  if (mode === 'checking') return tr('检查中', 'Checking', t);
+  if (mode === 'pickup-unavailable') return tr('不可接驾', 'No Pickup', t);
+  if (mode === 'unreachable') return tr('不可达', 'Unreachable', t);
+  if (mode === 'quote-pending') return tr('待报价', 'No Quote', t);
+  if (mode === 'insufficient-balance') return tr('余额不足', 'Low balance', t);
+  if (mode === 'unavailable') return tr('暂不可呼叫', 'Unavailable', t);
+  return tr('可呼叫', 'Available', t);
+}
+
+function getTaxiRequestLabel(mode, t) {
+  if (mode === 'active') return tr('行程进行中', 'Trip in Progress', t);
+  if (mode === 'planning') return tr('正在规划路线…', 'Planning Route…', t);
+  if (mode === 'checking') return tr('正在检查接驾条件…', 'Checking Pickup…', t);
+  if (mode === 'pickup-unavailable') return tr('当前位置不可接驾', 'Pickup Unavailable', t);
+  if (mode === 'unreachable') return tr('目的地不可达', 'Unreachable', t);
+  if (mode === 'quote-pending') return tr('暂无报价', 'No Quote Yet', t);
+  if (mode === 'insufficient-balance') return tr('余额不足', 'Insufficient Balance', t);
+  if (mode === 'unavailable') return tr('暂不可呼叫', 'Unavailable', t);
+  return tr('立即呼叫', 'Request Ride', t);
+}
+
+function buildTaxiHintText(resolved, formatCoins, t) {
+  const deficitText = resolved.deficit > 0 ? formatYuanGap(resolved.deficit) : '';
+  if (resolved.mode === 'checking') {
+    return resolved.reasonText
+      ? translateExisting(resolved.reasonText, t)
+      : tr('正在核验接驾道路、路线与车费…', 'Verifying pickup road, route, and fare…', t);
+  }
+  if (resolved.mode === 'pickup-unavailable') {
+    if (resolved.reasonText) return translateExisting(resolved.reasonText, t);
+    if (resolved.pickupPoint && Number.isFinite(resolved.pickupWalkMeters)) {
+      const label = resolved.pickupPoint.label
+        ? translateExisting(resolved.pickupPoint.label, t)
+        : tr('附近可上车点', 'nearest pickup spot', t);
+      return tr(
+        `当前位置不可接驾，建议步行约 ${Math.round(resolved.pickupWalkMeters)} 米至${label}。`,
+        `Pickup unavailable here. Walk ~${Math.round(resolved.pickupWalkMeters)} m to ${label}.`,
+        t
+      );
+    }
+    return tr('当前位置不可接驾，请移动到附近可通车道路旁。', 'Pickup unavailable here. Move to a nearby road.', t);
+  }
+  if (resolved.mode === 'unreachable') {
+    return resolved.reasonText
+      ? translateExisting(resolved.reasonText, t)
+      : tr('未找到可通车路线，请换一个目的地或上车点。', 'No drivable route found. Choose another destination.', t);
+  }
+  if (resolved.mode === 'quote-pending') {
+    return tr('尚未获取到有效报价，请先选择目的地后再呼叫。', 'No fare quote yet. Select a destination before requesting.', t);
+  }
+  if (resolved.mode === 'insufficient-balance') {
+    const balanceDisplay = resolved.balance === null ? formatCoins(0) : formatCoins(resolved.balance);
+    return tr(
+      `当前余额 ${balanceDisplay}，起步/预估需 ${formatCoins(resolved.requiredFare)}，还差 ¥${deficitText}。`,
+      `Balance ${balanceDisplay} is below the ${formatCoins(resolved.requiredFare)} fare (short ¥${deficitText}).`,
+      t
+    );
+  }
+  return '';
+}
+
+function buildTaxiProgressText(state, t) {
+  if (!state || !ACTIVE_TAXI_STATUSES.has(state.status)) return '';
+  const hasRemaining = Number.isFinite(state.remainingMeters) && state.remainingMeters >= 0;
+  if (!hasRemaining && !state.stalled) return '';
+  const remMeters = hasRemaining ? Math.round(state.remainingMeters) : null;
+  if (state.stalled) {
+    return remMeters !== null
+      ? tr(`前方拥堵停滞 · 剩余约 ${remMeters} 米 · 暂不估算时间`, `Traffic stalled · ~${remMeters} m left · ETA paused`, t)
+      : tr('前方拥堵停滞 · 暂不估算时间', 'Traffic stalled · ETA paused', t);
+  }
+  const etaText = Number.isFinite(state.etaSeconds) ? formatEtaDuration(state.etaSeconds, t) : '';
+  if (remMeters !== null && etaText) {
+    return tr(`剩余约 ${remMeters} 米 · 预计 ${etaText}`, `~${remMeters} m left · ETA ${etaText}`, t);
+  }
+  if (remMeters !== null) {
+    return tr(`剩余约 ${remMeters} 米`, `~${remMeters} m left`, t);
+  }
+  return '';
+}
+
+function removeChildNode(parent, child) {
+  if (!parent || !child) return;
+  if (typeof child.remove === 'function') {
+    child.remove();
+    return;
+  }
+  if (Array.isArray(parent.children)) {
+    const idx = parent.children.indexOf(child);
+    if (idx >= 0) parent.children.splice(idx, 1);
+  }
+}
+
+function insertNodeAt(parent, child, index) {
+  if (!parent || !child) return;
+  if (typeof parent.insertBefore === 'function' && parent.children) {
+    const ref = parent.children[index] ?? null;
+    if (ref === child) return;
+    parent.insertBefore(child, ref);
+    return;
+  }
+  if (Array.isArray(parent.children)) {
+    const existing = parent.children.indexOf(child);
+    if (existing >= 0) parent.children.splice(existing, 1);
+    const bounded = Math.max(0, Math.min(index, parent.children.length));
+    parent.children.splice(bounded, 0, child);
+  } else {
+    parent.append(child);
+  }
+}
+
+function syncOptionalChild(parent, existing, shouldShow, createFn, updateFn) {
+  if (!shouldShow) {
+    if (existing) removeChildNode(parent, existing);
+    return null;
+  }
+  const node = existing ?? createFn();
+  updateFn(node);
+  if (!existing) parent.append(node);
+  return node;
+}
+
+function applyTaxiSheetUpdate(binding, {
+  quote = null,
+  state = null,
+  balance = null,
+  serviceAvailable = true,
+  preflight = null,
+  t,
+  formatCoins = defaultFormatCoins,
+  onRequest,
+  onCancel,
+  onOpenDelivery,
+  onWalkToPickup,
+} = {}) {
+  const { doc, card, title, statusPill, meta, actions, requestBtn } = binding;
+  const previousActive = doc?.activeElement ?? null;
+  const focusWasOnRequest = previousActive === requestBtn;
+  const focusWasOnEarn = Boolean(binding.earnBtn && previousActive === binding.earnBtn);
+  const focusWasOnCancel = Boolean(binding.cancelBtn && previousActive === binding.cancelBtn);
+
+  const status = state?.status ?? 'idle';
+  const resolved = resolveTaxiSheetStatus({ quote, state, balance, serviceAvailable, preflight });
+  const canCancel = CANCELLABLE_TAXI_STATUSES.has(status) || Boolean(state?.cancellable);
+
+  card.dataset.sheet = 'taxi';
+  card.dataset.mode = resolved.mode;
+  card.dataset.preflightStatus = resolved.preflightStatus;
+  card.dataset.callable = resolved.canRequest ? 'true' : 'false';
+  if (resolved.quoteVersion !== null) {
+    card.dataset.quoteVersion = String(resolved.quoteVersion);
+  }
+
+  title.textContent = translateExisting(state?.tierLabel ?? state?.vehicleName ?? '打车出行', t);
+  statusPill.textContent = getTaxiPillLabel(resolved.mode, t);
+  statusPill.dataset.status = resolved.mode;
+  statusPill.dataset.callable = resolved.canRequest ? 'true' : 'false';
+
+  const billingLine = describeBilling(quote, t);
+  const billingText = billingLine || (Number.isFinite(state?.fareYuan) ? formatCoins(state.fareYuan) : '');
+  binding.billingEl = syncOptionalChild(
+    meta,
+    binding.billingEl,
+    Boolean(billingText),
+    () => createEl(doc, 'p', 'v7-mobility-billing v7-mobility-num'),
+    el => { el.textContent = billingText; }
+  );
+
+  const hintText = buildTaxiHintText(resolved, formatCoins, t);
+  binding.hintEl = syncOptionalChild(
+    meta,
+    binding.hintEl,
+    Boolean(hintText),
+    () => createEl(doc, 'p', 'v7-mobility-hint'),
+    el => {
+      el.className = resolved.mode === 'insufficient-balance'
+        ? 'v7-mobility-hint v7-mobility-num'
+        : 'v7-mobility-hint';
+      el.textContent = hintText;
+    }
+  );
+
+  const walkRem = Number.isFinite(resolved.walkRemainderMeters) && resolved.walkRemainderMeters > 0
+    ? Math.round(resolved.walkRemainderMeters)
+    : 0;
+  const dropoffText = walkRem > 0
+    ? tr(`车辆停靠合法下客处，下车后需步行约 ${walkRem} 米。`, `Stops at legal drop-off; walk ~${walkRem} m after alighting.`, t)
+    : '';
+  binding.dropoffEl = syncOptionalChild(
+    meta,
+    binding.dropoffEl,
+    Boolean(dropoffText),
+    () => {
+      const el = createEl(doc, 'p', 'v7-mobility-hint v7-mobility-dropoff-hint');
+      el.dataset.taxiDropoff = 'true';
+      return el;
+    },
+    el => {
+      el.dataset.walkRemainderMeters = String(walkRem);
+      el.textContent = dropoffText;
+    }
+  );
+
+  const progressText = buildTaxiProgressText(state, t);
+  binding.progressEl = syncOptionalChild(
+    meta,
+    binding.progressEl,
+    Boolean(progressText),
+    () => {
+      const el = createEl(doc, 'p', 'v7-mobility-status v7-mobility-progress');
+      el.dataset.taxiProgress = 'true';
+      el.setAttribute('role', 'status');
+      return el;
+    },
+    el => {
+      el.dataset.stalled = state?.stalled ? 'true' : 'false';
+      if (Number.isFinite(state?.remainingMeters)) {
+        el.dataset.remainingMeters = String(Math.round(state.remainingMeters));
+      }
+      el.textContent = progressText;
+    }
+  );
+
+  const statusLineText = state?.line ? translateExisting(state.line, t) : '';
+  binding.statusLineEl = syncOptionalChild(
+    meta,
+    binding.statusLineEl,
+    Boolean(statusLineText),
+    () => {
+      const el = createEl(doc, 'p', 'v7-mobility-status');
+      el.setAttribute('role', 'status');
+      return el;
+    },
+    el => { el.textContent = statusLineText; }
+  );
+
+  // Keep primary requestBtn anchored at index 0 in actions so balance/state updates never shift button position.
+  requestBtn.textContent = getTaxiRequestLabel(resolved.mode, t);
+  requestBtn.dataset.mobilityAction = 'request';
+  requestBtn.dataset.taxiMode = resolved.mode;
+  requestBtn.disabled = !resolved.canRequest;
+  requestBtn.onclick = typeof onRequest === 'function'
+    ? () => {
+        if (!resolved.canRequest) return;
+        onRequest();
+      }
+    : null;
+  insertNodeAt(actions, requestBtn, 0);
+
+  const showWalkPickup = resolved.mode === 'pickup-unavailable'
+    && Boolean(resolved.pickupPoint)
+    && typeof onWalkToPickup === 'function';
+  binding.walkPickupBtn = syncOptionalChild(
+    actions,
+    binding.walkPickupBtn,
+    showWalkPickup,
+    () => {
+      const btn = createEl(doc, 'button', 'v7-mobility-secondary');
+      btn.type = 'button';
+      btn.dataset.mobilityAction = 'walk-to-pickup';
+      return btn;
+    },
+    btn => {
+      btn.textContent = tr('步行至可上车点', 'Walk to Pickup Spot', t);
+      btn.onclick = () => onWalkToPickup(resolved.pickupPoint);
+    }
+  );
+
+  const showEarn = resolved.mode === 'insufficient-balance' && typeof onOpenDelivery === 'function';
+  binding.earnBtn = syncOptionalChild(
+    actions,
+    binding.earnBtn,
+    showEarn,
+    () => {
+      const btn = createEl(doc, 'button', 'v7-mobility-secondary');
+      btn.type = 'button';
+      btn.dataset.mobilityAction = 'open-delivery';
+      return btn;
+    },
+    btn => {
+      btn.textContent = tr('去顺路跑腿挣钱', 'Earn via Nearby Delivery', t);
+      btn.onclick = () => {
+        onOpenDelivery({
+          deficit: resolved.deficit,
+          requiredFare: resolved.requiredFare,
+          balance: resolved.balance,
+        });
+      };
+    }
+  );
+
+  binding.cancelBtn = syncOptionalChild(
+    actions,
+    binding.cancelBtn,
+    canCancel,
+    () => {
+      const btn = createEl(doc, 'button', 'v7-mobility-secondary');
+      btn.type = 'button';
+      btn.dataset.mobilityAction = 'cancel';
+      return btn;
+    },
+    btn => {
+      btn.textContent = tr('取消叫车', 'Cancel Ride', t);
+      btn.onclick = typeof onCancel === 'function' ? () => onCancel() : null;
+    }
+  );
+
+  // Restore focus cleanly when balance or preflight updates in place.
+  if (focusWasOnRequest) {
+    if (!requestBtn.disabled && typeof requestBtn.focus === 'function') {
+      requestBtn.focus();
+    } else if (binding.earnBtn && typeof binding.earnBtn.focus === 'function') {
+      binding.earnBtn.focus();
+    }
+  } else if (focusWasOnEarn && binding.earnBtn && typeof binding.earnBtn.focus === 'function') {
+    binding.earnBtn.focus();
+  } else if (focusWasOnCancel && binding.cancelBtn && typeof binding.cancelBtn.focus === 'function') {
+    binding.cancelBtn.focus();
+  }
+
+  return resolved;
+}
+
+/**
+ * Updates an existing taxi sheet card in-place without rebuilding DOM nodes,
+ * preserving primary button position and focus across balance/preflight updates.
+ */
+export function updateTaxiSheet(card, options = {}) {
+  if (!card || typeof card !== 'object') return false;
+  const binding = TAXI_SHEET_BINDINGS.get(card);
+  if (!binding) return false;
+  applyTaxiSheetUpdate(binding, options);
+  return true;
 }
 
 /**
  * Builds the taxi dispatch & status sheet element using pure DOM APIs.
+ * Pass `reuseCard` to update an existing sheet in-place while preserving button position and focus.
  */
 export function buildTaxiSheet(doc, {
   quote = null,
   state = null,
   balance = null,
   serviceAvailable = true,
+  preflight = null,
+  reuseCard = null,
   t,
   formatCoins = defaultFormatCoins,
   onRequest,
   onCancel,
   onOpenDelivery,
+  onWalkToPickup,
 } = {}) {
   const docRefreshState = getDocRefreshState(doc);
   if (docRefreshState && !docRefreshState.inFlight) {
     resetDocRefreshState(docRefreshState);
   }
-  const status = state?.status ?? 'idle';
-  const resolved = resolveTaxiSheetStatus({ quote, state, balance, serviceAvailable });
-  const canCancel = CANCELLABLE_TAXI_STATUSES.has(status) || Boolean(state?.cancellable);
-  const deficitText = resolved.deficit > 0 ? formatYuanGap(resolved.deficit) : '';
+  if (reuseCard && TAXI_SHEET_BINDINGS.has(reuseCard)) {
+    updateTaxiSheet(reuseCard, {
+      quote,
+      state,
+      balance,
+      serviceAvailable,
+      preflight,
+      t,
+      formatCoins,
+      onRequest,
+      onCancel,
+      onOpenDelivery,
+      onWalkToPickup,
+    });
+    return reuseCard;
+  }
 
   const card = createEl(doc, 'section', 'v7-mobility-card v7-mobility-taxi');
-  card.dataset.sheet = 'taxi';
-  card.dataset.mode = resolved.mode;
-
   const head = createEl(doc, 'header', 'v7-mobility-head');
   const icon = createVehicleIcon(doc, 'taxi');
-  const titleText = translateExisting(state?.tierLabel ?? state?.vehicleName ?? '打车出行', t);
-  const title = createEl(doc, 'h3', 'v7-mobility-title', titleText);
-  let pillText;
-  if (resolved.mode === 'active') pillText = tr('行程中', 'In Trip', t);
-  else if (resolved.mode === 'planning') pillText = tr('规划中', 'Planning', t);
-  else if (resolved.mode === 'quote-pending') pillText = tr('待报价', 'No Quote', t);
-  else if (resolved.mode === 'insufficient-balance') {
-    pillText = tr('余额不足', 'Low balance', t);
-  } else if (resolved.mode === 'unavailable') pillText = tr('暂不可呼叫', 'Unavailable', t);
-  else pillText = tr('可呼叫', 'Available', t);
-  const statusPill = createEl(doc, 'span', 'v7-mobility-pill', pillText);
-  statusPill.dataset.status = resolved.mode;
+  const title = createEl(doc, 'h3', 'v7-mobility-title', '');
+  const statusPill = createEl(doc, 'span', 'v7-mobility-pill', '');
   head.append(icon, title, statusPill);
   card.append(head);
 
   const meta = createEl(doc, 'div', 'v7-mobility-meta');
-  const billingLine = describeBilling(quote, t);
-  if (billingLine) {
-    meta.append(createEl(doc, 'p', 'v7-mobility-billing v7-mobility-num', billingLine));
-  } else if (Number.isFinite(state?.fareYuan)) {
-    meta.append(createEl(doc, 'p', 'v7-mobility-billing v7-mobility-num', formatCoins(state.fareYuan)));
-  }
-
-  if (resolved.mode === 'quote-pending') {
-    meta.append(createEl(
-      doc,
-      'p',
-      'v7-mobility-hint',
-      tr('尚未获取到有效报价，请先选择目的地后再呼叫。', 'No fare quote yet. Select a destination before requesting.', t)
-    ));
-  } else if (resolved.mode === 'insufficient-balance') {
-    meta.append(createEl(
-      doc,
-      'p',
-      'v7-mobility-hint v7-mobility-num',
-      tr(
-        `当前余额 ${formatCoins(resolved.balance)}，起步/预估需 ${formatCoins(resolved.requiredFare)}，还差 ¥${deficitText}。`,
-        `Balance ${formatCoins(resolved.balance)} is below the ${formatCoins(resolved.requiredFare)} fare (short ¥${deficitText}).`,
-        t
-      )
-    ));
-  }
-
-  if (state?.line) {
-    const statusLine = createEl(doc, 'p', 'v7-mobility-status', translateExisting(state.line, t));
-    statusLine.setAttribute('role', 'status');
-    meta.append(statusLine);
-  }
   card.append(meta);
 
   const actions = createEl(doc, 'div', 'v7-mobility-actions');
-  let requestLabel;
-  if (resolved.mode === 'active') requestLabel = tr('行程进行中', 'Trip in Progress', t);
-  else if (resolved.mode === 'planning') requestLabel = tr('正在规划路线…', 'Planning Route…', t);
-  else if (resolved.mode === 'quote-pending') requestLabel = tr('暂无报价', 'No Quote Yet', t);
-  else if (resolved.mode === 'insufficient-balance') {
-    requestLabel = tr('余额不足', 'Insufficient Balance', t);
-  } else if (resolved.mode === 'unavailable') requestLabel = tr('暂不可呼叫', 'Unavailable', t);
-  else requestLabel = tr('立即呼叫', 'Request Ride', t);
-  const requestBtn = createEl(doc, 'button', 'v7-mobility-primary', requestLabel);
+  const requestBtn = createEl(doc, 'button', 'v7-mobility-primary', '');
   requestBtn.type = 'button';
-  requestBtn.dataset.mobilityAction = 'request';
-  requestBtn.dataset.taxiMode = resolved.mode;
-  requestBtn.disabled = !resolved.canRequest;
-  if (typeof onRequest === 'function') {
-    requestBtn.onclick = () => {
-      if (!resolved.canRequest) return;
-      onRequest();
-    };
-  }
   actions.append(requestBtn);
-
-  if (resolved.mode === 'insufficient-balance' && typeof onOpenDelivery === 'function') {
-    const earnBtn = createEl(
-      doc,
-      'button',
-      'v7-mobility-secondary',
-      tr('去顺路跑腿挣钱', 'Earn via Nearby Delivery', t)
-    );
-    earnBtn.type = 'button';
-    earnBtn.dataset.mobilityAction = 'open-delivery';
-    earnBtn.onclick = () => {
-      onOpenDelivery({
-        deficit: resolved.deficit,
-        requiredFare: resolved.requiredFare,
-        balance: resolved.balance,
-      });
-    };
-    actions.append(earnBtn);
-  }
-
-  if (canCancel) {
-    const cancelBtn = createEl(doc, 'button', 'v7-mobility-secondary', tr('取消叫车', 'Cancel Ride', t));
-    cancelBtn.type = 'button';
-    cancelBtn.dataset.mobilityAction = 'cancel';
-    if (typeof onCancel === 'function') {
-      cancelBtn.onclick = () => onCancel();
-    }
-    actions.append(cancelBtn);
-  }
-
   card.append(actions);
+
+  const binding = {
+    doc,
+    card,
+    title,
+    statusPill,
+    meta,
+    actions,
+    requestBtn,
+    billingEl: null,
+    hintEl: null,
+    dropoffEl: null,
+    progressEl: null,
+    statusLineEl: null,
+    walkPickupBtn: null,
+    earnBtn: null,
+    cancelBtn: null,
+  };
+  TAXI_SHEET_BINDINGS.set(card, binding);
+
+  applyTaxiSheetUpdate(binding, {
+    quote,
+    state,
+    balance,
+    serviceAvailable,
+    preflight,
+    t,
+    formatCoins,
+    onRequest,
+    onCancel,
+    onOpenDelivery,
+    onWalkToPickup,
+  });
+
   return card;
 }

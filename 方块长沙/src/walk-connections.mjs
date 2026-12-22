@@ -102,10 +102,19 @@ export async function findWalkRoute(graph,start,target,{trace,isCurrent=()=>true
  };
  while(true){
   await checkpoint();evidence.attempts++;
+  const userEdgeCost=typeof options.edgeCost==='function'?options.edgeCost:null;
+  const edgeCost=preferBands
+    ?(userEdgeCost?(edge,dist)=>userEdgeCost(edge,dist):null)
+    :(edge,dist)=>{
+      const base=edge.hasSidewalk?dist*6.0:dist;
+      return userEdgeCost?userEdgeCost(edge,base):base;
+    };
   const route=await findRouteAsync(graph,start,target,{
+   allStarts:true,
+   compareByTotalDistance:true,
    ...options,
    checkpoint,
-   ...(preferBands?{}:{edgeCost:(edge,dist)=>(edge.hasSidewalk?dist*1.45:dist)}),
+   ...(edgeCost?{edgeCost}:{}),
    segmentAccept:(edge,fromT,toT)=>(!preferBands||!edge.hasSidewalk||fromT===toT)&&!excluded.has(key(edge.id,fromT,toT))&&(!options.segmentAccept||options.segmentAccept(edge,fromT,toT)),
   });
   check();
@@ -118,13 +127,21 @@ export async function findWalkRoute(graph,start,target,{trace,isCurrent=()=>true
     route.lastReachablePoint=bestVerifiedPoint;
     route.lastReachableDistance=bestVerifiedDist;
    }
+   const startToTarget=horizontal(start,target);
+   const lastPt=route.lastReachablePoint;
+   const remDist=Number.isFinite(route.lastReachableDistance)?route.lastReachableDistance:startToTarget;
+   const movedFromStart=lastPt?horizontal(start,lastPt):0;
+   const zeroProgress=!lastPt||movedFromStart<0.5||remDist>=startToTarget-0.5;
+   route.remainingDistance=remDist;
+   route.zeroProgress=zeroProgress;
+   route.nearestPointDisabled=zeroProgress;
    return{...route,physicalValidation:evidence};
   }
   let invalid=false,prefixValid=true;const deferred=[];
   for(const segment of route.segments){
    await checkpoint();
    const edge=graph.edges[segment.edgeId];
-   Object.assign(segment,{kind:edge.kind,source:edge.source,sourceSegment:edge.sourceSegment});
+   Object.assign(segment,{kind:edge.kind,source:edge.source,sourceSegment:edge.sourceSegment,onCarriageway:Boolean(edge.network==='road'&&edge.hasSidewalk)});
    const k=key(segment.edgeId,segment.fromT,segment.toT);let result;
    if(cache.has(k)){result=cache.get(k);evidence.reused++;}else{
     result=await trace(segment.from,segment.to,segment);check();
@@ -342,7 +359,7 @@ export async function buildWalkNetwork(roads,connections,{trace,bodyTrace=trace,
   for(const c of roadCandidates){const r=roadRoot(c.p.edge.fromId);c.roadComp=r;c.roadCompSize=roadCompSize.get(r)??1;}
  }
  roadCandidates.sort((a,b)=>distance(a.n,a.point)-distance(b.n,b.point));
- const attached=new Map(),attachedEndpoints=new Map(),attachedRoadComps=new Map(),maxRoadCompSize=new Map(),usedContacts=new Set();
+ const attached=new Map(),attachedEndpoints=new Map(),attachedEndpointCoords=new Map(),attachedRoadComps=new Map(),maxRoadCompSize=new Map(),usedContacts=new Set();
  const maxCandidateCompSize=new Map();
  for(const c of roadCandidates){
   const prev=maxCandidateCompSize.get(c.component)??0;
@@ -369,23 +386,32 @@ export async function buildWalkNetwork(roads,connections,{trace,bodyTrace=trace,
   if(!existing){ports.set(key,port);nodes.push([port.id,port.x,port.y,port.z,{network:'road'}]);}
   attached.set(component,(attached.get(component)??0)+1);
   const endpoints=attachedEndpoints.get(component)??new Set();endpoints.add(n.id);attachedEndpoints.set(component,endpoints);
+  const coords=attachedEndpointCoords.get(component)??[];coords.push(n);attachedEndpointCoords.set(component,coords);
   const comps=attachedRoadComps.get(component)??new Set();if(roadComp!=null)comps.add(roadComp);attachedRoadComps.set(component,comps);
   maxRoadCompSize.set(component,Math.max(maxRoadCompSize.get(component)??0,compSize??1));
   usedContacts.add(contactKey);
   return true;
  };
- for(const pass of [0,1,2,3])for(const item of roadCandidates){
-  const {n,component,roadComp,roadCompSize:compSize}=item;
+ for(const pass of [0,1,2,3,4])for(const item of roadCandidates){
+  const {n,point,component,roadComp,roadCompSize:compSize}=item;
   const count=attached.get(component)??0;
   const endpoints=attachedEndpoints.get(component)??new Set();
   const comps=attachedRoadComps.get(component)??new Set();
   if(pass===0){if(count>=2||endpoints.has(n.id))continue;}
   else if(pass===1){if(count>=2||comps.has(roadComp))continue;}
   else if(pass===2){if(count>=2)continue;}
-  else{
+  else if(pass===3){
    const bestAttached=maxRoadCompSize.get(component)??0;
    const targetMax=maxCandidateCompSize.get(component)??0;
    if(bestAttached>=targetMax||(compSize??1)<=bestAttached||comps.has(roadComp))continue;
+  }
+  else{
+   // Long multi-entrance street precincts (e.g. historic pedestrian streets merged
+   // with landmark thresholds) need physically verified street contacts at distant
+   // roadAccess entrances so pedestrians are not forced to overshoot and backtrack.
+   if(endpoints.has(n.id)||distance(n,point)>25)continue;
+   const coords=attachedEndpointCoords.get(component)??[];
+   if(coords.some(p=>horizontal(p,n)<40))continue;
   }
   await tryAttach(item);
  }

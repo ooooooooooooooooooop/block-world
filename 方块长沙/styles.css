@@ -2996,8 +2996,8 @@ body:has(#welcome:not([hidden])) { position:fixed; inset:0; overflow:hidden; }
   #welcome .home-buttons button:not(#start-button) { flex:1 1 auto; min-height:48px; }
 }
 @media (prefers-reduced-motion:reduce) {
-  .home-backdrop-still,
-  #welcome[data-scene-ready="true"] .home-backdrop-still { opacity:1; transition:none; }
+  .home-backdrop-still { transition:none; }
+  #welcome[data-scene-ready="true"] .home-backdrop-still { opacity:0; visibility:hidden; pointer-events:none; transition:none; }
   .home-backdrop-still img { animation:none; transform:none; will-change:auto; }
   #welcome #start-button,
   #welcome .home-tools button,
@@ -6237,4 +6237,393 @@ button[data-v7-demoted="secondary"]:focus-visible {
 }
 #settings-panel {
   padding-bottom: max(24px, calc(env(safe-area-inset-bottom, 0px) + 16px));
+}
+
+/* === R12 WP4: Dual-Viewport Layout, Touch Sprint/Jump, Route/Map/Phone/Settings/Creator Polish === */
+
+/* 1. Portrait & full-viewport canvas + welcome first-screen framing (no opaque fallback masking) */
+#world {
+  width: 100%;
+  width: 100dvw;
+  height: 100vh;
+  height: 100dvh;
+}
+[data-touch] #welcome.home {
+  inset: 0;
+  width: 100%;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  transform: none;
+  overflow: hidden;
+}
+.home-backdrop-still {
+  background: transparent;
+}
+@media (max-width: 800px) {
+  #welcome.home::before {
+    background: linear-gradient(
+      0deg,
+      rgba(10, 12, 16, 0.82) 0%,
+      rgba(10, 12, 16, 0.44) 22%,
+      transparent 38%
+    );
+  }
+  .home-backdrop-still img {
+    object-fit: cover;
+    object-position: 50% 42%;
+  }
+}
+
+/* 2. Mobile explicit sprint & jump touch buttons + multi-touch safety */
+[data-touch] #touch-actions {
+  grid-template-columns: repeat(2, minmax(56px, auto));
+  gap: 6px;
+  align-items: stretch;
+  bottom: calc(var(--safe-bottom) + var(--touch-row) + 4px);
+}
+[data-touch] #touch-actions button {
+  min-width: 56px;
+  min-height: 44px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+[data-touch] #touch-actions #touch-interact {
+  grid-column: 1 / -1;
+}
+[data-touch] #touch-actions :is(#touch-sprint, #touch-jump) {
+  border-color: rgba(186, 206, 224, 0.45);
+  background: rgba(24, 37, 52, 0.9);
+  color: #f3f7fb;
+  font-weight: 600;
+}
+[data-touch] #touch-actions #touch-sprint[aria-pressed="true"] {
+  border-color: #ffe2a4;
+  background: linear-gradient(180deg, #ebb24e 0%, #c98520 100%);
+  color: #1a1207;
+  font-weight: 700;
+}
+[data-touch] #touch-actions #touch-jump[aria-pressed="true"],
+[data-touch] #touch-actions #touch-jump:active {
+  border-color: #a8e6cf;
+  background: linear-gradient(180deg, #3c7d72 0%, #275a52 100%);
+  color: #f5fffb;
+}
+[data-touch] #touch-actions button[hidden] {
+  display: none !important;
+}
+
+/* 3. Route card: clear joystick & safe areas, fixed action row, single-line expandable reason, mutually exclusive states */
+#route-card:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: min(220px, 40dvh);
+  overflow: hidden;
+  box-sizing: border-box;
+}
+#route-card[hidden] {
+  display: none !important;
+}
+#route-card .route-card-header {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  flex: 0 0 auto;
+  min-width: 0;
+}
+#route-card #route-distance {
+  flex: 0 1 auto;
+  margin: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.4;
+  cursor: pointer;
+}
+#route-card #route-distance:focus,
+#route-card #route-distance:focus-visible,
+#route-card[data-reason-expanded="true"] #route-distance,
+#route-card #route-distance[data-expanded="true"] {
+  white-space: normal;
+  overflow-y: auto;
+  max-height: 78px;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+}
+#route-card .route-card-actions {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+#route-card .route-card-actions > button[hidden] {
+  display: none !important;
+}
+#route-card[data-route-state="blocked"] {
+  border-color: #e28b79;
+}
+#route-card[data-route-state="arrived"] {
+  border-color: #8fd6a8;
+}
+body[data-phone-open="true"] #route-card,
+body:has(#map-panel:not([hidden])) #route-card {
+  display: none !important;
+}
+[data-touch] #route-card {
+  left: var(--safe-left);
+  right: var(--safe-right);
+  bottom: calc(var(--safe-bottom) + var(--touch-row) + var(--safe-joystick-size, 112px) + 14px);
+  top: auto;
+  width: min(360px, calc(100vw - var(--safe-left) - var(--safe-right)));
+  max-width: calc(100vw - var(--safe-left) - var(--safe-right));
+  margin-inline: auto;
+  transform: none;
+}
+[data-touch] #street-life-bar {
+  bottom: calc(var(--safe-bottom) + var(--touch-row) + var(--safe-joystick-size, 112px) + 14px);
+  max-width: min(520px, calc(100vw - var(--safe-left) - var(--safe-right) - 16px));
+}
+[data-touch]:has(#street-life-bar:not([hidden])) #route-card {
+  top: calc(var(--safe-top) + 66px);
+  bottom: auto;
+}
+@media (max-width: 1120px) {
+  body:has(#route-card:not([hidden])) #walk-hint {
+    display: none;
+  }
+}
+
+/* 4. Map panel: bounded 3-row grid, middle scroll, anti-clip POI detail, sticky quick-travel status & copyright footer */
+#map-panel:not([hidden]) {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  overflow: hidden;
+}
+#map-panel .panel-header,
+#map-panel .panel-footer {
+  position: relative;
+  z-index: 3;
+  flex: 0 0 auto;
+}
+#map-panel .map-layout {
+  min-height: 0;
+  overflow: hidden;
+}
+#map-panel .map-sidebar {
+  min-height: 0;
+  overflow: hidden;
+}
+#map-panel .map-sidebar-scroll {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-bottom: 12px;
+}
+#map-panel .map-sidebar-scroll:has(#poi-detail:not([hidden])) #poi-list {
+  flex: 0 1 38%;
+  max-height: 38%;
+  min-height: 76px;
+  overflow-y: auto;
+}
+#map-panel .map-sidebar-scroll #poi-detail:not([hidden]) {
+  flex: 1 1 62%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-bottom: 12px;
+}
+#poi-detail .quick-travel-status {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: rgba(20, 34, 29, 0.96);
+  backdrop-filter: blur(8px);
+}
+#poi-detail :is(.detail-actions, .detail-action-group, .poi-actions) {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  margin-top: auto;
+  padding: 8px 0 4px;
+  background: rgba(20, 34, 29, 0.96);
+  border-top: 1px solid rgba(168, 194, 174, 0.22);
+}
+#poi-detail .detail-action {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 700px) {
+  #map-panel .map-layout {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  #map-panel .map-view {
+    flex: 0 0 38%;
+    min-height: 160px;
+    height: auto;
+  }
+  #map-panel .map-sidebar {
+    flex: 1 1 62%;
+    min-height: 0;
+    height: auto;
+    max-height: none;
+  }
+}
+
+/* 5. Phone shell: bounded 3-row grid, middle scroll clears Home bar so 3 insufficient-balance buttons are reachable */
+#smartphone-shell .phone-screen {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  min-height: 0;
+  overflow: hidden;
+}
+#smartphone-shell #phone-app-view:not([hidden]) {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-height: 0;
+  overflow: hidden;
+}
+#smartphone-shell #phone-app-content {
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scroll-padding-bottom: 36px;
+  padding-bottom: calc(32px + env(safe-area-inset-bottom, 0px));
+}
+#smartphone-shell .phone-navigation {
+  position: relative;
+  z-index: 4;
+  flex: 0 0 auto;
+  background: rgba(10, 18, 29, 0.92);
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+#phone-app-content [data-taxi-sheet],
+#phone-app-content [data-taxi-extra] {
+  flex-shrink: 0;
+}
+#phone-app-content [data-taxi-extra] button {
+  width: 100%;
+  min-height: 44px;
+}
+
+/* 6. Settings panel: sticky title + close header while #settings-panel itself scrolls */
+#settings-panel {
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  max-height: min(86dvh, calc(100dvh - 28px));
+  padding-top: 0;
+}
+#settings-panel .settings-panel-header {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 -20px 12px;
+  padding: 16px 20px 12px;
+  background: rgba(18, 30, 38, 0.96);
+  backdrop-filter: blur(10px);
+  border-bottom: 1px solid rgba(186, 206, 224, 0.22);
+}
+#settings-panel .settings-panel-header h2,
+#settings-panel .settings-panel-header .eyebrow {
+  margin: 0;
+}
+#settings-panel .settings-panel-header .close {
+  position: static;
+  flex: 0 0 auto;
+  min-width: 44px;
+  min-height: 44px;
+}
+
+/* 7. Character creator: 16-item wrapping hair grid, inline nickname error contrast, high-contrast confirm button */
+#character-editor #character-panel-hair .workshop-cards,
+#character-editor .workshop-cards.workshop-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(76px, 1fr));
+  gap: 6px;
+  overflow-x: visible;
+  padding: 4px 2px 8px;
+  mask-image: none;
+  -webkit-mask-image: none;
+}
+#character-editor #character-panel-hair .workshop-cards button,
+#character-editor .workshop-cards.workshop-cards-grid button {
+  min-width: 0;
+  width: 100%;
+  min-height: 54px;
+  padding: 6px 4px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+@media (max-width: 719px) {
+  #character-editor #character-panel-hair .workshop-cards,
+  #character-editor .workshop-cards.workshop-cards-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 5px;
+  }
+}
+#character-editor #character-nickname[aria-invalid="true"] {
+  border-color: #b8322a;
+  box-shadow: 0 0 0 2px rgba(184, 50, 42, 0.22);
+}
+#character-nickname-status {
+  color: #a1251d;
+  font-weight: 600;
+  line-height: 1.4;
+}
+#character-editor .workshop-primary {
+  color: #24110b;
+  border: 1px solid #ffd5be;
+}
+#character-editor .resident-actions .workshop-primary,
+#character-editor #character-confirm {
+  background: linear-gradient(165deg, #b83d20 0%, #8f2912 100%);
+  color: #fffaf2;
+  border: 1px solid #6f1d0b;
+  box-shadow: 0 4px 14px rgba(143, 41, 18, 0.32);
+  font-weight: 700;
+}
+#character-editor .resident-actions .workshop-primary:hover,
+#character-editor #character-confirm:hover {
+  background: linear-gradient(165deg, #c94626 0%, #9f3016 100%);
+  filter: none;
+}
+
+/* 8. Title & 2nd delivery card: prevent false default highlight while keeping keyboard :focus-visible */
+#phone-app-title:focus,
+#phone-app-title:focus-visible,
+#character-resident-title:focus,
+#character-resident-title:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+#phone-app-content #delivery-offers button.delivery-offer-card:focus:not(:focus-visible) {
+  outline: none;
+}
+#phone-app-content #delivery-offers button.delivery-offer-card:focus-visible {
+  outline: 2px solid #f2cb73;
+  outline-offset: 2px;
+}
+@media (hover: none), (pointer: coarse) {
+  #phone-app-content #delivery-offers button.delivery-offer-card:hover:not(:disabled) {
+    background: rgba(15, 23, 38, 0.72);
+    border-color: rgba(186, 206, 224, 0.22);
+  }
 }

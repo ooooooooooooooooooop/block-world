@@ -186,26 +186,138 @@ function isFishingCollider(item) {
   return FISHING_ID_RE.test(String(item.id ?? ''));
 }
 
+const entryVenueCache = new WeakMap();
+
+function computePointsBbox(points) {
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  for (let i = 0; i < points.length; i++) {
+    const p = points[i];
+    const px = Array.isArray(p) ? p[0] : p.x;
+    const pz = Array.isArray(p) ? p[1] : p.z;
+    if (px < minX) minX = px;
+    if (px > maxX) maxX = px;
+    if (pz < minZ) minZ = pz;
+    if (pz > maxZ) maxZ = pz;
+  }
+  return { minX, maxX, minZ, maxZ };
+}
+
+function getEntryVenueIndex(entry) {
+  const furnitureLen = entry.furniture?.length ?? 0;
+  const buildingsLen = entry.buildings?.length ?? 0;
+  const waterLen = entry.water?.length ?? 0;
+  const connLen = entry.walkConnections?.length ?? 0;
+  const cached = entryVenueCache.get(entry);
+  if (
+    cached &&
+    cached.furnitureLen === furnitureLen &&
+    cached.buildingsLen === buildingsLen &&
+    cached.waterLen === waterLen &&
+    cached.connLen === connLen
+  ) {
+    return cached;
+  }
+  const fishingItems = [];
+  const stallItems = [];
+  for (const item of entry.furniture ?? []) {
+    if (isFishingCollider(item)) fishingItems.push(item);
+    if (isStallCollider(item)) stallItems.push(item);
+  }
+  const diningBuildings = [];
+  const entranceDoors = [];
+  let doorMinX = Infinity, doorMaxX = -Infinity, doorMinZ = Infinity, doorMaxZ = -Infinity;
+  for (const building of entry.buildings ?? []) {
+    if (isDiningBuilding(building) && Array.isArray(building.polygon) && building.polygon.length >= 3) {
+      const box = computePointsBbox(building.polygon);
+      diningBuildings.push({ building, ...box });
+    }
+    if (Array.isArray(building?.entrances)) {
+      for (const door of building.entrances) {
+        const dx = door.x ?? door[0];
+        const dz = door.z ?? door[1];
+        if (!Number.isFinite(dx) || !Number.isFinite(dz)) continue;
+        entranceDoors.push({ x: dx, z: dz, y: door.y });
+        if (dx < doorMinX) doorMinX = dx;
+        if (dx > doorMaxX) doorMaxX = dx;
+        if (dz < doorMinZ) doorMinZ = dz;
+        if (dz > doorMaxZ) doorMaxZ = dz;
+      }
+    }
+  }
+  const entranceConns = [];
+  for (const conn of entry.walkConnections ?? []) {
+    if (!conn || (conn.anchorRole !== 'entrance' && conn.kind !== 'public-approach')) continue;
+    const pts = conn.points;
+    if (!Array.isArray(pts) || pts.length === 0) continue;
+    const box = computePointsBbox(pts);
+    entranceConns.push({ pts, refY: pts[0]?.y, ...box });
+  }
+  const waterItems = [];
+  for (const water of entry.water ?? []) {
+    const hasPolygon = Array.isArray(water?.polygon) && water.polygon.length >= 3;
+    const hasShoreLines = Array.isArray(water?.shoreLines) && water.shoreLines.length > 0;
+    if (!hasPolygon && !hasShoreLines) continue;
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    const expand = (pts) => {
+      for (let i = 0; i < pts.length; i++) {
+        const p = pts[i];
+        const px = Array.isArray(p) ? p[0] : p.x;
+        const pz = Array.isArray(p) ? p[1] : p.z;
+        if (px < minX) minX = px;
+        if (px > maxX) maxX = px;
+        if (pz < minZ) minZ = pz;
+        if (pz > maxZ) maxZ = pz;
+      }
+    };
+    if (hasPolygon) expand(water.polygon);
+    if (hasShoreLines) {
+      for (const line of water.shoreLines) {
+        if (Array.isArray(line)) expand(line);
+      }
+    }
+    waterItems.push({ water, hasPolygon, hasShoreLines, minX, maxX, minZ, maxZ });
+  }
+  const idx = {
+    furnitureLen,
+    buildingsLen,
+    waterLen,
+    connLen,
+    fishingItems,
+    stallItems,
+    diningBuildings,
+    entranceDoors,
+    doorBox: { minX: doorMinX, maxX: doorMaxX, minZ: doorMinZ, maxZ: doorMaxZ },
+    entranceConns,
+    waterItems,
+  };
+  entryVenueCache.set(entry, idx);
+  return idx;
+}
+
 export function isNearVenueEntrance(position, entries, clearance = VENUE_ACTIVITY_DEFAULTS.entranceClearance) {
   if (!position || !Number.isFinite(position.x) || !Number.isFinite(position.z)) return false;
+  const px = position.x, py = position.y, pz = position.z;
+  const clearanceSq = clearance * clearance;
   const loaded = iterEntries(entries);
   for (const entry of loaded) {
     if (!entry) continue;
-    for (const conn of entry.walkConnections ?? []) {
-      if (!conn || (conn.anchorRole !== 'entrance' && conn.kind !== 'public-approach')) continue;
-      const pts = conn.points;
-      if (!Array.isArray(pts) || pts.length === 0) continue;
-      const hit = nearestEdgePoint(position.x, position.z, pts, false);
-      const refY = Number.isFinite(pts[0]?.y) ? pts[0].y : position.y;
-      if (Math.abs(position.y - refY) <= 2.8 && hit.distance < clearance) return true;
+    const idx = getEntryVenueIndex(entry);
+    for (const c of idx.entranceConns) {
+      if (px < c.minX - clearance || px > c.maxX + clearance || pz < c.minZ - clearance || pz > c.maxZ + clearance) continue;
+      const refY = Number.isFinite(c.refY) ? c.refY : py;
+      if (Math.abs(py - refY) > 2.8) continue;
+      const hit = nearestEdgePoint(px, pz, c.pts, false);
+      if (hit.distance < clearance) return true;
     }
-    for (const building of entry.buildings ?? []) {
-      if (!Array.isArray(building?.entrances)) continue;
-      for (const door of building.entrances) {
-        const dx = (door.x ?? door[0]) - position.x;
-        const dz = (door.z ?? door[1]) - position.z;
-        const refY = Number.isFinite(door.y) ? door.y : position.y;
-        if (Math.abs(position.y - refY) <= 2.8 && Math.hypot(dx, dz) < clearance) return true;
+    if (idx.entranceDoors.length > 0) {
+      const db = idx.doorBox;
+      if (px >= db.minX - clearance && px <= db.maxX + clearance && pz >= db.minZ - clearance && pz <= db.maxZ + clearance) {
+        for (const door of idx.entranceDoors) {
+          const dx = door.x - px, dz = door.z - pz;
+          if (dx * dx + dz * dz >= clearanceSq) continue;
+          const refY = Number.isFinite(door.y) ? door.y : py;
+          if (Math.abs(py - refY) <= 2.8) return true;
+        }
       }
     }
   }
@@ -255,15 +367,19 @@ export function detectVenueOpportunity({
   for (const entry of loaded) {
     if (!entry?.key) continue;
     const chunkKey = entry.key;
+    const idx = getEntryVenueIndex(entry);
 
     // 1. Fishing spots from loaded water shorelines or explicit river-fishing furniture.
     if (allowFishing) {
       let bestWaterEdge = null;
       let bestWaterMeta = null;
-      for (const water of entry.water ?? []) {
-        const hasPolygon = Array.isArray(water?.polygon) && water.polygon.length >= 3;
-        const hasShoreLines = Array.isArray(water?.shoreLines) && water.shoreLines.length > 0;
-        if (!hasPolygon && !hasShoreLines) continue;
+      const maxShore = fishingCfg.maxShoreDistance;
+      for (const wItem of idx.waterItems) {
+        if (
+          position.x < wItem.minX - maxShore || position.x > wItem.maxX + maxShore ||
+          position.z < wItem.minZ - maxShore || position.z > wItem.maxZ + maxShore
+        ) continue;
+        const { water, hasPolygon, hasShoreLines } = wItem;
         if (hasPolygon && pointInPolygonWithHoles(position.x, position.z, water.polygon, water.holes)) continue;
 
         let edge = { x: 0, z: 0, distance: Infinity };
@@ -282,7 +398,7 @@ export function detectVenueOpportunity({
           }
         }
 
-        if (edge.distance < fishingCfg.minShoreDistance || edge.distance > fishingCfg.maxShoreDistance) continue;
+        if (edge.distance < fishingCfg.minShoreDistance || edge.distance > maxShore) continue;
         const waterY = safeWaterHeight(water, edge.x, edge.z, position.y);
         if (Math.abs(position.y - waterY) > fishingCfg.maxVerticalDelta) continue;
         if (!bestWaterEdge || edge.distance < bestWaterEdge.distance) {
@@ -315,8 +431,7 @@ export function detectVenueOpportunity({
         }
       }
 
-      for (const item of entry.furniture ?? []) {
-        if (!isFishingCollider(item)) continue;
+      for (const item of idx.fishingItems) {
         const dist = Math.hypot(position.x - item.x, position.z - item.z);
         const itemY = Number.isFinite(item.minY) ? item.minY + 0.2 : position.y;
         if (dist < fishingCfg.minShoreDistance || dist > fishingCfg.maxShoreDistance) continue;
@@ -340,8 +455,7 @@ export function detectVenueOpportunity({
     }
 
     // 2. Street-life stalls -> stall_beckon + dining_linger.
-    for (const item of entry.furniture ?? []) {
-      if (!isStallCollider(item)) continue;
+    for (const item of idx.stallItems) {
       const dist = Math.hypot(position.x - item.x, position.z - item.z);
       const itemY = Number.isFinite(item.minY) ? item.minY + 0.2 : position.y;
       if (Math.abs(position.y - itemY) > stallCfg.maxVerticalDelta) continue;
@@ -406,11 +520,16 @@ export function detectVenueOpportunity({
     }
 
     // 4. Dining / tea-shop OSM buildings -> dining_linger.
-    for (const building of entry.buildings ?? []) {
-      if (!isDiningBuilding(building) || !Array.isArray(building.polygon) || building.polygon.length < 3) continue;
+    const maxShop = diningCfg.maxShopDistance;
+    for (const bItem of idx.diningBuildings) {
+      if (
+        position.x < bItem.minX - maxShop || position.x > bItem.maxX + maxShop ||
+        position.z < bItem.minZ - maxShop || position.z > bItem.maxZ + maxShop
+      ) continue;
+      const building = bItem.building;
       if (pointInPolygonWithHoles(position.x, position.z, building.polygon, building.holes)) continue;
       const edge = nearestEdgePoint(position.x, position.z, building.polygon, true);
-      if (edge.distance < diningCfg.minDistance || edge.distance > diningCfg.maxShopDistance) continue;
+      if (edge.distance < diningCfg.minDistance || edge.distance > maxShop) continue;
       const heading = scenicHeading(position, edge);
       if (!Number.isFinite(heading)) continue;
       const sourceId = String(building.sourceKey ?? building.id ?? 'shop');

@@ -39,6 +39,9 @@ export function createWorldDebug(context){
       cameraClearance,
     };
   };
+  let cachedArrivalsKey = null;
+  let cachedArrivalsAt = -Infinity;
+  let cachedArrivals = [];
   const debug={
     getScenicArrival:context.getScenicArrival,
     getTravelState:context.getTravelState,
@@ -81,7 +84,20 @@ export function createWorldDebug(context){
     const poi = context.nearestPoi(),surface=context.authoredSurface(context.player.x,context.player.z,context.player.groundY),place=context.currentPlace(surface);
     if(context.visitConnectionRevision!==context.spatialRevision){context.visitConnections=context.fittedConnections({entrancesOnly:true});context.visitConnectionRevision=context.spatialRevision;}
     const visitPosition={x:context.player.x,y:context.player.groundY,z:context.player.z};
-    const arrivals=context.placeBindings.arrivals(visitPosition,{records:context.visitConnections,place,canReach:p=>context.bodyWalk(visitPosition,p,{countProbes:false}).allowed});
+    const arrNow=performance.now();
+    const movingFast=Math.hypot(context.moveVelocity?.x??0,context.moveVelocity?.z??0)>0.25;
+    const grid=movingFast?6:1;
+    const ttl=movingFast?2500:500;
+    const arrKey=`${Math.round(visitPosition.x/grid)}_${Math.round(visitPosition.z/grid)}_${context.spatialRevision}_${place?.objectId??''}`;
+    let arrivals;
+    if(arrKey===cachedArrivalsKey && arrNow-cachedArrivalsAt<ttl){
+      arrivals=cachedArrivals;
+    }else{
+      arrivals=context.placeBindings.arrivals(visitPosition,{records:context.visitConnections,place,canReach:p=>context.bodyWalk(visitPosition,p,{countProbes:false}).allowed});
+      cachedArrivalsKey=arrKey;
+      cachedArrivalsAt=arrNow;
+      cachedArrivals=arrivals;
+    }
     const visitTargets=context.placeBindings.publicDestinations(visitPosition,{records:context.visitConnections});
     for(const area of context.SCENIC_DATA.areas){const target=context.scenicDestination({id:area.poiId},visitPosition,context.placeBindings);if(target)visitTargets[area.poiId]={world:target.world,pointRole:target.role,objectId:area.objectId,connectionId:target.connectionId,public:target.public};}
     return { ...context.getTravelState(), pitch: context.player.pitch, distanceWalked: context.player.distanceWalked,bodyYaw:context.playerMade.root.rotation.y,velocity:{...context.moveVelocity},

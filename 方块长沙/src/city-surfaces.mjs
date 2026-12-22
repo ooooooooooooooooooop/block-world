@@ -50,7 +50,7 @@ function clip(subject,triangle,scratch){
   }
   return result;
 }
-export function computeSmoothGroundNormals(geometry){
+export function* computeSmoothGroundNormalsSteps(geometry,{sliced=true,chunkSize=4096}={}){
   const pos=geometry.attributes.position;
   if(!pos||!pos.count){geometry.computeVertexNormals();return geometry;}
   const vCount=pos.count;
@@ -91,7 +91,9 @@ export function computeSmoothGroundNormals(geometry){
       head[bucket]=slot;
     }
     vertSlot[i]=slot;
+    if(sliced&&i>0&&(i&(chunkSize-1))===0)yield;
   }
+  if(sliced&&vCount>chunkSize)yield;
   for(let i=0;i+2<triCount;i+=3){
     const ia=idxArr?idxArr[i]:(index?index.getX(i):i);
     const ib=idxArr?idxArr[i+1]:(index?index.getX(i+1):i+1);
@@ -112,7 +114,9 @@ export function computeSmoothGroundNormals(geometry){
     sumX[sa]+=nx;sumY[sa]+=ny;sumZ[sa]+=nz;
     sumX[sb]+=nx;sumY[sb]+=ny;sumZ[sb]+=nz;
     sumX[sc]+=nx;sumY[sc]+=ny;sumZ[sc]+=nz;
+    if(sliced&&i>0&&((i/3)&(chunkSize-1))===0)yield;
   }
+  if(sliced&&triCount>chunkSize*3)yield;
   const normals=new Float32Array(vCount*3);
   for(let i=0;i<vCount;i++){
     const slot=vertSlot[i];
@@ -124,11 +128,15 @@ export function computeSmoothGroundNormals(geometry){
     }else{
       normals[base]=0;normals[base+1]=1;normals[base+2]=0;
     }
+    if(sliced&&i>0&&(i&(chunkSize-1))===0)yield;
   }
   geometry.setAttribute('normal',new THREE.BufferAttribute(normals,3));
   return geometry;
 }
-export function* conformGroundGeometrySteps(geometry,entry,sampleGround,offset=.055,{sliced=true,workPerYield=96}={}){
+export function computeSmoothGroundNormals(geometry){
+  return computeSmoothGroundNormalsSteps(geometry,{sliced:false}).next().value;
+}
+export function* conformGroundGeometrySteps(geometry,entry,sampleGround,offset=.055,{sliced=true,workPerYield=12}={}){
   const p=geometry.attributes.position,index=geometry.index,step=entry.terrain.size/(entry.terrain.resolution-1),last=entry.terrain.resolution-2;
   const count=index?.count??p.count,clamp=i=>Math.max(0,Math.min(last,Math.floor(i/step)));
   const capacity=Math.max(256,Math.min(16384,count*3));
@@ -199,7 +207,7 @@ export function* conformGroundGeometrySteps(geometry,entry,sampleGround,offset=.
   // 65535 is reserved for primitive restart in Three's index selection.
   const usedIndices=indices.subarray(0,indexCount);
   result.setIndex(new THREE.BufferAttribute(vertexCount>65535?usedIndices.slice():new Uint16Array(usedIndices),1));
-  computeSmoothGroundNormals(result);geometry.dispose();return result;
+  yield* computeSmoothGroundNormalsSteps(result,{sliced});geometry.dispose();return result;
 }
 export function conformGroundGeometry(geometry,entry,sampleGround,offset=.055){
   return conformGroundGeometrySteps(geometry,entry,sampleGround,offset,{sliced:false}).next().value;
@@ -215,7 +223,7 @@ export function finishedGroundGeometry(positions,indices,entry,sampleGround,open
  return finishedGroundGeometrySteps(positions,indices,entry,sampleGround,openings,offset,{sliced:false}).next().value;
 }
 // Already conformed public-ground skins use the same bounded 3D cutter.
-export function* cutGroundGeometrySteps(g,entry,openings,{rejectFlatFloat32Slivers=false,useOpeningGrid=entry.useOpeningGrid,sliced=true,workPerYield=48}={}){
+export function* cutGroundGeometrySteps(g,entry,openings,{rejectFlatFloat32Slivers=false,useOpeningGrid=entry.useOpeningGrid,sliced=true,workPerYield=16}={}){
  // Fast-path: if no ground opening overlaps this mesh's XZ bounds and sliver
  // rejection is not requested, avoid rebuilding the geometry and recomputing normals.
  if(!rejectFlatFloat32Slivers&&typeof openings?.overlaps==='function'){
@@ -399,14 +407,23 @@ export function createRoadWetness({quality='low', mobile=false}={}){
     uRoadEmitterFacing:{value:Array.from({length:8},()=>new THREE.Vector2())},
   };
   const reflectionMaterials=new Set();
+  const prewarmedVariants=new Map();
+  let prewarmGeometry=null;
+  let prewarmOffscreenTarget=null;
   const color=new THREE.Color();
   const nearest=[];
   const nearestSigns=[];
   let tier=ROAD_REFLECTION_TIERS[quality]??ROAD_REFLECTION_TIERS.low;
   const emitterLimit=()=>tier[mobile?'mobile':'desktop'];
   const signRange=()=>mobile?tier.range:tier.signRange;
+  function clearPrewarmProbes(){
+    for(const probe of prewarmedVariants.values()){
+      probe.material?.dispose?.();
+    }
+    prewarmedVariants.clear();
+  }
   function configureReflection(material){
-    const limit=uniforms.uRainWetness.value>0?emitterLimit():0;
+    const limit=emitterLimit();
     const previous=material.defines.CITY_ROAD_EMITTER_LIMIT;
     if(limit)material.defines.CITY_ROAD_EMITTER_LIMIT=limit;
     else delete material.defines.CITY_ROAD_EMITTER_LIMIT;
@@ -421,6 +438,56 @@ export function createRoadWetness({quality='low', mobile=false}={}){
     }
   }
   return {
+    prewarmStep({renderer=null,camera=null,scene=null}={}){
+      const limit=emitterLimit();
+      if(!limit||!renderer||!camera||typeof renderer.compile!=='function'||reflectionMaterials.size===0)return true;
+      for(const material of reflectionMaterials){
+        const baseKey=typeof material.customProgramCacheKey==='function'?material.customProgramCacheKey():'';
+        const defs=material.defines?Object.entries(material.defines).filter(([k])=>k!=='CITY_ROAD_EMITTER_LIMIT').sort(([a],[b])=>a.localeCompare(b)).map(([k,v])=>`${k}=${v}`).join(','):'';
+        const variantKey=`${material.type}|${baseKey}|${defs}|map=${Boolean(material.map)}|vc=${Boolean(material.vertexColors)}|t=${Boolean(material.transparent)}|s=${material.side}|L=${limit}`;
+        if(prewarmedVariants.has(variantKey))continue;
+        if(!prewarmGeometry){
+          prewarmGeometry=new THREE.BufferGeometry().setFromPoints([
+            new THREE.Vector3(0,0,0),new THREE.Vector3(1,0,0),new THREE.Vector3(0,0,1),
+          ]);
+          prewarmGeometry.setAttribute('normal',new THREE.Float32BufferAttribute([0,1,0,0,1,0,0,1,0],3));
+          prewarmGeometry.setAttribute('uv',new THREE.Float32BufferAttribute([0,0,1,0,0,1],2));
+          prewarmGeometry.setAttribute('color',new THREE.Float32BufferAttribute([1,1,1,1,1,1,1,1,1],3));
+        }
+        const cloned=material.clone();
+        cloned.defines={...(material.defines??{}),CITY_ROAD_EMITTER_LIMIT:limit};
+        cloned.onBeforeCompile=material.onBeforeCompile;
+        cloned.customProgramCacheKey=material.customProgramCacheKey;
+        const probe=new THREE.Mesh(prewarmGeometry,cloned);
+        probe.frustumCulled=false;
+        probe.receiveShadow=true;
+        const prevTarget=renderer.getRenderTarget?.()??null;
+        try{
+          renderer.compile(probe,camera,scene??undefined);
+          if(typeof renderer.setRenderTarget==='function'){
+            prewarmOffscreenTarget??=new THREE.WebGLRenderTarget(1,1,{type:THREE.HalfFloatType,depthBuffer:false});
+            renderer.setRenderTarget(prewarmOffscreenTarget);
+            renderer.compile(probe,camera,scene??undefined);
+          }
+        }catch{
+          // ignore headless/mock renderer compile errors
+        }finally{
+          if(prewarmOffscreenTarget){
+            try{renderer.setRenderTarget?.(prevTarget);}catch{}
+          }
+        }
+        prewarmedVariants.set(variantKey,probe);
+        return false;
+      }
+      return true;
+    },
+    disposePrewarm(){
+      clearPrewarmProbes();
+      prewarmGeometry?.dispose?.();
+      prewarmGeometry=null;
+      prewarmOffscreenTarget?.dispose?.();
+      prewarmOffscreenTarget=null;
+    },
     setWeather(mode){
       const previousWet=uniforms.uRainWetness.value>0;
       uniforms.uRainWetness.value=Number(mode==='rain');

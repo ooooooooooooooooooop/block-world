@@ -6,11 +6,31 @@ import { createVehicleModel as buildVehicleModel } from './vehicle-models.mjs';
 const TICK = 1 / 60;
 const DISPATCH_TICKS = 36;
 const BOARDING_TICKS = 48;
+const STALL_THRESHOLD_SECONDS = 1.5;
 const HAIL_ROADS = new Set(['avenue', 'street']);
 const fail = code => ({ ok: false, code });
 const horizontalDistance = (from, to) => Math.hypot(to.x - from.x, to.z - from.z);
 const validPoint = point => Number.isFinite(point?.x) && Number.isFinite(point?.z) &&
   (point.y === undefined || Number.isFinite(point.y));
+
+function polylineLength(points) {
+  if (!Array.isArray(points) || points.length < 2) return 0;
+  let total = 0;
+  for (let i = 1; i < points.length; i += 1) {
+    total += horizontalDistance(points[i - 1], points[i]);
+  }
+  return total;
+}
+
+function remainingPathMeters(points, currentPos, nextIdx) {
+  if (!Array.isArray(points) || !points.length || !currentPos) return 0;
+  if (nextIdx >= points.length) return 0;
+  let total = horizontalDistance(currentPos, points[nextIdx]);
+  for (let i = nextIdx + 1; i < points.length; i += 1) {
+    total += horizontalDistance(points[i - 1], points[i]);
+  }
+  return total;
+}
 
 function roadPoints(route) {
   const points = route?.points ?? route;
@@ -46,14 +66,113 @@ export function createTaxiRideSession({ scene, createVehicleModel = buildVehicle
   let elapsed = 0, phaseTicks = 0;
   let tier, hour, spec, model, position, yaw, passengerRoute, path, nextPoint, rideId;
   let distanceMeters = 0, pickupMeters = 0, fareYuan = 0;
+  let pickupTotalMeters = 0, tripTotalMeters = 0;
+  let walkRemainderMeters = 0, dropoffLabel = null;
+  let currentSpeedMps = 0, smoothedSpeedMps = 0;
+  let stalledSeconds = 0, stalled = false;
   let seat, pullingOver = false, pullOverEstimated = false, disposed = false;
-  let receipt, pendingSettlement, settlementError;
+  let receipt, pendingSettlement, settlementError, settlementCount = 0;
+
+  function computeProgressState() {
+    if (status === 'idle') {
+      return {
+        totalMeters: 0,
+        traveledMeters: 0,
+        remainingMeters: 0,
+        progressRatio: 0,
+        etaSeconds: null,
+        etaStatus: 'idle',
+      };
+    }
+    if (status === 'cancelled') {
+      return {
+        totalMeters: Math.round(tripTotalMeters * 10) / 10,
+        traveledMeters: Math.round(distanceMeters * 10) / 10,
+        remainingMeters: Math.round(Math.max(0, tripTotalMeters - distanceMeters) * 10) / 10,
+        progressRatio: tripTotalMeters > 0 ? Math.min(1, distanceMeters / tripTotalMeters) : 0,
+        etaSeconds: null,
+        etaStatus: 'cancelled',
+      };
+    }
+    if (status === 'settled' || receipt) {
+      const doneMeters = Math.round(distanceMeters * 10) / 10;
+      return {
+        totalMeters: doneMeters,
+        traveledMeters: doneMeters,
+        remainingMeters: 0,
+        progressRatio: 1,
+        etaSeconds: 0,
+        etaStatus: 'arrived',
+      };
+    }
+    if (status === 'dispatching') {
+      const rem = Math.round(pickupTotalMeters * 10) / 10;
+      const eta = pickupTotalMeters > 0 ? Math.ceil(pickupTotalMeters / 8 + phaseTicks * TICK) : Math.ceil(phaseTicks * TICK);
+      return {
+        totalMeters: rem,
+        traveledMeters: 0,
+        remainingMeters: rem,
+        progressRatio: 0,
+        etaSeconds: eta,
+        etaStatus: 'waiting',
+      };
+    }
+    if (status === 'arriving') {
+      const remRaw = remainingPathMeters(path, position, nextPoint);
+      const totalRaw = pickupMeters + remRaw;
+      const ratio = totalRaw > 0 ? Math.max(0, Math.min(1, pickupMeters / totalRaw)) : 0;
+      const effectiveSpeed = smoothedSpeedMps > 0.5 ? smoothedSpeedMps : 8;
+      const eta = stalled ? null : (remRaw <= 0 ? 0 : Math.max(1, Math.ceil(remRaw / effectiveSpeed)));
+      return {
+        totalMeters: Math.round(totalRaw * 10) / 10,
+        traveledMeters: Math.round(pickupMeters * 10) / 10,
+        remainingMeters: Math.round(remRaw * 10) / 10,
+        progressRatio: Math.round(ratio * 10000) / 10000,
+        etaSeconds: eta,
+        etaStatus: stalled ? 'stalled' : 'moving',
+      };
+    }
+    if (status === 'boarding') {
+      const total = Math.round(tripTotalMeters * 10) / 10;
+      return {
+        totalMeters: total,
+        traveledMeters: 0,
+        remainingMeters: total,
+        progressRatio: 0,
+        etaSeconds: null,
+        etaStatus: 'waiting',
+      };
+    }
+    // status === 'riding'
+    const remRaw = remainingPathMeters(path, position, nextPoint);
+    const totalRaw = distanceMeters + remRaw;
+    const ratio = totalRaw > 0 ? Math.max(0, Math.min(1, distanceMeters / totalRaw)) : 0;
+    const nominalSpeed = pullingOver ? 4 : (spec?.dynamics?.cruiseSpeed ?? 10);
+    const effectiveSpeed = smoothedSpeedMps > 0.5 ? smoothedSpeedMps : nominalSpeed;
+    const eta = stalled ? null : (remRaw <= 0 ? 0 : Math.max(1, Math.ceil(remRaw / effectiveSpeed)));
+    return {
+      totalMeters: Math.round(totalRaw * 10) / 10,
+      traveledMeters: Math.round(distanceMeters * 10) / 10,
+      remainingMeters: Math.round(remRaw * 10) / 10,
+      progressRatio: Math.round(ratio * 10000) / 10000,
+      etaSeconds: eta,
+      etaStatus: stalled ? 'stalled' : 'moving',
+    };
+  }
 
   function snapshot() {
+    const progress = computeProgressState();
     return {
       status, tier, vehicleId: spec?.id, position: position && { ...position }, yaw,
       distanceKm: distanceMeters / 1000, fareYuan, pullingOver, pullOverEstimated,
       settlement: receipt, settlementError,
+      ...progress,
+      stalled,
+      stalledSeconds: Math.round(stalledSeconds * 100) / 100,
+      speedMps: Math.round(currentSpeedMps * 100) / 100,
+      walkRemainderMeters,
+      dropoffLabel,
+      settlementCount,
     };
   }
 
@@ -63,7 +182,8 @@ export function createTaxiRideSession({ scene, createVehicleModel = buildVehicle
   }
 
   function requestRide({ method, tier: requestedTier = method === 'hail' ? 'taxi' : 'economy',
-    hour: localHour, balance, pickupRoute, rideRoute, roadClass, seat: requestedSeat = 'rear' } = {}) {
+    hour: localHour, balance, pickupRoute, rideRoute, roadClass, seat: requestedSeat = 'rear',
+    walkRemainderMeters: requestedWalkRemainder = 0, dropoffLabel: requestedDropoffLabel = null } = {}) {
     if (disposed || status !== 'idle') return fail('TAXI_RIDE_ACTIVE');
     if (!Object.hasOwn(TAXI_TIERS, requestedTier) ||
         (method !== undefined && method !== (requestedTier === 'taxi' ? 'hail' : 'app'))) {
@@ -89,6 +209,18 @@ export function createTaxiRideSession({ scene, createVehicleModel = buildVehicle
     hour = localHour;
     seat = requestedSeat;
     passengerRoute = trip;
+    pickupTotalMeters = polylineLength(approach);
+    tripTotalMeters = polylineLength(trip);
+    walkRemainderMeters = Number.isFinite(requestedWalkRemainder) && requestedWalkRemainder > 0
+      ? Math.round(requestedWalkRemainder * 10) / 10
+      : 0;
+    dropoffLabel = typeof requestedDropoffLabel === 'string' && requestedDropoffLabel.trim()
+      ? requestedDropoffLabel.trim()
+      : null;
+    currentSpeedMps = 0;
+    smoothedSpeedMps = 0;
+    stalledSeconds = 0;
+    stalled = false;
     position = approach[0];
     yaw = yawTo(position, approach[1]);
     setPath(approach);
@@ -102,7 +234,12 @@ export function createTaxiRideSession({ scene, createVehicleModel = buildVehicle
   function board() {
     if (status !== 'boarding') return fail('TAXI_NOT_BOARDING');
     passengerRoute[0] = position;
+    tripTotalMeters = polylineLength(passengerRoute);
     setPath(passengerRoute);
+    currentSpeedMps = 0;
+    smoothedSpeedMps = 0;
+    stalledSeconds = 0;
+    stalled = false;
     status = 'riding';
     fareYuan = quoteTaxiFare({ distanceMeters, hour, tier });
     return { ok: true, ride: snapshot() };
@@ -143,7 +280,7 @@ export function createTaxiRideSession({ scene, createVehicleModel = buildVehicle
   }
 
   function settle() {
-    if (status === 'settled') return Promise.resolve({ ok: true, settlement: receipt });
+    if (status === 'settled' || settlementCount > 0) return Promise.resolve({ ok: true, settlement: receipt });
     if (pendingSettlement) return pendingSettlement;
     if (!receipt) return Promise.resolve(fail('TAXI_NOT_ARRIVED'));
     settlementError = undefined;
@@ -153,7 +290,11 @@ export function createTaxiRideSession({ scene, createVehicleModel = buildVehicle
         settlementError = result?.code ?? 'TAXI_DEBIT_FAILED';
         return fail(settlementError);
       }
+      settlementCount = 1;
       status = 'settled';
+      currentSpeedMps = 0;
+      stalled = false;
+      stalledSeconds = 0;
       removeVehicle();
       return { ok: true, settlement: receipt };
     }).catch(() => {
@@ -169,37 +310,71 @@ export function createTaxiRideSession({ scene, createVehicleModel = buildVehicle
     return settle();
   }
 
-  function tick() {
+  function recordMotion(traveled) {
+    if (traveled > 1e-4) {
+      const instantSpeed = traveled / TICK;
+      currentSpeedMps = instantSpeed;
+      smoothedSpeedMps = smoothedSpeedMps > 0
+        ? smoothedSpeedMps * 0.85 + instantSpeed * 0.15
+        : instantSpeed;
+      stalledSeconds = 0;
+      stalled = false;
+    } else {
+      currentSpeedMps = 0;
+      stalledSeconds += TICK;
+      if (stalledSeconds >= STALL_THRESHOLD_SECONDS) {
+        stalled = true;
+      }
+    }
+  }
+
+  function tick(motionOptions) {
+    const blocked = Boolean(motionOptions?.blocked);
+    const speedScale = Number.isFinite(motionOptions?.speedScale)
+      ? Math.max(0, Math.min(2, motionOptions.speedScale))
+      : 1;
     switch (status) {
       case 'dispatching':
         if (--phaseTicks === 0) status = 'arriving';
         break;
-      case 'arriving':
-        pickupMeters += advance(8, pickupMeters);
+      case 'arriving': {
+        const effectiveSpeed = blocked ? 0 : 8 * speedScale;
+        const moved = advance(effectiveSpeed, pickupMeters);
+        pickupMeters += moved;
+        recordMotion(moved);
         if (nextPoint === path.length) {
+          currentSpeedMps = 0;
+          stalledSeconds = 0;
+          stalled = false;
           status = 'boarding';
           phaseTicks = BOARDING_TICKS;
         }
         break;
+      }
       case 'boarding':
         if (--phaseTicks === 0) board();
         break;
-      case 'riding':
-        distanceMeters += advance(pullingOver ? 4 : spec.dynamics.cruiseSpeed, pickupMeters + distanceMeters);
+      case 'riding': {
+        const baseSpeed = pullingOver ? 4 : spec.dynamics.cruiseSpeed;
+        const effectiveSpeed = blocked ? 0 : baseSpeed * speedScale;
+        const moved = advance(effectiveSpeed, pickupMeters + distanceMeters);
+        distanceMeters += moved;
+        recordMotion(moved);
         fareYuan = quoteTaxiFare({ distanceMeters: Math.round(distanceMeters * 1e6) / 1e6, hour, tier });
         if (nextPoint === path.length) finish();
         break;
+      }
     }
   }
 
   // dt is elapsed seconds from the host simulation. No independent frame loop.
-  function step(dt) {
+  function step(dt, motionOptions) {
     if (!Number.isFinite(dt) || dt < 0) throw new RangeError('Invalid taxi time step');
     if (disposed || status === 'idle' || status === 'cancelled' || receipt) return snapshot();
     elapsed += dt;
     while (elapsed >= TICK - 1e-12 && !receipt) {
       elapsed -= TICK;
-      tick();
+      tick(motionOptions);
     }
     return snapshot();
   }

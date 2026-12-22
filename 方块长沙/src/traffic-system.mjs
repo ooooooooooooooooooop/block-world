@@ -333,6 +333,39 @@ function lanePiecesBetween(lane, lo, hi) {
   return covering;
 }
 
+export function computeBrakingDistance(speed, decel = 3.0) {
+  const v = Number.isFinite(speed) ? Math.max(0, speed) : 0;
+  const a = Number.isFinite(decel) && decel > 0.1 ? decel : 3.0;
+  return (v * v) / (2 * a);
+}
+
+export function predictVehicleOccupancy(vehicle, horizonSec = 1.2, decel = 3.0) {
+  if (!vehicle || ![vehicle.x, vehicle.z, vehicle.yaw, vehicle.halfLength, vehicle.halfWidth].every(Number.isFinite)) {
+    return null;
+  }
+  const speed = Number.isFinite(vehicle.speed) ? Math.max(0, vehicle.speed) : 0;
+  const horizon = Number.isFinite(horizonSec) ? Math.max(0, horizonSec) : 1.2;
+  const brakingDistance = computeBrakingDistance(speed, decel);
+  const forwardReach = speed > 0.15 ? Math.max(speed * horizon, brakingDistance) : 0;
+  const sin = Math.sin(vehicle.yaw), cos = Math.cos(vehicle.yaw);
+  const centerShift = forwardReach * 0.5;
+  return {
+    x: vehicle.x + sin * centerShift,
+    z: vehicle.z + cos * centerShift,
+    y: vehicle.y,
+    roadY: vehicle.roadY ?? vehicle.y,
+    grade: vehicle.grade ?? 0,
+    yaw: vehicle.yaw,
+    halfLength: vehicle.halfLength + centerShift,
+    halfWidth: vehicle.halfWidth,
+    minY: vehicle.minY,
+    maxY: vehicle.maxY,
+    speed,
+    brakingDistance,
+    forwardReach,
+  };
+}
+
 export function vehicleObstaclePenetration(vehicle, x, z, y, radius = ACTOR_BODY.radius) {
   if (!vehicle || ![x, z, y, radius].every(Number.isFinite) || radius < 0) return 0;
   if (!(vehicle.minY < y + ACTOR_BODY.height && vehicle.maxY > y)) return 0;
@@ -371,24 +404,61 @@ function vehicleFootprintsOverlap(a, b, margin = 0.5) {
   return true;
 }
 
+function checkPedestrianSample(a, b, dx, dz, lengthSquared, s, direction, halfLength, halfWidth, actor, ax, az, extraClearance, room) {
+  const t = THREE.MathUtils.clamp(((ax - a.x) * dx + (az - a.z) * dz) / lengthSquared, 0, 1);
+  const progress = (lerp(a.s, b.s, t) - s) * direction;
+  if (progress < -halfLength - actor.radius || progress > YIELD_LOOKAHEAD) return room;
+  if (Math.abs(actor.y - lerp(a.y, b.y, t)) > SAME_LEVEL_TOLERANCE) return room;
+  const range = halfWidth + actor.radius + .5;
+  const px = lerp(a.x, b.x, t), pz = lerp(a.z, b.z, t);
+  const ex = ax - px, ez = az - pz;
+  if (ex * ex + ez * ez > range * range) return room;
+  const clearance = YIELD_CLEARANCE + extraClearance;
+  const candidate = Math.max(0, progress - halfLength - actor.radius - clearance);
+  return candidate < room ? candidate : room;
+}
+
 function pedestrianRoom(lane, s, {halfLength,halfWidth}, actors) {
-  if (!actors.length) return Infinity;
+  const actorCount = actors.length;
+  if (!actorCount) return Infinity;
   const { direction } = lane;
   const rear = s - direction * (halfLength + 2);
   const ahead = s + direction * YIELD_LOOKAHEAD;
+  const pieces = lanePiecesBetween(lane, Math.min(rear, ahead), Math.max(rear, ahead));
+  const pieceCount = pieces.length;
+  if (!pieceCount) return Infinity;
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  for (let i = 0; i < pieceCount; i++) {
+    const { start: a, end: b } = pieces[i];
+    if (a.x < minX) minX = a.x;
+    if (a.x > maxX) maxX = a.x;
+    if (b.x < minX) minX = b.x;
+    if (b.x > maxX) maxX = b.x;
+    if (a.z < minZ) minZ = a.z;
+    if (a.z > maxZ) maxZ = a.z;
+    if (b.z < minZ) minZ = b.z;
+    if (b.z > maxZ) maxZ = b.z;
+  }
+  const pad = halfWidth + 4.0;
+  minX -= pad; maxX += pad; minZ -= pad; maxZ += pad;
   let room = Infinity;
-  for (const piece of lanePiecesBetween(lane, Math.min(rear,ahead), Math.max(rear,ahead))) {
-    const { start:a, end:b } = piece, dx=b.x-a.x, dz=b.z-a.z;
-    const lengthSquared=dx*dx+dz*dz;
-    if (!lengthSquared) continue;
-    for (const actor of actors) {
-      const t=THREE.MathUtils.clamp(((actor.x-a.x)*dx+(actor.z-a.z)*dz)/lengthSquared,0,1);
-      const progress=(lerp(a.s,b.s,t)-s)*direction;
-      if (progress < -halfLength-actor.radius || progress > YIELD_LOOKAHEAD) continue;
-      if (Math.abs(actor.y-lerp(a.y,b.y,t)) > SAME_LEVEL_TOLERANCE) continue;
-      const range=halfWidth+actor.radius+.45;
-      if ((actor.x-lerp(a.x,b.x,t))**2+(actor.z-lerp(a.z,b.z,t))**2 > range**2) continue;
-      room=Math.min(room,Math.max(0,progress-halfLength-actor.radius-YIELD_CLEARANCE));
+  for (let ai = 0; ai < actorCount; ai++) {
+    const actor = actors[ai];
+    const ax = actor.x, az = actor.z;
+    const hasVel = Number.isFinite(actor.vx) && Number.isFinite(actor.vz) && (actor.vx * actor.vx + actor.vz * actor.vz > 0.0625);
+    const velPad = hasVel ? 3.5 : 0;
+    if (ax < minX - velPad || ax > maxX + velPad || az < minZ - velPad || az > maxZ + velPad) continue;
+    for (let pi = 0; pi < pieceCount; pi++) {
+      const piece = pieces[pi];
+      const { start: a, end: b } = piece;
+      const dx = b.x - a.x, dz = b.z - a.z;
+      const lengthSquared = dx * dx + dz * dz;
+      if (!lengthSquared) continue;
+      room = checkPedestrianSample(a, b, dx, dz, lengthSquared, s, direction, halfLength, halfWidth, actor, ax, az, 0.35, room);
+      if (hasVel) {
+        room = checkPedestrianSample(a, b, dx, dz, lengthSquared, s, direction, halfLength, halfWidth, actor, ax + actor.vx * 0.7, az + actor.vz * 0.7, 0.15, room);
+      }
+      if (room === 0) return 0;
     }
   }
   return room;
@@ -837,10 +907,12 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
           }
         }
         const actorRoom=yieldActors?pedestrianRoom(lane,car.s,VEHICLE_BOUNDS[car.type],yieldActors):Infinity;
-        const yielding=Number.isFinite(actorRoom)&&actorRoom<=room&&actorRoom<CRUISE_SPEED**2/6;
+        const brakingDist=computeBrakingDistance(car.speed,3.0);
+        const yielding=Number.isFinite(actorRoom)&&actorRoom<=room&&actorRoom<Math.max(CRUISE_SPEED**2/6,brakingDist+2.0);
         room=Math.min(room,actorRoom);
         const target=Math.min(CRUISE_SPEED,Math.sqrt(2*3*room));
-        const speed=THREE.MathUtils.clamp(target,car.speed-4*elapsed,car.speed+2*elapsed);
+        const maxDecel=yielding?5.5:4.0;
+        const speed=THREE.MathUtils.clamp(target,car.speed-maxDecel*elapsed,car.speed+2*elapsed);
         const travel=Math.min(room,(car.speed+speed)*.5*elapsed);
         car.speed=travel>=room?0:speed;
         car.s+=direction*travel;
@@ -1031,6 +1103,29 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
           Math.hypot(Math.max(0,Math.abs(forward)-vehicle.halfLength),Math.max(0,Math.abs(side)-vehicle.halfWidth))<=radius;
       }).map(vehicle=>({...vehicle}));
     },
+    queryPredictedVehicleObstacles(x, z, y, radius, horizonSec = 1.2) {
+      if (![x, z, y, radius].every(Number.isFinite) || radius < 0) return [];
+      const hits = [];
+      for (const vehicle of audible) {
+        const predicted = predictVehicleOccupancy(vehicle, horizonSec, 3.0);
+        if (!predicted) continue;
+        const dx = x - predicted.x, dz = z - predicted.z;
+        const sin = Math.sin(predicted.yaw), cos = Math.cos(predicted.yaw);
+        const forward = dx * sin + dz * cos, side = dx * cos - dz * sin;
+        const deckY = predicted.roadY + predicted.grade * THREE.MathUtils.clamp(forward, -predicted.halfLength, predicted.halfLength);
+        if (Math.abs(y - deckY) > SAME_LEVEL_TOLERANCE) continue;
+        const clearance = Math.hypot(Math.max(0, Math.abs(forward) - predicted.halfLength), Math.max(0, Math.abs(side) - predicted.halfWidth));
+        if (clearance <= radius) {
+          hits.push({
+            ...vehicle,
+            brakingDistance: predicted.brakingDistance,
+            predictedForwardReach: predicted.forwardReach,
+            corridorClearance: clearance,
+          });
+        }
+      }
+      return hits;
+    },
     vehiclePenetrationAt(x,z,y,radius=ACTOR_BODY.radius) {
       if (![x,z,y,radius].every(Number.isFinite)||radius<0) return 0;
       let maxPenetration = 0;
@@ -1072,7 +1167,11 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
       if (disposed||!enabled) return;
       if (options?.yieldActors||yieldActors) {
         yieldActors=(options?.yieldActors??[]).filter(actor=>[actor.x,actor.y,actor.z].every(Number.isFinite))
-          .map(({x,y,z,radius})=>({x,y,z,radius:Number.isFinite(radius)&&radius>0?radius:ACTOR_BODY.radius}));
+          .map(({x,y,z,radius,vx,vz})=>({
+            x,y,z,
+            radius:Number.isFinite(radius)&&radius>0?radius:ACTOR_BODY.radius,
+            ...(Number.isFinite(vx)&&Number.isFinite(vz)?{vx,vz}:{}),
+          }));
       }
       if (Number.isFinite(dt)&&dt>0) time+=dt;
     },

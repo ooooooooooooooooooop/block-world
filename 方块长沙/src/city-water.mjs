@@ -522,7 +522,7 @@ export function createCityWater({ material, quality = 'medium', rippleParent = n
   let mode = 'day';
   let weather = 'clear';
   let continuous = false;
-  const rainLayers = () => (!continuous && weather !== 'rain') || currentQuality === 'low' ? 0 : config.waveLayers >= 3 ? 2 : 1;
+  const rainLayers = () => currentQuality === 'low' ? 0 : config.waveLayers >= 3 ? 2 : 1;
   let disposed = false;
 
   const uniforms = {

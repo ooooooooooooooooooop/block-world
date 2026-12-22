@@ -295,7 +295,7 @@ export function streetPlayControls(state){
   let line=localizedText(state.line);
   const {spot,candidate,food,river,held,order,toy}=state;
   if(state.venue){
-    const {venue,inside,station,atExit,counterHint}=state.venue;
+    const {venue,inside,station,atExit,counterHint,counterDistance,counterDirection,allowIndependentExit,conflictActions}=state.venue;
     line=t(venue.name);
     if(!inside)add('venue-enter',t('进店'),{key:true,value:venue.portalId});
     else{
@@ -309,9 +309,23 @@ export function streetPlayControls(state){
             : (isTeaCounterVenue?localizedPack('点单','Order'):t('柜台服务'));
         add('venue-service',serviceLabel,{key:true,value:station.id});
       }
-      if(atExit)add('venue-exit',t('出门'),{key:!station});
-      if(!station&&counterHint===true){
-        line=localizedPack('前方茶饮柜台 · 靠近点单','Tea counter ahead · Walk closer to order');
+      if(atExit||allowIndependentExit===true){
+        add('venue-exit',t('出门'),{key:Boolean(atExit&&!station),value:venue?.portalId});
+      }
+      if(Array.isArray(conflictActions)){
+        for(const alt of conflictActions){
+          if(!alt?.action||buttons.some(b=>b.action===alt.action&&(b.value??'')===(alt.value??'')))continue;
+          add(alt.action,t(alt.label||alt.action),{key:false,value:alt.value});
+        }
+      }
+      if(!station&&(counterHint===true||Number.isFinite(counterDistance))){
+        const dirPrefix=counterDirection?`${t(counterDirection)}`:t('前方');
+        const distPart=Number.isFinite(counterDistance)&&counterDistance>0
+          ? ` · ${localizedPack(`约 ${Math.max(1,Math.round(counterDistance))} 米`,`~${Math.max(1,Math.round(counterDistance))} m`)}`
+          : '';
+        line=isTeaCounterVenue
+          ? `${dirPrefix}${localizedPack('茶饮柜台',' tea counter')}${distPart} · ${localizedPack('靠近点单','Walk closer to order')}`
+          : `${dirPrefix}${localizedPack('服务柜台',' service counter')}${distPart} · ${localizedPack('靠近办理','Walk closer')}`;
       }else if(!station&&!atExit){
         line='';
       }
@@ -512,6 +526,364 @@ export function itineraryFinale(receipt,data,scores) {
 
 const weatherName = weather => t({clear:'晴天',mist:'薄雾',rain:'小雨'}[weather] ?? '晴天');
 
+export function formatTimeOfDayCopy(hour, locale = getLocale()) {
+  const isEn = String(locale).startsWith('en');
+  const h = Number.isFinite(hour) ? ((hour % 24) + 24) % 24 : 12;
+  if (h >= 5 && h < 9.5) return isEn ? 'Morning light' : '晨光';
+  if (h >= 9.5 && h < 16.5) return isEn ? 'Daylight' : '日光';
+  if (h >= 16.5 && h < 19.5) return isEn ? 'Dusk' : '暮色';
+  return isEn ? 'Night' : '夜色';
+}
+
+export function replaceMorningLightCopy(text, hour, locale = getLocale()) {
+  if (typeof text !== 'string' || !text) return '';
+  const band = formatTimeOfDayCopy(hour, locale);
+  return text.replace(/晨光/g, band).replace(/\bMorning light\b/gi, band);
+}
+
+export function createClockMinuteSubscription() {
+  let lastMinuteKey = null;
+  let lastSnapshot = null;
+  const listeners = new Set();
+
+  function publish(clock) {
+    const hour = Number.isFinite(clock?.hour) ? ((clock.hour % 24) + 24) % 24 : null;
+    const minuteOfDay = hour !== null ? Math.floor(hour * 60 + 1e-6) : null;
+    const weather = clock?.weather ?? 'clear';
+    const key = `${minuteOfDay ?? 'none'}|${weather}|${clock?.phase ?? ''}|${clock?.time ?? ''}`;
+    const formatted = hour !== null ? formatClockHour(hour) : '';
+    const snapshot = Object.freeze({
+      hour,
+      minuteOfDay,
+      formatted,
+      weather,
+      phase: clock?.phase ?? '',
+      time: clock?.time ?? 'day',
+      lightCopy: formatTimeOfDayCopy(hour ?? 12),
+    });
+    if (key === lastMinuteKey && lastSnapshot) return { changed: false, snapshot: lastSnapshot };
+    lastMinuteKey = key;
+    lastSnapshot = snapshot;
+    for (const listener of listeners) {
+      try { listener(snapshot); } catch {}
+    }
+    return { changed: true, snapshot };
+  }
+
+  return {
+    subscribe(listener) {
+      if (typeof listener !== 'function') return () => {};
+      listeners.add(listener);
+      if (lastSnapshot) {
+        try { listener(lastSnapshot); } catch {}
+      }
+      return () => { listeners.delete(listener); };
+    },
+    publish,
+    getSnapshot: () => lastSnapshot,
+  };
+}
+
+export function syncOverlayLocationCapsule(doc, overlayActive) {
+  const hide = Boolean(overlayActive);
+  for (const id of ['topbar', 'arrival-banner', 'building-plate']) {
+    const el = doc?.getElementById?.(id);
+    if (!el?.dataset) continue;
+    if (hide) {
+      el.dataset.overlayHidden = 'true';
+      el.setAttribute?.('aria-hidden', 'true');
+    } else if (el.dataset.overlayHidden === 'true') {
+      delete el.dataset.overlayHidden;
+      el.removeAttribute?.('aria-hidden');
+    }
+  }
+}
+
+export function deduplicateFriendsEntries(doc) {
+  if (!doc?.querySelectorAll) return 0;
+  const entries = [...doc.querySelectorAll('[data-life-entry="friends"], #friends-button')];
+  const unique = [...new Set(entries)];
+  if (unique.length <= 1) return 0;
+  let hiddenCount = 0;
+  for (let i = 1; i < unique.length; i += 1) {
+    unique[i].hidden = true;
+    if (unique[i].dataset) unique[i].dataset.dedupedEntry = 'true';
+    hiddenCount += 1;
+  }
+  return hiddenCount;
+}
+
+export function ensureWalkHintDismissible(doc) {
+  const hint = doc?.getElementById?.('walk-hint');
+  if (!hint) return false;
+  if (hint.dataset?.dismissed === 'true') {
+    hint.hidden = true;
+    return true;
+  }
+  if (!hint.querySelector?.('[data-dismiss-walk-hint]') && typeof doc.createElement === 'function') {
+    const btn = doc.createElement('button');
+    btn.type = 'button';
+    btn.className = 'walk-hint-close';
+    btn.dataset.dismissWalkHint = 'true';
+    btn.setAttribute('aria-label', t('关闭快捷键提示'));
+    btn.textContent = '×';
+    btn.onclick = () => {
+      if (hint.dataset) hint.dataset.dismissed = 'true';
+      hint.hidden = true;
+    };
+    hint.append?.(btn);
+  }
+  return true;
+}
+
+export function syncPhoneMovementPauseHint(doc, phoneOpen) {
+  const shell = doc?.getElementById?.('smartphone-shell');
+  if (!shell) return null;
+  let hint = shell.querySelector?.('[data-phone-pause-hint]');
+  if (!hint && typeof doc.createElement === 'function') {
+    hint = doc.createElement('p');
+    hint.className = 'phone-pause-hint';
+    hint.dataset.phonePauseHint = 'true';
+    hint.setAttribute('role', 'note');
+    const screen = shell.querySelector?.('.phone-screen') ?? shell;
+    const status = screen.querySelector?.('.phone-status');
+    if (status?.insertAdjacentElement) status.insertAdjacentElement('afterend', hint);
+    else screen.prepend?.(hint);
+  }
+  if (hint) {
+    hint.hidden = !phoneOpen;
+    const text = localizedPack('打开手机时已暂停移动 · 关闭后继续', 'Movement paused while phone is open');
+    if (hint.textContent !== text) hint.textContent = text;
+  }
+  return hint ?? null;
+}
+
+export function formatDistrictAndBuildingLabel({ place = null, arrivals = null, nearest = null, nearestPoi = null, nearbyBuilding = null, districtName = '' } = {}) {
+  if (place?.name) {
+    return `${t(place.name)}${place.level ? ' · ' + t(place.level) : ''}`;
+  }
+  const cleanDistrict = typeof districtName === 'string' && districtName.trim() ? districtName.trim() : '';
+  const cleanBuilding = typeof nearbyBuilding?.name === 'string' && nearbyBuilding.name.trim()
+    ? nearbyBuilding.name.trim()
+    : (typeof nearbyBuilding?.title === 'string' && nearbyBuilding.title.trim() ? nearbyBuilding.title.trim() : '');
+  if (cleanDistrict && cleanBuilding && cleanBuilding !== cleanDistrict) {
+    return `${t(cleanDistrict)} · ${t(cleanBuilding)}`;
+  }
+  if (arrivals?.length) return t(arrivals[0].name);
+  if (nearest && nearestPoi?.distance < 350) {
+    if (cleanBuilding && cleanBuilding !== nearest.name) {
+      return `${t(nearest.name)} · ${t(cleanBuilding)}`;
+    }
+    return message`${nearest.name}附近`;
+  }
+  if (cleanDistrict) return t(cleanDistrict);
+  return t('长沙街头');
+}
+
+const BRAND_CATEGORY_SUGGESTIONS = Object.freeze([
+  Object.freeze({ pattern: /茶颜|霸王茶姬|喜茶|奈雪|古茗|蜜雪|瑞幸|星巴克|柠季|茶百道|一点点|奶茶|鲜茶|果茶|咖啡|starbucks|luckin|heytea|chagee|sexytea/i, category: 'food', query: '茶饮', labelZh: '茶饮', labelEn: 'Tea & Drinks' }),
+  Object.freeze({ pattern: /笨萝卜|费大厨|文和友|黑色经典|罗记|臭豆腐|糖油粑粑|小龙虾|烧烤|炸串|夜宵/i, category: 'food', query: '小吃', labelZh: '小吃夜市', labelEn: 'Snacks & Night Market' }),
+  Object.freeze({ pattern: /粉|面|嗦粉|公交新村|周记|夏记|杨裕兴|玉楼东|米粉/i, category: 'food', query: '米粉', labelZh: '长沙米粉', labelEn: 'Rice Noodles' }),
+  Object.freeze({ pattern: /地铁|号线|轻轨|磁浮|metro|subway|line\s*[1-6]/i, category: 'transit', query: '地铁', labelZh: '地铁出入口', labelEn: 'Metro Exits' }),
+]);
+
+export function suggestCategoryForBrandQuery(query = '') {
+  const q = String(query ?? '').trim();
+  if (!q) return null;
+  for (const rule of BRAND_CATEGORY_SUGGESTIONS) {
+    if (rule.pattern.test(q)) {
+      return Object.freeze({
+        category: rule.category,
+        suggestedQuery: rule.query,
+        label: localizedPack(rule.labelZh, rule.labelEn),
+      });
+    }
+  }
+  return null;
+}
+
+const MAJOR_TAXI_HUB_PATTERNS = Object.freeze([
+  /坡子街/,
+  /五一广场/,
+  /橘子洲/,
+  /岳麓书院/,
+  /杜甫江阁/,
+  /太平(?:老)?街/,
+]);
+
+export function buildTaxiDestinationList({
+  start = null,
+  route = null,
+  pois = [],
+  minNearbyMeters = 120,
+  maxServiceMeters = 4200,
+  maxNearby = 12,
+  query = '',
+} = {}) {
+  const safePois = Array.isArray(pois) ? pois : [];
+  const hasStart = Number.isFinite(start?.x) && Number.isFinite(start?.z);
+  const distOf = (world) => (hasStart && Number.isFinite(world?.x) && Number.isFinite(world?.z)
+    ? Math.hypot(world.x - start.x, world.z - start.z)
+    : 0);
+  const byId = new Map();
+  const addItem = (item, source) => {
+    if (!item?.world || !Number.isFinite(item.world.x) || !Number.isFinite(item.world.z)) return;
+    const id = String(item.id ?? `${source}:${item.name ?? Math.round(item.world.x)}`);
+    if (byId.has(id)) return;
+    const distanceMeters = distOf(item.world);
+    const outOfServiceRange = distanceMeters > maxServiceMeters;
+    byId.set(id, Object.freeze({
+      id,
+      name: item.name ?? '地图目的地',
+      district: item.district ?? '',
+      world: Object.freeze({ x: item.world.x, y: Number.isFinite(item.world.y) ? item.world.y : 0, z: item.world.z }),
+      source,
+      distanceMeters,
+      outOfServiceRange,
+      outOfRangeReason: outOfServiceRange
+        ? localizedPack(`超出当前打车服务范围（约 ${(distanceMeters / 1000).toFixed(1)} 公里 > ${(maxServiceMeters / 1000).toFixed(1)} 公里）`, `Outside taxi service range (~${(distanceMeters / 1000).toFixed(1)} km)`)
+        : '',
+    }));
+  };
+
+  const mappedWorld = route?.destination?.world ?? route?.requestPoi?.world;
+  if (mappedWorld) {
+    addItem({
+      id: route?.requestPoi?.id ?? route?.poiId ?? 'map-target',
+      name: route?.requestPoi?.name ?? '地图目的地',
+      district: route?.requestPoi?.district ?? '',
+      world: mappedWorld,
+    }, 'map-target');
+  }
+
+  const trimmedQuery = String(query ?? '').trim().toLowerCase();
+  if (trimmedQuery) {
+    const matched = safePois
+      .filter(p => p?.world && [p.name, p.district, p.category, ...(p.aliases ?? [])]
+        .filter(Boolean).some(v => String(v).toLowerCase().includes(trimmedQuery)))
+      .sort((a, b) => distOf(a.world) - distOf(b.world))
+      .slice(0, 20);
+    for (const poi of matched) addItem(poi, 'search');
+    return [...byId.values()];
+  }
+
+  // Merge major commercial hubs & districts so key destinations (坡子街/橘子洲/岳麓书院/五一广场) are always selectable.
+  for (const pattern of MAJOR_TAXI_HUB_PATTERNS) {
+    const hub = safePois.find(p => p?.world && pattern.test(String(p.name ?? '')));
+    if (hub) addItem(hub, 'major-hub');
+  }
+
+  // Merge nearby POIs within [minNearbyMeters, maxServiceMeters], capped at maxNearby.
+  const nearby = safePois
+    .filter(p => p?.world && distOf(p.world) > minNearbyMeters && distOf(p.world) < maxServiceMeters)
+    .sort((a, b) => distOf(a.world) - distOf(b.world))
+    .slice(0, maxNearby);
+  for (const poi of nearby) addItem(poi, 'nearby');
+
+  return [...byId.values()];
+}
+
+export function evaluateTaxiPreflight({
+  position = null,
+  originSnapshot = null,
+  destination = null,
+  pickupRoute = undefined,
+  rideRoute = undefined,
+  balance = null,
+  estimatedFare = null,
+  quoteVersion = 0,
+  expectedQuoteVersion = quoteVersion,
+  checking = false,
+  mobilityMode = 'walk',
+  maxServiceMeters = 4200,
+  hasPendingReceipt = false,
+} = {}) {
+  if (quoteVersion !== expectedQuoteVersion) {
+    return Object.freeze({ status: 'stale', label: '已过期', canRequest: false, discard: true, code: 'TAXI_STALE_QUOTE', reason: '报价版本已更新' });
+  }
+  if (position && originSnapshot
+      && Number.isFinite(position.x) && Number.isFinite(originSnapshot.x)
+      && (Math.hypot(position.x - originSnapshot.x, (position.z ?? 0) - (originSnapshot.z ?? 0)) > 4
+        || Math.abs((position.y ?? 0) - (originSnapshot.y ?? 0)) > 1)) {
+    return Object.freeze({ status: 'stale', label: '位置已变', canRequest: false, discard: true, code: 'TAXI_ORIGIN_MOVED', reason: '位置已变化，丢弃旧预检结果' });
+  }
+  if (checking) {
+    return Object.freeze({ status: 'checking', label: '检查中', canRequest: false, discard: false, code: null, reason: '正在检查接驾道路与路线…' });
+  }
+  if (mobilityMode !== 'walk') {
+    return Object.freeze({ status: 'pickup-unavailable', label: '不可接驾', canRequest: false, discard: false, code: 'TAXI_WALK_REQUIRED', reason: '请先下车再呼叫出租车。' });
+  }
+  if (hasPendingReceipt) {
+    return Object.freeze({ status: 'pickup-unavailable', label: '不可接驾', canRequest: false, discard: false, code: 'TAXI_UNPAID_RECEIPT', reason: '有一笔车费待支付。' });
+  }
+  if (!destination?.world || !Number.isFinite(destination.world.x) || !Number.isFinite(destination.world.z)) {
+    return Object.freeze({ status: 'unreachable', label: '不可达', canRequest: false, discard: false, code: 'INVALID_TAXI_ROUTE', reason: '请选择有效目的地。' });
+  }
+  if (position && Number.isFinite(position.x) && Number.isFinite(position.z)) {
+    const dist = Math.hypot(destination.world.x - position.x, destination.world.z - position.z);
+    if (dist > maxServiceMeters) {
+      return Object.freeze({ status: 'unreachable', label: '不可达', canRequest: false, discard: false, code: 'TAXI_OUT_OF_RANGE', reason: '目的地超出打车服务范围。' });
+    }
+  }
+  if (pickupRoute === null) {
+    return Object.freeze({ status: 'pickup-unavailable', label: '不可接驾', canRequest: false, discard: false, code: 'TAXI_HAIL_ROAD_REQUIRED', reason: '当前位置不在可接驾道路旁，请移步至主路旁。' });
+  }
+  if (rideRoute === null) {
+    return Object.freeze({ status: 'unreachable', label: '不可达', canRequest: false, discard: false, code: 'INVALID_TAXI_ROUTE', reason: '未找到可通车的路线。' });
+  }
+  if (Number.isFinite(balance) && Number.isFinite(estimatedFare) && balance < estimatedFare) {
+    return Object.freeze({
+      status: 'insufficient-funds',
+      label: '余额不足',
+      canRequest: false,
+      discard: false,
+      code: 'INSUFFICIENT_FUNDS',
+      deficit: estimatedFare - balance,
+      reason: `余额不足，还差 ${estimatedFare - balance} 长沙币。`,
+    });
+  }
+  return Object.freeze({ status: 'ready', label: '可叫', canRequest: true, discard: false, code: null, reason: '' });
+}
+
+export function createDeliveryRunCleaner() {
+  const settledRunIds = new Set();
+  return {
+    tryClaimSettlement(runId) {
+      if (!runId) return false;
+      const key = String(runId);
+      if (settledRunIds.has(key)) return false;
+      settledRunIds.add(key);
+      return true;
+    },
+    hasSettled(runId) {
+      return Boolean(runId && settledRunIds.has(String(runId)));
+    },
+    cleanupRun(runId, { clearRoute, clearBlocked, clearFeedback, resetTaxiDefault, activeRouteRunId = null, taxiDefaultRunId = null } = {}) {
+      const key = runId ? String(runId) : null;
+      const cleaned = {
+        runId: key,
+        routeCleared: false,
+        blockedCleared: false,
+        feedbackCleared: false,
+        taxiDefaultReset: false,
+      };
+      if (!key || !activeRouteRunId || String(activeRouteRunId) === key) {
+        clearRoute?.();
+        cleaned.routeCleared = true;
+      }
+      clearBlocked?.(key);
+      cleaned.blockedCleared = true;
+      clearFeedback?.(key);
+      cleaned.feedbackCleared = true;
+      if (!key || !taxiDefaultRunId || String(taxiDefaultRunId) === key) {
+        resetTaxiDefault?.(key);
+        cleaned.taxiDefaultReset = true;
+      }
+      return Object.freeze(cleaned);
+    },
+  };
+}
+
 export function formatWorldTimeText(stateOrClock) {
   const clock = stateOrClock?.clock ?? stateOrClock;
   const timeText = Number.isFinite(clock?.hour) && clock.phase
@@ -688,7 +1060,8 @@ export function stampNameMarkup(name, { breakLines = false } = {}) {
     parts.map(part=>`<span class="stamp-name-part">${escape(part)}</span>`).join(breakLines?'<br>':'<wbr>');
 }
 
-export function routeProgressText({remainingMeters,estimatedSeconds,phase,stopReason}) {
+export function routeProgressText({remainingMeters,estimatedSeconds,phase,stopReason,canComplete=false}) {
+  if(canComplete)return t('已抵达交货点，按 E 或点击交货即可结算。');
   const remaining=phase==='arrived'?t('已走完路线'):message`剩余 ${formatDistance(remainingMeters)} · 约 ${Math.max(1,Math.ceil(estimatedSeconds/60))} 分钟步行`;
   if(!stopReason)return remaining;
   const next={
@@ -3538,7 +3911,14 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
     journey.observeDistance(state.distanceWalked);const data=journey.snapshot();
     const narrativeById=localizedPack(narratives,narrativesEn)?.byId??narratives;
     const nearest=pois.find(p=>p.id===state.nearestPoi?.id);
-    write($('place-name'),state.place?`${t(state.place.name)}${state.place.level?' · '+t(state.place.level):''}`:state.arrivals?.length?t(state.arrivals[0].name):nearest&&state.nearestPoi.distance<350?message`${nearest.name}附近`:t('长沙街头'));
+    write($('place-name'),formatDistrictAndBuildingLabel({
+      place:state.place,
+      arrivals:state.arrivals,
+      nearest,
+      nearestPoi:state.nearestPoi,
+      nearbyBuilding:state.nearbyBuilding,
+      districtName:state.districtName??nearest?.district??'',
+    }));
     write($('district-name'),!state.place&&nearest?.district?message`长沙 · ${t(playerDistrict(nearest.district))}`:t('长沙市'));
     const worldTimeEl=$('world-time');
     const mapTime = Number.isFinite(state.clock?.hour)

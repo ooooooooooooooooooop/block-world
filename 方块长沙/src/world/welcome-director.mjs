@@ -35,6 +35,56 @@ const VALID_PRIORITY_SET = new Set(VALID_CHUNK_PRIORITIES);
 const READY_STATES = new Set(['ready', 'loaded', 'published', 'complete']);
 const FAILED_STATES = new Set(['failed', 'error', 'aborted']);
 
+export function resolveWelcomePortraitFraming({
+  viewportWidth = 1280,
+  viewportHeight = 800,
+  dpr = 1,
+  isMobile = false,
+  requiredReady = false,
+  skylineReady = false,
+} = {}) {
+  const width = Number.isFinite(viewportWidth) && viewportWidth > 0 ? viewportWidth : 1280;
+  const height = Number.isFinite(viewportHeight) && viewportHeight > 0 ? viewportHeight : 800;
+  const aspect = width / height;
+  const isPortrait = height > width;
+  const isNarrow = width <= 420;
+  const isShortViewport = height <= 640;
+
+  // Widen vertical FOV on portrait mobile viewports so Du Fu Pavilion and Xiangjiang river stay framed cleanly.
+  let fovDeg = 62;
+  if (isPortrait) {
+    const portraitRatio = Math.min(2.4, Math.max(1.0, height / width));
+    fovDeg = Math.round(Math.min(74, Math.max(66, 62 + (portraitRatio - 1) * 8.5)));
+  } else if (isShortViewport) {
+    fovDeg = 66;
+  }
+
+  // Lift camera lookAt slightly on portrait so lower HUD / CTA controls do not obscure the riverfront focal point.
+  const lookAtElevationBias = isPortrait ? 0.14 : (isShortViewport ? 0.08 : 0.04);
+  const riverHorizonRatio = isPortrait ? 0.44 : 0.50;
+  const canvasPixelRatio = Math.min(2, Math.max(1, Number.isFinite(dpr) ? dpr : 1));
+  const canRevealLiveScene = Boolean(requiredReady);
+  // Never reveal an empty canvas backdrop before the required riverfront chunk is ready.
+  const backdropMode = canRevealLiveScene ? 'live-river' : 'static-river-frame';
+
+  return Object.freeze({
+    width,
+    height,
+    aspect,
+    isPortrait,
+    isNarrow,
+    isShortViewport,
+    fovDeg,
+    lookAtElevationBias,
+    riverHorizonRatio,
+    canvasPixelRatio,
+    canRevealLiveScene,
+    skylineReady: Boolean(skylineReady),
+    backdropMode,
+    allowEmptyBackdrop: false,
+  });
+}
+
 function assertValidMode(mode) {
   if (!VALID_MODE_SET.has(mode)) {
     throw new RangeError(`Invalid welcome director mode: ${String(mode)}`);
@@ -189,6 +239,7 @@ export function createWelcomeDirector(options = {}) {
       mode: currentMode,
       requiredReady: false,
       neighborhoodReady: false,
+      canRevealLiveScene: false,
       pendingRequired: activeRequiredCount,
       failedRequired: emptyList,
       generation: currentGeneration,
@@ -272,6 +323,7 @@ export function createWelcomeDirector(options = {}) {
       mode,
       requiredReady,
       neighborhoodReady,
+      canRevealLiveScene: requiredReady,
       pendingRequired: pendingRequiredCount,
       failedRequired: Object.freeze(failedRequiredList),
       generation,
@@ -380,14 +432,18 @@ export function createBootPrefetchStateMachine({
   const safeMobileIdleMs = Math.max(0.5, Math.min(2, Number.isFinite(mobileIdlePrefetchBudgetMs) ? mobileIdlePrefetchBudgetMs : 1.5));
   const emptyTargets = Object.freeze([]);
 
+  let currentSpawnChunkKey = spawnChunkKey;
   let phase = BOOT_PHASES.BOOTING;
   let paused = false;
   let pauseReason = null;
   let welcomeReady = false;
   let spawnReady = false;
   let spawnInflight = false;
+  let spawnCollisionReady = false;
+  let nearRingReady = false;
   let promoteChunkKey = null;
   let promotePriority = null;
+  let lastCancelledChunkKey = null;
   let generation = 0;
 
   function computeAdaptiveBurst(mobile = isMobile, recentFrameMs = null) {
@@ -420,7 +476,7 @@ export function createBootPrefetchStateMachine({
       priority = 'underfoot';
     } else if (phase === BOOT_PHASES.WELCOME_IDLE_PREFETCH) {
       if (!paused && !spawnReady) {
-        prefetchTargets = Object.freeze([spawnChunkKey]);
+        prefetchTargets = Object.freeze([currentSpawnChunkKey]);
         burstBudgetMs = computeIdlePrefetchBudget(mobile, recentFrameMs);
         priority = 'prefetch';
       }
@@ -431,14 +487,29 @@ export function createBootPrefetchStateMachine({
       burstBudgetMs = null;
     }
 
+    // Never dismiss loading before spawn chunk + collision are ready; outer ring is frame-sliced afterwards.
+    const canDismissLoading = phase === BOOT_PHASES.PLAYING
+      ? true
+      : Boolean(spawnReady && spawnCollisionReady);
+    const outerRingFrameBudgetMs = mobile ? 2.5 : 4.0;
+    const ringStage = !spawnReady || !spawnCollisionReady
+      ? 'spawn-collision'
+      : (!nearRingReady ? 'near-ring' : (phase === BOOT_PHASES.PLAYING ? 'outer-ring' : 'steady'));
+
     return Object.freeze({
       phase,
       generation,
-      spawnChunkKey,
+      spawnChunkKey: currentSpawnChunkKey,
       welcomeChunkKey,
       welcomeReady,
       spawnReady,
       spawnInflight,
+      spawnCollisionReady,
+      nearRingReady,
+      canDismissLoading,
+      outerRingFrameBudgetMs,
+      ringStage,
+      cancelledChunkKey: lastCancelledChunkKey,
       paused,
       pauseReason,
       prefetchTargets,
@@ -463,6 +534,8 @@ export function createBootPrefetchStateMachine({
     welcomeChunkReady = undefined,
     spawnChunkReady = undefined,
     spawnChunkInflight = undefined,
+    spawnCollisionReady: collisionReadyOverride = undefined,
+    nearRingReady: nearRingReadyOverride = undefined,
     memoryPressure = false,
     documentHidden = false,
     recentFrameMs = null,
@@ -475,6 +548,12 @@ export function createBootPrefetchStateMachine({
     }
     if (typeof spawnChunkInflight === 'boolean') {
       spawnInflight = spawnReady ? false : spawnChunkInflight;
+    }
+    if (typeof collisionReadyOverride === 'boolean') {
+      spawnCollisionReady = collisionReadyOverride;
+    }
+    if (typeof nearRingReadyOverride === 'boolean') {
+      nearRingReady = nearRingReadyOverride;
     }
 
     const shouldPause = Boolean(memoryPressure || documentHidden);
@@ -489,7 +568,10 @@ export function createBootPrefetchStateMachine({
     if (phase === BOOT_PHASES.WELCOME_REVEALING && welcomeReady) {
       phase = BOOT_PHASES.WELCOME_IDLE_PREFETCH;
       generation += 1;
-    } else if (phase === BOOT_PHASES.ENTERING && spawnReady) {
+    } else if (phase === BOOT_PHASES.ENTERING && spawnReady && (collisionReadyOverride === undefined || spawnCollisionReady)) {
+      // Preserve legacy auto-transition when caller does not track collision separately,
+      // while strictly gating dismissal when collision readiness is tracked.
+      if (collisionReadyOverride === undefined) spawnCollisionReady = true;
       phase = BOOT_PHASES.PLAYING;
       promoteChunkKey = null;
       promotePriority = null;
@@ -499,9 +581,44 @@ export function createBootPrefetchStateMachine({
     return getSnapshot({ recentFrameMs, isMobile: mobileOverride });
   }
 
+  function setSpawnTarget(
+    nextSpawnChunkKey,
+    {
+      spawnChunkReady = false,
+      spawnChunkInflight = false,
+      spawnCollisionReady: nextCollisionReady = false,
+      nearRingReady: nextNearRingReady = false,
+      recentFrameMs = null,
+      isMobile: mobileOverride = undefined,
+    } = {},
+  ) {
+    if (typeof nextSpawnChunkKey !== 'string' || nextSpawnChunkKey.trim().length === 0) {
+      throw new TypeError('nextSpawnChunkKey must be a non-empty string');
+    }
+    const normalized = nextSpawnChunkKey.trim();
+    if (normalized === currentSpawnChunkKey) {
+      lastCancelledChunkKey = null;
+      return getSnapshot({ recentFrameMs, isMobile: mobileOverride });
+    }
+    const previousKey = currentSpawnChunkKey;
+    currentSpawnChunkKey = normalized;
+    lastCancelledChunkKey = previousKey;
+    spawnReady = Boolean(spawnChunkReady);
+    spawnInflight = spawnReady ? false : Boolean(spawnChunkInflight);
+    spawnCollisionReady = Boolean(nextCollisionReady);
+    nearRingReady = Boolean(nextNearRingReady);
+    if (phase === BOOT_PHASES.ENTERING) {
+      promoteChunkKey = currentSpawnChunkKey;
+      promotePriority = 'underfoot';
+    }
+    generation += 1;
+    return getSnapshot({ recentFrameMs, isMobile: mobileOverride });
+  }
+
   function enterWorld({
     spawnChunkReady = undefined,
     spawnChunkInflight = undefined,
+    spawnCollisionReady: collisionReadyOverride = undefined,
     recentFrameMs = null,
     isMobile: mobileOverride = undefined,
   } = {}) {
@@ -509,8 +626,13 @@ export function createBootPrefetchStateMachine({
     if (typeof spawnChunkInflight === 'boolean') {
       spawnInflight = spawnReady ? false : spawnChunkInflight;
     }
+    if (typeof collisionReadyOverride === 'boolean') {
+      spawnCollisionReady = collisionReadyOverride;
+    }
 
-    if (phase === BOOT_PHASES.PLAYING || spawnReady) {
+    const collisionOk = collisionReadyOverride === undefined ? true : spawnCollisionReady;
+    if (phase === BOOT_PHASES.PLAYING || (spawnReady && collisionOk)) {
+      if (collisionReadyOverride === undefined) spawnCollisionReady = true;
       phase = BOOT_PHASES.PLAYING;
       promoteChunkKey = null;
       promotePriority = null;
@@ -525,7 +647,7 @@ export function createBootPrefetchStateMachine({
     phase = BOOT_PHASES.ENTERING;
     paused = false;
     pauseReason = null;
-    promoteChunkKey = spawnChunkKey;
+    promoteChunkKey = currentSpawnChunkKey;
     promotePriority = 'underfoot';
     generation += 1;
     const snap = getSnapshot({ recentFrameMs, isMobile: mobileOverride });
@@ -538,6 +660,7 @@ export function createBootPrefetchStateMachine({
 
   function completeEnter(options = {}) {
     spawnReady = true;
+    spawnCollisionReady = true;
     spawnInflight = false;
     phase = BOOT_PHASES.PLAYING;
     promoteChunkKey = null;
@@ -550,6 +673,7 @@ export function createBootPrefetchStateMachine({
     getSnapshot,
     startWelcomeReveal,
     update,
+    setSpawnTarget,
     enterWorld,
     completeEnter,
     get phase() { return phase; },

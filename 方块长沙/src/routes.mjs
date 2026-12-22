@@ -172,7 +172,7 @@ const edgePoint=(edge,t)=>t===0?pointOf(edge.from):t===1?pointOf(edge.to):{
 const routeSegment=(edge,fromT,toT)=>({edgeId:edge.id,sourceEdge:edge.sourceEdge,network:edge.network,record:edge.record,...(edge.sourceBinding?{sourceBinding:edge.sourceBinding,physicalValidation:edge.physicalValidation}:{}),fromT,toT,from:edgePoint(edge,fromT),to:edgePoint(edge,toT),distance:Math.abs(toT-fromT)*edge.distance});
 
 /** Dijkstra between projections that lie on explicit graph edges. */
-function* routeSearch(graph, startPosition, targetPosition,{maxStartVertical=.9,maxTargetVertical=.9,maxStartDistance=4,startAccept,targetAccept=()=>true,targetRadius=graph?.snapRadius??150,segmentAccept=()=>true,edgeCost=null,allStarts=false,maxTargetSnapDistance=Infinity,targetEndTrace=null}={}) {
+function* routeSearch(graph, startPosition, targetPosition,{maxStartVertical=.9,maxTargetVertical=.9,maxStartDistance=4,startAccept,targetAccept=()=>true,targetRadius=graph?.snapRadius??150,segmentAccept=()=>true,edgeCost=null,allStarts=false,compareByTotalDistance=false,maxTargetSnapDistance=Infinity,targetEndTrace=null}={}) {
   const weightOf = typeof edgeCost === 'function' ? edgeCost : (_edge, dist) => dist;
   const hasCustomStartAccept = typeof startAccept === 'function';
   const acceptStart = hasCustomStartAccept ? startAccept : () => true;
@@ -221,8 +221,18 @@ function* routeSearch(graph, startPosition, targetPosition,{maxStartVertical=.9,
     if (!endTraceCache.has(k)) endTraceCache.set(k, targetEndTrace(endPoint, targetPosition));
     return endTraceCache.get(k);
   };
+  // Weight remaining target snap distance above 1x so standing still (0m route + 60m gap)
+  // can never beat walking to the destination, while a small 1-3m snap difference still
+  // beats a massive 300m+ detour when comparing total path + approach cost.
+  const TARGET_SNAP_WEIGHT = 3.0;
   const isBetterCandidate = (target, route, curTarget, curRoute) => {
     if (!curRoute) return true;
+    if (compareByTotalDistance) {
+      const candTotal = route.distance + TARGET_SNAP_WEIGHT * target.horizontalDistance;
+      const curTotal = curRoute.distance + TARGET_SNAP_WEIGHT * curTarget.horizontalDistance;
+      if (candTotal < curTotal - 1e-7) return true;
+      if (candTotal > curTotal + 1e-7) return false;
+    }
     const snapDelta = target.horizontalDistance - curTarget.horizontalDistance;
     return snapDelta < -1e-7 || (Math.abs(snapDelta) <= 1e-7 && (
       route.distance < curRoute.distance - 1e-7 ||
@@ -299,7 +309,13 @@ function* routeSearch(graph, startPosition, targetPosition,{maxStartVertical=.9,
 
     for (const target of targets) {
       if (++processed % 128 === 0) yield;
-      if (bestTarget && target.horizontalDistance > bestTarget.horizontalDistance + 1e-7) break;
+      if (bestTarget) {
+        if (compareByTotalDistance) {
+          if (TARGET_SNAP_WEIGHT * target.horizontalDistance > bestRoute.distance + TARGET_SNAP_WEIGHT * bestTarget.horizontalDistance + 1e-7) break;
+        } else if (target.horizontalDistance > bestTarget.horizontalDistance + 1e-7) {
+          break;
+        }
+      }
       // A direct segment on the same real edge is valid only in its travel direction.
       for (const departure of startsByEdge.get(target.edge.id) ?? []) {
         const { edge, t } = departure, forward = target.t >= t;
@@ -319,8 +335,14 @@ function* routeSearch(graph, startPosition, targetPosition,{maxStartVertical=.9,
         const routeCost = distances.get(option.id);
         if (!Number.isFinite(routeCost)) continue;
         const total = routeCost + option.cost;
-        if (bestTarget && target.horizontalDistance > bestTarget.horizontalDistance + 1e-7) continue;
-        if (bestTarget && Math.abs(target.horizontalDistance - bestTarget.horizontalDistance) <= 1e-7 && total >= bestRoute.distance - 1e-7) continue;
+        if (bestTarget) {
+          if (compareByTotalDistance) {
+            if (total + TARGET_SNAP_WEIGHT * target.horizontalDistance >= bestRoute.distance + TARGET_SNAP_WEIGHT * bestTarget.horizontalDistance - 1e-7) continue;
+          } else {
+            if (target.horizontalDistance > bestTarget.horizontalDistance + 1e-7) continue;
+            if (Math.abs(target.horizontalDistance - bestTarget.horizontalDistance) <= 1e-7 && total >= bestRoute.distance - 1e-7) continue;
+          }
+        }
         const ids = [option.id];
         while (!seeds.has(ids[ids.length - 1])) {
           const parent = previous.get(ids[ids.length - 1]);
@@ -356,6 +378,16 @@ function* routeSearch(graph, startPosition, targetPosition,{maxStartVertical=.9,
     }
   }
 
+  const startToTargetDirect = horizontalDistance(startPosition, targetPosition);
+  const progressMeta = (pt, remDist) => {
+    const moved = pt ? horizontalDistance(startPosition, pt) : 0;
+    const zeroProgress = !pt || moved < 0.5 || (Number.isFinite(remDist) && remDist >= startToTargetDirect - 0.5);
+    return {
+      remainingDistance: Number.isFinite(remDist) ? remDist : startToTargetDirect,
+      zeroProgress,
+      nearestPointDisabled: zeroProgress,
+    };
+  };
   const { bestRoute, bestTarget, bestFallbackRoute, bestFallbackTarget, bestBlockedLeg, distances, starts, approachCost } = outcome;
   if (!bestRoute) {
     if (bestFallbackRoute) {
@@ -366,10 +398,12 @@ function* routeSearch(graph, startPosition, targetPosition,{maxStartVertical=.9,
         const lastPt = bestBlockedLeg.last && Number.isFinite(bestBlockedLeg.last.x) && Number.isFinite(bestBlockedLeg.last.z)
           ? pointOf({ x: bestBlockedLeg.last.x, y: Number.isFinite(bestBlockedLeg.last.y) ? bestBlockedLeg.last.y : endPoint.y, z: bestBlockedLeg.last.z })
           : endPoint;
+        const rem = horizontalDistance(lastPt, targetPosition);
         return empty(bestBlockedLeg.reason ?? 'target-final-leg-blocked', {
           ...endpointMeta(bestFallbackTarget, bestFallbackRoute.departure),
           lastReachablePoint: lastPt,
-          lastReachableDistance: horizontalDistance(lastPt, targetPosition),
+          lastReachableDistance: rem,
+          ...progressMeta(lastPt, rem),
           partialPoints: bestFallbackRoute.points,
           partialDistance: routeDist,
           exactTargetReached: false,
@@ -379,6 +413,7 @@ function* routeSearch(graph, startPosition, targetPosition,{maxStartVertical=.9,
         ...endpointMeta(bestFallbackTarget, bestFallbackRoute.departure),
         lastReachablePoint: endPoint,
         lastReachableDistance: endGap,
+        ...progressMeta(endPoint, endGap),
         partialPoints: bestFallbackRoute.points,
         partialDistance: routeDist,
         exactTargetReached: false,
@@ -422,6 +457,7 @@ function* routeSearch(graph, startPosition, targetPosition,{maxStartVertical=.9,
       ...endpointMeta(targets[0]),
       lastReachablePoint: closestPoint,
       lastReachableDistance: closestDist,
+      ...progressMeta(closestPoint, closestDist),
     });
   }
   const endPoint = pointOf(bestTarget.point);
@@ -434,6 +470,16 @@ function* routeSearch(graph, startPosition, targetPosition,{maxStartVertical=.9,
     points: bestRoute.points, segments, distance: routeDist, reachable: true, reason: null,
     lastReachablePoint: endPoint, exactTargetReached: endGap <= 0.25,
     startNodeId: bestRoute.startNodeId, targetNodeId: bestRoute.targetNodeId, ...endpointMeta(bestTarget, bestRoute.departure),
+    routeDiagnostics: {
+      startCandidates: withinStartDistance.length,
+      qualifiedStarts: qualifiedStarts.length,
+      targetCandidates: nearbyTarget.length,
+      qualifiedTargets: targets.length,
+      compareByTotalDistance: Boolean(compareByTotalDistance),
+      startEdgeNetwork: bestRoute.departure.edge.network ?? null,
+      targetEdgeNetwork: bestTarget.edge.network ?? null,
+      totalWithApproachDistance: bestRoute.departure.horizontalDistance + routeDist + endGap,
+    },
   };
 }
 

@@ -135,7 +135,13 @@ export function createLightPoolDecals(parent, {capacity = LIGHT_POOL_CAPACITY, s
     if (!material.uniforms.lampGlow.value) return;
     const changed = previousEmitters !== emitters || previousLength !== emitters.length;
     if (!changed && (x-lastX)**2 + (z-lastZ)**2 <= 1.5**2) return;
-    if (changed) fits = new Map();
+    if (changed && fits.size > 0) {
+      const retained = new Map();
+      for (const emitter of emitters) {
+        if (fits.has(emitter)) retained.set(emitter, fits.get(emitter));
+      }
+      fits = retained;
+    }
     previousEmitters = emitters;
     previousLength = emitters.length;
     lastX = x;

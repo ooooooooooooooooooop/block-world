@@ -2,6 +2,17 @@
 // Planning a lane is separate from accepting a physical step (Reynolds, GDC99).
 export const ACTOR_BODY=Object.freeze({radius:.47,height:1.82,gap:.05});
 
+// Apply sprint multiplier to automatic walking without breaking active navigation.
+// Slow-follow and yield states remain capped so sprinting never overrides collision safety.
+export function resolveAutoSprintSpeed(baseSpeed, { sprintMultiplier = 1, maxSpeed = 8.4, bypassType = null } = {}) {
+  const safeBase = Number.isFinite(baseSpeed) && baseSpeed > 0 ? baseSpeed : 0;
+  if (safeBase <= 0) return 0;
+  if (bypassType === 'follow' || bypassType === 'yield' || bypassType === 'yield-wait') return safeBase;
+  const mult = Number.isFinite(sprintMultiplier) ? Math.max(1, Math.min(2.5, sprintMultiplier)) : 1;
+  const cap = Number.isFinite(maxSpeed) && maxSpeed > 0 ? maxSpeed : safeBase * mult;
+  return Math.min(cap, safeBase * mult);
+}
+
 // Reserve a step for each input interval before spending the remaining budget
 // on held input. A burst with more transitions than substeps retains a jump
 // press and the final held state even when some movement intervals coalesce.

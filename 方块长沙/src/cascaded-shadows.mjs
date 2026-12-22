@@ -166,19 +166,20 @@ export function createCascadedShadows(scene, sun) {
     const count = splits.length - 1;
     const enabled = count > 0 && mode !== 'off';
     const rain = mode === 'rain';
+    const muted = mode === 'muted';
     sun.castShadow = enabled;
-    // The near map keeps its slot in rain, but is neither drawn nor sampled.
-    sun.shadow.intensity = rain ? 0 : 1;
-    if (!enabled || rain) sun.shadow.needsUpdate = false;
+    // The near map keeps its slot in rain/muted, but is neither drawn nor sampled.
+    sun.shadow.intensity = (rain || muted) ? 0 : 1;
+    if (!enabled || rain || muted) sun.shadow.needsUpdate = false;
     for (const [index, cascade] of far.entries()) {
       const {light} = cascade;
       light.castShadow = enabled && index + 1 < count;
       light.visible = light.castShadow;
-      light.shadow.intensity = rain ? .35 : 1;
+      light.shadow.intensity = muted ? 0 : (rain ? .35 : 1);
       light.shadow.radius = (index + 2 === count ? -1 : 1) * (rain ? 3 : 1.35);
-      if (!light.castShadow && light.shadow.needsUpdate) {
+      if ((!light.castShadow || muted) && light.shadow.needsUpdate) {
         light.shadow.needsUpdate = false;
-        cascade.basis = null;
+        if (!light.castShadow) cascade.basis = null;
       }
     }
     return enabled;
@@ -194,31 +195,37 @@ export function createCascadedShadows(scene, sun) {
     eye.copy(camera.position).add(origin);
     const projection = camera.projectionMatrix.elements;
     viewScale = Math.hypot(1, (1 + Math.abs(projection[8])) / projection[0], (1 + Math.abs(projection[9])) / projection[5]);
+    const nearMove = Math.max(SHADOW_TARGET_MOVE_METRES, 12);
     if (!nearBasis || nearBasis.direction.distanceToSquared(basis.direction) >= .002 ** 2 ||
-        eye.distanceToSquared(nearAnchor) >= SHADOW_TARGET_MOVE_METRES ** 2) {
+        eye.distanceToSquared(nearAnchor) >= nearMove ** 2) {
       nearBasis = basis;
       nearAnchor.copy(eye);
     }
-    place(sun, nearAnchor, nearBasis, Math.max(80, extentAt(splits[1] ?? 0, SHADOW_TARGET_MOVE_METRES + 4)), 0);
+    place(sun, nearAnchor, nearBasis, Math.max(80, extentAt(splits[1] ?? 0, nearMove + 4)), 0);
   }
 
-  function syncFar(pageVersion) {
+  function syncFar(pageVersion, { maxUpdatesPerFrame = 1 } = {}) {
+    if (mode === 'muted') return false;
     const rebased = !lastOrigin.equals(origin);
     if (rebased) shift.makeTranslation(origin.x - lastOrigin.x, 0, origin.z - lastOrigin.z);
     let pending = false;
+    let updatedThisFrame = 0;
     for (const [index, cascade] of far.entries()) {
       const {light} = cascade;
       if (!light.castShadow || !basis) continue;
       const extent = extentAt(splits[index + 2], FAR_MOVEMENT + 12);
-      if (!light.shadow.map || !cascade.basis || cascade.version !== pageVersion || extent !== cascade.extent ||
+      const needsInit = !light.shadow.map || !cascade.basis;
+      const needsRefresh = needsInit || cascade.version !== pageVersion || extent !== cascade.extent ||
           cascade.basis.direction.dot(basis.direction) < FAR_DIRECTION_DOT ||
-          cascade.anchor.distanceToSquared(eye) > FAR_MOVEMENT ** 2) {
+          cascade.anchor.distanceToSquared(eye) > FAR_MOVEMENT ** 2;
+      if (needsInit || (needsRefresh && updatedThisFrame < maxUpdatesPerFrame)) {
         cascade.anchor.copy(eye);
         cascade.basis = basis;
         cascade.extent = extent;
         cascade.version = pageVersion;
         place(light, cascade.anchor, basis, extent, index + 1);
         light.shadow.needsUpdate = true;
+        updatedThisFrame++;
       } else if (rebased) {
         place(light, cascade.anchor, cascade.basis, extent, index + 1);
         // Translate the cached map's sampling transform into the new origin.

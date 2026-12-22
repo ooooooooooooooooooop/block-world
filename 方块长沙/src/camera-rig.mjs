@@ -316,16 +316,21 @@ export function compactDetachedCameraOccluders(records) {
   }
 }
 
+const _nearOccluderMatrix = new THREE.Matrix4();
 export function nearCameraOccluders(records, rootMatrix, point, radius) {
   const found = [], radiusSquared = radius * radius;
-  const matrix = new THREE.Matrix4();
-  for (const {mesh,block,offset} of records) {
-    const dx = Math.max(block[offset]-point.x,0,point.x-block[offset+3]);
-    const dy = Math.max(block[offset+1]-point.y,0,point.y-block[offset+4]);
-    const dz = Math.max(block[offset+2]-point.z,0,point.z-block[offset+5]);
-    if (dx*dx+dy*dy+dz*dz > radiusSquared) continue;
-    mesh.matrixWorld.multiplyMatrices(rootMatrix,matrix.fromArray(block,offset+6));
-    found.push(mesh);
+  const px = point.x, py = point.y, pz = point.z;
+  for (let i = 0, len = records.length; i < len; i++) {
+    const rec = records[i], block = rec.block, o = rec.offset;
+    const dx = px < block[o] ? block[o] - px : (px > block[o + 3] ? px - block[o + 3] : 0);
+    if (dx * dx > radiusSquared) continue;
+    const dz = pz < block[o + 2] ? block[o + 2] - pz : (pz > block[o + 5] ? pz - block[o + 5] : 0);
+    const d2 = dx * dx + dz * dz;
+    if (d2 > radiusSquared) continue;
+    const dy = py < block[o + 1] ? block[o + 1] - py : (py > block[o + 4] ? py - block[o + 4] : 0);
+    if (d2 + dy * dy > radiusSquared) continue;
+    rec.mesh.matrixWorld.multiplyMatrices(rootMatrix, _nearOccluderMatrix.fromArray(block, o + 6));
+    found.push(rec.mesh);
   }
   return found;
 }

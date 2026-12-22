@@ -6,7 +6,9 @@ import {createRainImpactFx} from './rain-impact-fx.mjs';
 const COUNTS = Object.freeze({ low: 192, medium: 384, high: 768 });
 const VOLUME = Object.freeze([36, 24, 36]);
 const PERIOD = 56;
+const RAIN_FADE_IN_SECONDS = 0.45;
 const wrap = (value, period) => ((value % period) + period) % period;
+const nowMs = () => (typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now());
 
 export function isWeatherMode(value) {
   return value === 'clear' || value === 'mist' || value === 'rain';
@@ -42,12 +44,14 @@ function createRainBatch() {
       uPhase: { value: new THREE.Vector3() },
       uTime: { value: 0 },
       uNearRain: { value: 1 },
+      uRainFade: { value: 1 },
     },
     vertexShader: /* glsl */`
 attribute vec4 aRainSeed;
 uniform vec3 uPhase;
 uniform float uTime;
 uniform float uNearRain;
+uniform float uRainFade;
 varying float vOpacity;
 varying vec2 vQuad;
 void main() {
@@ -63,12 +67,15 @@ void main() {
   vec3 axis = normalize(mat3(viewMatrix) * -velocity);
   vec3 side = cross(axis, normalize(-viewOffset + vec3(0.0, 0.0, 0.0001)));
   side = length(side) > 0.001 ? normalize(side) : vec3(1.0, 0.0, 0.0);
-  vec3 point = viewOffset + side * position.x * mix(0.004, 0.009, aRainSeed.w)
-    + axis * position.y * mix(0.12, 0.31, aRainSeed.w);
+  // Cap near-camera streak width and length so raindrops never blot out the lens.
+  float viewDist = max(-viewOffset.z, 0.5);
+  float nearSizeCap = mix(0.45, 1.0, smoothstep(1.2, 5.5, viewDist));
+  vec3 point = viewOffset + side * position.x * mix(0.004, 0.0085, aRainSeed.w) * nearSizeCap
+    + axis * position.y * mix(0.11, 0.28, aRainSeed.w) * nearSizeCap;
   float edge = max(max(abs(field.x), abs(field.y)), abs(field.z));
-  float nearFade = smoothstep(1.0, 4.5, -viewOffset.z);
+  float nearFade = smoothstep(1.6, 5.2, -viewOffset.z);
   float shelter = mix(uNearRain, 1.0, smoothstep(4.0, 12.0, length(offset)));
-  vOpacity = (1.0 - smoothstep(0.38, 0.49, edge)) * nearFade * shelter * mix(0.55, 1.0, aRainSeed.w);
+  vOpacity = (1.0 - smoothstep(0.38, 0.49, edge)) * nearFade * shelter * mix(0.55, 1.0, aRainSeed.w) * uRainFade;
   vQuad = position.xy;
   gl_Position = projectionMatrix * vec4(point, 1.0);
 }
@@ -123,49 +130,181 @@ export function createCityWeather(scene, { quality = 'medium', mobile = false, s
   let count = Object.hasOwn(COUNTS, quality) ? COUNTS[quality] : COUNTS.medium;
   let mesh = null;
   let impactFx = null;
+  let impactDeferred = false;
   let disposed = false;
   let time = 0;
   let shelter = 'outdoor';
   let nearRain = 1;
+  let rainFade = 0;
   let dryElapsed = ROAD_DRYING_SECONDS;
+  let prewarmStepIndex = 0;
+  let prewarmed = false;
+  let skyBoundBeforeRain = false;
+  let firstRainSwitchMs = null;
+  let rainBatchAllocMs = 0;
+  let impactFxAllocMs = 0;
+  let shaderPrewarmMs = 0;
+
+  function ensureSkyBound() {
+    if (sky) return true;
+    sky = scene.getObjectByName('city-sky');
+    if (sky) {
+      bindSkyWeather(sky, uWeatherCelestialVisibility);
+      return true;
+    }
+    return false;
+  }
+
+  function ensureRainMesh() {
+    if (mesh) return mesh;
+    const t0 = nowMs();
+    mesh = createRainBatch();
+    mesh.geometry.instanceCount = count;
+    mesh.visible = false;
+    scene.add(mesh);
+    rainBatchAllocMs = Math.max(0, nowMs() - t0);
+    return mesh;
+  }
+
+  function ensureImpactFx() {
+    if (impactFx || !mesh) return impactFx;
+    const t0 = nowMs();
+    impactFx = createRainImpactFx({
+      scene,
+      parent: mesh,
+      quality: effectiveQuality,
+      mobile,
+      cameraRelativeParent: true,
+      sampleSurface,
+    });
+    impactFxAllocMs = Math.max(0, nowMs() - t0);
+    impactDeferred = false;
+    return impactFx;
+  }
 
   return {
     roadWetness,
+    // Idle-frame incremental prewarm: splits sky bind, rain batch alloc, impact alloc,
+    // and optional shader compile across frames so first rain switch avoids frame hitches.
+    prewarmStep({ renderer = null, camera = null } = {}) {
+      if (disposed) return true;
+      if (prewarmed) return true;
+      if (prewarmStepIndex === 0) {
+        ensureSkyBound();
+        if (sky && mode !== 'rain') skyBoundBeforeRain = true;
+        prewarmStepIndex = 1;
+        return false;
+      }
+      if (prewarmStepIndex === 1) {
+        ensureRainMesh();
+        prewarmStepIndex = 2;
+        return false;
+      }
+      if (prewarmStepIndex === 2) {
+        if (effectiveQuality !== 'low') ensureImpactFx();
+        prewarmStepIndex = 3;
+        return false;
+      }
+      if (prewarmStepIndex === 3) {
+        if (renderer && camera && typeof renderer.compile === 'function' && mesh) {
+          const t0 = nowMs();
+          const prevVisible = mesh.visible;
+          mesh.visible = true;
+          const hiddenChildren = [];
+          mesh.traverse?.(child => {
+            if (child !== mesh && child.visible === false) {
+              hiddenChildren.push(child);
+              child.visible = true;
+            }
+          });
+          const prevTarget = renderer.getRenderTarget?.() ?? null;
+          let offscreen = null;
+          try {
+            renderer.compile(mesh, camera, scene);
+            if (typeof renderer.setRenderTarget === 'function') {
+              offscreen = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false });
+              renderer.setRenderTarget(offscreen);
+              renderer.compile(mesh, camera, scene);
+            }
+          } catch {
+            // ignore headless/mock renderer compile errors
+          } finally {
+            if (offscreen) {
+              try { renderer.setRenderTarget?.(prevTarget); } catch {}
+              offscreen.dispose();
+            }
+            for (const child of hiddenChildren) child.visible = false;
+            mesh.visible = prevVisible;
+          }
+          shaderPrewarmMs = Math.max(0, nowMs() - t0);
+        }
+        prewarmStepIndex = 4;
+        if (!(renderer && camera && typeof roadWetness.prewarmStep === 'function')) {
+          prewarmed = true;
+          return true;
+        }
+        const wetDone = roadWetness.prewarmStep({ renderer, camera, scene });
+        if (wetDone) {
+          prewarmed = true;
+          return true;
+        }
+        return false;
+      }
+      if (renderer && camera && typeof roadWetness.prewarmStep === 'function') {
+        const t0 = nowMs();
+        const done = roadWetness.prewarmStep({ renderer, camera, scene });
+        shaderPrewarmMs += Math.max(0, nowMs() - t0);
+        if (!done) return false;
+      }
+      prewarmed = true;
+      return true;
+    },
     setWeather(value) {
       if (disposed || !isWeatherMode(value) || mode === value) return;
+      const isFirstRain = value === 'rain' && firstRainSwitchMs === null;
+      const switchStart = isFirstRain ? nowMs() : 0;
       mode = value;
+      // Always synchronize celestial/sky visibility across all quality tiers including 'low'.
       uWeatherCelestialVisibility.value = Number(mode !== 'rain');
       if (mode === 'rain') {
+        if (sky) skyBoundBeforeRain = true;
         dryElapsed = 0;
         roadWetness.setWeather(mode);
-      }
-      if (mode === 'rain' && !mesh) {
-        mesh = createRainBatch();
-        mesh.geometry.instanceCount = count;
-        scene.add(mesh);
-        impactFx = createRainImpactFx({
-          scene,
-          parent: mesh,
-          quality: effectiveQuality,
-          mobile,
-          cameraRelativeParent: true,
-          sampleSurface,
-        });
+        if (!mesh) {
+          ensureRainMesh();
+          // Defer rain impact fx allocation to the next advance/sync step to split first-rain hitch.
+          impactDeferred = effectiveQuality !== 'low';
+        }
+        rainFade = 0.25;
+      } else {
+        rainFade = 0;
+        impactDeferred = false;
       }
       shelter = 'outdoor';
       nearRain = 1;
-      if (mesh) mesh.visible = mode === 'rain';
+      if (mesh) {
+        mesh.visible = mode === 'rain';
+        mesh.material.uniforms.uRainFade.value = mode === 'rain' ? rainFade : 0;
+      }
       impactFx?.setActive(mode === 'rain');
+      if (isFirstRain) {
+        firstRainSwitchMs = Math.max(0, nowMs() - switchStart);
+      }
     },
     setQuality(value) {
       if (disposed || !Object.hasOwn(COUNTS, value)) return;
       effectiveQuality = value;
       count = COUNTS[value];
       roadWetness.setQuality(value);
+      prewarmed = false;
+      // Keep sky celestial visibility synced when switching to/from 'low' quality.
+      uWeatherCelestialVisibility.value = Number(mode !== 'rain');
       if (mesh) mesh.geometry.instanceCount = count;
       if (impactFx) {
         impactFx.setQuality(value);
         if (mode === 'rain' && shelter !== 'interior') impactFx.setActive(true);
+      } else if (mode === 'rain' && value !== 'low' && mesh) {
+        impactDeferred = true;
       }
     },
     advance(dt) {
@@ -178,16 +317,20 @@ export function createCityWeather(scene, { quality = 'medium', mobile = false, s
         return;
       }
       time = (time + dt) % PERIOD;
+      rainFade = Math.min(1, rainFade + dt / RAIN_FADE_IN_SECONDS);
+      if (mesh) mesh.material.uniforms.uRainFade.value = rainFade;
+      if (impactDeferred && !impactFx && effectiveQuality !== 'low') {
+        ensureImpactFx();
+        impactFx?.setActive(shelter !== 'interior');
+      }
       const change = dt * 0.85 / 0.15;
       nearRain = shelter === 'bridge' ? Math.max(0.15, nearRain - change) : Math.min(1, nearRain + change);
       impactFx?.advance(dt);
     },
     syncFrame(camera, originX = 0, originZ = 0, cover = 'outdoor') {
       if (disposed) return;
-      if (!sky) {
-        sky = scene.getObjectByName('city-sky');
-        if (sky) bindSkyWeather(sky,uWeatherCelestialVisibility);
-      }
+      ensureSkyBound();
+      uWeatherCelestialVisibility.value = Number(mode !== 'rain');
       if (lastCamera && lastCamera !== camera) clearActorPresentation(lastCamera, presentationOwner);
       lastCamera = camera;
       syncActorPresentation(camera, presentationOwner, mode, effectiveQuality, mobile);
@@ -198,7 +341,7 @@ export function createCityWeather(scene, { quality = 'medium', mobile = false, s
       shelter = cover;
       mesh.visible = shelter !== 'interior';
       mesh.position.copy(camera.position);
-      const { uPhase, uTime, uNearRain } = mesh.material.uniforms;
+      const { uPhase, uTime, uNearRain, uRainFade } = mesh.material.uniforms;
       uPhase.value.set(
         wrap(camera.position.x + originX, VOLUME[0]) / VOLUME[0],
         wrap(camera.position.y, VOLUME[1]) / VOLUME[1],
@@ -206,6 +349,7 @@ export function createCityWeather(scene, { quality = 'medium', mobile = false, s
       );
       uTime.value = time / PERIOD;
       uNearRain.value = nearRain;
+      uRainFade.value = rainFade;
       impactFx?.setActive(shelter !== 'interior');
       impactFx?.syncFrame(camera, originX, originZ, shelter);
     },
@@ -234,11 +378,25 @@ export function createCityWeather(scene, { quality = 'medium', mobile = false, s
       };
       return {
         mode,
+        quality: effectiveQuality,
         allocated: Boolean(mesh),
         instances: (mesh?.visible ? count : 0) + impact.activeSplashes + impact.activeRings,
         drawCalls: Number(Boolean(mesh?.visible)) + impact.drawCalls,
         shelter,
         nearRain,
+        rainFade,
+        skySynced: Boolean(sky),
+        celestialVisibility: uWeatherCelestialVisibility.value,
+        prewarmed,
+        prewarmStepIndex,
+        firstRainSwitch: Object.freeze({
+          firstRainSwitchMs,
+          rainBatchAllocMs,
+          impactFxAllocMs,
+          shaderPrewarmMs,
+          skyBoundBeforeRain,
+          impactDeferred,
+        }),
         disposed,
         impact,
       };

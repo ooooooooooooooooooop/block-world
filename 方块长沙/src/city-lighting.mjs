@@ -382,7 +382,19 @@ export function snapShadowTarget(position, shadow, out = new THREE.Vector3(), ba
   return out;
 }
 
-export function createCityLighting(scene, sun, { renderer, materials, cascades, artProfile = null, initialHour = null, initialWeather = 'clear', deferEnvironment = false }) {
+export const NIGHT_DISTRICT_ATMOSPHERE = Object.freeze({
+  default: Object.freeze({ groundTintHex: null, tintWeight: 0, fillBoost: 0 }),
+  // Subtle warm shoreline ground bounce without global brightening.
+  'orange-isle': Object.freeze({ groundTintHex: 0x6b5642, tintWeight: 0.10, fillBoost: 0.015 }),
+  // Restrained warm eaves/courtyard bounce for Yuelu Academy.
+  'yuelu-academy': Object.freeze({ groundTintHex: 0x614c3b, tintWeight: 0.09, fillBoost: 0.012 }),
+  // Warm shopfront/alley street bounce for Pozi Street.
+  'pozi-street': Object.freeze({ groundTintHex: 0x745840, tintWeight: 0.11, fillBoost: 0.018 }),
+  // Cool-slate contour lift for Du Fu walkway and under-bridge readability.
+  'dufu-corridor': Object.freeze({ groundTintHex: 0x4b5f7d, tintWeight: 0.11, fillBoost: 0.016 }),
+});
+
+export function createCityLighting(scene, sun, { renderer, materials, cascades, artProfile = null, initialHour = null, initialWeather = 'clear', deferEnvironment = false, qualityTier = 'high' }) {
   const hemi = new THREE.HemisphereLight();
   const fill = new THREE.AmbientLight(0xffffff);
   scene.add(hemi, fill, sun.target);
@@ -390,6 +402,8 @@ export function createCityLighting(scene, sun, { renderer, materials, cascades, 
   const shadowAnchor = new THREE.Vector3(Infinity, 0, 0);
   let shadowBasis;
   let activeArtProfile = artProfile;
+  let activeQualityTier = typeof qualityTier === 'string' ? qualityTier : 'high';
+  let activeDistrictAtmosphere = 'default';
   let lastWeather = 'clear';
   let lastContinuous = false;
   let lastKeyScale = 1;
@@ -616,6 +630,14 @@ export function createCityLighting(scene, sun, { renderer, materials, cascades, 
       }
     }
 
+    const districtSpec = NIGHT_DISTRICT_ATMOSPHERE[activeDistrictAtmosphere] ?? NIGHT_DISTRICT_ATMOSPHERE.default;
+    const nightWeightClamped = THREE.MathUtils.clamp(Number(p.nightWeight) || 0, 0, 1);
+    if (nightWeightClamped > 0.001 && districtSpec.groundTintHex !== null && districtSpec.tintWeight > 0) {
+      hemi.groundColor.lerp(routeBScratchColorA.setHex(districtSpec.groundTintHex), nightWeightClamped * districtSpec.tintWeight);
+      // Bounded subtle fill lift preserves contour readability without global over-brightening.
+      fill.intensity = Math.min(0.28, fill.intensity + districtSpec.fillBoost * nightWeightClamped);
+    }
+
     scene.background.copy(sharedSkyUniforms.horizon.value);
     if (scene.fog) scene.fog.color.copy(sharedSkyUniforms.horizon.value);
 
@@ -706,6 +728,31 @@ export function createCityLighting(scene, sun, { renderer, materials, cascades, 
     }
   }
 
+  function setQualityTier(tier) {
+    if (disposed || typeof tier !== 'string') return activeQualityTier;
+    activeQualityTier = tier;
+    const basis = continuousBasis ?? MODE_SHADOW_BASES[mode];
+    if (palette && basis) {
+      // Always re-apply current weather sky/fog colors when switching quality tiers (including 'low').
+      applyPalette(palette, basis, lastContinuous, lastKeyScale, lastSkyDirection ?? basis.direction, lastWeather);
+    }
+    return activeQualityTier;
+  }
+
+  function setDistrictAtmosphere(districtKey) {
+    const key = typeof districtKey === 'string' && Object.hasOwn(NIGHT_DISTRICT_ATMOSPHERE, districtKey)
+      ? districtKey
+      : 'default';
+    if (key === activeDistrictAtmosphere) return activeDistrictAtmosphere;
+    activeDistrictAtmosphere = key;
+    if (disposed) return activeDistrictAtmosphere;
+    const basis = continuousBasis ?? MODE_SHADOW_BASES[mode];
+    if (palette && basis) {
+      applyPalette(palette, basis, lastContinuous, lastKeyScale, lastSkyDirection ?? basis.direction, lastWeather);
+    }
+    return activeDistrictAtmosphere;
+  }
+
   if (Number.isFinite(initialHour)) setTimeOfDay(initialHour, initialWeather);
   else setTime(mode);
 
@@ -713,6 +760,8 @@ export function createCityLighting(scene, sun, { renderer, materials, cascades, 
     setTime,
     setTimeOfDay,
     setArtProfile,
+    setQualityTier,
+    setDistrictAtmosphere,
     warmEnvironmentStep,
     scheduleEnvironmentWarmup,
     sky,
@@ -757,6 +806,10 @@ export function createCityLighting(scene, sun, { renderer, materials, cascades, 
     evidence() {
       return {
         mode,
+        weather: lastWeather,
+        qualityTier: activeQualityTier,
+        districtAtmosphere: activeDistrictAtmosphere,
+        pointLights: 0,
         ...palette,
         workingSpace: 'Linear-sRGB',
         outputSpace: 'sRGB',

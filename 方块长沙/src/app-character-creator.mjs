@@ -95,6 +95,7 @@ export function bindCharacterCreator({document, getAppearance, onConfirm, isNewS
   let activeSlot = 'skin', outfitSlot = 'shirt', pixelColor = swatches[0], activeTool = 'pen';
   let creationConfirmed = false;
   let nameView, landingDate, afterConfirm, lastLook = -1;
+  let nicknameTouched = false;
 
   function element(tag, parent, caption) {
     const node = document.createElement(tag);
@@ -173,20 +174,34 @@ export function bindCharacterCreator({document, getAppearance, onConfirm, isNewS
   const nameMeta = group(nameField, 'resident-name-meta');
   const feedback = element('small', nameMeta);
   feedback.id = 'character-nickname-status';
+  feedback.setAttribute('role', 'alert');
   feedback.setAttribute('aria-live', 'polite');
   const count = element('span', nameMeta);
-  nickname.addEventListener('input', () => syncNickname(true));
+  nickname.addEventListener('input', () => { nicknameTouched = true; syncNickname(true); });
+  nickname.addEventListener('blur', () => {
+    if (!nickname.value.trim()) {
+      nicknameTouched = true;
+      syncNickname(true);
+    }
+  });
 
   function syncNickname(showRequired = false) {
     const value = nickname.value;
+    const trimmed = value.trim();
     const result = validateCharacterNickname(value);
-    count.textContent = [...value.trim()].length + ' / 12';
+    count.textContent = [...trimmed].length + ' / 12';
     const messages = {NICKNAME_REQUIRED: '请先给自己起个名字', NICKNAME_TOO_LONG: '昵称最多 12 个字。',
       NICKNAME_CHARACTERS: '请输入文字或数字，可用空格、间隔号、连字符或下划线分隔。'};
-    const invalid = !nickname.disabled && !result.ok && (showRequired || result.code !== 'NICKNAME_REQUIRED');
-    feedback.textContent = invalid ? t(messages[result.code]) : '';
+    const isEmpty = trimmed.length === 0;
+    const code = isEmpty ? 'NICKNAME_REQUIRED' : result.code;
+    const ok = !isEmpty && result.ok;
+    const invalid = !nickname.disabled && !ok && (showRequired || nicknameTouched || code !== 'NICKNAME_REQUIRED');
+    feedback.textContent = invalid ? t(messages[code]) : '';
+    feedback.setAttribute('data-visible', String(invalid));
     nickname.setAttribute('aria-invalid', String(invalid));
-    return result.ok;
+    if (invalid) nickname.setAttribute('aria-errormessage', 'character-nickname-status');
+    else if (typeof nickname.removeAttribute === 'function') nickname.removeAttribute('aria-errormessage');
+    return ok;
   }
 
   function addHistory(parent) {
@@ -267,8 +282,9 @@ export function bindCharacterCreator({document, getAppearance, onConfirm, isNewS
     for (const [field, caption] of Object.entries(fields)) {
       const container = group(panel, 'workshop-card-group');
       if (tab === 'features' || field === 'earrings') heading(container, caption);
-      const row = group(container, 'workshop-cards');
+      const row = group(container, field === 'hairStyle' ? 'workshop-cards workshop-cards-grid' : 'workshop-cards');
       row.setAttribute('role', 'group');
+      row.setAttribute('data-card-field', field);
       label(row, caption);
       if (tab === 'wardrobe') outfitRows.set(field, container);
       CHARACTER_V2_OPTIONS[field].forEach((name, index) => {
@@ -772,6 +788,7 @@ export function bindCharacterCreator({document, getAppearance, onConfirm, isNewS
     setPixelColor(pixelColor);
     selectTool('pen');
     selectTab('body');
+    nicknameTouched = false;
     nickname.value = session.identity.nickname;
     loadPixels(session.identity);
     syncControls(session.identity);
@@ -836,6 +853,7 @@ export function bindCharacterCreator({document, getAppearance, onConfirm, isNewS
     if (!session || !nameView) return;
     pixel.cancel();
     finishEdit();
+    nicknameTouched = true;
     if (!syncNickname(true) || !session.setNickname(nickname.value).ok) {
       nickname.focus();
       return;

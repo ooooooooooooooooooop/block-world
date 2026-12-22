@@ -440,44 +440,45 @@ export function canUseFastIndex(mesh) {
   return true;
 }
 
-function collectTriangleRanges(geometry, isArrayMat) {
+function collectTriangleSpans(geometry, isArrayMat) {
   const pos = geometry.attributes.position;
   const idx = geometry.index;
   const totalVerts = idx ? idx.count : pos.count;
   const drawStart = Math.max(0, geometry.drawRange?.start ?? 0);
   const drawCount = geometry.drawRange?.count ?? Infinity;
   const drawEnd = Math.min(totalVerts, drawStart + drawCount);
-  if (drawEnd <= drawStart + 2) return [];
+  if (drawEnd <= drawStart + 2) return { spans: [], triCount: 0 };
 
   if (isArrayMat) {
     const groups = geometry.groups;
-    if (!groups || groups.length === 0) return [];
-    const ranges = [];
+    if (!groups || groups.length === 0) return { spans: [], triCount: 0 };
+    const spans = [];
+    let triCount = 0;
     for (let i = 0; i < groups.length; i++) {
       const g = groups[i];
       const start = Math.max(drawStart, g.start);
       const end = Math.min(drawEnd, g.start + g.count);
-      const matIdx = g.materialIndex ?? 0;
-      for (let v = start; v + 2 < end; v += 3) {
-        ranges.push({ vStart: v, materialIndex: matIdx });
+      const tris = Math.floor(Math.max(0, end - start) / 3);
+      if (tris > 0) {
+        spans.push({ vStart: start, triStart: triCount, triEnd: triCount + tris, materialIndex: g.materialIndex ?? 0 });
+        triCount += tris;
       }
     }
-    return ranges;
+    return { spans, triCount };
   }
 
-  const count = Math.floor((drawEnd - drawStart) / 3);
-  const ranges = new Array(count);
-  for (let i = 0; i < count; i++) {
-    ranges[i] = { vStart: drawStart + i * 3, materialIndex: 0 };
-  }
-  return ranges;
+  const triCount = Math.floor((drawEnd - drawStart) / 3);
+  if (triCount <= 0) return { spans: [], triCount: 0 };
+  return {
+    spans: [{ vStart: drawStart, triStart: 0, triEnd: triCount, materialIndex: 0 }],
+    triCount,
+  };
 }
 
 function createBvhState(geometry, isArrayMat) {
   const pos = geometry.attributes.position;
   const idx = geometry.index;
-  const ranges = collectTriangleRanges(geometry, isArrayMat);
-  const triCount = ranges.length;
+  const { spans, triCount } = collectTriangleSpans(geometry, isArrayMat);
   const sig = getGeometrySignature(geometry, isArrayMat);
 
   const triVerts = new Int32Array(triCount * 3);
@@ -490,49 +491,6 @@ function createBvhState(geometry, isArrayMat) {
   const posArr = (!pos.isInterleavedBufferAttribute && pos.itemSize === 3 && pos.array) ? pos.array : null;
   const idxArr = (idx && !idx.isInterleavedBufferAttribute && idx.array) ? idx.array : null;
 
-  for (let t = 0; t < triCount; t++) {
-    const { vStart, materialIndex } = ranges[t];
-    const i0 = idxArr ? idxArr[vStart] : (idx ? idx.getX(vStart) : vStart);
-    const i1 = idxArr ? idxArr[vStart + 1] : (idx ? idx.getX(vStart + 1) : vStart + 1);
-    const i2 = idxArr ? idxArr[vStart + 2] : (idx ? idx.getX(vStart + 2) : vStart + 2);
-    const vBase = t * 3;
-    triVerts[vBase] = i0;
-    triVerts[vBase + 1] = i1;
-    triVerts[vBase + 2] = i2;
-    triMatIdx[t] = materialIndex;
-    triOrigOrder[t] = t;
-
-    let x0, y0, z0, x1, y1, z1, x2, y2, z2;
-    if (posArr) {
-      const p0 = i0 * 3, p1 = i1 * 3, p2 = i2 * 3;
-      x0 = posArr[p0]; y0 = posArr[p0 + 1]; z0 = posArr[p0 + 2];
-      x1 = posArr[p1]; y1 = posArr[p1 + 1]; z1 = posArr[p1 + 2];
-      x2 = posArr[p2]; y2 = posArr[p2 + 1]; z2 = posArr[p2 + 2];
-    } else {
-      x0 = pos.getX(i0); y0 = pos.getY(i0); z0 = pos.getZ(i0);
-      x1 = pos.getX(i1); y1 = pos.getY(i1); z1 = pos.getZ(i1);
-      x2 = pos.getX(i2); y2 = pos.getY(i2); z2 = pos.getZ(i2);
-    }
-
-    const minX = Math.min(x0, x1, x2);
-    const minY = Math.min(y0, y1, y2);
-    const minZ = Math.min(z0, z1, z2);
-    const maxX = Math.max(x0, x1, x2);
-    const maxY = Math.max(y0, y1, y2);
-    const maxZ = Math.max(z0, z1, z2);
-
-    triMin[vBase] = minX;
-    triMin[vBase + 1] = minY;
-    triMin[vBase + 2] = minZ;
-    triMax[vBase] = maxX;
-    triMax[vBase + 1] = maxY;
-    triMax[vBase + 2] = maxZ;
-
-    triCentroid[vBase] = (minX + maxX) * 0.5;
-    triCentroid[vBase + 1] = (minY + maxY) * 0.5;
-    triCentroid[vBase + 2] = (minZ + maxZ) * 0.5;
-  }
-
   // Max nodes for a binary tree with N leaves is 2N - 1
   const maxNodes = Math.max(1, triCount * 2);
   const nodeMin = new Float64Array(maxNodes * 3);
@@ -542,31 +500,7 @@ function createBvhState(geometry, isArrayMat) {
   nodeLeft.fill(-1);
   nodeRight.fill(0);
 
-  const rootBox = new THREE.Box3();
-  if (triCount > 0) {
-    let minX = Infinity, minY = Infinity, minZ = Infinity;
-    let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
-    for (let t = 0; t < triCount; t++) {
-      const b = t * 3;
-      if (triMin[b] < minX) minX = triMin[b];
-      if (triMin[b + 1] < minY) minY = triMin[b + 1];
-      if (triMin[b + 2] < minZ) minZ = triMin[b + 2];
-      if (triMax[b] > maxX) maxX = triMax[b];
-      if (triMax[b + 1] > maxY) maxY = triMax[b + 1];
-      if (triMax[b + 2] > maxZ) maxZ = triMax[b + 2];
-    }
-    rootBox.min.set(minX, minY, minZ);
-    rootBox.max.set(maxX, maxY, maxZ);
-    nodeMin[0] = minX;
-    nodeMin[1] = minY;
-    nodeMin[2] = minZ;
-    nodeMax[0] = maxX;
-    nodeMax[1] = maxY;
-    nodeMax[2] = maxZ;
-    nodeLeft[0] = 0;
-    nodeRight[0] = -triCount;
-  }
-
+  const rootBox = geometry.boundingBox ? geometry.boundingBox.clone() : new THREE.Box3();
   const ready = triCount === 0;
   const state = {
     geometry,
@@ -590,16 +524,153 @@ function createBvhState(geometry, isArrayMat) {
     hotHits: 0,
     nearestDistance: Infinity,
     lastTouchedFrame: frameState.id,
+    // Incremental initialization state so huge merged meshes never spike a single frame.
+    initReady: ready,
+    initCursor: 0,
+    initSpanIdx: 0,
+    initSpans: spans,
+    initPos: pos,
+    initIdx: idx,
+    initPosArr: posArr,
+    initIdxArr: idxArr,
+    initMinX: Infinity,
+    initMinY: Infinity,
+    initMinZ: Infinity,
+    initMaxX: -Infinity,
+    initMaxY: -Infinity,
+    initMaxZ: -Infinity,
   };
   if (!ready) {
+    advanceBvhInit(state, Infinity, Infinity, nowMs());
     pendingBvhGeometries.add(geometry);
   }
   return state;
 }
 
+function advanceBvhInit(state, budget, timeBudgetMs, tStart) {
+  const {
+    triCount,
+    triVerts,
+    triMatIdx,
+    triOrigOrder,
+    triMin,
+    triMax,
+    triCentroid,
+    initSpans: spans,
+    initPos: pos,
+    initIdx: idx,
+    initPosArr: posArr,
+    initIdxArr: idxArr,
+  } = state;
+
+  let t = state.initCursor;
+  let spanIdx = state.initSpanIdx;
+  let minX = state.initMinX, minY = state.initMinY, minZ = state.initMinZ;
+  let maxX = state.initMaxX, maxY = state.initMaxY, maxZ = state.initMaxZ;
+  let work = 0;
+
+  while (t < triCount && work < budget) {
+    if (timeBudgetMs < Infinity && (nowMs() - tStart) >= timeBudgetMs) {
+      break;
+    }
+    while (spanIdx < spans.length && t >= spans[spanIdx].triEnd) {
+      spanIdx++;
+    }
+    if (spanIdx >= spans.length) break;
+    const span = spans[spanIdx];
+    const batchEnd = Math.min(span.triEnd, t + Math.min(2048, budget - work));
+    const matIdx = span.materialIndex;
+    const baseVStart = span.vStart;
+    const baseTriStart = span.triStart;
+
+    for (; t < batchEnd; t++) {
+      const vStart = baseVStart + (t - baseTriStart) * 3;
+      const i0 = idxArr ? idxArr[vStart] : (idx ? idx.getX(vStart) : vStart);
+      const i1 = idxArr ? idxArr[vStart + 1] : (idx ? idx.getX(vStart + 1) : vStart + 1);
+      const i2 = idxArr ? idxArr[vStart + 2] : (idx ? idx.getX(vStart + 2) : vStart + 2);
+      const vBase = t * 3;
+      triVerts[vBase] = i0;
+      triVerts[vBase + 1] = i1;
+      triVerts[vBase + 2] = i2;
+      triMatIdx[t] = matIdx;
+      triOrigOrder[t] = t;
+
+      let x0, y0, z0, x1, y1, z1, x2, y2, z2;
+      if (posArr) {
+        const p0 = i0 * 3, p1 = i1 * 3, p2 = i2 * 3;
+        x0 = posArr[p0]; y0 = posArr[p0 + 1]; z0 = posArr[p0 + 2];
+        x1 = posArr[p1]; y1 = posArr[p1 + 1]; z1 = posArr[p1 + 2];
+        x2 = posArr[p2]; y2 = posArr[p2 + 1]; z2 = posArr[p2 + 2];
+      } else {
+        x0 = pos.getX(i0); y0 = pos.getY(i0); z0 = pos.getZ(i0);
+        x1 = pos.getX(i1); y1 = pos.getY(i1); z1 = pos.getZ(i1);
+        x2 = pos.getX(i2); y2 = pos.getY(i2); z2 = pos.getZ(i2);
+      }
+
+      const tMinX = x0 < x1 ? (x0 < x2 ? x0 : x2) : (x1 < x2 ? x1 : x2);
+      const tMinY = y0 < y1 ? (y0 < y2 ? y0 : y2) : (y1 < y2 ? y1 : y2);
+      const tMinZ = z0 < z1 ? (z0 < z2 ? z0 : z2) : (z1 < z2 ? z1 : z2);
+      const tMaxX = x0 > x1 ? (x0 > x2 ? x0 : x2) : (x1 > x2 ? x1 : x2);
+      const tMaxY = y0 > y1 ? (y0 > y2 ? y0 : y2) : (y1 > y2 ? y1 : y2);
+      const tMaxZ = z0 > z1 ? (z0 > z2 ? z0 : z2) : (z1 > z2 ? z1 : z2);
+
+      triMin[vBase] = tMinX;
+      triMin[vBase + 1] = tMinY;
+      triMin[vBase + 2] = tMinZ;
+      triMax[vBase] = tMaxX;
+      triMax[vBase + 1] = tMaxY;
+      triMax[vBase + 2] = tMaxZ;
+
+      triCentroid[vBase] = (tMinX + tMaxX) * 0.5;
+      triCentroid[vBase + 1] = (tMinY + tMaxY) * 0.5;
+      triCentroid[vBase + 2] = (tMinZ + tMaxZ) * 0.5;
+
+      if (tMinX < minX) minX = tMinX;
+      if (tMinY < minY) minY = tMinY;
+      if (tMinZ < minZ) minZ = tMinZ;
+      if (tMaxX > maxX) maxX = tMaxX;
+      if (tMaxY > maxY) maxY = tMaxY;
+      if (tMaxZ > maxZ) maxZ = tMaxZ;
+    }
+    work += batchEnd - state.initCursor;
+    state.initCursor = t;
+  }
+
+  state.initSpanIdx = spanIdx;
+  state.initMinX = minX; state.initMinY = minY; state.initMinZ = minZ;
+  state.initMaxX = maxX; state.initMaxY = maxY; state.initMaxZ = maxZ;
+
+  if (t >= triCount) {
+    state.rootBox.min.set(minX, minY, minZ);
+    state.rootBox.max.set(maxX, maxY, maxZ);
+    state.nodeMin[0] = minX;
+    state.nodeMin[1] = minY;
+    state.nodeMin[2] = minZ;
+    state.nodeMax[0] = maxX;
+    state.nodeMax[1] = maxY;
+    state.nodeMax[2] = maxZ;
+    state.nodeLeft[0] = 0;
+    state.nodeRight[0] = -triCount;
+    state.initReady = true;
+    state.initSpans = null;
+    state.initPos = null;
+    state.initIdx = null;
+    state.initPosArr = null;
+    state.initIdxArr = null;
+  }
+  return work;
+}
+
 function advanceBvhBuild(state, budget = DEFAULT_BUILD_BUDGET, timeBudgetMs = Infinity) {
   if (state.ready) return true;
   if (budget <= 0 || timeBudgetMs <= 0) return false;
+
+  const tStart = nowMs();
+  let work = 0;
+  if (!state.initReady) {
+    work += advanceBvhInit(state, budget, timeBudgetMs, tStart);
+    if (!state.initReady) return false;
+  }
 
   const {
     triOrigOrder,
@@ -613,8 +684,6 @@ function advanceBvhBuild(state, budget = DEFAULT_BUILD_BUDGET, timeBudgetMs = In
     stack,
   } = state;
 
-  const tStart = nowMs();
-  let work = 0;
   while (state.queueHead < stack.length && work < budget) {
     if (timeBudgetMs < Infinity && (nowMs() - tStart) >= timeBudgetMs) {
       break;
@@ -740,6 +809,54 @@ export function getOrBuildMeshBvh(
   return state;
 }
 
+export function prewarmInstancedMeshIndex(mesh) {
+  if (!mesh || !mesh.isInstancedMesh || mesh.count <= 0) return false;
+  if (!canUseInstancedFastIndex(mesh) || !hasOpaqueMaterial(mesh)) return false;
+  const geometry = mesh.geometry;
+  const isArrayMat = Array.isArray(mesh.material);
+  const state = getOrBuildMeshBvh(geometry, 0, isArrayMat, 0);
+  if (state.triCount === 0) return false;
+  if (state.rootBox.isEmpty()) {
+    if (!geometry.boundingBox) geometry.computeBoundingBox();
+    if (geometry.boundingBox) state.rootBox.copy(geometry.boundingBox);
+  }
+  const instAttr = mesh.instanceMatrix;
+  const cached = instancedCache.get(mesh);
+  if (
+    cached &&
+    cached.geometry === geometry &&
+    cached.geoSig === state.sig &&
+    cached.count === mesh.count &&
+    cached.instanceMatrix === instAttr &&
+    cached.instanceMatrixVersion === instAttr.version
+  ) {
+    return false;
+  }
+  getOrBuildInstancedIndex(mesh, state.rootBox, state.sig);
+  return true;
+}
+
+export function enqueueCameraRayBvh(root, minTriangles = 1024, maxPerCall = Infinity) {
+  if (!root || typeof root.traverse !== 'function') return 0;
+  let queued = 0;
+  root.traverse((obj) => {
+    if (queued >= maxPerCall) return;
+    if (!obj?.isMesh || obj.isInstancedMesh) return;
+    if (!canUseFastIndex(obj) || !hasOpaqueMaterial(obj)) return;
+    const geo = obj.geometry;
+    const pos = geo?.attributes?.position;
+    if (!pos) return;
+    const totalVerts = geo.index ? geo.index.count : pos.count;
+    if (totalVerts < minTriangles * 3) return;
+    const isArrayMat = Array.isArray(obj.material);
+    const existing = bvhCache.get(geo);
+    if (existing && isSignatureValid(existing.sig, geo, isArrayMat)) return;
+    getOrBuildMeshBvh(geo, 0, isArrayMat, 0);
+    queued += 1;
+  });
+  return queued;
+}
+
 export function pumpCameraRayBvhQueue(
   budgetMs = DEFAULT_FRAME_BUILD_BUDGET_MS,
   workBudget = DEFAULT_BUILD_BUDGET,
@@ -754,11 +871,11 @@ export function pumpCameraRayBvhQueue(
     }
     candidates.push(state);
   }
-  // Prioritize nearby hot geometries first (closest distance, then highest hit count)
+  // Prioritize nearby hot geometries first, then largest untouched meshes first so heavy batches never fall back
   candidates.sort((a, b) => (
     (a.nearestDistance - b.nearestDistance) ||
     (b.hotHits - a.hotHits) ||
-    (a.triCount - b.triCount)
+    (b.triCount - a.triCount)
   ));
 
   const tStart = nowMs();
@@ -1507,6 +1624,10 @@ function raycastInstancedMeshFast(
   // Obtain geometry state without advancing BVH build yet (defer build until coarse culling passes)
   const state = getOrBuildMeshBvh(geometry, 0, isArrayMat, 0);
   if (state.triCount === 0) return null;
+  if (state.rootBox.isEmpty()) {
+    if (!geometry.boundingBox) geometry.computeBoundingBox();
+    if (geometry.boundingBox) state.rootBox.copy(geometry.boundingBox);
+  }
 
   const instIndex = getOrBuildInstancedIndex(mesh, state.rootBox, state.sig);
 
@@ -1570,6 +1691,11 @@ function raycastInstancedMeshFast(
       if (remainingMs > 0) {
         advanceBvhBuild(state, buildBudget, remainingMs);
       }
+      if (!state.ready && state.initReady && state.nodeCount < 31 && state.triCount > 2048) {
+        // Ensure at least 4 levels of coarse spatial splits (~1.5ms) so large meshes
+        // never fall back to testing 36k+ triangles per ray across 16 camera rays.
+        advanceBvhBuild(state, state.triCount * 5, 1.5);
+      }
     }
 
     const instArr = mesh.instanceMatrix.array;
@@ -1599,6 +1725,11 @@ function raycastInstancedMeshFast(
       let hit = null;
       if (state.ready) {
         hit = raycastMeshBvh(ray, mesh, state, localBestDist, doubleSided, id);
+      } else if (!state.initReady) {
+        advanceBvhInit(state, Infinity, Infinity, nowMs());
+        const tStart = nowMs();
+        hit = raycastMeshTrianglesDirect(ray, mesh, state, localBestDist, doubleSided, id);
+        recordFallback('bvhNotReady', mesh, nowMs() - tStart, 1);
       } else {
         // BVH not ready: traverse partial BVH if split, else direct triangles for this coarse-culled instance
         const tStart = nowMs();
@@ -1729,13 +1860,15 @@ export function findFirstOpaqueHit(ray, meshes, options = {}) {
     if (state.triCount === 0) continue;
 
     const rb = state.rootBox;
-    const rootTNear = segmentIntersectsAabbNear(
-      _localOrigin.x, _localOrigin.y, _localOrigin.z,
-      _localDir.x, _localDir.y, _localDir.z,
-      ray.near, bestDistance,
-      rb.min.x, rb.min.y, rb.min.z,
-      rb.max.x, rb.max.y, rb.max.z,
-    );
+    const rootTNear = rb.isEmpty()
+      ? ray.near
+      : segmentIntersectsAabbNear(
+          _localOrigin.x, _localOrigin.y, _localOrigin.z,
+          _localDir.x, _localDir.y, _localDir.z,
+          ray.near, bestDistance,
+          rb.min.x, rb.min.y, rb.min.z,
+          rb.max.x, rb.max.y, rb.max.z,
+        );
     if (rootTNear === Infinity) {
       continue;
     }
@@ -1751,14 +1884,24 @@ export function findFirstOpaqueHit(ray, meshes, options = {}) {
       if (remainingMs > 0) {
         advanceBvhBuild(state, buildBudget, remainingMs);
       }
+      if (!state.ready && state.initReady && state.nodeCount < 31 && state.triCount > 2048) {
+        // Ensure at least 4 levels of coarse spatial splits (~1.5ms) so large meshes
+        // never fall back to testing 36k+ triangles per ray across 16 camera rays.
+        advanceBvhBuild(state, state.triCount * 5, 1.5);
+      }
     }
 
     if (!state.ready) {
-      const tStart = nowMs();
-      const hit = state.nodeCount > 1
-        ? raycastMeshBvh(ray, mesh, state, bestDistance, doubleSided, undefined, true)
-        : raycastMeshTrianglesDirect(ray, mesh, state, bestDistance, doubleSided);
-      recordFallback('bvhNotReady', mesh, nowMs() - tStart, 1);
+      const hit = !state.initReady
+        ? fallbackRaycastMesh(ray, mesh, doubleSided, 'bvhNotReady')
+        : (() => {
+            const tStart = nowMs();
+            const h = state.nodeCount > 1
+              ? raycastMeshBvh(ray, mesh, state, bestDistance, doubleSided, undefined, true)
+              : raycastMeshTrianglesDirect(ray, mesh, state, bestDistance, doubleSided);
+            recordFallback('bvhNotReady', mesh, nowMs() - tStart, 1);
+            return h;
+          })();
       if (hit && hit.distance >= ray.near && (bestHit === null ? hit.distance <= bestDistance : hit.distance < bestDistance)) {
         bestDistance = hit.distance;
         bestHit = hit;

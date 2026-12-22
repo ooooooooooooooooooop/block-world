@@ -6,9 +6,19 @@ export const ACTION_KEYS = Object.freeze({ Escape:'back', KeyM:'map', KeyC:'came
   KeyP:'album', KeyB:'journey', KeyN:'guide', KeyJ:'tasks', KeyH:'help',
   KeyV:'view', KeyF:'shutter', KeyE:'interact', KeyR:'bike', KeyG:'bell',
   ...LIFE_ACTION_KEYS });
-const MOVEMENT = new Set(['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown',
-  'ArrowLeft','ArrowRight','Space','ShiftLeft','ShiftRight','KeyQ']);
+const DIRECTION_KEYS = new Set(['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight']);
+const SPRINT_KEYS = new Set(['ShiftLeft','ShiftRight']);
+const MOVEMENT = new Set([...DIRECTION_KEYS,'Space',...SPRINT_KEYS,'KeyQ']);
 const TOUCH_RIDE_ACTIONS = ['touch-brake', 'touch-wheelie'];
+const TOUCH_WALK_ACTIONS = ['touch-sprint', 'touch-jump'];
+
+export function isDirectionTakeoverCode(code) {
+  return DIRECTION_KEYS.has(code);
+}
+
+export function isSprintKeyCode(code) {
+  return SPRINT_KEYS.has(code) || code === 'touch-sprint';
+}
 const NON_TEXT_INPUT_TYPES = new Set(['range', 'checkbox', 'radio', 'button', 'submit', 'reset', 'file', 'image']);
 const FOCUSABLE = 'button, input, select, textarea, a[href], summary, [tabindex], [contenteditable="true"]';
 
@@ -57,10 +67,10 @@ export function trapModalTab(event, panel) {
   (stops[event.shiftKey ? stops.length - 1 : 0] ?? panel).focus();
 }
 
-export function bindGameInput({ canvas, movePad, getContext, getModal, onAction, onManualMove, onLockError, onInputBlocked, onTouchStop }) {
+export function bindGameInput({ canvas, movePad, getContext, getModal, onAction, onManualMove, onDirectionTakeover, onLockError, onInputBlocked, onTouchStop }) {
   const win = canvas.ownerDocument.defaultView, doc = canvas.ownerDocument;
   const keys = new Set(), sampledKeys = new Set(), removers = [];
-  const ridePointers = new Map(), presses = new Set();
+  const ridePointers = new Map(), walkActionPointers = new Map(), presses = new Set();
   let changes = [];
   const now = () => win.performance?.now() ?? performance.now();
   let sampledAt = now(), clearedAt = sampledAt;
@@ -70,13 +80,24 @@ export function bindGameInput({ canvas, movePad, getContext, getModal, onAction,
   let orbitWheel = 0;
   function listen(target, type, fn, options) { target.addEventListener(type, fn, options);
     removers.push(() => target.removeEventListener(type, fn, options)); }
+  function notifyDirectionTakeover(detail) {
+    onDirectionTakeover?.(detail);
+    onManualMove?.(detail);
+  }
   const touch = movePad && bindTouchControls({ canvas, pad: movePad, listen, getContext: inputContext,
-    onLook(dx, dy) { yaw += dx; pitch += dy; }, onMove: onManualMove, onStop: onTouchStop });
+    onLook(dx, dy) { yaw += dx; pitch += dy; },
+    onMove: () => notifyDirectionTakeover({ source: 'touch', kind: 'direction' }),
+    onStop: onTouchStop });
   function clearMovementOnly() {
     keys.clear(); sampledKeys.clear(); changes.length = 0; presses.clear(); clearedAt = now();
     for (const [code, {button, id}] of ridePointers) {
       ridePointers.delete(code);
-      if (button.hasPointerCapture(id)) button.releasePointerCapture(id);
+      if (button.hasPointerCapture?.(id)) button.releasePointerCapture(id);
+    }
+    for (const [code, {button, id}] of walkActionPointers) {
+      walkActionPointers.delete(code);
+      button.setAttribute?.('aria-pressed', 'false');
+      if (button.hasPointerCapture?.(id)) button.releasePointerCapture(id);
     }
     touch?.clear(); orbitWheel = 0;
   }
@@ -150,7 +171,7 @@ export function bindGameInput({ canvas, movePad, getContext, getModal, onAction,
       button.setPointerCapture(e.pointerId);
       ridePointers.set(code, {button, id:e.pointerId});
       changeKey(code, true, e.timeStamp);
-      onManualMove?.();
+      notifyDirectionTakeover({ source: 'touch', kind: 'ride-action', code });
     });
     function endPress(e) {
       const context = inputContext();
@@ -167,6 +188,36 @@ export function bindGameInput({ canvas, movePad, getContext, getModal, onAction,
       if (button.hasPointerCapture(e.pointerId)) button.releasePointerCapture(e.pointerId);
     }
     for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) listen(button, type, endPress);
+  }
+  for (const code of TOUCH_WALK_ACTIONS) {
+    const button = doc.getElementById?.(code);
+    if (!button) continue;
+    const isJump = code === 'touch-jump';
+    listen(button, 'pointerdown', e => {
+      const context = inputContext();
+      const allowPointer = e.pointerType === 'touch' || (e.button === 0 && doc.body?.hasAttribute?.('data-touch'));
+      const scooter = context.mobility?.mode === 'ride' && context.mobility.vehicleKind === 'scooter';
+      if (!allowPointer || walkActionPointers.has(code) || !context.movement || (isJump && scooter)) return;
+      e.preventDefault();
+      button.setPointerCapture?.(e.pointerId);
+      button.setAttribute?.('aria-pressed', 'true');
+      walkActionPointers.set(code, {button, id: e.pointerId});
+      changeKey(code, true, e.timeStamp);
+    });
+    function endWalkPress(e) {
+      if (walkActionPointers.get(code)?.id !== e.pointerId) return;
+      walkActionPointers.delete(code);
+      button.setAttribute?.('aria-pressed', 'false');
+      if (e.type === 'pointerup') changeKey(code, false, e.timeStamp);
+      else {
+        // Cancel only this finger's pending intent; keep joystick & other fingers intact.
+        keys.delete(code);
+        sampledKeys.delete(code);
+        changes = changes.filter(change => change.code !== code);
+      }
+      if (button.hasPointerCapture?.(e.pointerId)) button.releasePointerCapture(e.pointerId);
+    }
+    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) listen(button, type, endWalkPress);
   }
   listen(win, 'keydown', e => {
     if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing || e.keyCode === 229) return;
@@ -197,7 +248,11 @@ export function bindGameInput({ canvas, movePad, getContext, getModal, onAction,
       if(e.code==='Space'&&doc.activeElement?.matches?.('button, summary, input, select'))return;
       e.preventDefault();
       if(e.repeat&&!keys.has(e.code))return;
-      changeKey(e.code, true, e.timeStamp); onManualMove?.();
+      changeKey(e.code, true, e.timeStamp);
+      const isDirectionTakeover = DIRECTION_KEYS.has(e.code) ||
+        (e.code === 'KeyQ' && context.mobility?.mode === 'ride') ||
+        (e.code === 'Space' && context.mobility?.mode === 'ride');
+      if (isDirectionTakeover) notifyDirectionTakeover({ source: 'keyboard', kind: 'direction', code: e.code });
     }
   });
   listen(win, 'keyup', e => { if (MOVEMENT.has(e.code)) changeKey(e.code, false, e.timeStamp); });
@@ -287,9 +342,13 @@ export function bindGameInput({ canvas, movePad, getContext, getModal, onAction,
   listen(doc, 'visibilitychange', clear);
   function movement(held, context) {
     const analog = context.movement && touch?.vector;
-    const run = context.movement && (held.has('ShiftLeft')||held.has('ShiftRight'));
+    const run = Boolean(context.movement && (held.has('ShiftLeft') || held.has('ShiftRight') || held.has('touch-sprint')));
     const scooter = context.mobility?.mode === 'ride' && context.mobility.vehicleKind === 'scooter';
-    const actions = {run, jump: context.movement && !scooter && held.has('Space'), ...rideActions(held, context)};
+    const actions = {
+      run,
+      jump: Boolean(context.movement && !scooter && (held.has('Space') || held.has('touch-jump'))),
+      ...rideActions(held, context),
+    };
     if (analog && (analog.forward || analog.right)) return { ...analog, analog: true, ...actions };
     return {
       forward: context.movement ? Number(held.has('KeyW')||held.has('ArrowUp'))-Number(held.has('KeyS')||held.has('ArrowDown')) : 0,

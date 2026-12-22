@@ -83,13 +83,21 @@ export function createPeopleBatch({surfaces,maxPeople=40,idOf}={}) {
         const i=mesh.count++,g=part.geometry.parameters;
         scale.set(g.width,g.height,g.depth);matrix.multiplyMatrices(inverse,part.matrixWorld).scale(scale);
         if(mesh.castShadow)shadowChanged=updateCaster(part,lightFrustum,shadowChanged);
-        if(!changed)changed=matrix.elements.some((v,k)=>Math.fround(v)!==mesh.instanceMatrix.array[i*16+k]);
-        mesh.setMatrixAt(i,matrix);mesh.setColorAt(i,part.material.color);mesh.userData.instanceOwners[i]=ownerId;
-        const partSize=mesh.geometry.attributes.instancePartSize;
-        if(partSize){
-          worldScale.setFromMatrixScale(part.matrixWorld).multiply(scale);
-          partSize.setXYZ(i,worldScale.x,worldScale.y,worldScale.z);
+        const dst=mesh.instanceMatrix.array,src=matrix.elements,base=i*16;
+        let partChanged=false;
+        for(let k=0;k<16;k++){
+          if(Math.fround(src[k])!==dst[base+k]){partChanged=true;break;}
         }
+        if(partChanged){
+          changed=true;
+          mesh.setMatrixAt(i,matrix);
+          const partSize=mesh.geometry.attributes.instancePartSize;
+          if(partSize){
+            worldScale.setFromMatrixScale(part.matrixWorld).multiply(scale);
+            partSize.setXYZ(i,worldScale.x,worldScale.y,worldScale.z);
+          }
+        }
+        mesh.setColorAt(i,part.material.color);mesh.userData.instanceOwners[i]=ownerId;
       }
     }
     for(const [part,state] of casters)if(state.seen!==generation){
@@ -99,13 +107,16 @@ export function createPeopleBatch({surfaces,maxPeople=40,idOf}={}) {
     }
     for(const mesh of batches.values())if(mesh.count!==(previousCounts.get(mesh)??0))changed=true;
     for(const mesh of batches.values()) {
-      if(changed)mesh.boundingSphere=null;
+      const countChanged=mesh.count!==(previousCounts.get(mesh)??0);
+      if(changed||countChanged){
+        mesh.boundingSphere=null;
+        mesh.instanceMatrix.needsUpdate=true;
+        if(mesh.geometry.attributes.instancePartSize)mesh.geometry.attributes.instancePartSize.needsUpdate=true;
+        if(mesh.instanceColor)mesh.instanceColor.needsUpdate=true;
+      }
       mesh.visible=mesh.count>0;
       previousCounts.set(mesh,mesh.count);
       mesh.userData.instanceOwners.length=mesh.count;
-      mesh.instanceMatrix.needsUpdate=true;
-      if(mesh.geometry.attributes.instancePartSize)mesh.geometry.attributes.instancePartSize.needsUpdate=true;
-      if(mesh.instanceColor)mesh.instanceColor.needsUpdate=true;
     }
     return lightFrustum?shadowChanged:changed;
   }

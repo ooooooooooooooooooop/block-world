@@ -218,8 +218,30 @@ export function createScreenSpaceReflections() {
     traced=false;
     uniforms.uColor.value=uniforms.uDepth.value=uniforms.uTrace.value=uniforms.uBloom.value=null;
   }
+  let prewarmed = false;
+  function prewarm(renderer) {
+    if (prewarmed || !renderer || typeof renderer.compile !== 'function') return true;
+    const previous = renderer.getRenderTarget?.() ?? null;
+    const tiny = target(1, 1);
+    try {
+      renderer.setRenderTarget?.(tiny);
+      mesh.material = trace;
+      renderer.compile(scene, camera);
+      mesh.material = composite;
+      renderer.compile(scene, camera);
+      mesh.material = trace;
+    } catch {
+      // ignore mock/headless renderer compile errors
+    } finally {
+      renderer.setRenderTarget?.(previous);
+      tiny.dispose();
+    }
+    prewarmed = true;
+    return true;
+  }
   return {
     pass,compositePass,
+    prewarm,
     prepare(quality,visible) {
       active=reflectionTier(quality) && visible;
       if (!active) release();

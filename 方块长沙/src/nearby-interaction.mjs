@@ -91,11 +91,81 @@ function describeDeliveryTargetHint(delivery, player, touch, yaw) {
   return `${direction ? `${direction}约 ` : '约 '}${meters} 米为${shopTag}${pointLabel}${dropoffSuffix}。`;
 }
 
+const DISTRICT_NPC_GREETINGS = Object.freeze({
+  wuyi: Object.freeze({
+    zh: '五一广场这会儿正热闹，国金和悦方门口都好逛，沿着人行道慢慢看就行。',
+    en: 'Wuyi Square is lively right now—IFS and Yuefang are right along the sidewalk.',
+  }),
+  pozi: Object.freeze({
+    zh: '坡子街的火宫殿和老粉馆都在这条街上，越到饭点越香。',
+    en: 'Huogongdian and the old noodle shops line Pozi Street—the aroma picks up near mealtime.',
+  }),
+  orange: Object.freeze({
+    zh: '橘子洲江风舒服，沿洲岸步道往南走，两岸楼影和湘江水面一眼就能看全。',
+    en: 'The Xiangjiang breeze on Orange Isle is refreshing—follow the riverside path south for full skyline views.',
+  }),
+  yuelu: Object.freeze({
+    zh: '岳麓书院这边树荫凉快，青砖院墙和石板路都透着老书香。',
+    en: 'Shady trees cool Yuelu Academy here, with brick walls and stone paths steeped in quiet history.',
+  }),
+  dufu: Object.freeze({
+    zh: '杜甫江阁这一段临江步道视野开阔，傍晚看江水映灯特别耐看。',
+    en: 'The riverside walk by Du Fu Pavilion opens right onto the Xiangjiang—evening reflections look great here.',
+  }),
+  taiping: Object.freeze({
+    zh: '太平老街青石板窄巷里藏着不少老茶铺和小吃摊，慢慢逛最有味道。',
+    en: 'Taiping Old Street hides tea counters and snack stalls along its flagstone lanes.',
+  }),
+  default: Object.freeze({
+    zh: '长沙街头走走停停最有烟火气，想找吃喝或江边吹风，抬头看看路牌和地图就到。',
+    en: 'Changsha streets are best taken at an easy pace—check signs or the map for food stalls and the riverfront.',
+  }),
+});
+
+export function resolveDistrictNpcGreeting({ district = '', zoneId = '', locale = 'zh-CN' } = {}) {
+  const keyText = `${zoneId ?? ''} ${district ?? ''}`.toLowerCase();
+  let bucket = 'default';
+  if (/pozi|坡子街|火宫殿/.test(keyText)) bucket = 'pozi';
+  else if (/orange|juzi|橘子洲/.test(keyText)) bucket = 'orange';
+  else if (/yuelu|岳麓/.test(keyText)) bucket = 'yuelu';
+  else if (/dufu|杜甫|xiangjiang|湘江/.test(keyText)) bucket = 'dufu';
+  else if (/taiping|太平/.test(keyText)) bucket = 'taiping';
+  else if (/wuyi|五一|国金|黄兴/.test(keyText)) bucket = 'wuyi';
+  const entry = DISTRICT_NPC_GREETINGS[bucket] ?? DISTRICT_NPC_GREETINGS.default;
+  return String(locale).startsWith('en') ? entry.en : entry.zh;
+}
+
+function describeFishingTargetHint(fishingTarget, player, touch, yaw) {
+  const pos = readPosition(fishingTarget?.point ?? fishingTarget?.position ?? fishingTarget);
+  if (!pos) return null;
+  const dx = pos.x - player.x;
+  const dz = pos.z - player.z;
+  const distance = Math.hypot(dx, dz);
+  if (!Number.isFinite(distance)) return null;
+  const radius = Number.isFinite(fishingTarget?.radius) ? fishingTarget.radius : 4;
+  const label = fishingTarget?.name ? `「${fishingTarget.name}」` : '湘江钓点';
+  if (distance <= radius) {
+    if (fishingTarget?.hasPaidGear === false) {
+      return touch
+        ? `已在${label}圈内，点击即可租购鱼竿与饵料后抛竿。`
+        : `已在${label}圈内，按 E 即可租购鱼竿与饵料后抛竿。`;
+    }
+    return touch
+      ? `已在${label}圈内，长按即可蓄力甩竿。`
+      : `已在${label}圈内，按住 E 即可蓄力甩竿。`;
+  }
+  const direction = classifyStableRelativeDirection(dx, dz, yaw);
+  const meters = Math.max(1, Math.round(distance));
+  return `${direction ? `${direction}约 ` : '约 '}${meters} 米为${label}，走近江岸圈内即可抛竿。`;
+}
+
 export function describeNearestInteractableHint({
   player,
   npcs = [],
   streetSpots = [],
   delivery = null,
+  fishingTarget = null,
+  canReachNpc = null,
   touch = false,
   maxDistance = DEFAULT_MAX_DISTANCE,
   maxLevelDifference = DEFAULT_MAX_LEVEL_DIFF,
@@ -108,6 +178,10 @@ export function describeNearestInteractableHint({
   if (delivery) {
     const deliveryHint = describeDeliveryTargetHint(delivery, player, touch, yaw);
     if (deliveryHint) return deliveryHint;
+  }
+  if (fishingTarget) {
+    const fishingHint = describeFishingTargetHint(fishingTarget, player, touch, yaw);
+    if (fishingHint) return fishingHint;
   }
   let nearest = null;
 
@@ -124,7 +198,9 @@ export function describeNearestInteractableHint({
 
   for (const npc of npcs) {
     if (!isMountedNpc(npc)) continue;
-    consider('npc', readPosition(npc));
+    const pos = readPosition(npc);
+    if (typeof canReachNpc === 'function' && !canReachNpc(npc, pos)) continue;
+    consider('npc', pos);
   }
   for (const spot of streetSpots) {
     if (!isInteractableSpot(spot)) continue;

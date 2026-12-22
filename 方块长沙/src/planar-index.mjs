@@ -66,8 +66,22 @@ export function createPlanarIndex(items,boundsOf,{cellSize=16,packed=items.lengt
   const top=Math.floor(minZ/cellSize),bottom=Math.floor(maxZ/cellSize);
   const e=1e-7,loX=minX-e,loZ=minZ-e,hiX=maxX+e,hiZ=maxZ+e;
   if(top===bottom&&left===right){
-   const cell=cellAt(rows.get(top),left);
-   if(cell)for(const b of cell)if(intersects(b,loX,loZ,hiX,hiZ))found.push(items[recordIndex(b)]);
+   const row=rows.get(top);
+   if(!row)return found;
+   const cell=row.get(left);
+   if(cell===undefined)return found;
+   if(packed){
+    const start=cellOffsets[cell],end=cellOffsets[cell+1];
+    for(let p=start;p<end;p++){
+     const b=cellItems[p],i=b<<3;
+     if(bounds[i+2]>=loX&&bounds[i]<=hiX&&bounds[i+3]>=loZ&&bounds[i+1]<=hiZ)found.push(items[b]);
+    }
+   }else{
+    for(let p=0;p<cell.length;p++){
+     const b=cell[p];
+     if(b.maxX>=loX&&b.minX<=hiX&&b.maxZ>=loZ&&b.minZ<=hiZ)found.push(items[b.index]);
+    }
+   }
    return found;
   }
   const seen=new Set();
@@ -75,10 +89,23 @@ export function createPlanarIndex(items,boundsOf,{cellSize=16,packed=items.lengt
    const row=rows.get(z);
    if(!row)continue;
    for(let x=left;x<=right;x++){
-    const cell=cellAt(row,x);
-    if(!cell)continue;
-    for(const b of cell)if(intersects(b,loX,loZ,hiX,hiZ)&&!seen.has(b)){
-     seen.add(b);found.push(items[recordIndex(b)]);
+    const cell=row.get(x);
+    if(cell===undefined)continue;
+    if(packed){
+     const start=cellOffsets[cell],end=cellOffsets[cell+1];
+     for(let p=start;p<end;p++){
+      const b=cellItems[p],i=b<<3;
+      if(bounds[i+2]>=loX&&bounds[i]<=hiX&&bounds[i+3]>=loZ&&bounds[i+1]<=hiZ&&!seen.has(b)){
+       seen.add(b);found.push(items[b]);
+      }
+     }
+    }else{
+     for(let p=0;p<cell.length;p++){
+      const b=cell[p];
+      if(b.maxX>=loX&&b.minX<=hiX&&b.maxZ>=loZ&&b.minZ<=hiZ&&!seen.has(b)){
+       seen.add(b);found.push(items[b.index]);
+      }
+     }
     }
    }
   }

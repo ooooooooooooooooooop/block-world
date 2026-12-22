@@ -28,6 +28,26 @@ export const BOOT_ORCHESTRATOR_STATUS = Object.freeze({
   DISPOSED: "disposed",
 });
 
+export const BOOT_TELEMETRY_MILESTONES = Object.freeze([
+  "navigation",
+  "firstImage",
+  "interactive",
+  "confirm",
+  "spawnChunk",
+  "collisionReady",
+  "firstInput",
+  "firstRainSwitch",
+]);
+
+export const BOOT_TIMING_CATEGORIES = Object.freeze([
+  "network",
+  "mainThread",
+  "shader",
+]);
+
+const VALID_TIMING_CATEGORY_SET = new Set(BOOT_TIMING_CATEGORIES);
+const MAX_TIMING_SAMPLES = 128;
+
 function defaultNow() {
   if (typeof performance !== "undefined" && typeof performance.now === "function") {
     return performance.now();
@@ -122,7 +142,7 @@ function findDependencyCycle(stagesMap) {
   return null;
 }
 
-export function createBootOrchestrator({ now = defaultNow } = {}) {
+export function createBootOrchestrator({ now = defaultNow, navigationStartMs = null } = {}) {
   if (typeof now !== "function") {
     throw new TypeError("now must be a function");
   }
@@ -132,6 +152,146 @@ export function createBootOrchestrator({ now = defaultNow } = {}) {
   const executionOrder = [];
   const results = new Map();
   const activeTimers = new Set();
+
+  const initialNavStart = Number.isFinite(navigationStartMs) ? navigationStartMs : now();
+  let navStartMs = initialNavStart;
+  const milestones = new Map();
+  const timingTotals = { networkMs: 0, mainThreadMs: 0, shaderMs: 0 };
+  const timingSamples = [];
+  let lastMilestoneAt = initialNavStart;
+
+  function sanitizeMs(value) {
+    return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
+  }
+
+  function recordTiming(category, durationMs, { stage = null, label = null } = {}) {
+    if (!VALID_TIMING_CATEGORY_SET.has(category)) return false;
+    const ms = sanitizeMs(durationMs);
+    if (ms === null) return false;
+    if (category === "network") timingTotals.networkMs += ms;
+    else if (category === "mainThread") timingTotals.mainThreadMs += ms;
+    else if (category === "shader") timingTotals.shaderMs += ms;
+    if (timingSamples.length < MAX_TIMING_SAMPLES) {
+      timingSamples.push(
+        Object.freeze({
+          category,
+          durationMs: ms,
+          stage: typeof stage === "string" ? stage : null,
+          label: typeof label === "string" ? label : null,
+          at: now(),
+        })
+      );
+    }
+    return true;
+  }
+
+  function markMilestone(
+    name,
+    {
+      timestamp = undefined,
+      detail = null,
+      networkMs = null,
+      mainThreadMs = null,
+      shaderMs = null,
+      overwrite = false,
+    } = {}
+  ) {
+    if (typeof name !== "string" || name.trim().length === 0) {
+      throw new TypeError("Milestone name must be a non-empty string");
+    }
+    const key = name.trim();
+    const ts = typeof timestamp === "number" && Number.isFinite(timestamp) ? timestamp : now();
+    if (key === "navigation" && (!milestones.has("navigation") || overwrite)) {
+      navStartMs = ts;
+    }
+
+    const net = sanitizeMs(networkMs);
+    const main = sanitizeMs(mainThreadMs);
+    const shader = sanitizeMs(shaderMs);
+    if (net !== null) recordTiming("network", net, { stage: key, label: "milestone" });
+    if (main !== null) recordTiming("mainThread", main, { stage: key, label: "milestone" });
+    if (shader !== null) recordTiming("shader", shader, { stage: key, label: "milestone" });
+
+    const existing = milestones.get(key);
+    if (existing && !overwrite) {
+      const updated = Object.freeze({
+        ...existing,
+        lastAt: ts,
+        count: existing.count + 1,
+        networkMs: net !== null ? (existing.networkMs ?? 0) + net : existing.networkMs,
+        mainThreadMs: main !== null ? (existing.mainThreadMs ?? 0) + main : existing.mainThreadMs,
+        shaderMs: shader !== null ? (existing.shaderMs ?? 0) + shader : existing.shaderMs,
+      });
+      milestones.set(key, updated);
+      return updated;
+    }
+
+    const sinceNavigationMs = Math.max(0, ts - navStartMs);
+    const deltaMs = Math.max(0, ts - lastMilestoneAt);
+    lastMilestoneAt = ts;
+    const entry = Object.freeze({
+      name: key,
+      timestamp: ts,
+      firstAt: ts,
+      lastAt: ts,
+      count: existing ? existing.count + 1 : 1,
+      sinceNavigationMs,
+      deltaMs,
+      networkMs: net,
+      mainThreadMs: main,
+      shaderMs: shader,
+      detail: detail ?? null,
+    });
+    milestones.set(key, entry);
+    return entry;
+  }
+
+  function spanBetween(startName, endName) {
+    const startEntry = milestones.get(startName);
+    const endEntry = milestones.get(endName);
+    if (!startEntry || !endEntry) return null;
+    return Math.max(0, endEntry.timestamp - startEntry.timestamp);
+  }
+
+  function getTelemetrySnapshot() {
+    const milestoneObj = {};
+    for (const [k, v] of milestones.entries()) {
+      milestoneObj[k] = v;
+    }
+    const missingMilestones = BOOT_TELEMETRY_MILESTONES.filter((m) => !milestones.has(m));
+    const navBase = milestones.get("navigation")?.timestamp ?? navStartMs;
+    const sinceNav = (name) => {
+      const entry = milestones.get(name);
+      return entry ? Math.max(0, entry.timestamp - navBase) : null;
+    };
+    const rainEntry = milestones.get("firstRainSwitch");
+    const firstRainSwitchMs = rainEntry
+      ? (rainEntry.mainThreadMs !== null || rainEntry.shaderMs !== null
+          ? (rainEntry.mainThreadMs ?? 0) + (rainEntry.shaderMs ?? 0)
+          : rainEntry.deltaMs)
+      : null;
+
+    return Object.freeze({
+      navigationStartMs: navBase,
+      milestones: Object.freeze(milestoneObj),
+      spans: Object.freeze({
+        navToFirstImageMs: sinceNav("firstImage"),
+        navToInteractiveMs: sinceNav("interactive"),
+        confirmToSpawnChunkMs: spanBetween("confirm", "spawnChunk"),
+        confirmToCollisionReadyMs: spanBetween("confirm", "collisionReady"),
+        confirmToFirstInputMs: spanBetween("confirm", "firstInput"),
+        firstRainSwitchMs,
+      }),
+      timings: Object.freeze({
+        networkMs: timingTotals.networkMs,
+        mainThreadMs: timingTotals.mainThreadMs,
+        shaderMs: timingTotals.shaderMs,
+        sampleCount: timingSamples.length,
+        samples: Object.freeze([...timingSamples]),
+      }),
+      missingMilestones: Object.freeze(missingMilestones),
+    });
+  }
 
   let status = BOOT_ORCHESTRATOR_STATUS.IDLE;
   let startedAt = null;
@@ -194,6 +354,7 @@ export function createBootOrchestrator({ now = defaultNow } = {}) {
       degradedStages: Object.freeze(degradedStages),
       skippedStages: Object.freeze(skippedStages),
       stages: Object.freeze(stageMap),
+      telemetry: getTelemetrySnapshot(),
     });
   }
 
@@ -390,9 +551,11 @@ export function createBootOrchestrator({ now = defaultNow } = {}) {
 
     runPromise = new Promise((resolve) => {
       let pendingCount = stageOrder.length;
+      let settled = false;
 
       function finishIfComplete() {
-        if (pendingCount > 0) return;
+        if (settled || pendingCount > 0) return;
+        settled = true;
         endedAt = now();
         let hasCriticalFailure = false;
         let hasDegraded = false;
@@ -553,6 +716,9 @@ export function createBootOrchestrator({ now = defaultNow } = {}) {
     validate: validateGraph,
     runAll,
     getSnapshot,
+    markMilestone,
+    recordTiming,
+    getTelemetrySnapshot,
     dispose,
   });
 }
