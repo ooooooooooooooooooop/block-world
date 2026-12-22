@@ -1,4 +1,4 @@
-# 开发状态（2026-12-21 对账更新）
+# 开发状态（2026-12-22 `status:snapshot` 一手实测快照）
 
 > [!IMPORTANT]
 > **唯一只读实时状态探针**：`cd 方块长沙 && npm run status:snapshot`（离线用 `cd 方块长沙 && npm run status:snapshot -- --offline --json`）。任何状态判断、发版复核与会话交接**必须先跑此探针**，不再凭记忆拼接文档。
@@ -9,31 +9,56 @@
 
 ---
 
-## 一、 线上与仓库实时快照（2026-12-21 收口更新，实时值以 `npm run status:snapshot` 为准）
+## 一、 线上与仓库实时快照（2026-12-22 `status:snapshot` 一手实测）
 
-| 维度 | 当前值 | 说明 |
+> 本节数据为 **2026-12-22T06:00:59.883Z（北京时间 14:00:59）** 在 `方块长沙/` 下实跑 `npm run status:snapshot -- --json` 取得的回执；实时值仍以该探针最新输出为准。2026-12-21 R201（`480bb738`）线上终验作为历史记录保留于第二节与 [其他.md](台账/其他.md#r201-v33v34-首帧-346ms-达标零懒加载泄漏与公网终验2026-12-21)；2026-12-22 本地提交明细与并行开发未提交工作树见下节「一·B」。
+
+| 维度 | 2026-12-22 实测值 | 说明 |
 | --- | --- | --- |
-| **线上前端 (`https://play.wurank.top/`)** | `480bb738` (`version: 0.1.0`，`target: public`，`dirty: false`) | 实测线上前端、账号服、城市服三端对齐代码基线 `480bb73834080e0f104de9bae9fd6b4a125decac`（`driftFlags: []`，`rawSourceVerified: true`） |
-| **线上账号服 (`/v1/health`)** | `ok: true` / `commit: 480bb738...` | `serviceName: "account"`，`protocolVersion: 1`；**systemd（`block-world-account.service`）** 通过 `/opt/block-world/dist/build-info.json -> /var/www/block-world/build-info.json` 软链读取最新 `commit` 并已重启刷新 |
-| **线上城市服 (`/health`)** | `ok: true` / `commit: 480bb738...` | `serviceName: "city"`，`protocolVersion: 2`；**systemd（`block-world-city.service`）** 通过 `/opt/block-world/dist/build-info.json -> /var/www/block-world/build-info.json` 软链读取最新 `commit` 并已重启刷新 |
-| **本地 `main`（唯一发版/开发真源）** | 代码基线 `480bb738`（含 R201 文档收口提交并已推送 `origin/main`） | 完成 V3.3 欢迎页单变体截断解除、HDR `main` renderTarget 预编译与三处懒加载泄漏封堵（`629ca0b6`）及 V3.4 封面下 4 阶段独立分帧预热状态机与四组懒加载拆包（`480bb738`）；工作区干净（`dirty=false`、`hasNul=false`、`hasReferences=false`） |
-| **远端 `origin/main`** | 与本地 `main` 同步（`ahead=0 / behind=0`） | 已常规 `git push origin main` 同步最新主干（严禁 `git push --force`） |
-| **远端 `origin/wave7-aesthetic-release`** | `70d78600` | 2026-12-18 五层架构生产接线专项快照，**不作为现行发版真源** |
-| **远端 `origin/gh-pages`** | `b86fbe24` | 停留在 Wave 15（`57243a4b`）历史快照，**不作为现行发版真源** |
-| **运行时画质默认档案** | `next-gen4-preview`（`aligned: true`） | `src/art-profile.mjs:1`（`DEFAULT_ART_PROFILE_ID`）与 `src/world.mjs:1264` 均已统一为 `'next-gen4-preview'`（`0cae40f7`），`'legacy-gen1'` / `'route-b-2024'` 冻结参数完整保留 |
+| **线上前端 (`https://play.wurank.top/`)** | `8a669cd8`（`ok: true`, `status: 200`, `version: 0.1.0`, `dirty: false`） | 实测前端 `build-info.json` commit 为 `8a669cd89ad30f03353d83e9db2f8e2b75481ae8`，与本地 `HEAD` 一致 |
+| **线上账号服 (`/v1/health`)** | `ok: true`, `status: 200`, `commit: 8a669cd8...`, `protocolVersion: 1` | 与前端同基线 |
+| **线上城市服 (`/health`)** | `ok: true`, `status: 200`, `commit: 8a669cd8...`, `protocolVersion: 2` | 与前端同基线 |
+| **本地 `main`（唯一发版/开发真源）** | 分支 `main`，`HEAD = 8a669cd89ad30f03353d83e9db2f8e2b75481ae8` | 已含 2026-12-22 R0/R2–R9 本地提交；`localBuildInfo`：`exists: true`、`commit: 8a669cd8...`、`version: 0.1.0`、`dirty: false`、`builtAt: 2026-12-22T03:01:59.775Z`、`target: public`、`rawSourceVerified: true` |
+| **远端 `origin/main`** | 与本地 `main` 同步（`ahead: 0, behind: 0`） | 已同步（`status:snapshot` 实测） |
+| **远端 `origin/wave7-aesthetic-release`** | 相对本地 `ahead: 71, behind: 0` | 历史/专项分支快照，**不作为现行发版真源** |
+| **远端 `origin/gh-pages`** | 相对本地 `ahead: 369, behind: 4` | 历史快照分支，**不作为现行发版真源** |
+| **运行时画质默认档案** | `next-gen4-preview`（`artProfile.aligned: true`） | `src/art-profile.mjs:1`（`DEFAULT_ART_PROFILE_ID`）与 `src/world.mjs:1264` 统一为 `'next-gen4-preview'`（`0cae40f7`），`'legacy-gen1'` / `'route-b-2024'` 冻结参数完整保留 |
+| **仓库卫生与漂移** | `git.hasNul: false`、`git.hasReferences: false`、`driftFlags: []` | 0 字节 `nul` 与 `references/` 跟踪问题均已清理（`e1dfd488` 忽略 `references/`，目录保留）；**注意**：工作树仍有并行开发产生的未提交源码/测试变更，见「一·B」 |
 
-### 分支真源与工作区卫生口径（2026-12-21 终态）
+### 分支真源与工作区卫生口径（2026-12-22 `status:snapshot` 实测）
 
-- **分支真源**：当前发版与开发真源为**本地 `main`**，并已常规推送至 **`origin/main`**（`ahead=0 / behind=0`，严禁 `git push --force`）。`origin/gh-pages` 与 `origin/wave7-aesthetic-release` 为历史/专项快照，不作为现行发版真源。
-- **工作区卫生**：根目录 0 字节异常文件 `nul` 已清理（`hasNul=false`），`references/` 已加入 `.gitignore`（`e1dfd488`，目录本身完整保留，`hasReferences=false`），工作区干净（`dirty=false`）。
-- **后端部署架构与 `commit` 注入（三层口径，已实测更正）**：
-  - **生产运行时真实架构（`systemd` + `nginx`，非 Docker）**：主机 `129.146.35.57` 无 Docker，运行 `block-world-account.service`、`block-world-city.service` 与 `nginx.service`（`WorkingDirectory=/opt/block-world`，前端静态目录 `/var/www/block-world`）。已增量同步最新公网前端包并重启 `systemd` 服务，**实测三端对齐 `480bb73834080e0f104de9bae9fd6b4a125decac`（`driftFlags: []`）**。
+- **分支真源**：当前发版与开发真源为**本地 `main`**（`8a669cd8`），`origin/main` 已实测 `ahead: 0, behind: 0`（严禁 `git push --force`）。`origin/gh-pages`（`ahead: 369, behind: 4`）与 `origin/wave7-aesthetic-release`（`ahead: 71, behind: 0`）为历史/专项快照，不作为现行发版真源。
+- **工作区卫生**：`git.hasNul=false`、`git.hasReferences=false`、`driftFlags=[]`、`localBuildInfo.dirty=false`（构建产物基于干净提交 `8a669cd8` 生成）；但**工作树本身不干净**——并行开发仍有已修改已跟踪文件与未跟踪 `r10-*` 测试，详见「一·B」，不得沿用 2026-12-21「工作区干净」口径。
+- **后端部署架构与 `commit` 注入（三层口径）**：
+  - **生产运行时真实架构（`systemd` + `nginx`，非 Docker）**：主机 `129.146.35.57` 无 Docker，运行 `block-world-account.service`、`block-world-city.service` 与 `nginx.service`（`WorkingDirectory=/opt/block-world`，前端静态目录 `/var/www/block-world`）。**2026-12-22 `status:snapshot` 实测三端（前端/账号服/城市服）对齐 `8a669cd89ad30f03353d83e9db2f8e2b75481ae8`（`driftFlags: []`）**，即线上已包含 R8.1（`49041a18`）与 R9（`8a669cd8`）构建（`dirty: false`）。
   - **Docker Compose 静态模板（`deploy/Dockerfile`、`deploy/compose.yaml`）**：`account`/`city-official`/`city` 三服务显式 `target`、`build.args` 与 `environment.BLOCK_WORLD_COMMIT` 已完成**静态配置层（L1）**接入及合并字段/端口契约单测（`edda612b`）；**Docker 镜像构建层（L2）**本机未实测（当前生产未使用 Docker）。
 - **`art-profile` 漂移策略**：`src/art-profile.mjs:1`（`DEFAULT_ART_PROFILE_ID`）与 `src/world.mjs:1264` 已于 `0cae40f7` 统一为 `'next-gen4-preview'`（`aligned: true`），`'legacy-gen1'` 与 `'route-b-2024'` 冻结档案保留不变。
 
 ---
 
-## 二、 现行进度总览（已合入 / 已上线）
+## 一·B、 2026-12-22 本地提交与工作树状态（本地 Git 核实 + `status:snapshot` 实测）
+
+- **核实时 HEAD**：`main` 分支 `8a669cd89ad30f03353d83e9db2f8e2b75481ae8`（`feat(r9): complete R9 six-pack upgrade and minor review polish`，2026-12-22 11:01）。`480bb738`（V3.4 / R201 线上终验基线）之后先有 `ecec38b0`（2026-12-21 22:23 `docs(status)` R201 收口），随后为下列 2026-12-22 本地提交：
+  - `e02d54a2`（02:21）`fix(r0)`：冷启动首帧、大地图首开与缩放对比度、手机背包 Esc 锁死及时间/跑腿/移动端布局。提交正文记录：定向 5 组单测 `23/23`、`architecture-guard` OK（`checkedFiles=376`，`pointLights=0/0`）、`build` 515 分块、`repo-guard --all` OK（`checked=19500`、`baseline=478`）。
+  - `7633c0f9`（03:23）`feat(r2)`：配送定位、手机返回/设置、共享出行空态、触控提示与阴影/道路质量。提交正文记录：定向 `72/72`、`architecture-guard` OK（`checkedFiles=376`）、`build` 515 分块、`repo-guard --all` OK（`checked=19502`）。
+  - `b4257ca7`（04:21）`feat(r3)`：WP1–WP7 世界流式加载、触控 HUD、配送、室内与车行升级。提交正文记录：定向 `73/73`、`build` 515 分块、`pointLights=0/0`。
+  - `2e5db545`（04:32）`chore`：刷新 R3 bundle 哈希（`globalThis.__BW_BUNDLE_REV__ = 'r3-2'`，仅构建缓存规避，无玩法改动）。
+  - `57ce74a7`（05:07）`feat(r4)`：快速入场调度、贴地出生、共享停放点定位与发版加固。提交正文记录：R4 9 文件 `45/45`、`architecture-guard` OK、`build` 515 分块、`repo-guard --all` OK（`checked=19507`）。
+  - `302f3d9a`（05:39）`fix(world,app)`（R4.5）：出生块水合与屋冠批次释放热修复。提交正文记录：`45/45`、`build` 通过、`repo-guard --all` 退出 0。
+  - `6240d21a`（06:04）`feat(r5)`：入场加载、居民草稿与附近交互引导。提交正文记录：`40/40`、`build` 515 分块、`pointLights=0/0`、`repo-guard` OK（`checked=19512`）。
+  - `22f025b8`（06:26）`feat(r6)`：手机布局优化、扫车方向引导与审查收口。提交正文记录：R6 6 组 `32/32`、`architecture-guard` OK、`build` 515 分块、`repo-guard --all` OK。
+  - `5278a9fd`（07:11）`feat(r7)`：老存档秒进加载遮罩、街巷取车拾取与租车面板刷新。提交正文记录：R7 定向 14 文件 `106/106`（36.4s）、`architecture-guard` OK（`checkedFiles=378`）、`build` 515 分块、`repo-guard --all` OK（`checked=19517`）。
+  - `c806a82e`（08:08）`feat(r8)`：入口、世界前景、HUD、茶饮门店与布局升级。提交正文记录：定向 `71/71`、`architecture-guard` OK（`checkedFiles=380`）、`build` 515 分块、`repo-guard --all` OK（`checked=19520`）。
+  - `49041a18`（08:54）`fix(r8.1)`：目的地就绪与出生水合热修复。提交正文记录：定向 `35/35`、`architecture-guard` 通过（`pointLights=0/0`）；并注明「待洁净公网构建（`node scripts/build.mjs --target public`）」。
+  - `8a669cd8`（11:01）`feat(r9)`：R9 六件套升级与次要审查打磨。提交正文记录：R9 6 组 `39/39`、`architecture-guard` OK（`checkedFiles=380`，`pointLights=0/0`，`warnings=0`）；并注明「Public build: pending clean post-commit build」。
+  - 补充：`git log` 中未见独立标识为 `R1` 的提交，勿将上述序列补写为存在 R1 提交。
+- **口径说明**：以上单测数、分块数、守卫 `checked` 数均为**各提交正文记录**，本工单未在共享工作树重跑（`npm run verify`/`npm test`/`npm run build` 会写构建产物，按工单禁止）。**线上与远端已由 2026-12-22T06:00:59.883Z `status:snapshot -- --json` 一手实测补证**：`play.wurank.top` 前端 `build-info.json`、账号服 `/v1/health`、城市服 `/health` 三端均返回 `ok: true / status: 200` 且 `commit` 全部对齐 `8a669cd89ad30f03353d83e9db2f8e2b75481ae8`（`dirty: false`，`driftFlags: []`），`origin/main` 为 `ahead: 0, behind: 0`；因此线上已含 R8.1/R9 提交构建，R8.1/R9 提交正文中「待洁净公网构建」的尾巴已消除。全量 `npm test`/`npm run verify` 仍未在洁净 HEAD 上重跑，不虚报全量测试数。
+- **未提交工作树（并行开发，保护不动）**：**开工核实时（本轮改文档前）**有 31 个已修改已跟踪文件（`方块长沙/src/*.mjs` 与 `方块长沙/tests/*.test.mjs` 等）及 5 个未跟踪测试文件 `方块长沙/tests/r10-a/b/c/e/f.test.mjs`，当时无已修改 Markdown；本轮只改文档期间并行开发仍在继续增改（精确状态以 `git status` 为准）。工作树**不干净**，不得沿用 2026-12-21「工作区干净」口径；`status:snapshot` 的 `localBuildInfo.dirty: false` 与 `live.buildInfo.dirty: false` 描述的是已构建的 `8a669cd8` 产物，不代表当前工作树干净。
+- **本轮性质**：仅做文档回填与验收回执记录，不提交、不推送、不部署、不修改源码/测试/配置/构建产物；`unit_tests_pass` 与 `real_env_verified` 见工单回报，不以历史提交记录充作本轮通过。
+
+---
+
+## 二、 2026-12-21 历史进度总览（已合入 / 已上线；截至 R201 `480bb738`）
 
 | 阶段 / 批次 | 日期 / 提交 | 状态 | 摘要与实测证据 |
 | --- | --- | --- | --- |
@@ -62,9 +87,15 @@
 
 ## 三、 剩余备注 / 基线存量项
 
-1. **Docker Compose 镜像构建层（L2）**：本机未实测（当前生产为 `systemd` + `nginx`；`/opt/block-world/server/account/` 2 处小改动已于 R198 同步上线）。
-2. **软件 WebGL 吞吐限制**：SwiftShader 软件 WebGL 下 `browser-scooter` 仍受软件渲染吞吐限制超时；RTX 5080 原生 WebGL2 已实测通过（1m24s，0 控制台/页面错误）。
-3. **公网冷加载与流式观测备注（基于 `480bb738` 线上 RTX 5080 终验）**：V3.3/V3.4 已将首帧长任务压至 `postReadyMaxLongTaskMs = 346 ms`（`< 500 ms` PASS，较 V3 `6846 ms` 降幅 `94.9%`）；公网冷加载 `13.56s` 中跨洋 TTFB `1.53s` + DCL `3.27s`，且五一 `4.02s` 进场后 `4.5s` 截屏时近景网格仍在公网流式加载中。
+1. **Docker Compose 镜像构建层（L2）**（2026-12-21 口径）：本机未实测（当前生产为 `systemd` + `nginx`；`/opt/block-world/server/account/` 2 处小改动已于 R198 同步上线）。
+2. **软件 WebGL 吞吐限制**（2026-12-21 口径）：SwiftShader 软件 WebGL 下 `browser-scooter` 仍受软件渲染吞吐限制超时；RTX 5080 原生 WebGL2 已实测通过（1m24s，0 控制台/页面错误）。
+3. **公网冷加载与流式观测备注（基于 `480bb738` 线上 RTX 5080 终验，2026-12-21）**：V3.3/V3.4 已将首帧长任务压至 `postReadyMaxLongTaskMs = 346 ms`（`< 500 ms` PASS，较 V3 `6846 ms` 降幅 `94.9%`）；公网冷加载 `13.56s` 中跨洋 TTFB `1.53s` + DCL `3.27s`，且五一 `4.02s` 进场后 `4.5s` 截屏时近景网格仍在公网流式加载中。
+4. **2026-12-22 本地提交后的实测与待办**：
+   - ✅ 已实测消除：2026-12-22T06:00:59.883Z `npm run status:snapshot -- --json` 回执显示 `play.wurank.top` 三端（前端 `build-info`、账号服 `/v1/health`、城市服 `/health`）全部对齐 HEAD `8a669cd89ad30f03353d83e9db2f8e2b75481ae8`（`ok: true`、`status: 200`、`dirty: false`、`driftFlags: []`），`origin/main` 同步（`ahead: 0, behind: 0`），`origin/gh-pages` `ahead: 369 / behind: 4`，`origin/wave7-aesthetic-release` `ahead: 71 / behind: 0`，`git.hasNul=false`、`git.hasReferences=false`，`artProfile.aligned=true`，`localBuildInfo` 为 `commit: 8a669cd8`、`builtAt: 2026-12-22T03:01:59.775Z`、`target: public`、`rawSourceVerified: true`。
+   - ① 仍未在洁净状态对 HEAD `8a669cd8` 执行全量 `npm run verify`（架构守卫 + 全量 `npm test` + `build` + `repo-guard --all` + `perf:contract`），R0–R9 仅见各提交正文的定向/部分门禁记录；本轮不虚报全量测试数。
+   - ② 工作树仍存在并行开发产生的已修改源码/测试与未跟踪 `r10-*` 测试（开工核实至少 31 个已修改已跟踪文件与 5 个未跟踪 `r10-*` 测试，之后继续变化），不属于已提交状态，也不属于线上 `8a669cd8` 构建。
+   - ③ 源码只读核对发现共享出行当前 `app.mjs` 仅直接启动 `shared-ebike`，`shared-bike`/`shared-car` 仅有报价表、UI 与单测契约，且分段计费与产品「按小时计费」目标待对齐（详见[经济计划对账注记](./方块长沙-生活沙盒与经济版本计划-20261214.md)）。
+   - ④ 旧惯性靶点中 `story-quests.mjs`/`photo-scoring` 仍有兼容引用，待行为复验（见同文档第五节对账表）。
 
 ---
 
@@ -72,4 +103,4 @@
 
 - **已废止方向**：R190（2026-12-03）盲评遗留的“10 分钟具名 NPC 委托链 + 摄影玩法化 + 路线终点演出”，以及 Stage 17“无玩法世界”旧定位；原 R193（`2323ba07`）剧情任务与摄影评分奖励亦已退出产品验收口径。
 - **已冻结台账与局限**：原 [探图与改进台账.md](./探图与改进台账.md) 已冻结（新条目统一写入 [台账/索引.md](./台账/索引.md) 对应主题文件）；R186（20 组隔离试筛净空数学不可行证书）为已知局限。
-- **历史文档**：早期提交、阶段验收与性能剖析见 [开发状态历史](archive/development-status-history.md)；公开部署流程见 [内测网站部署与验收指南](内测网站部署与验收指南.md)。
+- **历史文档**：早期提交、阶段验收与性能剖析见 [开发状态历史](archive/development-status-history.md)；公开部署流程见 [内测网站部署与验收指南](内测网站部署与验收指南.md)；拆分前后路径对照、冻结台账与归档原件见 [历史资料阅读导航](历史资料阅读导航.md)。

@@ -640,6 +640,10 @@
   - **`fishing`（[browser-fishing.mjs](../../方块长沙/tests/browser-fishing.mjs)）**：**PASS**（退出码 `0`，耗时 `253.1s`，自然零余额路径）。
     - 已实测 PASS 项：V2 两步建角、到达 `dufu-fishing` 岸边、`balance === 0` 与空鱼篓校验、按住并松开 `E` 触发 `beginFishingCast`（`requirePaidGear: true`）拦截并弹出 `'请在街边商铺备好鱼竿和鱼饵，再到江边抛竿。'` 提示、`taiping-tofu` 挣币 75 币、`wuyi-tea` 购置并装备 `bamboo-rod`（45 币）与 `plain-bait-pack`（10 币，20 份）、回 `dufu-fishing` 短/长蓄力抛竿与 `missed-bite`/`line-snap`/`hook-slip` 三种逃逸、起鱼入篓与刷新重载一致性、放生与防重放、按 V2 鱼市估价 `quoteFishSale` 卖鱼挣币购买并装备 `elastic-rod` + `quick-bait`、下一竿消耗鱼饵与咬钩校验，0 错误。
     - 附记（非阻塞产品细节）：[world.mjs](../../方块长沙/src/world.mjs) `:6477` 在 `beginFishingCast` 被 `INSUFFICIENT_STOCK` 拒绝后仅清空 `fishingCast=null`，未同步将 `river.phase` 从 `'charging'` 复位回 `'idle'`（离岸后恢复）。
+- **后续处置（2026-12-22 对账补充，不改写上列 R193 当轮结果）**：
+  - 钓鱼尾项：`78a168b0`（2026-12-21，R196）修复 `beginFishingCast` 被拒后未复位 `river.phase` 的问题（复位回 `'idle'`），定向 `30/30`，见 [R196 原文](其他.md#r196-零尾巴收口与生产-systemd-三端-commit-对齐2026-12-21)。
+  - 移动端 `844×390` 布局阻塞：原 Wave 14 改 CSS 后，经 `9db82e30`（R196）在 RTX 5080 原生 WebGL2 下复验，`browser-scooter` 120s 副本通过（EXIT 0，耗时 1m24s，`0` 控制台/页面错误），横屏占比 `16.1%` / `40.6%` 低于限额 `25%` / `45%`；SwiftShader 软件 WebGL 下仍受软件渲染吞吐限制超时（详见[开发状态剩余备注](../development-status.md#三-剩余备注--基线存量项)）。
+  - 口径边界：以上为 R196 的后续处置与复验证据，R193 当轮 `scooter` FAIL 与钓鱼附记原文保持只读；索引 R193 行已同步改为已收口并链接上述证据。
 
 
 ## R194 Wave 14–28、Blade 1 合入与线上/仓库状态全面对账（2026-12-21）
