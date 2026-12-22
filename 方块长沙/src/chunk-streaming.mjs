@@ -112,16 +112,46 @@ export function createBudgetedChunkStreaming({
         else cancel(key, task);
       }
       // A turn can leave every speculative slot occupied by former front
-      // neighbors. Reclaim one outstanding fetch for the new forward edge.
-      const waitingAhead = [...tasks.values()].some(task => task.priority === 'near' && !active.has(task));
-      if (waitingAhead && !canStart(undefined, 'near')) {
-        for (const [key, task] of tasks) {
-          if (active.has(task) && task.phase === 'fetching' && ['visible', 'prefetch'].includes(task.priority)) {
-            cancel(key, task);
-            break;
+      // neighbors. Reclaim outstanding lower-priority fetches (prefetch first,
+      // then visible) for waiting forward/urgent edges without array churn.
+      let waitingNeeded = 0;
+      let hasWaitingUrgent = false;
+      for (const task of tasks.values()) {
+        if (active.has(task)) continue;
+        if (task.priority === 'near' || task.priority === 'explicit' || task.priority === 'underfoot') {
+          waitingNeeded++;
+          if (critical(task.priority)) hasWaitingUrgent = true;
+        }
+      }
+      if (waitingNeeded > 0 && !canStart(undefined, hasWaitingUrgent ? 'explicit' : 'near')) {
+        for (const victimPriority of ['prefetch', 'visible']) {
+          if (waitingNeeded <= 0) break;
+          for (const [key, task] of tasks) {
+            if (waitingNeeded <= 0) break;
+            if (active.has(task) && task.phase === 'fetching' && task.priority === victimPriority) {
+              cancel(key, task);
+              waitingNeeded--;
+            }
           }
         }
       }
+    },
+    getProgress() {
+      let fetching = 0, building = 0, urgentPending = 0, backgroundPending = 0;
+      for (const task of tasks.values()) {
+        if (task.phase === 'building') building++;
+        else fetching++;
+        if (critical(task.priority) || task.priority === 'near') urgentPending++;
+        else backgroundPending++;
+      }
+      return {
+        pending: tasks.size,
+        active: active.size,
+        fetching,
+        building,
+        urgentPending,
+        backgroundPending,
+      };
     },
     pump() { return scheduler.drainBudget('chunks'); },
     createUploadBatch: pipeline.createUploadBatch,
@@ -133,6 +163,9 @@ export function createBudgetedChunkStreaming({
 }
 
 export async function fetchChunkBytes(source, signal, priority = 'auto') {
+  if (signal?.aborted) {
+    throw signal.reason ?? new DOMException('Chunk fetch aborted', 'AbortError');
+  }
   const timeout = AbortSignal.timeout(10000);
   const response = await fetch(source, {
     signal: signal ? AbortSignal.any([signal, timeout]) : timeout,

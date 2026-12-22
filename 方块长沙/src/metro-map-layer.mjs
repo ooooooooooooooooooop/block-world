@@ -73,7 +73,7 @@ export function drawMetroMarkers(ctx,markers,{width,height,font}) {
   if (!markers.length) return;
   ctx.save();
   ctx.beginPath();ctx.rect(0,0,width,height);ctx.clip();
-  ctx.lineWidth=1;ctx.strokeStyle='#883038';
+  ctx.lineWidth=1.25;ctx.strokeStyle='#1f5c99';
   for (const {anchor:[ax,ay],rect} of markers) {
     const x=rect.x+rect.width/2,y=rect.y+rect.height/2;
     if (x===ax&&y===ay) continue;
@@ -82,9 +82,9 @@ export function drawMetroMarkers(ctx,markers,{width,height,font}) {
   ctx.font=font;ctx.textAlign='center';ctx.textBaseline='middle';
   for (const {rect,label} of markers) {
     const {x,y,width:w,height:h}=rect;
-    ctx.fillStyle='#983640';ctx.fillRect(x,y,w,h);
-    ctx.strokeStyle='#fff2df';ctx.strokeRect(x+.5,y+.5,w-1,h-1);
-    ctx.fillStyle='#fff';ctx.fillText(label,x+w/2,y+h/2);
+    ctx.fillStyle='#2464a3';ctx.fillRect(x,y,w,h);
+    ctx.strokeStyle='#ffffff';ctx.strokeRect(x+.5,y+.5,w-1,h-1);
+    ctx.fillStyle='#ffffff';ctx.fillText(label,x+w/2,y+h/2);
   }
   ctx.restore();
 }

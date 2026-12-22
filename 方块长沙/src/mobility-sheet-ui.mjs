@@ -379,12 +379,14 @@ export function buildSharedRideSheet(doc, {
   requiredFare = null,
   refreshSeq = 0,
   refreshError = null,
+  trackingNearest = false,
   t,
   formatCoins = defaultFormatCoins,
   onRide,
   onDealerPickup,
   onPark,
   onRefresh,
+  onTrackNearest,
 } = {}) {
   const docRefreshState = getDocRefreshState(doc);
   const isRiding = Boolean(
@@ -628,6 +630,22 @@ export function buildSharedRideSheet(doc, {
     if (nearestRateText) {
       meta.append(createEl(doc, 'p', 'v7-mobility-billing v7-mobility-num', nearestRateText));
     }
+    const nearestMinFare = nearest.shared === false
+      ? null
+      : (nearestRateKind ? quoteSharedRideFee(nearestRateKind, 1) : null);
+    if (Number.isFinite(balance) && Number.isFinite(nearestMinFare) && balance < nearestMinFare) {
+      const gap = formatYuanGap(nearestMinFare - balance);
+      meta.append(createEl(
+        doc,
+        'p',
+        'v7-mobility-hint v7-mobility-num',
+        tr(
+          `3 米外仅提供导航，抵达后将复核库存与余额（起步需 ${formatCoins(nearestMinFare)}，当前差 ¥${gap}）。`,
+          `Navigation only beyond 3 m; inventory and balance (${formatCoins(nearestMinFare)} start fare, short by ¥${gap}) are re-checked on arrival.`,
+          t
+        )
+      ));
+    }
   } else {
     meta.append(createEl(
       doc,
@@ -846,6 +864,32 @@ export function buildSharedRideSheet(doc, {
   }
   actions.append(primaryBtn);
 
+  if (!hasVehicle && hasNearest && !isUnloaded && typeof onTrackNearest === 'function') {
+    const trackBtn = createEl(
+      doc,
+      'button',
+      'v7-mobility-secondary',
+      trackingNearest
+        ? tr('正在导航至最近停放点', 'Navigating to Nearest Dock', t)
+        : tr('追踪最近停放点', 'Track Nearest Dock', t)
+    );
+    trackBtn.type = 'button';
+    trackBtn.dataset.mobilityAction = 'track-nearest';
+    trackBtn.dataset.dockSource = isCatalogNearest ? 'catalog' : (nearest.source || 'active');
+    trackBtn.disabled = Boolean(busy);
+    if (busy) trackBtn.setAttribute('aria-busy', 'true');
+    if (trackingNearest) trackBtn.setAttribute('aria-pressed', 'true');
+    trackBtn.onclick = () => {
+      if (busy) return;
+      onTrackNearest({
+        ...nearest,
+        source: isCatalogNearest ? 'catalog' : (nearest.source || 'active'),
+        requiresArrivalCheck: true,
+      });
+    };
+    actions.append(trackBtn);
+  }
+
   if (nearShop && selected !== 'bike') {
     const dealerBtn = createEl(doc, 'button', 'v7-mobility-secondary', tr('车行提车', 'Dealership Pickup', t));
     dealerBtn.type = 'button';
@@ -865,12 +909,75 @@ export function buildSharedRideSheet(doc, {
   return card;
 }
 
+function formatYuanGap(amount) {
+  const safe = Math.max(0, Math.ceil(amount * 100) / 100);
+  return Number.isInteger(safe) ? String(safe) : safe.toFixed(2).replace(/\.?0+$/, '');
+}
+
+function resolveTaxiRequiredFare(quote, state) {
+  if (typeof quote === 'number' && Number.isFinite(quote) && quote > 0) return quote;
+  if (quote && typeof quote === 'object') {
+    for (const key of ['startFare', 'baseFare', 'fareYuan', 'meterFare', 'amount', 'fare']) {
+      if (Number.isFinite(quote[key]) && quote[key] > 0) return quote[key];
+    }
+  }
+  if (Number.isFinite(state?.startFare) && state.startFare > 0) return state.startFare;
+  if (Number.isFinite(state?.fareYuan) && state.fareYuan > 0) return state.fareYuan;
+  return null;
+}
+
+export function resolveTaxiSheetStatus({
+  quote = null,
+  state = null,
+  balance = null,
+  serviceAvailable = true,
+} = {}) {
+  const status = state?.status ?? 'idle';
+  const isActive = ACTIVE_TAXI_STATUSES.has(status);
+  const effectiveBalance = Number.isFinite(balance)
+    ? balance
+    : (Number.isFinite(state?.balance) ? state.balance : null);
+  const requiredFare = resolveTaxiRequiredFare(quote, state);
+  const hasServiceIssue = serviceAvailable === false
+    || state?.serviceAvailable === false
+    || status === 'unavailable'
+    || Boolean(state?.error);
+
+  if (isActive) {
+    return { mode: 'active', requiredFare, balance: effectiveBalance, deficit: 0, canRequest: false };
+  }
+  if (status === 'planning') {
+    return { mode: 'planning', requiredFare, balance: effectiveBalance, deficit: 0, canRequest: false };
+  }
+  if (hasServiceIssue) {
+    return { mode: 'unavailable', requiredFare, balance: effectiveBalance, deficit: 0, canRequest: false };
+  }
+  if (requiredFare === null) {
+    return { mode: 'quote-pending', requiredFare: null, balance: effectiveBalance, deficit: 0, canRequest: false };
+  }
+  if (effectiveBalance !== null && effectiveBalance < requiredFare) {
+    return {
+      mode: 'insufficient-balance',
+      requiredFare,
+      balance: effectiveBalance,
+      deficit: requiredFare - effectiveBalance,
+      canRequest: false,
+    };
+  }
+  if (state?.disabled) {
+    return { mode: 'unavailable', requiredFare, balance: effectiveBalance, deficit: 0, canRequest: false };
+  }
+  return { mode: 'ready', requiredFare, balance: effectiveBalance, deficit: 0, canRequest: true };
+}
+
 /**
  * Builds the taxi dispatch & status sheet element using pure DOM APIs.
  */
 export function buildTaxiSheet(doc, {
   quote = null,
   state = null,
+  balance = null,
+  serviceAvailable = true,
   t,
   formatCoins = defaultFormatCoins,
   onRequest,
@@ -881,19 +988,28 @@ export function buildTaxiSheet(doc, {
     resetDocRefreshState(docRefreshState);
   }
   const status = state?.status ?? 'idle';
-  const isActive = ACTIVE_TAXI_STATUSES.has(status);
+  const resolved = resolveTaxiSheetStatus({ quote, state, balance, serviceAvailable });
   const canCancel = CANCELLABLE_TAXI_STATUSES.has(status) || Boolean(state?.cancellable);
+  const deficitText = resolved.deficit > 0 ? formatYuanGap(resolved.deficit) : '';
 
   const card = createEl(doc, 'section', 'v7-mobility-card v7-mobility-taxi');
   card.dataset.sheet = 'taxi';
+  card.dataset.mode = resolved.mode;
 
   const head = createEl(doc, 'header', 'v7-mobility-head');
   const icon = createVehicleIcon(doc, 'taxi');
   const titleText = translateExisting(state?.tierLabel ?? state?.vehicleName ?? '打车出行', t);
   const title = createEl(doc, 'h3', 'v7-mobility-title', titleText);
-  const pillText = isActive ? tr('行程中', 'In Trip', t) : tr('可呼叫', 'Available', t);
+  let pillText;
+  if (resolved.mode === 'active') pillText = tr('行程中', 'In Trip', t);
+  else if (resolved.mode === 'planning') pillText = tr('规划中', 'Planning', t);
+  else if (resolved.mode === 'quote-pending') pillText = tr('待报价', 'No Quote', t);
+  else if (resolved.mode === 'insufficient-balance') {
+    pillText = tr(`余额不足（差 ¥${deficitText}）`, `Low balance (short ¥${deficitText})`, t);
+  } else if (resolved.mode === 'unavailable') pillText = tr('暂不可呼叫', 'Unavailable', t);
+  else pillText = tr('可呼叫', 'Available', t);
   const statusPill = createEl(doc, 'span', 'v7-mobility-pill', pillText);
-  statusPill.dataset.status = isActive ? 'active' : 'ready';
+  statusPill.dataset.status = resolved.mode;
   head.append(icon, title, statusPill);
   card.append(head);
 
@@ -905,6 +1021,26 @@ export function buildTaxiSheet(doc, {
     meta.append(createEl(doc, 'p', 'v7-mobility-billing v7-mobility-num', formatCoins(state.fareYuan)));
   }
 
+  if (resolved.mode === 'quote-pending') {
+    meta.append(createEl(
+      doc,
+      'p',
+      'v7-mobility-hint',
+      tr('尚未获取到有效报价，请先选择目的地后再呼叫。', 'No fare quote yet. Select a destination before requesting.', t)
+    ));
+  } else if (resolved.mode === 'insufficient-balance') {
+    meta.append(createEl(
+      doc,
+      'p',
+      'v7-mobility-hint v7-mobility-num',
+      tr(
+        `当前余额 ${formatCoins(resolved.balance)}，起步/预估需 ${formatCoins(resolved.requiredFare)}，还差 ¥${deficitText}。`,
+        `Balance ${formatCoins(resolved.balance)} is below the ${formatCoins(resolved.requiredFare)} fare (short ¥${deficitText}).`,
+        t
+      )
+    ));
+  }
+
   if (state?.line) {
     const statusLine = createEl(doc, 'p', 'v7-mobility-status', translateExisting(state.line, t));
     statusLine.setAttribute('role', 'status');
@@ -913,17 +1049,24 @@ export function buildTaxiSheet(doc, {
   card.append(meta);
 
   const actions = createEl(doc, 'div', 'v7-mobility-actions');
-  const requestBtn = createEl(
-    doc,
-    'button',
-    'v7-mobility-primary',
-    isActive ? tr('行程进行中', 'Trip in Progress', t) : tr('立即呼叫', 'Request Ride', t)
-  );
+  let requestLabel;
+  if (resolved.mode === 'active') requestLabel = tr('行程进行中', 'Trip in Progress', t);
+  else if (resolved.mode === 'planning') requestLabel = tr('正在规划路线…', 'Planning Route…', t);
+  else if (resolved.mode === 'quote-pending') requestLabel = tr('暂无报价', 'No Quote Yet', t);
+  else if (resolved.mode === 'insufficient-balance') {
+    requestLabel = tr(`余额不足（差 ¥${deficitText}）`, `Insufficient Balance (short ¥${deficitText})`, t);
+  } else if (resolved.mode === 'unavailable') requestLabel = tr('暂不可呼叫', 'Unavailable', t);
+  else requestLabel = tr('立即呼叫', 'Request Ride', t);
+  const requestBtn = createEl(doc, 'button', 'v7-mobility-primary', requestLabel);
   requestBtn.type = 'button';
   requestBtn.dataset.mobilityAction = 'request';
-  requestBtn.disabled = isActive || Boolean(state?.disabled);
+  requestBtn.dataset.taxiMode = resolved.mode;
+  requestBtn.disabled = !resolved.canRequest;
   if (typeof onRequest === 'function') {
-    requestBtn.onclick = () => onRequest();
+    requestBtn.onclick = () => {
+      if (!resolved.canRequest) return;
+      onRequest();
+    };
   }
   actions.append(requestBtn);
 

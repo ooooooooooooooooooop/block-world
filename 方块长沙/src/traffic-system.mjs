@@ -70,7 +70,9 @@ const LANE_EDGE_CLEARANCE = .07;
 const BRIDGE_EDGE_CLEARANCE = .14;
 const BRIDGE_BUS_MIN_LANE_WIDTH = 3.25;
 const BRIDGE_BUS_MIN_CARRIAGEWAY_WIDTH = 3.8;
-const CRUISE_SPEED = 9, YIELD_LOOKAHEAD = 22, YIELD_CLEARANCE = .65;
+const CRUISE_SPEED = 9, YIELD_LOOKAHEAD = 22, YIELD_CLEARANCE = 1.15;
+const QUEUE_STOPPED_GAP = 2.8;
+const MAX_STOPPED_QUEUE_PER_LANE = 4;
 const BODY_LIFT = .018;
 const VEHICLE_BOUNDS = Object.fromEntries(Object.keys(VEHICLE_MODELS).map(type=>{
   const parts=vehicleParts(type);
@@ -331,6 +333,44 @@ function lanePiecesBetween(lane, lo, hi) {
   return covering;
 }
 
+export function vehicleObstaclePenetration(vehicle, x, z, y, radius = ACTOR_BODY.radius) {
+  if (!vehicle || ![x, z, y, radius].every(Number.isFinite) || radius < 0) return 0;
+  if (!(vehicle.minY < y + ACTOR_BODY.height && vehicle.maxY > y)) return 0;
+  const dx = x - vehicle.x, dz = z - vehicle.z;
+  const sin = Math.sin(vehicle.yaw), cos = Math.cos(vehicle.yaw);
+  const forward = dx * sin + dz * cos, side = dx * cos - dz * sin;
+  const deckY = (vehicle.roadY ?? vehicle.y) + (vehicle.grade ?? 0) * THREE.MathUtils.clamp(forward, -vehicle.halfLength, vehicle.halfLength);
+  if (Math.abs(y - deckY) > SAME_LEVEL_TOLERANCE) return 0;
+  const df = Math.abs(forward) - vehicle.halfLength;
+  const ds = Math.abs(side) - vehicle.halfWidth;
+  const outside = Math.hypot(Math.max(0, df), Math.max(0, ds));
+  const inside = Math.min(0, Math.max(df, ds));
+  const signedDist = outside > 0 ? outside : inside;
+  return Math.max(0, radius - signedDist);
+}
+
+function vehicleFootprintsOverlap(a, b, margin = 0.5) {
+  if (!a || !b || Math.abs(a.y - b.y) > SAME_LEVEL_TOLERANCE) return false;
+  const reach = Math.hypot(a.halfLength, a.halfWidth) + Math.hypot(b.halfLength, b.halfWidth) + margin;
+  const dx = b.x - a.x, dz = b.z - a.z;
+  if (dx * dx + dz * dz > reach * reach) return false;
+  const sinA = Math.sin(a.yaw), cosA = Math.cos(a.yaw);
+  const sinB = Math.sin(b.yaw), cosB = Math.cos(b.yaw);
+  const axes = [
+    [sinA, cosA],
+    [cosA, -sinA],
+    [sinB, cosB],
+    [cosB, -sinB],
+  ];
+  for (const [ax, az] of axes) {
+    const centerProj = Math.abs(dx * ax + dz * az);
+    const rA = a.halfLength * Math.abs(sinA * ax + cosA * az) + a.halfWidth * Math.abs(cosA * ax - sinA * az);
+    const rB = b.halfLength * Math.abs(sinB * ax + cosB * az) + b.halfWidth * Math.abs(cosB * ax - sinB * az);
+    if (centerProj > rA + rB + margin) return false;
+  }
+  return true;
+}
+
 function pedestrianRoom(lane, s, {halfLength,halfWidth}, actors) {
   if (!actors.length) return Infinity;
   const { direction } = lane;
@@ -346,7 +386,7 @@ function pedestrianRoom(lane, s, {halfLength,halfWidth}, actors) {
       const progress=(lerp(a.s,b.s,t)-s)*direction;
       if (progress < -halfLength-actor.radius || progress > YIELD_LOOKAHEAD) continue;
       if (Math.abs(actor.y-lerp(a.y,b.y,t)) > SAME_LEVEL_TOLERANCE) continue;
-      const range=halfWidth+actor.radius+.25;
+      const range=halfWidth+actor.radius+.45;
       if ((actor.x-lerp(a.x,b.x,t))**2+(actor.z-lerp(a.z,b.z,t))**2 > range**2) continue;
       room=Math.min(room,Math.max(0,progress-halfLength-actor.radius-YIELD_CLEARANCE));
     }
@@ -595,7 +635,7 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
           if(Math.abs(p.y-junction.y)>1.5||distance>14||distance>=(best?.distance??Infinity))return best;
           return {s,distance,axis:intersectionSignalAxis(dx,dz)};
         },null);
-        if(nearest)lane.stops.push({id,axis:nearest.axis,line:nearest.s-lane.direction*setback});
+        if(nearest)lane.stops.push({id,axis:nearest.axis,line:nearest.s-lane.direction*setback,junctionS:nearest.s,setback});
       }
       const cars=tracked.get(lane.key);
       if(cars&&!lane.stops.length&&!yieldActors)tracked.delete(lane.key);
@@ -699,6 +739,14 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
     const dt=Math.min(.25,time-simulatedAt);
     simulatedAt=time;
     const newlyActive=new Set(), nearbyLanes=new Set();
+    const activePoses=[];
+    for(const cars of tracked.values()){
+      for(const car of cars.values()){
+        const p=lanePiecesBetween(car.lane,car.s-EPS,car.s+EPS).find(pc=>pc.start.s<=car.s&&pc.end.s>=car.s);
+        const pose=p?vehiclePose(car.lane,p,car.s,car.type):null;
+        if(pose)activePoses.push(pose);
+      }
+    }
     for(const candidate of candidates){
       const {lane,id,s,piece}=candidate;
       if(!lane.stops.length&&!yieldActors)continue;
@@ -710,15 +758,21 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
       const {halfLength}=envelope;
       const pose=vehiclePose(lane,piece,s,type);
       if(!pose || !hasOverheadRoom(overheadIndex,pose))continue;
-      if(yieldActors&&pedestrianRoom(lane,s,envelope,yieldActors)===0)continue;
+      if(yieldActors&&pedestrianRoom(lane,s,envelope,yieldActors)<YIELD_CLEARANCE+1.5)continue;
       const wasActive=!newlyActive.has(lane.key);
       if(lane.stops.some(stop=>{
         const progress=(s-stop.line)*lane.direction;
-        return wasActive?progress>=-halfLength&&progress<65:
-          progress>=-halfLength&&progress<halfLength;
+        const boxSpan=(stop.setback??8)*2+halfLength+1.5;
+        return wasActive?progress>=-halfLength-1&&progress<Math.max(65,boxSpan):
+          progress>=-halfLength-1&&progress<boxSpan;
       }))continue;
-      if([...cars.values()].some(car=>Math.abs(car.s-s)<car.halfLength+halfLength+2))continue;
+      let stoppedInLane=0;
+      for(const car of cars.values())if(car.speed<0.5)stoppedInLane++;
+      if(stoppedInLane>=MAX_STOPPED_QUEUE_PER_LANE)continue;
+      if([...cars.values()].some(car=>Math.abs(car.s-s)<car.halfLength+halfLength+QUEUE_STOPPED_GAP))continue;
+      if(activePoses.some(other=>vehicleFootprintsOverlap(pose,other,0.5)))continue;
       cars.set(id,{id,lane,s,speed:9,halfLength,type,enteredAt:time});
+      activePoses.push(pose);
     }
     const output=yieldActors?[]:candidates.filter(candidate=>!candidate.lane.stops.length);
     for(const [key,cars] of tracked){
@@ -728,10 +782,16 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
         const {lane,halfLength}=car,direction=lane.direction;
         const elapsed=car.enteredAt===time?0:dt;
         const progress=car.s*direction;
-        let room=leader?Math.max(0,leader.s*direction-progress-leader.halfLength-halfLength-2):Infinity;
+        const minFollowGap=leader&&leader.speed<0.5?QUEUE_STOPPED_GAP:2;
+        let room=leader?Math.max(0,leader.s*direction-progress-leader.halfLength-halfLength-minFollowGap):Infinity;
         for(const stop of lane.stops){
           const gap=stop.line*direction-progress-halfLength;
-          if(gap>=-EPS&&intersectionSignalPhase(signalSeconds,stop.axis)!=='green')room=Math.min(room,Math.max(0,gap));
+          if(gap>=-EPS){
+            const redOrYellow=intersectionSignalPhase(signalSeconds,stop.axis)!=='green';
+            const junctionExit=(stop.junctionS??stop.line)*direction+(stop.setback??8)+halfLength*2+2;
+            const exitBlocked=Boolean(leader&&leader.speed<1.5&&(leader.s*direction-leader.halfLength)<junctionExit);
+            if(redOrYellow||exitBlocked)room=Math.min(room,Math.max(0,gap));
+          }
         }
         const actorRoom=yieldActors?pedestrianRoom(lane,car.s,VEHICLE_BOUNDS[car.type],yieldActors):Infinity;
         const yielding=Number.isFinite(actorRoom)&&actorRoom<=room&&actorRoom<CRUISE_SPEED**2/6;
@@ -893,6 +953,15 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
         return Math.abs(y-deckY)<=SAME_LEVEL_TOLERANCE&&
           Math.hypot(Math.max(0,Math.abs(forward)-vehicle.halfLength),Math.max(0,Math.abs(side)-vehicle.halfWidth))<=radius;
       }).map(vehicle=>({...vehicle}));
+    },
+    vehiclePenetrationAt(x,z,y,radius=ACTOR_BODY.radius) {
+      if (![x,z,y,radius].every(Number.isFinite)||radius<0) return 0;
+      let maxPenetration = 0;
+      for (const vehicle of audible) {
+        const pen = vehicleObstaclePenetration(vehicle, x, z, y, radius);
+        if (pen > maxPenetration) maxPenetration = pen;
+      }
+      return maxPenetration;
     },
     nearestMoving(x,y,z) {
       let nearest=null,minimum=14**2;

@@ -67,8 +67,12 @@ function clampByte(v) {
  * - B: granite/stone mineral speckle & ceramic tile glaze grain (drum stones, trims, eaves)
  * - A: multi-scale dappled foliage cluster density (camphor canopies)
  */
+const DETAIL_DATA_CACHE = new Map();
+
 export function createStreetscapeDetailData(size = DETAIL_TEXTURE_SIZE) {
   const dim = Number.isInteger(size) && size >= 16 ? size : DETAIL_TEXTURE_SIZE;
+  const cached = DETAIL_DATA_CACHE.get(dim);
+  if (cached) return new Uint8Array(cached);
   const data = new Uint8Array(dim * dim * 4);
   for (let y = 0; y < dim; y++) {
     const v = y / dim;
@@ -108,6 +112,7 @@ export function createStreetscapeDetailData(size = DETAIL_TEXTURE_SIZE) {
       data[idx + 3] = clampByte(canopy);
     }
   }
+  DETAIL_DATA_CACHE.set(dim, new Uint8Array(data));
   return data;
 }
 
@@ -379,7 +384,7 @@ function buildCanvasGlyphChecker(ctx, createCanvas, externalChecker) {
 
   let probeCtx = null;
   const probeCanvas = createCanvas?.();
-  const maybeProbeCtx = probeCanvas?.getContext?.('2d') ?? null;
+  const maybeProbeCtx = probeCanvas?.getContext?.('2d', { willReadFrequently: true }) ?? null;
   if (
     maybeProbeCtx &&
     typeof maybeProbeCtx.getImageData === 'function' &&

@@ -87,8 +87,21 @@ export function drawMapNavigation(ctx,route,trail) {
   };
   ctx.save();
   ctx.lineCap='round';ctx.lineJoin='round';
-  ctx.setLineDash([1,5]);ctx.strokeStyle='#526e65a8';ctx.lineWidth=2;stroke(trail);
-  ctx.setLineDash([]);ctx.strokeStyle='#fff8e8';ctx.lineWidth=5;stroke(route);
-  ctx.strokeStyle='#a64428';ctx.lineWidth=3;stroke(route);
+  if (trail?.length) {
+    ctx.setLineDash([2,6]);ctx.strokeStyle='rgba(46, 98, 128, 0.52)';ctx.lineWidth=2.2;stroke(trail);
+  }
+  if (route?.length) {
+    ctx.setLineDash([]);
+    ctx.strokeStyle='#ffffff';ctx.lineWidth=7;stroke(route);
+    ctx.strokeStyle='#d94e2a';ctx.lineWidth=3.6;stroke(route);
+    const lastSeg=route[route.length-1];
+    const end=lastSeg?.[1];
+    if (end && Number.isFinite(end[0]) && Number.isFinite(end[1])) {
+      ctx.beginPath();ctx.arc(end[0],end[1],6,0,Math.PI*2);
+      ctx.fillStyle='#ffffff';ctx.fill();
+      ctx.beginPath();ctx.arc(end[0],end[1],3.8,0,Math.PI*2);
+      ctx.fillStyle='#d94e2a';ctx.fill();
+    }
+  }
   ctx.restore();
 }

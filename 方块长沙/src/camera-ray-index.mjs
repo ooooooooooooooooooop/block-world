@@ -5,7 +5,7 @@ const DEFAULT_SLAB_EPS = 1e-6;
 const DEFAULT_TRI_EPS = 1e-7;
 const DEFAULT_BUILD_BUDGET = 4096;
 
-const bvhCache = new WeakMap();
+let bvhCache = new WeakMap();
 
 const stats = {
   rayQueries: 0,
@@ -36,6 +36,35 @@ const _tmpHits = [];
 
 export function getCameraRayIndexStats() {
   return { ...stats };
+}
+
+export function clearCameraRayIndexCache() {
+  bvhCache = new WeakMap();
+}
+
+export function isPointNearMeshAabb(mesh, point, margin = 0) {
+  if (!mesh || !mesh.isMesh || !mesh.geometry) return false;
+  const det = mesh.matrixWorld?.determinant?.();
+  if (!Number.isFinite(det) || Math.abs(det) <= 1e-12) return true;
+  const box = mesh.isInstancedMesh
+    ? (mesh.boundingBox || (mesh.computeBoundingBox(), mesh.boundingBox))
+    : (mesh.geometry.boundingBox || (mesh.geometry.computeBoundingBox(), mesh.geometry.boundingBox));
+  if (!box || box.isEmpty()) return false;
+  _invMatrix.copy(mesh.matrixWorld).invert();
+  _localOrigin.copy(point).applyMatrix4(_invMatrix);
+  // Scale world-space margin conservatively into local space along each axis.
+  const e = _invMatrix.elements;
+  const sx = Math.hypot(e[0], e[1], e[2]);
+  const sy = Math.hypot(e[4], e[5], e[6]);
+  const sz = Math.hypot(e[8], e[9], e[10]);
+  const mx = margin * sx;
+  const my = margin * sy;
+  const mz = margin * sz;
+  return (
+    _localOrigin.x >= box.min.x - mx && _localOrigin.x <= box.max.x + mx &&
+    _localOrigin.y >= box.min.y - my && _localOrigin.y <= box.max.y + my &&
+    _localOrigin.z >= box.min.z - mz && _localOrigin.z <= box.max.z + mz
+  );
 }
 
 export function resetCameraRayIndexStats() {
@@ -477,10 +506,25 @@ function intersectTriangleLocal(
   return t >= 0 ? t : -1;
 }
 
-function fallbackRaycastMesh(ray, mesh) {
+function fallbackRaycastMesh(ray, mesh, doubleSided = false) {
   stats.fallbackCasts++;
   _tmpHits.length = 0;
-  mesh.raycast(ray, _tmpHits);
+  const materials = doubleSided ? (Array.isArray(mesh.material) ? mesh.material : [mesh.material]) : null;
+  const savedSides = doubleSided ? materials.map(m => m?.side) : null;
+  if (doubleSided) {
+    for (let i = 0; i < materials.length; i++) {
+      if (materials[i]) materials[i].side = THREE.DoubleSide;
+    }
+  }
+  try {
+    mesh.raycast(ray, _tmpHits);
+  } finally {
+    if (doubleSided) {
+      for (let i = 0; i < materials.length; i++) {
+        if (materials[i]) materials[i].side = savedSides[i];
+      }
+    }
+  }
   let best = null;
   for (let i = 0; i < _tmpHits.length; i++) {
     const hit = _tmpHits[i];
@@ -496,7 +540,7 @@ function fallbackRaycastMesh(ray, mesh) {
   return best;
 }
 
-function raycastMeshBvh(ray, mesh, state, bestDistance) {
+function raycastMeshBvh(ray, mesh, state, bestDistance, doubleSided = false) {
   const pos = mesh.geometry.attributes.position;
   const mat = mesh.material;
   const isArrayMat = Array.isArray(mat);
@@ -561,7 +605,7 @@ function raycastMeshBvh(ray, mesh, state, bestDistance) {
           ox, oy, oz,
           dx, dy, dz,
           _va, _vb, _vc,
-          material.side,
+          doubleSided ? THREE.DoubleSide : material.side,
         );
         if (t < near || t > localBestDist) continue;
         if (t < localBestDist || (t === localBestDist && (localBestTri === -1 || tri < localBestTri))) {
@@ -603,6 +647,7 @@ export function findFirstOpaqueHit(ray, meshes, options = {}) {
   stats.rayQueries++;
   const list = meshes || [];
   const buildBudget = options.buildBudget ?? DEFAULT_BUILD_BUDGET;
+  const doubleSided = Boolean(options.doubleSided);
 
   let bestHit = null;
   let bestDistance = ray.far;
@@ -615,7 +660,7 @@ export function findFirstOpaqueHit(ray, meshes, options = {}) {
     stats.candidateMeshes++;
 
     if (!canUseFastIndex(mesh)) {
-      const hit = fallbackRaycastMesh(ray, mesh);
+      const hit = fallbackRaycastMesh(ray, mesh, doubleSided);
       if (hit && hit.distance >= ray.near && (bestHit === null ? hit.distance <= bestDistance : hit.distance < bestDistance)) {
         bestDistance = hit.distance;
         bestHit = hit;
@@ -625,7 +670,7 @@ export function findFirstOpaqueHit(ray, meshes, options = {}) {
 
     const det = mesh.matrixWorld.determinant();
     if (!Number.isFinite(det) || Math.abs(det) <= 1e-12) {
-      const hit = fallbackRaycastMesh(ray, mesh);
+      const hit = fallbackRaycastMesh(ray, mesh, doubleSided);
       if (hit && hit.distance >= ray.near && (bestHit === null ? hit.distance <= bestDistance : hit.distance < bestDistance)) {
         bestDistance = hit.distance;
         bestHit = hit;
@@ -663,7 +708,7 @@ export function findFirstOpaqueHit(ray, meshes, options = {}) {
     const isArrayMat = Array.isArray(mesh.material);
     const state = getOrBuildMeshBvh(geometry, buildBudget, isArrayMat);
     if (!state.ready) {
-      const hit = fallbackRaycastMesh(ray, mesh);
+      const hit = fallbackRaycastMesh(ray, mesh, doubleSided);
       if (hit && hit.distance >= ray.near && (bestHit === null ? hit.distance <= bestDistance : hit.distance < bestDistance)) {
         bestDistance = hit.distance;
         bestHit = hit;
@@ -687,7 +732,7 @@ export function findFirstOpaqueHit(ray, meshes, options = {}) {
     }
     stats.slabPassed++;
 
-    const hit = raycastMeshBvh(ray, mesh, state, bestDistance);
+    const hit = raycastMeshBvh(ray, mesh, state, bestDistance, doubleSided);
     if (hit && (bestHit === null ? hit.distance <= bestDistance : hit.distance < bestDistance)) {
       bestDistance = hit.distance;
       bestHit = hit;

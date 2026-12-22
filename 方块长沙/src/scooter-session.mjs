@@ -176,10 +176,10 @@ export function createScooterSession({world,openStore,newOperationId,onCommit=()
     }
   }
 
-  function resetMotion(){sceneRevision++;evidenceRevision=undefined;workflow?.reset();}
+  function resetMotion(){sceneRevision++;evidenceRevision=undefined;workflow?.pause?workflow.pause():workflow?.reset();}
 
   function resetPosition(){
-    resetMotion();
+    sceneRevision++;evidenceRevision=undefined;workflow?.reset();
     if(challenge?.status==='racing')challengeAction('leave');
   }
 
@@ -199,7 +199,7 @@ export function createScooterSession({world,openStore,newOperationId,onCommit=()
     if(!workflow||!canMove())return;
     const state=world.getDeliveryEvidence?.();
     if(!state)return;
-    if(evidenceRevision!==state.positionRevision)workflow.reset();
+    if(evidenceRevision!==undefined&&evidenceRevision!==state.positionRevision)workflow.reset();
     evidenceRevision=state.positionRevision;
     if(state.dtMs>0)workflow.sample(state,state.dtMs,state.kind);
   }
@@ -210,7 +210,10 @@ export function createScooterSession({world,openStore,newOperationId,onCommit=()
     attemptedCheckpoint=pendingInput.checkpointId;
     return serialize('advance-delivery',async()=>{
       const input=workflow?.getAdvanceInput();
-      if(!input||!canMove())return economyResult(C.INVALID_RIDE_EVIDENCE);
+      if(!input||!canMove()){
+        attemptedCheckpoint=undefined;
+        return economyResult(C.INVALID_RIDE_EVIDENCE);
+      }
       return receive(await store.advanceDelivery(input));
     });
   }
@@ -220,7 +223,15 @@ export function createScooterSession({world,openStore,newOperationId,onCommit=()
     return serialize('complete:'+runId,async()=>{
       if(delivery().runId!==runId)return economyResult(C.NO_ACTIVE_DELIVERY);
       if(delivery().status==='completed')return economyResult(C.DUPLICATE_SETTLEMENT);
-      const input=workflow?.getCompleteInput();
+      if(!canMove())return economyResult(C.INVALID_DELIVERY_ENDPOINT);
+      let input=workflow?.getCompleteInput();
+      if(!input){
+        const pendingAdvance=workflow?.getAdvanceInput();
+        if(pendingAdvance){
+          const advResult=receive(await store.advanceDelivery(pendingAdvance));
+          if(advResult.ok)input=workflow?.getCompleteInput();
+        }
+      }
       if(!input||!canMove())return economyResult(C.INVALID_DELIVERY_ENDPOINT);
       return receive(await store.completeDelivery(input));
     });
@@ -257,6 +268,33 @@ export function createScooterSession({world,openStore,newOperationId,onCommit=()
     return false;
   }
 
+  function deliveryViewState(run){
+    const zeroRemaining={distanceMeters:0,timeMs:0,checkpoints:0};
+    if(run.status!=='active'){
+      return {
+        deliveryStage:run.status,
+        reason:null,
+        remaining:zeroRemaining,
+        parkProgress:run.status==='completed'?1:0,
+      };
+    }
+    const stage=workflow?.getStageState?.();
+    if(!stage){
+      return {
+        deliveryStage:'enroute',
+        reason:'workflow_uninitialized',
+        remaining:zeroRemaining,
+        parkProgress:0,
+      };
+    }
+    return {
+      deliveryStage:stage.deliveryStage,
+      reason:!canMove()?'input_blocked':stage.reason,
+      remaining:{...stage.remaining},
+      parkProgress:stage.parkProgress,
+    };
+  }
+
   return {
     initialize,get store(){return store;},get mountPending(){return pending.has('mount')&&selected!=='bike';},
     commit,writeVehicle,entitlement,select,toggleVehicle,observeMobility,resetMotion,resetPosition,
@@ -265,9 +303,14 @@ export function createScooterSession({world,openStore,newOperationId,onCommit=()
     tradeInVehicle:input=>acquire('tradeInVehicle',input),
     beginDelivery,sampleDelivery,advanceDelivery,completeDelivery,cancelDelivery,ride,
     setRoom,receiveChallenge,challengeAction,sendHorn:display=>display&&room?.act('ride_horn',{}),
-    view:()=>({selected,entitlement:entitlement('scooter'),available:Boolean(snapshot),run:delivery(),
-      advancePending:Boolean(workflow?.getAdvanceInput()),canComplete:Boolean(workflow?.getCompleteInput()),
-      challenge,inviting:outgoingUntil>now()}),
+    view:()=>{
+      const run=delivery();
+      const stageState=deliveryViewState(run);
+      return {selected,entitlement:entitlement('scooter'),available:Boolean(snapshot),run,
+        advancePending:Boolean(workflow?.getAdvanceInput()),canComplete:Boolean(workflow?.getCompleteInput()),
+        ...stageState,
+        challenge,inviting:outgoingUntil>now()};
+    },
     dispose(){disposed=true;room=null;challenge=null;workflow=null;store?.close();},
   };
 }

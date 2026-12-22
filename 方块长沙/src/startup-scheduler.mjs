@@ -18,6 +18,7 @@ export function createStartupScheduler({pump, hasNeighborhoodInflight, currentCh
       firstFrameRendered = true;
     },
     getStartupChunk: () => startupChunk,
+    getStatus: () => ({ startupChunk, firstFrameRendered, skippedFrames, disposed }),
     pump(deadline = Infinity) {
       if (disposed) return 0;
       if (frameScheduler) {
@@ -224,31 +225,84 @@ export async function driveStartupFrames(ready, {
 // All stages use the navigation performance time origin. Record each one once.
 export function createStartupStages({clock=performance, idle=callback=>
   globalThis.requestIdleCallback ? globalThis.requestIdleCallback(callback,{timeout:1200}) : setTimeout(callback,40)}={}) {
-  const stages=new Set(), queue=new Map();
-  let stable=false, scheduled=false, running=false;
+  const stages=new Set(), stageOrder=[], stageTimestamps={}, queue=new Map();
+  const completed=new Set(), failed=new Set(), listeners=new Set();
+  let stable=false, scheduled=false, running=false, activeKey=null;
+  const readNow = () => (typeof clock?.now === 'function' ? clock.now() : (typeof performance?.now === 'function' ? performance.now() : Date.now()));
+  function getProgress() {
+    return {
+      stages: [...stageOrder],
+      stageTimestamps: { ...stageTimestamps },
+      currentStage: stageOrder.length ? stageOrder[stageOrder.length - 1] : null,
+      warmupAllowed: stable,
+      activeKey,
+      queuedKeys: [...queue.keys()],
+      completedKeys: [...completed],
+      failedKeys: [...failed],
+      queuedCount: queue.size,
+      completedCount: completed.size,
+      failedCount: failed.size,
+    };
+  }
+  function notify() {
+    if (!listeners.size) return;
+    const snapshot = getProgress();
+    for (const listener of [...listeners]) {
+      try { listener(snapshot); } catch {}
+    }
+  }
   function mark(stage) {
     if(stages.has(stage))return;
     stages.add(stage);
+    stageOrder.push(stage);
+    stageTimestamps[stage] = readNow();
     clock.mark('city-'+stage);
+    notify();
   }
   function pump(){
     if(!stable || scheduled || running || !queue.size)return;
     scheduled=true;
     idle(async ()=>{
       scheduled=false;
+      if(!queue.size)return;
       const [key,load]=queue.entries().next().value;
-      queue.delete(key);running=true;
-      try{await load();}catch(error){console.warn('Optional catalog unavailable',key,error);}
-      finally{running=false;pump();}
+      queue.delete(key);running=true;activeKey=key;
+      notify();
+      try{
+        await load();
+        failed.delete(key);
+        completed.add(key);
+      }catch(error){
+        failed.add(key);
+        console.warn('Optional catalog unavailable',key,error);
+      }finally{
+        running=false;activeKey=null;
+        notify();
+        pump();
+      }
     });
   }
   return {mark,has:stage=>stages.has(stage),
-    enqueue(key,load){queue.set(key,load);pump();},
+    getProgress,
+    subscribe(listener){
+      if(typeof listener!=='function')return ()=>{};
+      listeners.add(listener);
+      return ()=>listeners.delete(listener);
+    },
+    enqueue(key,load){
+      if(activeKey===key || completed.has(key))return;
+      queue.set(key,load);
+      notify();
+      pump();
+    },
     prioritize(keys){
       const first=keys.filter(key=>queue.has(key)).map(key=>[key,queue.get(key)]);
       const rest=[...queue];queue.clear();
       for(const [key,load] of [...first,...rest])queue.set(key,load);
     },
-    allowWarmup(){stable=true;pump();}
+    allowWarmup(){
+      if(!stable){stable=true;notify();}
+      pump();
+    }
   };
 }

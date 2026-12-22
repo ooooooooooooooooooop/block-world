@@ -185,11 +185,23 @@ export const XIANGJIANG_BANK_ANCHORS = Object.freeze([
   [8784, -4602.7024],
 ].flatMap(([z, ...xs]) => xs.map((x) => Object.freeze([x, z]))));
 
+const XIANGJIANG_BANK_COUNT = XIANGJIANG_BANK_ANCHORS.length;
+const XIANGJIANG_BANK_X = new Float64Array(XIANGJIANG_BANK_COUNT);
+const XIANGJIANG_BANK_Z = new Float64Array(XIANGJIANG_BANK_COUNT);
+for (let i = 0; i < XIANGJIANG_BANK_COUNT; i += 1) {
+  XIANGJIANG_BANK_X[i] = XIANGJIANG_BANK_ANCHORS[i][0];
+  XIANGJIANG_BANK_Z[i] = XIANGJIANG_BANK_ANCHORS[i][1];
+}
+
 export const BANK_ANCHOR_COUNT = 32;
 export const LOCAL_RIPPLE_LIMIT = 12;
 const BANK_VIEW_DISTANCE = 1450;
+const BANK_VIEW_DISTANCE_SQ = BANK_VIEW_DISTANCE * BANK_VIEW_DISTANCE;
 const BANK_VIEW_FADE = 180;
 const LOW_SHORE_ANCHOR_COUNT = 8;
+const SOURCE_BANK_MAX_DIST_SQ = 520 * 520;
+const ARCH_REFLECTION_MAX_DIST_SQ = 1400 * 1400;
+const SURFACE_SYNC_MOVE_SQ = 0.25;
 
 export const WATER_PALETTE = Object.freeze({
   morning: Object.freeze({ shallow: 0x68beb4, deep: 0x205b6d, glintStrength: 0.46, glintPower: 220.0, bankStrength: 0.0 }),
@@ -273,7 +285,16 @@ function buildWaterFragmentBody(config) {
 
   const bankLightsBlock = config.bankLights ? /* glsl */`
   vec3 wBankGlow = vec3(0.0);
-  {
+  if (uBankStrength <= 0.001) {
+    for (int i = 0; i < ${BANK_ANCHOR_COUNT}; i++) {
+      float wViewFade = uBankWeights[i];
+      if (wViewFade <= 0.0) continue;
+      vec2 wAnchorDelta = wPxz - uBankAnchors[i];
+      float wAnchorDistSq = dot(wAnchorDelta, wAnchorDelta);
+      if (wAnchorDistSq >= 95.0 * 95.0) continue;
+      wShoreBlend = max(wShoreBlend, wViewFade * (1.0 - smoothstep(20.0 * 20.0, 95.0 * 95.0, wAnchorDistSq)));
+    }
+  } else {
     vec2 wCamXZ = cameraPosition.xz + uWorldOrigin;
     float wCamH = max(cameraPosition.y - vWaterPosition.y, 0.1);
     vec2 wViewXZ = wPxz - wCamXZ;
@@ -289,7 +310,6 @@ function buildWaterFragmentBody(config) {
       float wAnchorDistSq = dot(wAnchorDelta, wAnchorDelta);
       if (wAnchorDistSq >= 760.0 * 760.0) continue;
       wShoreBlend = max(wShoreBlend, wViewFade * (1.0 - smoothstep(20.0 * 20.0, 95.0 * 95.0, wAnchorDistSq)));
-      if (uBankStrength <= 0.001) continue;
       vec2 wToAnchor = wAnchor - wCamXZ;
       float wAcross = dot(wToAnchor, wSide);
       if (abs(wAcross) >= 48.0) continue;
@@ -322,7 +342,8 @@ function buildWaterFragmentBody(config) {
   {
     vec2 wPxz = vWaterPosition.xz + uWorldOrigin;
     vec3 wViewVec = cameraPosition - vWaterPosition;
-    vec3 wV = wViewVec / max(length(wViewVec), 1e-4);
+    float wViewDist = length(wViewVec);
+    vec3 wV = wViewVec / max(wViewDist, 1e-4);
 
     // Cross-current phase modulation bends crests and breaks up long bands.
     vec2 wWarped = wPxz + 0.65 * sin(vec2(
@@ -337,8 +358,8 @@ function buildWaterFragmentBody(config) {
     vec2 wMicroDir = normalize(vec2(0.81, 0.59));
     float wMicroPhase = dot(wWarped, wMicroDir) * 5.4 - 4.0 * uPhase;
     float wMicroFade = (1.0 - smoothstep(0.3, 1.1, fwidth(wMicroPhase)))
-      * (1.0 - smoothstep(25.0, 120.0, length(wViewVec)));
-    wSlope *= 1.0 - smoothstep(75.0, 420.0, length(wViewVec));
+      * (1.0 - smoothstep(25.0, 120.0, wViewDist));
+    wSlope *= 1.0 - smoothstep(75.0, 420.0, wViewDist);
 
     vec3 wN = normalize(vec3(-wSlope.x, 1.0, -wSlope.y));
     float wNdv = max(dot(wN, wV), 0.0);
@@ -355,6 +376,7 @@ function buildWaterFragmentBody(config) {
       vec2 offset = wPxz-bank.xy;
       vec2 nearest = offset-segment*clamp(dot(offset,segment)/max(dot(segment,segment),0.0001),0.0,1.0);
       shoreSq = min(shoreSq,dot(nearest,nearest));
+      if (shoreSq < 0.04) break;
     }
     float shore = sqrt(shoreSq);
     float wDepthBlend = 1.0 - exp(-mix(0.25,3.7,1.0-wShoreBlend));
@@ -444,7 +466,7 @@ function buildWaterFragmentBody(config) {
     float shoreWave = 0.23 + 0.10*sin(wMicroPhase + shore*8.0);
     float foam = (1.0-smoothstep(shoreWave,shoreWave+0.72,shore))
                * (0.45+0.42*sin(wPhi1*3.0+uPhase*2.0))
-               * (1.0-smoothstep(55.0,245.0,length(wViewVec)));
+               * (1.0-smoothstep(55.0,245.0,wViewDist));
     float wakeFoam=0.0;
     for (int i=0; i<uWakeCount; i++) {
       vec4 boat=uBoatWakes[i];
@@ -546,27 +568,97 @@ export function createCityWater({ material, quality = 'medium', rippleParent = n
   let lastCameraX;
   let lastCameraZ;
   const bankCache=new WeakMap();
+  const nearestBankDists = new Float64Array(BANK_SEGMENT_LIMIT);
+  const nearestBankSegs = new Array(BANK_SEGMENT_LIMIT);
+  const activeBankWaters = [];
+  let lastBankWaters = [];
+  let lastBankCamX = NaN;
+  let lastBankCamZ = NaN;
+  let lastBankSourceKey = undefined;
+  let lastArchCamX = NaN;
+  let lastArchCamZ = NaN;
+  let lastArchEntries = [];
+  const activeArchEntries = [];
   const hullMatrix=new THREE.Matrix4(), forward=new THREE.Vector3();
 
+  function getCachedBankData(water) {
+    let cached = bankCache.get(water);
+    if (!cached) {
+      const segments = sourceBankSegments(water.shoreLines);
+      let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+      for (let i = 0; i < segments.length; i += 1) {
+        const [[ax, az], [bx, bz]] = segments[i];
+        if (ax < minX) minX = ax;
+        if (ax > maxX) maxX = ax;
+        if (bx < minX) minX = bx;
+        if (bx > maxX) maxX = bx;
+        if (az < minZ) minZ = az;
+        if (az > maxZ) maxZ = az;
+        if (bz < minZ) minZ = bz;
+        if (bz > maxZ) maxZ = bz;
+      }
+      cached = { segments, minX, maxX, minZ, maxZ };
+      bankCache.set(water, cached);
+    }
+    return cached;
+  }
+
   function syncSurfaceDetails(entries, cameraX, cameraZ, hulls, sourceKey) {
-    const candidates=[];
+    activeBankWaters.length = 0;
     for (const entry of entries) {
       if (!entry.group?.visible) continue;
       for (const water of entry.water ?? []) {
-        if (water.sourceKey!==sourceKey || !water.shoreLines?.length) continue;
-        if (!bankCache.has(water)) bankCache.set(water,sourceBankSegments(water.shoreLines));
-        for (const segment of bankCache.get(water)) {
-          const distance=segmentDistanceSq(cameraX,cameraZ,segment);
-          if (distance<520**2) candidates.push({segment,distance});
+        if (water.sourceKey !== sourceKey || !water.shoreLines?.length) continue;
+        activeBankWaters.push(water);
+      }
+    }
+    let bankUnchanged = sourceKey === lastBankSourceKey
+      && activeBankWaters.length === lastBankWaters.length
+      && Number.isFinite(lastBankCamX)
+      && (cameraX - lastBankCamX) ** 2 + (cameraZ - lastBankCamZ) ** 2 < SURFACE_SYNC_MOVE_SQ;
+    if (bankUnchanged) {
+      for (let i = 0; i < activeBankWaters.length; i += 1) {
+        if (activeBankWaters[i] !== lastBankWaters[i]) {
+          bankUnchanged = false;
+          break;
         }
       }
     }
-    candidates.sort((a,b)=>a.distance-b.distance);
-    const count=Math.min(BANK_SEGMENT_LIMIT,candidates.length);
-    uniforms.uSourceBankCount.value=count;
-    for (let i=0;i<count;i++) {
-      const [a,b]=candidates[i].segment;
-      uniforms.uSourceBanks.value[i].set(...a,...b);
+    if (!bankUnchanged) {
+      lastBankCamX = cameraX;
+      lastBankCamZ = cameraZ;
+      lastBankSourceKey = sourceKey;
+      lastBankWaters.length = activeBankWaters.length;
+      for (let i = 0; i < activeBankWaters.length; i += 1) lastBankWaters[i] = activeBankWaters[i];
+
+      let count = 0;
+      let worstDist = SOURCE_BANK_MAX_DIST_SQ;
+      for (let w = 0; w < activeBankWaters.length; w += 1) {
+        const { segments, minX, maxX, minZ, maxZ } = getCachedBankData(activeBankWaters[w]);
+        if (!segments.length) continue;
+        const dxBox = cameraX < minX ? minX - cameraX : (cameraX > maxX ? cameraX - maxX : 0);
+        const dzBox = cameraZ < minZ ? minZ - cameraZ : (cameraZ > maxZ ? cameraZ - maxZ : 0);
+        if (dxBox * dxBox + dzBox * dzBox >= worstDist) continue;
+        for (let s = 0; s < segments.length; s += 1) {
+          const segment = segments[s];
+          const distance = segmentDistanceSq(cameraX, cameraZ, segment);
+          if (distance >= worstDist) continue;
+          let slot = count < BANK_SEGMENT_LIMIT ? count++ : BANK_SEGMENT_LIMIT - 1;
+          while (slot > 0 && distance < nearestBankDists[slot - 1]) {
+            nearestBankDists[slot] = nearestBankDists[slot - 1];
+            nearestBankSegs[slot] = nearestBankSegs[slot - 1];
+            slot -= 1;
+          }
+          nearestBankDists[slot] = distance;
+          nearestBankSegs[slot] = segment;
+          if (count === BANK_SEGMENT_LIMIT) worstDist = nearestBankDists[BANK_SEGMENT_LIMIT - 1];
+        }
+      }
+      uniforms.uSourceBankCount.value = count;
+      for (let i = 0; i < count; i += 1) {
+        const [a, b] = nearestBankSegs[i];
+        uniforms.uSourceBanks.value[i].set(a[0], a[1], b[0], b[1]);
+      }
     }
     const wakeCount=hulls?.visible && currentQuality!=='low'
       ? Math.min(WATER_WAKE_LIMIT,Math.floor(hulls.count/HULL_PARTS.length)) : 0;
@@ -762,15 +854,51 @@ export function createCityWater({ material, quality = 'medium', rippleParent = n
 
   function syncArchReflections(light, entries, cameraX, cameraZ) {
     const intensity = config.bankLights ? Math.min(0.72, light?.emissiveIntensity ?? 0) : 0;
+    if (intensity <= 0) {
+      uniforms.uArchIntensity.value = 0;
+      uniforms.uArchRibbonCount.value = 0;
+      lastArchEntries.length = 0;
+      return;
+    }
+    activeArchEntries.length = 0;
+    for (const entry of entries ?? []) {
+      if (entry.archReflectionSegments?.length) activeArchEntries.push(entry.archReflectionSegments);
+    }
+    let unchanged = activeArchEntries.length === lastArchEntries.length
+      && Number.isFinite(lastArchCamX)
+      && (cameraX - lastArchCamX) ** 2 + (cameraZ - lastArchCamZ) ** 2 < SURFACE_SYNC_MOVE_SQ;
+    if (unchanged) {
+      for (let i = 0; i < activeArchEntries.length; i += 1) {
+        if (activeArchEntries[i] !== lastArchEntries[i]) {
+          unchanged = false;
+          break;
+        }
+      }
+    }
+    if (unchanged) {
+      if (uniforms.uArchRibbonCount.value > 0) {
+        uniforms.uArchColor.value.copy(light.emissive);
+        uniforms.uArchIntensity.value = intensity;
+      }
+      return;
+    }
+    lastArchCamX = cameraX;
+    lastArchCamZ = cameraZ;
+    lastArchEntries.length = activeArchEntries.length;
+    for (let i = 0; i < activeArchEntries.length; i += 1) lastArchEntries[i] = activeArchEntries[i];
+
     uniforms.uArchIntensity.value = 0;
     uniforms.uArchRibbonCount.value = 0;
-    if (intensity <= 0) return;
     let count = 0;
-    for (const entry of entries) {
-      for (const {start,end,width,from,to} of entry.archReflectionSegments ?? []) {
-        if (Math.hypot(start.x-cameraX,start.z-cameraZ) > 1400) continue;
-        uniforms.uArchSegments.value[count].set(start.x,start.z,end.x,end.z);
-        uniforms.uArchProfile.value[count].set(width,from,to);
+    for (let e = 0; e < activeArchEntries.length; e += 1) {
+      const segments = activeArchEntries[e];
+      for (let s = 0; s < segments.length; s += 1) {
+        const { start, end, width, from, to } = segments[s];
+        const dx = start.x - cameraX;
+        const dz = start.z - cameraZ;
+        if (dx * dx + dz * dz > ARCH_REFLECTION_MAX_DIST_SQ) continue;
+        uniforms.uArchSegments.value[count].set(start.x, start.z, end.x, end.z);
+        uniforms.uArchProfile.value[count].set(width, from, to);
         if (++count === ARCH_RIBBON_LIMIT) break;
       }
       if (count === ARCH_RIBBON_LIMIT) break;
@@ -812,28 +940,57 @@ export function createCityWater({ material, quality = 'medium', rippleParent = n
     lastCameraZ = viewZ;
 
     nearestDistances.fill(Infinity);
-    for (let i = 0; i < XIANGJIANG_BANK_ANCHORS.length; i += 1) {
-      const anchor = XIANGJIANG_BANK_ANCHORS[i];
-      const dx = anchor[0] - viewX;
-      const dz = anchor[1] - viewZ;
+    // XIANGJIANG_BANK_Z is non-decreasing; binary search near viewZ and expand
+    // outward so far Z rows prune early while preserving the exact top-K set.
+    let lo = 0, hi = XIANGJIANG_BANK_COUNT;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (XIANGJIANG_BANK_Z[mid] < viewZ) lo = mid + 1;
+      else hi = mid;
+    }
+    const considerAnchor = (i) => {
+      const dx = XIANGJIANG_BANK_X[i] - viewX;
+      const dz = XIANGJIANG_BANK_Z[i] - viewZ;
       const distanceSq = dx * dx + dz * dz;
       let slot = BANK_ANCHOR_COUNT;
-      if (distanceSq >= nearestDistances[slot]) continue;
-      while (slot > 0 && distanceSq < nearestDistances[slot - 1]) {
+      if (distanceSq >= nearestDistances[slot]) return;
+      while (slot > 0 && (distanceSq < nearestDistances[slot - 1]
+        || (distanceSq === nearestDistances[slot - 1] && i < nearestIndices[slot - 1]))) {
         nearestDistances[slot] = nearestDistances[slot - 1];
         nearestIndices[slot] = nearestIndices[slot - 1];
         slot -= 1;
       }
       nearestDistances[slot] = distanceSq;
       nearestIndices[slot] = i;
+    };
+    let left = lo - 1;
+    let right = lo;
+    while (left >= 0 || right < XIANGJIANG_BANK_COUNT) {
+      const worst = nearestDistances[BANK_ANCHOR_COUNT];
+      const leftDz = left >= 0 ? viewZ - XIANGJIANG_BANK_Z[left] : Infinity;
+      const rightDz = right < XIANGJIANG_BANK_COUNT ? XIANGJIANG_BANK_Z[right] - viewZ : Infinity;
+      if (leftDz * leftDz >= worst && rightDz * rightDz >= worst) break;
+      if (leftDz <= rightDz) {
+        considerAnchor(left);
+        left -= 1;
+      } else {
+        considerAnchor(right);
+        right += 1;
+      }
     }
 
     // At a nearest-set swap, the two tied anchors reach zero weight.
     const cutoff = Math.min(BANK_VIEW_DISTANCE, Math.sqrt(nearestDistances[BANK_ANCHOR_COUNT]));
+    const cutoffSq = cutoff * cutoff;
     for (let i = 0; i < BANK_ANCHOR_COUNT; i += 1) {
-      const anchor = XIANGJIANG_BANK_ANCHORS[nearestIndices[i]];
-      uniforms.uBankAnchors.value[i].set(anchor[0], anchor[1]);
-      const fade = Math.max(0, Math.min(1, (cutoff - Math.sqrt(nearestDistances[i])) / BANK_VIEW_FADE));
+      const idx = nearestIndices[i];
+      uniforms.uBankAnchors.value[i].set(XIANGJIANG_BANK_X[idx], XIANGJIANG_BANK_Z[idx]);
+      const distSq = nearestDistances[i];
+      if (distSq >= cutoffSq || distSq >= BANK_VIEW_DISTANCE_SQ) {
+        uniforms.uBankWeights.value[i] = 0;
+        continue;
+      }
+      const fade = Math.max(0, Math.min(1, (cutoff - Math.sqrt(distSq)) / BANK_VIEW_FADE));
       uniforms.uBankWeights.value[i] = fade * fade * (3 - 2 * fade);
     }
   }

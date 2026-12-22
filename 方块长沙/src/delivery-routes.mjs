@@ -18,6 +18,49 @@ export function canCarryDelivery(vehicleKind, cargoTier) {
   return !!vehicle && vehicle.cargoSlots >= minCargoSlots && vehicle.cargoWeightKg >= cargoWeightKg;
 }
 
+function buildPricingMeta({length, reward, walkable, experience}) {
+  const roundedMeters = Math.round(length);
+  if (walkable) {
+    return Object.freeze({
+      deliveryMode: 'foot-or-bike',
+      deliveryModeLabel: '步行/骑行均可',
+      cargoCategory: '街口轻食即时单',
+      pricingStatus: 'verified-1to1',
+      pricingBasis: `零工具门槛短距顺路单（约 ${roundedMeters} 米，${experience}），按 1:1 长沙同城近距跑腿费定价 ${reward} 元。`,
+      tariffNote: '1:1 现实长沙近距跑腿价（4–12 元档）',
+    });
+  }
+  return Object.freeze({
+    deliveryMode: 'vehicle-required',
+    deliveryModeLabel: '需载具骑行配送',
+    cargoCategory: '商圈跨街专送/多件配货（挂牌待核）',
+    pricingStatus: 'pending-tariff-review',
+    pricingBasis: `载具专送长距路线（约 ${roundedMeters} 米，${experience}），含跨街区急送与载具周转溢价；现行 ${reward} 元报价与普通单份外卖（8–10 元）口径不同，属历史游戏高额定价，已挂牌待核。`,
+    tariffNote: '历史载具专送定价（61–80 元档，挂牌待核）',
+  });
+}
+
+export function explainDeliveryPricing(route, {cargoTier = 'single', pricingContext} = {}) {
+  const target = typeof route === 'string' ? getDeliveryRoute(route) : route;
+  const offer = quoteDeliveryRoute(target, {cargoTier, pricingContext});
+  if (!offer || !target) return null;
+  const base = target.pricingMeta ?? buildPricingMeta(target);
+  const tierLabel = cargoTier === 'bulk' ? '大宗货车专送（4倍基价+时段/雨天溢价）'
+    : cargoTier === 'batch' ? '批量三轮/货箱配货（2倍基价+时段/雨天溢价）'
+    : base.cargoCategory;
+  return Object.freeze({
+    routeId: target.routeId,
+    cargoTier,
+    reward: offer.reward,
+    deliveryMode: base.deliveryMode,
+    deliveryModeLabel: base.deliveryModeLabel,
+    cargoCategory: tierLabel,
+    pricingStatus: base.pricingStatus,
+    pricingBasis: base.pricingBasis,
+    tariffNote: base.tariffNote,
+  });
+}
+
 // Shared by the public route board and the ledger's verified world route.
 export function quoteDeliveryRoute(route, {cargoTier = 'single', pricingContext} = {}) {
   if (!route || typeof cargoTier !== 'string' || !Object.hasOwn(DELIVERY_CARGO_TIERS, cargoTier)) return null;
@@ -37,12 +80,14 @@ export function quoteDeliveryRoute(route, {cargoTier = 'single', pricingContext}
 function route({routeId, name, experience, roadId, chunkKeys, length, reward, auditSpeed, anchors, walkable = false, minRideMs = 20_000}) {
   const [pickup, ...checkpoints] = anchors.map(([id, sourceNodeId, x, y, z, radius]) =>
     Object.freeze({id, sourceNodeId, x, y, z, radius, verticalTolerance:1.25}));
+  const pricingMeta = buildPricingMeta({length, reward, walkable, experience});
   return Object.freeze({
     routeId, name, experience, version:DELIVERY_CONTRACT_VERSION,
     sourceNodeIds:Object.freeze(anchors.map(anchor => anchor[1])),
     roadIds:Object.freeze([roadId]), chunkKeys:Object.freeze(chunkKeys), length, reward, auditSpeed,
     cargoTier:'single',
     ...(walkable && {walkable:true}),
+    pricingMeta,
     pickup, checkpoints:Object.freeze(checkpoints),
     minRideDistance:Math.floor(length * .72), minRideMs,
     verifiedAt:'2026-12-15',
@@ -132,4 +177,114 @@ export function getDeliveryRoute(routeId) {
 
 export function quoteDeliveryOffer(routeId, options) {
   return quoteDeliveryRoute(getDeliveryRoute(routeId), options);
+}
+
+// Verified zero-cost starter coverage audit across all 6 Changsha spawn presets.
+// Note: tests/delivery-routes.test.mjs currently asserts DELIVERY_ROUTES.length === 8;
+// therefore these verified graph-node starter routes for non-covered spawns are
+// exported separately as staged candidates (game-setting local runs on real data/graph.json
+// road nodes, zero fabricated GPS coordinates) until the legacy length=8 assertion is
+// re-scoped by the coordinator.
+export const SPAWN_ZERO_COST_STARTER_CANDIDATES = Object.freeze([
+  Object.freeze({
+    spawnId: 'dufu',
+    spawnName: '杜甫江阁东广场',
+    currentNearestRouteId: 'pozi-walk-starter',
+    currentNearestDistanceMeters: 728,
+    source: 'data/graph.json',
+    gameSetting: true,
+    note: '沿湘江风光带已验证步道节点的本地零成本短单候选（游戏设定，无虚构地标）',
+    pickupDistanceFromSpawnMeters: 39.0,
+    candidateRoute: route({
+      routeId: 'dufu-walk-starter', name: '杜甫江阁沿江步道短单', experience: '徒步可接·江风步道顺路',
+      roadId: 'dufu-walk-starter', chunkKeys: ['-4_1'], length: 151.0, reward: 8, auditSpeed: 1.5,
+      walkable: true, minRideMs: 8_000,
+      anchors: [
+        ['pickup', 14144940789, -3582.657994155037, 35.69895243339716, 1271.1154401815318, 4],
+        ['mid-street', 3925535468, -3568.330890055992, 40.28560096497755, 1204.654140725933, 9],
+        ['handoff', 12097223064, -3563.9406420150167, 41.823584170187225, 1127.2067673432662, 4],
+      ],
+    }),
+  }),
+  Object.freeze({
+    spawnId: 'orange-isle',
+    spawnName: '橘子洲南端',
+    currentNearestRouteId: 'xuetangpo-road',
+    currentNearestDistanceMeters: 791,
+    currentWalkableDetourNote: '最近公开路线在江对岸，步行绕橘子洲大桥约 2.5km',
+    source: 'data/graph.json',
+    gameSetting: true,
+    note: '橘子洲南端园区步道已验证节点的本地零成本短单候选（游戏设定，无虚构地标）',
+    pickupDistanceFromSpawnMeters: 17.3,
+    candidateRoute: route({
+      routeId: 'orange-isle-walk-starter', name: '橘子洲南端步道短单', experience: '徒步可接·洲头步道顺路',
+      roadId: 'orange-isle-walk-starter', chunkKeys: ['-5_1'], length: 156.9, reward: 9, auditSpeed: 1.5,
+      walkable: true, minRideMs: 8_000,
+      anchors: [
+        ['pickup', 12779252842, -4297.602047936099, 32.52975818756083, 1164.212490044865, 4],
+        ['mid-street', 12779252845, -4261.206107701124, 31.917923853868015, 1174.053254645575, 9],
+        ['handoff', 1955397436, -4262.5290619108055, 33.80870860858132, 1055.018921255877, 4],
+      ],
+    }),
+  }),
+  Object.freeze({
+    spawnId: 'yuelu',
+    spawnName: '岳麓书院附近',
+    currentNearestRouteId: 'xuetangpo-road',
+    currentNearestDistanceMeters: 1622,
+    source: 'data/graph.json',
+    gameSetting: true,
+    note: '岳麓山脚已验证步道节点的本地零成本短单候选（游戏设定，无虚构地标）',
+    pickupDistanceFromSpawnMeters: 52.9,
+    candidateRoute: route({
+      routeId: 'yuelu-walk-starter', name: '岳麓山脚步道短单', experience: '徒步可接·山脚书院顺路',
+      roadId: 'yuelu-walk-starter', chunkKeys: ['-7_1'], length: 130.7, reward: 8, auditSpeed: 1.5,
+      walkable: true, minRideMs: 8_000,
+      anchors: [
+        ['pickup', 14170541067, -6409.223158805261, 77.65004092895919, 1800.1371539007393, 4],
+        ['mid-street', 14170541066, -6372.376434173501, 75.08643847766271, 1861.2388504888659, 9],
+        ['handoff', 14170541061, -6330.424086261208, 67.23498480836173, 1854.8896114076017, 4],
+      ],
+    }),
+  }),
+  Object.freeze({
+    spawnId: 'houhu',
+    spawnName: '后湖艺术区',
+    currentNearestRouteId: 'xuetangpo-road',
+    currentNearestDistanceMeters: 3459,
+    source: 'data/graph.json',
+    gameSetting: true,
+    note: '后湖湖畔已验证步道节点的本地零成本短单候选（游戏设定，无虚构地标）',
+    pickupDistanceFromSpawnMeters: 118.0,
+    candidateRoute: route({
+      routeId: 'houhu-walk-starter', name: '后湖湖畔步道短单', experience: '徒步可接·湖边小路顺路',
+      roadId: 'houhu-walk-starter', chunkKeys: ['-6_4'], length: 134.3, reward: 8, auditSpeed: 1.5,
+      walkable: true, minRideMs: 8_000,
+      anchors: [
+        ['pickup', 10026147393, -6049.908795683211, 32.9, 4247.741020984975, 4],
+        ['mid-street', 10026147390, -6110.088512693665, 32.9, 4274.283286636785, 9],
+        ['handoff', 10026147388, -6174.423285887174, 32.9, 4271.681321759332, 4],
+      ],
+    }),
+  }),
+]);
+
+export function auditSpawnZeroCostCoverage(spawnId) {
+  if (spawnId === 'wuyi') {
+    return Object.freeze({spawnId: 'wuyi', covered: true, activeRouteId: 'wuyi-walk-starter', pickupDistanceMeters: 29});
+  }
+  if (spawnId === 'pozi') {
+    return Object.freeze({spawnId: 'pozi', covered: true, activeRouteId: 'pozi-walk-starter', pickupDistanceMeters: 79});
+  }
+  const candidate = SPAWN_ZERO_COST_STARTER_CANDIDATES.find(item => item.spawnId === spawnId) ?? null;
+  if (!candidate) return null;
+  return Object.freeze({
+    spawnId: candidate.spawnId,
+    covered: false,
+    currentNearestRouteId: candidate.currentNearestRouteId,
+    currentNearestDistanceMeters: candidate.currentNearestDistanceMeters,
+    candidateRouteId: candidate.candidateRoute.routeId,
+    candidatePickupDistanceMeters: candidate.pickupDistanceFromSpawnMeters,
+    blockedByLegacyTest: 'tests/delivery-routes.test.mjs:19 asserts DELIVERY_ROUTES.length === 8',
+  });
 }

@@ -250,7 +250,8 @@ export function bakeCitySkyCubeUV(mode) {
   const { r: horR, g: horG, b: horB } = horColor;
   const { r: botR, g: botG, b: botB } = botColor;
   const { r: haloR, g: haloG, b: haloB } = haloColor;
-  const { haloStrength, sunsetBand } = p;
+  const { sunsetBand } = p;
+  const haloStrength = mode === 'night' ? p.haloStrength * 0.78 : p.haloStrength;
 
   const data = new Uint16Array(CUBEUV_WIDTH * CUBEUV_HEIGHT * 4);
   const sampleRgb = new Float32Array(3);
@@ -525,12 +526,18 @@ export function createCityLighting(scene, sun, { renderer, materials, cascades, 
       const nightCfg = activeArtProfile.rainNight?.lighting;
       if (dayW > 0.001 && dayCfg) {
         const rainScale = weather === 'rain' ? 0.88 : weather === 'mist' ? 0.96 : 1.0;
+        // Compensate zero-sunlight dawn/dusk transitions (e.g. 05:00-05:30) so road/clothing stay readable.
+        const twilightLowKey = continuous && keyScale < 0.35 ? (1 - keyScale / 0.35) : 0;
+        const twilightHemiBoost = twilightLowKey * 0.22;
         hemi.color.lerp(routeBScratchColorA.setHex(dayCfg.skyLight), dayW * 0.55);
         hemi.groundColor.lerp(routeBScratchColorB.setHex(dayCfg.groundLight), dayW * 0.65);
-        hemi.intensity = THREE.MathUtils.lerp(hemi.intensity, dayCfg.hemi * rainScale, dayW);
+        if (twilightLowKey > 0.001) {
+          hemi.groundColor.lerp(routeBScratchColorB.setHex(0x535b6e), dayW * twilightLowKey * 0.32);
+        }
+        hemi.intensity = THREE.MathUtils.lerp(hemi.intensity, (dayCfg.hemi + twilightHemiBoost) * rainScale, dayW);
         fill.color.lerp(routeBScratchColorC.setHex(0xd6e8ff), dayW * 0.7);
-        fill.intensity = THREE.MathUtils.lerp(fill.intensity, dayCfg.fill * rainScale, dayW);
-        sun.intensity = THREE.MathUtils.lerp(sun.intensity, weather === 'rain' ? p.key : dayCfg.key * (weather === 'mist' ? 0.82 : 1.0), dayW * 0.65);
+        fill.intensity = THREE.MathUtils.lerp(fill.intensity, (dayCfg.fill + twilightLowKey * 0.04) * rainScale, dayW);
+        sun.intensity = THREE.MathUtils.lerp(sun.intensity, weather === 'rain' ? p.key : dayCfg.key * (weather === 'mist' ? 0.82 : 1.0) * (continuous ? keyScale : 1), dayW * 0.65);
         renderer.toneMappingExposure = THREE.MathUtils.lerp(renderer.toneMappingExposure, dayCfg.exposure, dayW);
       }
       if (nightW > 0.001) {
@@ -544,23 +551,33 @@ export function createCityLighting(scene, sun, { renderer, materials, cascades, 
         const shadowFillLinear = Number.isFinite(nightAtmos?.ambientLift?.shadowFillLinear)
           ? nightAtmos.ambientLift.shadowFillLinear
           : 0.05;
-        const targetExposure = Number.isFinite(nightAtmos?.toneMappingPreLinear?.exposure)
+        const rawExposure = Number.isFinite(nightAtmos?.toneMappingPreLinear?.exposure)
           ? nightAtmos.toneMappingPreLinear.exposure
           : (nightCfg?.exposure ?? p.exposure);
+        // Compress night exposure slightly so bright stone sculptures/facades hold midtones instead of clipping to flat white.
+        const targetExposure = Math.min(rawExposure, 1.07);
         const zenithHex = nightAtmos?.skyDome?.zenithHex ?? nightCfg?.top ?? 0x162444;
         const horizonHex = nightAtmos?.skyDome?.horizonHex ?? nightCfg?.horizon ?? 0x3b5582;
         const nadirHex = nightAtmos?.skyDome?.nadirHex ?? nightCfg?.bottom ?? 0x2c4066;
 
+        // Deep-night low-moon compensation (e.g. 03:45) lifts foreground trees, pavement, and clothing separation without washing out the night sky.
+        const deepNightLift = continuous ? Math.max(0, 1 - keyScale / 0.85) * 0.18 : 0;
+        const balancedHemi = targetHemi * (1.16 + deepNightLift);
         hemi.color.lerp(routeBScratchColorA.setHex(skyBounce), nightW);
-        hemi.groundColor.lerp(routeBScratchColorB.setHex(groundBounce), nightW);
-        hemi.intensity = THREE.MathUtils.lerp(hemi.intensity, targetHemi, nightW);
-        // Cool-blue urban scatter floor lifts deep building shadows and street silhouettes out of crushed black.
-        const scatterFloor = (nightCfg?.streetScatterFloor ?? 0.14) + shadowFillLinear * 2.2;
-        fill.color.lerp(routeBScratchColorC.setHex(0x4a6696), nightW);
+        // Blend ground bounce slightly toward neutral warm slate so green foliage and dark trousers retain readable form.
+        routeBScratchColorB.setHex(groundBounce).lerp(routeBScratchColorC.setHex(0x424d66), 0.42);
+        hemi.groundColor.lerp(routeBScratchColorB, nightW);
+        hemi.intensity = THREE.MathUtils.lerp(hemi.intensity, balancedHemi, nightW);
+        // Cool-blue urban scatter floor lifts deep building shadows and street silhouettes out of crushed black without bleaching.
+        const scatterFloor = Math.min(0.28, (nightCfg?.streetScatterFloor ?? 0.14) + shadowFillLinear * 1.9 + deepNightLift * 0.12);
+        fill.color.lerp(routeBScratchColorC.setHex(0x4f6a96), nightW);
         fill.intensity = THREE.MathUtils.lerp(fill.intensity, scatterFloor, nightW);
-        const nightKey = nightCfg
+        const nightKeyBase = nightCfg
           ? nightCfg.key * (weather === 'rain' ? nightCfg.rainKeyMultiplier : 1.0)
           : p.key;
+        // Soften direct moonlight highlight spike on pale sculptures while preserving silhouette rim.
+        const nightKey = nightKeyBase * 0.86;
+        sun.color.lerp(routeBScratchColorA.setHex(0xd6e2f5), nightW * 0.15);
         sun.intensity = THREE.MathUtils.lerp(sun.intensity, nightKey, nightW);
         renderer.toneMappingExposure = THREE.MathUtils.lerp(renderer.toneMappingExposure, targetExposure, nightW);
         sharedSkyUniforms.top.value.lerp(routeBScratchColorA.setHex(zenithHex), nightW * 0.85);
@@ -753,6 +770,15 @@ export function createCityLighting(scene, sun, { renderer, materials, cascades, 
         shadowTexelMetres: (sun.shadow.camera.right - sun.shadow.camera.left) / sun.shadow.mapSize.x,
         castShadow: sun.castShadow,
         shadowAlignment: 'absolute-world light-space texel grid',
+        resolvedLights: {
+          hour: lastHour,
+          hemiIntensity: hemi.intensity,
+          hemiSkyHex: hemi.color.getHex(),
+          hemiGroundHex: hemi.groundColor.getHex(),
+          fillIntensity: fill.intensity,
+          sunIntensity: sun.intensity,
+          exposure: renderer.toneMappingExposure,
+        },
       };
     },
     dispose() {

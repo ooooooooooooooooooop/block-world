@@ -45,7 +45,7 @@ function supportsCanvasFilter(doc) {
     try {
       const probe = doc.createElement('canvas');
       probe.width = probe.height = 1;
-      const context = probe.getContext('2d');
+      const context = probe.getContext('2d', { willReadFrequently: true });
       context.fillStyle = '#fff';
       context.fillRect(0, 0, 1, 1);
       context.filter = 'brightness(0)';
@@ -66,7 +66,7 @@ export function applyPhotoFilter(source, filter) {
     const copy=source.ownerDocument.createElement('canvas');
     copy.width=source.width;
     copy.height=source.height;
-    const ctx=copy.getContext('2d');
+    const ctx=copy.getContext('2d', { willReadFrequently: true });
     if(!ctx) return source;
     ctx.drawImage(source,0,0);
     extra.apply(ctx,copy.width,copy.height);

@@ -298,17 +298,16 @@ export function setStreetProp(mount, visual, options) {
 
 function addHair(root, style, mat, recipe, isNpc) {
   const hairBox = (name,w,h,d,x,y,z) => box(root,name,w,h,d,x,HEAD_CENTER+y,z,mat);
-  hairBox('hair-cap',.173,.063,.19,0,.118,.004);
+  hairBox('hair-cap',.176,.063,.194,0,.118,.006);
   if (style === 0) {
-    hairBox('hair-fringe',.121,.040,.026,-.012,.084,-.092);
-    for (const side of [-1, 1]) {
-      hairBox('hair-temple',.027,.093,.16,side*.076,.052,.009);
-    }
+    hairBox('hair-fringe',.130,.042,.028,-.010,.084,-.092);
+    hairBox('hair-back',.180,.132,.142,0,.026,.032);
+    hairBox('hair-temple',.168,.046,.044,0,-.050,.084);
   } else if (style === 1) {
     hairBox('hair-fringe',.136,.040,.032,.015,.084,-.09);
-    hairBox('hair-back',.169,.139,.038,0,.035,.087);
+    hairBox('hair-back',.176,.166,.040,0,.018,.088);
     for (const side of [-1, 1]) {
-      hairBox('hair-long-side',.031,.146,.15,side*.081,.024,.017);
+      hairBox('hair-long-side',.031,.146,.156,side*.081,.024,.020);
     }
     hairBox('hair-tie',.042,.04,.049,.015,.01,.112);
     hairBox('hair-tail',.066,.142,.066,.015,-.066,.119);
@@ -316,23 +315,23 @@ function addHair(root, style, mat, recipe, isNpc) {
     hairBox('hair-swept-fringe',.126,.049,.034,-.024,.088,-.091);
     hairBox('hair-swept-lock',.051,.061,.039,.060,.067,-.089);
     hairBox('hair-side-part',.068,.04,.162,.045,.153,.004);
-    hairBox('hair-back',.164,.096,.039,0,.035,.087);
+    hairBox('hair-back',.176,.156,.040,0,.016,.088);
     for (const side of [-1, 1]) {
-      hairBox('hair-temple',.028,.086,.158,side*.077,.059,.01);
+      hairBox('hair-temple',.030,.112,.166,side*.079,.044,.016);
     }
   } else if (style === 3) {
-    hairBox('hair-crop',.170,.061,.147,0,.076,.026);
+    hairBox('hair-crop',.178,.136,.148,0,.026,.030);
     hairBox('hair-crop-fringe',.100,.025,.032,.025,.108,-.091);
   } else if (style === 4) {
     hairBox('hair-bun',.087,.087,.084,0,.117,.093);
     hairBox('hair-bun-fringe',.145,.037,.029,0,.086,-.091);
-    hairBox('hair-bun-back',.162,.092,.039,0,.046,.089);
+    hairBox('hair-bun-back',.178,.150,.132,0,.022,.038);
   } else {
     for(const side of [-1,1]){
-      hairBox('hair-bob-side',.033,.145,.153,side*.076,.031,.013);
+      hairBox('hair-bob-side',.033,.145,.160,side*.077,.031,.018);
       hairBox('hair-bob-tip',.041,.055,.128,side*.078,-.052,.032);
     }
-    hairBox('hair-bob-back',.169,.14,.037,0,.022,.09);
+    hairBox('hair-bob-back',.176,.160,.040,0,.014,.089);
   }
   if(isNpc&&root.children.filter(mesh=>mesh.material===mat).length<CHARACTER_SURFACE_PART_LIMITS.hair){
     hairBox('hair-crown-lock',.104,recipe.crown,.138,-.023,.145+recipe.crown*.26,.002);

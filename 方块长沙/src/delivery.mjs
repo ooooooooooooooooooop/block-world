@@ -9,6 +9,7 @@ const MAX_WORLD_TICK_MS = 100;
 const MIN_MOVE = 0.001;
 const STOP_SPEED = 0.15;
 const PARK_MS = 600;
+const WALK_MAX_SPEED = 8.0;
 const unavailable = new Set(['missing-chunk', 'chunk-loading', 'chunk-unavailable']);
 const positionOK = point => [point?.x, point?.y, point?.z].every(Number.isFinite);
 const inZone = (point, zone) => positionOK(point) &&
@@ -59,12 +60,41 @@ export function createDeliveryProgress(route, rawRun) {
   let nextCheckpoint = run.nextCheckpoint, previous = null, pending = null;
   let rideMs = 0, ridden = 0, parkedMs = 0;
   let savedMs = run.activeRideMs, savedDistance = run.riddenDistance;
-  let started = false;
+  // A reloaded run that already persisted all verified checkpoints and thresholds
+  // may settle once the player is verified stationary in the final zone, while
+  // an explicit position reset() still clears started to reject teleports.
+  let started = nextCheckpoint === route.checkpoints.length &&
+    savedMs >= route.minRideMs && savedDistance >= route.minRideDistance;
+  let lastResetReason = null;
 
-  function reset() {
+  function pause(reason = null) {
+    previous = null;
+    parkedMs = 0;
+    if (reason) lastResetReason = reason;
+  }
+
+  function reset(reason = 'motion_reset') {
     previous = null;
     parkedMs = 0;
     started = false;
+    lastResetReason = reason;
+  }
+
+  function tryQueueCheckpoint(state) {
+    const checkpoint = route.checkpoints[nextCheckpoint];
+    if (pending || !checkpoint || !inZone(state, checkpoint)) return false;
+    const stepMs = Math.floor(rideMs);
+    if (stepMs <= 0 || ridden <= 0) return false;
+    const final = nextCheckpoint === route.checkpoints.length - 1;
+    if (final && (savedMs + stepMs < route.minRideMs || savedDistance + ridden < route.minRideDistance)) {
+      return false;
+    }
+    pending = validateAdvanceDeliveryInput({
+      runId: run.runId,
+      checkpointId: checkpoint.id,
+      evidence: {activeRideMs: stepMs, riddenDistance: ridden},
+    });
+    return Boolean(pending);
   }
 
   function sample(state, dtMs, kind = 'bike') {
@@ -72,20 +102,28 @@ export function createDeliveryProgress(route, rawRun) {
     const isFoot = allowWalk && (kind === 'foot' || state.mobility?.mode === 'walk');
     const vehicle = vehicleSpec(kind);
     if (!positionOK(state) || (!vehicle && !isFoot) || !canCarryDelivery(kind, run.cargoTier ?? 'single') ||
-        !Number.isFinite(dtMs) ||
-        dtMs <= 0 || dtMs > MAX_WORLD_TICK_MS || unavailable.has(state.mobility?.stopReason) ||
+        !Number.isFinite(dtMs) || dtMs <= 0 || unavailable.has(state.mobility?.stopReason) ||
         unavailable.has(state.blocked?.code)) {
-      reset();
+      reset(unavailable.has(state.mobility?.stopReason) || unavailable.has(state.blocked?.code)
+        ? 'chunk_unavailable'
+        : !canCarryDelivery(kind, run.cargoTier ?? 'single') ? 'vehicle_capacity' : 'motion_reset');
+      return;
+    }
+    // An occasional long render/sim frame must not wipe valid prior movement (`started`);
+    // ignore the frame's delta and re-anchor `previous` cleanly instead.
+    if (dtMs > MAX_WORLD_TICK_MS) {
+      pause('long_frame');
       return;
     }
     const last = previous;
     const {mode, speed, distanceRidden} = state.mobility ?? {};
     const safeDistanceRidden = isFoot && !Number.isFinite(distanceRidden) ? 0 : distanceRidden;
     if (!Number.isFinite(speed) || speed < 0 || !Number.isFinite(safeDistanceRidden) || safeDistanceRidden < 0) {
-      reset();
+      reset('motion_reset');
       return;
     }
-    previous = {x:state.x, y:state.y, z:state.z, kind, mode, distanceRidden:safeDistanceRidden};
+    const sampleMode = isFoot ? 'walk' : mode;
+    previous = {x:state.x, y:state.y, z:state.z, kind, mode:sampleMode, distanceRidden:safeDistanceRidden};
     if (!last || last.kind !== kind) {
       parkedMs = 0;
       return;
@@ -93,30 +131,32 @@ export function createDeliveryProgress(route, rawRun) {
     const displacement = Math.hypot(state.x - last.x, state.z - last.z);
     const rawDelta = safeDistanceRidden - last.distanceRidden;
     const delta = isFoot && rawDelta === 0 ? displacement : rawDelta;
-    const maxSpeed = vehicle ? vehicle.dynamics.boostSpeed : 6.5;
+    const maxSpeed = isFoot ? WALK_MAX_SPEED : (vehicle ? vehicle.dynamics.boostSpeed : 6.5);
     const maxDistance = maxSpeed * dtMs / 1000 + .01;
     if (delta < 0 || delta > maxDistance || displacement > maxDistance ||
         Math.abs(state.y - last.y) > .35 || (delta + .005 < displacement && mode === 'ride')) {
-      reset();
+      reset('motion_reset');
       return;
     }
+    lastResetReason = null;
     const movingModeOk = allowWalk
-      ? (last.mode === 'ride' || last.mode === 'walk') && (mode === 'ride' || mode === 'walk')
-      : last.mode === 'ride' && mode === 'ride';
+      ? (last.mode === 'ride' || last.mode === 'walk') && (sampleMode === 'ride' || sampleMode === 'walk')
+      : last.mode === 'ride' && sampleMode === 'ride';
     if (movingModeOk && displacement >= MIN_MOVE && delta >= MIN_MOVE) {
       started = true;
       rideMs += dtMs;
       ridden += delta;
-      const checkpoint = route.checkpoints[nextCheckpoint];
-      const final = nextCheckpoint === route.checkpoints.length - 1;
-      if (!pending && checkpoint && inZone(state, checkpoint) && (!final ||
-          savedMs + rideMs >= route.minRideMs && savedDistance + ridden >= route.minRideDistance)) {
-        pending = validateAdvanceDeliveryInput({runId:run.runId, checkpointId:checkpoint.id,
-          evidence:{activeRideMs:Math.floor(rideMs), riddenDistance:ridden}});
-      }
+      tryQueueCheckpoint(state);
     }
-    const parkModeOk = allowWalk ? (mode === 'ride' || mode === 'walk') : mode === 'ride';
-    if (started && parkModeOk && speed <= STOP_SPEED && displacement < MIN_MOVE &&
+    const parkModeOk = allowWalk ? (sampleMode === 'ride' || sampleMode === 'walk') : sampleMode === 'ride';
+    const frameSpeed = displacement / (dtMs / 1000);
+    const speedStopped = isFoot ? frameSpeed <= STOP_SPEED : speed <= STOP_SPEED;
+    if (started && parkModeOk) {
+      // Also allow queuing a checkpoint (e.g. final handoff after a late mid-street ack)
+      // when already inside the zone with prior valid movement evidence, without leaving the zone.
+      tryQueueCheckpoint(state);
+    }
+    if (started && parkModeOk && speedStopped && displacement < MIN_MOVE &&
         delta < MIN_MOVE && inZone(state, route.checkpoints.at(-1))) {
       parkedMs += dtMs;
     } else {
@@ -137,11 +177,85 @@ export function createDeliveryProgress(route, rawRun) {
     rideMs -= pending.evidence.activeRideMs;
     ridden = Math.max(0, ridden - pending.evidence.riddenDistance);
     pending = null;
+    // If the player already reached the next/final zone while the previous ack was in flight,
+    // immediately queue the next checkpoint using the already-accrued movement evidence.
+    if (started && previous) {
+      tryQueueCheckpoint(previous);
+    }
     return true;
   }
 
+  function getStageState() {
+    const totalMs = savedMs + Math.floor(rideMs);
+    const totalDistance = savedDistance + ridden;
+    const remainingDistance = Number(Math.max(0, route.minRideDistance - totalDistance).toFixed(3));
+    const remainingTimeMs = Math.max(0, route.minRideMs - totalMs);
+    const remainingCheckpoints = Math.max(0, route.checkpoints.length - nextCheckpoint);
+    const parkProgress = Number(Math.min(1, Math.max(0, parkedMs / PARK_MS)).toFixed(4));
+    const finalCheckpoint = route.checkpoints.at(-1) ?? null;
+    const currentCheckpoint = route.checkpoints[nextCheckpoint] ?? finalCheckpoint;
+    const inCurrentZone = Boolean(previous && currentCheckpoint && inZone(previous, currentCheckpoint));
+    const inFinalZone = Boolean(previous && finalCheckpoint && inZone(previous, finalCheckpoint));
+    const remaining = Object.freeze({
+      distanceMeters: remainingDistance,
+      timeMs: remainingTimeMs,
+      checkpoints: remainingCheckpoints,
+    });
+
+    if (nextCheckpoint === route.checkpoints.length && parkedMs >= PARK_MS) {
+      return Object.freeze({deliveryStage: 'ready', reason: null, remaining, parkProgress});
+    }
+    if (pending) {
+      return Object.freeze({
+        deliveryStage: 'awaiting-ack',
+        reason: 'checkpoint_ack_pending',
+        remaining,
+        parkProgress,
+      });
+    }
+    if (nextCheckpoint === route.checkpoints.length) {
+      if (!started) {
+        return Object.freeze({
+          deliveryStage: 'parking',
+          reason: lastResetReason ?? 'motion_reset',
+          remaining,
+          parkProgress,
+        });
+      }
+      return Object.freeze({
+        deliveryStage: 'parking',
+        reason: (!previous || inFinalZone) ? 'park_stabilizing' : 'out_of_zone',
+        remaining,
+        parkProgress,
+      });
+    }
+    const atFinalPending = nextCheckpoint === route.checkpoints.length - 1 && inFinalZone;
+    if (atFinalPending && (remainingDistance > 0 || remainingTimeMs > 0)) {
+      return Object.freeze({
+        deliveryStage: 'threshold-short',
+        reason: remainingDistance > 0 ? 'min_distance_short' : 'min_time_short',
+        remaining,
+        parkProgress,
+      });
+    }
+    if (inCurrentZone) {
+      return Object.freeze({
+        deliveryStage: 'at-checkpoint',
+        reason: started ? null : (lastResetReason ?? 'motion_reset'),
+        remaining,
+        parkProgress,
+      });
+    }
+    return Object.freeze({
+      deliveryStage: 'enroute',
+      reason: null,
+      remaining,
+      parkProgress,
+    });
+  }
+
   const workflow = {
-    sample, reset, acknowledge,
+    sample, pause, reset, acknowledge, getStageState,
     cargoWeightKg:run.cargoWeightKg ?? 0,
     getAdvanceInput: () => pending && structuredClone(pending),
     getProgress() {

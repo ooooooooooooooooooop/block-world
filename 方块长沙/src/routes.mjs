@@ -172,8 +172,8 @@ const edgePoint=(edge,t)=>t===0?pointOf(edge.from):t===1?pointOf(edge.to):{
 const routeSegment=(edge,fromT,toT)=>({edgeId:edge.id,sourceEdge:edge.sourceEdge,network:edge.network,record:edge.record,...(edge.sourceBinding?{sourceBinding:edge.sourceBinding,physicalValidation:edge.physicalValidation}:{}),fromT,toT,from:edgePoint(edge,fromT),to:edgePoint(edge,toT),distance:Math.abs(toT-fromT)*edge.distance});
 
 /** Dijkstra between projections that lie on explicit graph edges. */
-function* routeSearch(graph, startPosition, targetPosition,{maxStartVertical=.9,maxTargetVertical=.9,maxStartDistance=4,startAccept=()=>true,targetAccept=()=>true,targetRadius=graph?.snapRadius??150,segmentAccept=()=>true,allStarts=false}={}) {
-  const empty = (reason, extra = {}) => ({ points: [], distance: 0, reachable: false, reason, ...extra });
+function* routeSearch(graph, startPosition, targetPosition,{maxStartVertical=.9,maxTargetVertical=.9,maxStartDistance=4,startAccept=()=>true,targetAccept=()=>true,targetRadius=graph?.snapRadius??150,segmentAccept=()=>true,allStarts=false,maxTargetSnapDistance=Infinity,targetEndTrace=null}={}) {
+  const empty = (reason, extra = {}) => ({ points: [], distance: 0, reachable: false, reason, lastReachablePoint: null, ...extra });
   if (!graph?.nodes?.size || !graph.edgeGrid?.size) return empty('no-road-graph');
   const valid = (p) => p && Number.isFinite(Number(p.x)) && Number.isFinite(Number(p.z));
   if (!valid(startPosition) || !valid(targetPosition)) return empty('invalid-position');
@@ -200,7 +200,7 @@ function* routeSearch(graph, startPosition, targetPosition,{maxStartVertical=.9,
   });
   if (start.horizontalDistance > maxStartDistance) return empty('off-road-start', endpointMeta(targets[0]));
   if(start.verticalDistance>maxStartVertical||!startAccept(start))return empty('unreachable-start-layer',endpointMeta(targets[0]));
-  if (!targets.length) return empty('no-nearby-road-node', endpointMeta(null));
+  if (!targets.length) return empty('no-nearby-road-node', { ...endpointMeta(null), lastReachablePoint: pointOf(start.point), lastReachableDistance: horizontalDistance(start.point, targetPosition) });
 
   // Seed every endpoint reachable from the start projection, respecting one-way edges.
   const distances = new Map();
@@ -282,9 +282,59 @@ function* routeSearch(graph, startPosition, targetPosition,{maxStartVertical=.9,
       consider(target, { departure,distance:total,points,segments,startNodeId:rootId,targetNodeId:option.id });
     }
   }
-  if (!bestRoute) return empty('disconnected-road-network', endpointMeta(targets[0]));
+  if (!bestRoute) {
+    let closestPoint = pointOf(start.point);
+    let closestDist = horizontalDistance(closestPoint, targetPosition);
+    const useTargetY = finiteY(targetPosition);
+    const targetY = useTargetY ? Number(targetPosition.y) : 0;
+    for (const nodeId of distances.keys()) {
+      const node = graph.nodes.get(nodeId);
+      if (!node) continue;
+      if (useTargetY && Math.abs(node.y - targetY) > maxTargetVertical) continue;
+      const d = horizontalDistance(node, targetPosition);
+      if (d < closestDist) {
+        closestDist = d;
+        closestPoint = pointOf(node);
+      }
+    }
+    return empty('disconnected-road-network', {
+      ...endpointMeta(targets[0]),
+      lastReachablePoint: closestPoint,
+      lastReachableDistance: closestDist,
+    });
+  }
+  const endPoint = pointOf(bestTarget.point);
+  const endGap = bestTarget.horizontalDistance;
+  const routeDist = bestRoute.distance - approachCost(bestRoute.departure);
+  if (Number.isFinite(maxTargetSnapDistance) && endGap > maxTargetSnapDistance) {
+    return empty('target-off-road-unreachable', {
+      ...endpointMeta(bestTarget, bestRoute.departure),
+      lastReachablePoint: endPoint,
+      lastReachableDistance: endGap,
+      partialPoints: bestRoute.points,
+      partialDistance: routeDist,
+      exactTargetReached: false,
+    });
+  }
+  if (typeof targetEndTrace === 'function' && endGap > 0.25) {
+    const finalLeg = targetEndTrace(endPoint, targetPosition);
+    if (!finalLeg?.allowed) {
+      const lastPt = finalLeg?.last && Number.isFinite(finalLeg.last.x) && Number.isFinite(finalLeg.last.z)
+        ? pointOf({ x: finalLeg.last.x, y: Number.isFinite(finalLeg.last.y) ? finalLeg.last.y : endPoint.y, z: finalLeg.last.z })
+        : endPoint;
+      return empty(finalLeg?.reason ?? 'target-final-leg-blocked', {
+        ...endpointMeta(bestTarget, bestRoute.departure),
+        lastReachablePoint: lastPt,
+        lastReachableDistance: horizontalDistance(lastPt, targetPosition),
+        partialPoints: bestRoute.points,
+        partialDistance: routeDist,
+        exactTargetReached: false,
+      });
+    }
+  }
   return {
-    points: bestRoute.points, segments:bestRoute.segments.filter(s=>Math.hypot(s.from.x-s.to.x,s.from.y-s.to.y,s.from.z-s.to.z)>1e-7), distance: bestRoute.distance-approachCost(bestRoute.departure), reachable: true, reason: null,
+    points: bestRoute.points, segments:bestRoute.segments.filter(s=>Math.hypot(s.from.x-s.to.x,s.from.y-s.to.y,s.from.z-s.to.z)>1e-7), distance: routeDist, reachable: true, reason: null,
+    lastReachablePoint: endPoint, exactTargetReached: endGap <= 0.25,
     startNodeId: bestRoute.startNodeId, targetNodeId: bestRoute.targetNodeId, ...endpointMeta(bestTarget,bestRoute.departure),
   };
 }
