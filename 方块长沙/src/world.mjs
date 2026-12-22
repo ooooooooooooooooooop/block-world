@@ -2686,13 +2686,15 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     }
     return entry;
   },evict:evictChunks,
-    initialKeys:poi=>{
+    initialKeys:(poi,{includeDeparture=true}={})=>{
       const destination=scenicDestination(poi,player,placeBindings)??placeBindings.destination(poi,{from:player}),binding=heritageBindingForPoi(poi);
       const points=[...sourceModelKit.destinationPoints(poiObjectId(poi))];
       if(!poi.itineraryStopKey&&!poi.destinationAnchorId)
         for(const stop of scenicAreaFor(poi)?.stops??[])points.push(stop.world);
-      const supportOwners=[...entries.values()].filter(e=>e.walkSurfaceIndex?.footprintPatches(player.x,player.z,ACTOR_BODY.radius+ACTOR_BODY.gap/2,player.groundY,.2).length).map(e=>e.key);
-      return [keyAt(player.x,player.z),...supportOwners,...compoundSupportOwners(findEntry(player.x,player.z),player.x,player.z),binding?.owner,...points.map(p=>keyAt(p.x,p.z)),...(destination?[keyAt(destination.world.x,destination.world.z)]:[])].filter(k=>chunkSources[k]);
+      const departureKeys=includeDeparture
+        ?[keyAt(player.x,player.z),...[...entries.values()].filter(e=>e.walkSurfaceIndex?.footprintPatches(player.x,player.z,ACTOR_BODY.radius+ACTOR_BODY.gap/2,player.groundY,.2).length).map(e=>e.key),...compoundSupportOwners(findEntry(player.x,player.z),player.x,player.z)]
+        :[];
+      return [...departureKeys,binding?.owner,...points.map(p=>keyAt(p.x,p.z)),...(destination?[keyAt(destination.world.x,destination.world.z)]:[])].filter(k=>chunkSources[k]);
     },
     dependentKeys:(poi,held)=>[...new Set([...held].flatMap(key=>{const entry=entries.get(key);return[...(entry?.heritageSites??[]).map(s=>s.owner),...(entry?.walkConnections??[]).filter(r=>r.objectId===poiObjectId(poi)).flatMap(r=>r.points.map(p=>keyAt(p.x,p.z)))];}))].filter(k=>chunkSources[k]),
   });
@@ -7894,10 +7896,13 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       camera.updateMatrixWorld();
       updateCamera(0, true);
       shadowDirty = true;
-      requestNeighborhood();
+      if (!options?.deferNeighborhoodReload) requestNeighborhood();
+      else evictChunks();
       notifyState(true);
-    } else {
+    } else if (!options?.deferNeighborhoodReload) {
       requestNeighborhood();
+    } else {
+      evictChunks();
     }
   }
 
@@ -8376,16 +8381,24 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     if (!next && !disposed) {
       syncG4ProfileAndQuality();
       void ensureChangshaBuildingInteriors().catch(()=>{});
+      const skipSpawnHydrate = Boolean(options?.skipSpawnHydrate);
+      const deferNeighborhood = Boolean(options?.deferNeighborhoodReload);
       const playerKey = keyAt(player.x, player.z);
-      for (const entry of [...entries.values()]) {
-        if (entry.welcomeLite) {
-          const key = entry.key;
-          if (chunkSources[key] && (neighborhood.has(key) || key === playerKey)) {
-            void loadChunkKey(key, true);
+      if (deferNeighborhood) {
+        for (const entry of [...entries.values()]) {
+          if (entry.welcomeLite) releaseChunk(entry);
+        }
+      } else {
+        for (const entry of [...entries.values()]) {
+          if (entry.welcomeLite) {
+            const key = entry.key;
+            if (chunkSources[key] && (neighborhood.has(key) || key === playerKey)) {
+              void loadChunkKey(key, true);
+            }
           }
         }
       }
-      if ((!spawnChunkHydrated || !isSpawnChunkReady()) && !options?.skipSpawnHydrate) {
+      if ((!spawnChunkHydrated || !isSpawnChunkReady()) && !skipSpawnHydrate) {
         void hydrateSpawnChunk().catch(()=>{});
       }
       const reloadMissingScenicChunks = () => {
@@ -8412,14 +8425,15 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       };
       if (isScenicCompoundsLoaded()) {
         scenicCompoundsLoadFailed = false;
-        reloadStaleScenicChunks();
+        if (!deferNeighborhood || options?.retryScenicCompounds) reloadStaleScenicChunks();
       } else if (scenicCompoundsInflight || !scenicCompoundsLoadFailed || options?.retryScenicCompounds) {
         void ensureWorldScenicCompounds({ retry: Boolean(options?.retryScenicCompounds) }).then(loaded => {
           if (disposed || welcomePreview) return;
+          if (deferNeighborhood && !options?.retryScenicCompounds) return;
           if (loaded) reloadStaleScenicChunks();
           else reloadMissingScenicChunks();
         });
-      } else {
+      } else if (!deferNeighborhood) {
         reloadMissingScenicChunks();
       }
       void ensureExpansionBridgesLoaded().catch(()=>{});
@@ -10304,7 +10318,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       spawnChunkHydrated=true;
       clearSpawnHydrateCache();
       return {ok:true,reason:null,anchorId:anchor.id};
-    },{isCurrent:current});}catch(error){
+    },{isCurrent:current,includeDeparture:false});}catch(error){
       if(spawnChunkHydrateMeta?.version!==travelVersion)clearSpawnHydrateCache();
       return {ok:false,reason:error.message};
     }

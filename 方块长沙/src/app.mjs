@@ -2859,7 +2859,7 @@ async function start(){
   try{
   // Explicitly left welcome phase after confirm: promote only the single latest target chunk while systems warm up.
   if(targetInfo.chunkKey&&!appSuspended){
-    world.setWelcomePreview?.(false,{skipSpawnHydrate:true});
+    world.setWelcomePreview?.(false,{skipSpawnHydrate:true,deferNeighborhoodReload:true});
     void prewarmSingleEntryChunk(targetInfo.chunkKey,myGen);
   }
   const sysStart=entryNow();
@@ -2926,7 +2926,7 @@ async function start(){
     }
   }else if(home){
     resumingJourney=true;setWelcomeEntryDisabled(true);setTargetStage('恢复落户点…','home…');
-    invalidateSpawnHydration();world.setWelcomePreview?.(false,{skipSpawnHydrate:true});
+    invalidateSpawnHydration();world.setWelcomePreview?.(false,{skipSpawnHydrate:true,deferNeighborhoodReload:true});
     let homeErr=null,t0=entryNow();
     try{
       const r=await refreshHomeLease();
@@ -3011,7 +3011,7 @@ async function continueJourney(){
     if(savedVehicle&&ownsVehicle)await scooterSession.select(savedVehicle,{restore:true});
     const resume=changed?{...eligibleState,x:manifest.start.x,z:manifest.start.z,y:undefined,
       yaw:0,pitch:-.12,mobility:{distanceRidden:state.mobility?.distanceRidden}}:eligibleState;
-    world.setWelcomePreview?.(false,{skipSpawnHydrate:true});
+    world.setWelcomePreview?.(false,{skipSpawnHydrate:true,deferNeighborhoodReload:true});
     setWelcomeBootStatus(t('正在加载出生街景…'));
     setEnterLoadingStage(t('正在加载出生街景…'));
     const safeStart=changed?world.getState():null;

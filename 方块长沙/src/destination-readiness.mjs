@@ -4,7 +4,7 @@ export function createDestinationReadiness({limit,load,evict,initialKeys,depende
  const pins=new Map();
  return {
   isPinned:key=>pins.has(key),
-  async run(poi,operation,{isCurrent=()=>true}={}){
+  async run(poi,operation,{isCurrent=()=>true,includeDeparture=true}={}){
    const held=new Set();
    const check=()=>{if(!isCurrent())throw new Error('navigation-cancelled');};
    async function retain(keys,{fitBudget=false}={}){
@@ -20,7 +20,7 @@ export function createDestinationReadiness({limit,load,evict,initialKeys,depende
     return added.length;
    }
    try{
-    await retain(initialKeys(poi));
+    await retain(initialKeys(poi,{includeDeparture}));
     // Loaded owners expose their actual approach points and support owners.
     // Resolve those dependencies before the immutable walking graph is built.
     await retain(dependentKeys(poi,held));

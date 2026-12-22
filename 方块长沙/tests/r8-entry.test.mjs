@@ -4,10 +4,12 @@ import { test } from 'node:test';
 import { createChunkPipeline } from '../src/chunk-pipeline.mjs';
 import { createFrameBudgetScheduler } from '../src/frame-budget.mjs';
 import { createResourceRegistry } from '../src/frame-metrics.mjs';
+import { createDestinationReadiness } from '../src/destination-readiness.mjs';
 import { createSpawnHydrationCoordinator } from '../src/spawn-hydration-coordinator.mjs';
 import { driveStartupFrames } from '../src/startup-scheduler.mjs';
 
 const appSource = readFileSync(new URL('../src/app.mjs', import.meta.url), 'utf8');
+const worldSource = readFileSync(new URL('../src/world.mjs', import.meta.url), 'utf8');
 
 function extractSlice(startMarker, endMarker) {
   const start = appSource.indexOf(startMarker);
@@ -697,4 +699,81 @@ test('R8 WP-A #7: 旧挂起 restoreHomeSpawn Promise 在重试开始/完成后�
   assert.equal(h.api.getState().timing.outcome, 'ok');
   assert.equal(h.elements.get('loading').hidden, true, '成功后 loading 遮罩应隐藏');
   assert.equal(h.elements.get('welcome').hidden, true, '成功后 welcome 面板应隐藏');
+});
+
+test('R8.1 回归 #8: quickTravelTo 经 destinationReadiness(includeDeparture:false) 只加载目标块，绝不阻塞在未加载的默认起点块', async () => {
+  const loadedKeys = [];
+  const gate = createDestinationReadiness({
+    limit: 4,
+    initialKeys: (_poi, { includeDeparture = true } = {}) =>
+      includeDeparture ? ['-3_0', '-4_0'] : ['-4_0'],
+    dependentKeys: () => [],
+    load: async (key) => {
+      loadedKeys.push(key);
+      return { key };
+    },
+    evict: () => {},
+  });
+
+  // 1. 快速传送（includeDeparture: false）不得请求默认起点 -3_0
+  await gate.run({ id: 'pozi' }, async () => {
+    assert.equal(gate.isPinned('-4_0'), true, '目标分块 -4_0 必须在传送期间保持 pin');
+    assert.equal(gate.isPinned('-3_0'), false, '默认起点 -3_0 在快速传送期间绝不可被 pin');
+    return { ok: true };
+  }, { includeDeparture: false });
+  assert.deepEqual(loadedKeys, ['-4_0'], 'quickTravelTo 仅应加载目标落点分块 -4_0');
+
+  // 2. 步行寻路（默认 includeDeparture: true）保留出发点 -3_0
+  loadedKeys.length = 0;
+  await gate.run({ id: 'pozi' }, async () => ({ reachable: true }));
+  assert.deepEqual(loadedKeys, ['-3_0', '-4_0'], '步行寻路必须保留出发点与目的地双端分块');
+
+  // 3. 源码契约：world.mjs quickTravelTo 必须显式传入 includeDeparture:false
+  const qtStart = worldSource.indexOf('async function quickTravelTo(');
+  const qtEnd = worldSource.indexOf('async function restore(', qtStart);
+  assert.ok(qtStart >= 0 && qtEnd > qtStart, 'world.mjs 必须包含 quickTravelTo');
+  const qtBody = worldSource.slice(qtStart, qtEnd);
+  assert.match(qtBody, /includeDeparture\s*:\s*false/, 'quickTravelTo 必须向 destinationReadiness.run 传递 includeDeparture:false');
+});
+
+test('R8.1 回归 #9: 确认落户退出欢迎态传递 deferNeighborhoodReload:true，避免旧起点 9 块邻域抢占非默认出生点预算', async () => {
+  const poziPreset = {
+    id: 'pozi',
+    name: { zh: '坡子街', en: 'Pozi Street' },
+    expectedChunk: '-4_0',
+    target: { kind: 'anchor', poiId: 'cs-prd-713a4d0628', anchorId: 'old-town:cs-prd-713a4d0628:arrival' },
+  };
+  const h = buildStartHarness({
+    firstSpawn: poziPreset,
+    quickTravelImpl: async (_params, { markHydrated }) => {
+      markHydrated();
+      return { ok: true, reason: null, anchorId: poziPreset.target.anchorId };
+    },
+  });
+
+  await h.api.start();
+  const exitCalls = h.previewCalls.filter((c) => c.enabled === false);
+  assert.ok(exitCalls.length >= 1, 'start() 退出欢迎页必须调用 setWelcomePreview(false, ...)');
+  assert.equal(
+    exitCalls[0]?.opts?.deferNeighborhoodReload,
+    true,
+    'start() 首次退出欢迎页必须传 deferNeighborhoodReload:true 以避免旧起点 9 块邻域提前入队',
+  );
+  assert.equal(
+    exitCalls[0]?.opts?.skipSpawnHydrate,
+    true,
+    'start() 首次退出欢迎页必须同时保留 skipSpawnHydrate:true',
+  );
+
+  // 源码契约：world.mjs 退出欢迎页路径必须尊重 deferNeighborhoodReload
+  assert.match(
+    worldSource,
+    /if\s*\(!options\?\.deferNeighborhoodReload\)\s*requestNeighborhood\(\)/,
+    'syncWelcomeDirectorState 退出欢迎页时必须遵守 options?.deferNeighborhoodReload',
+  );
+  assert.match(
+    worldSource,
+    /const\s+deferNeighborhood\s*=\s*Boolean\(options\?\.deferNeighborhoodReload\)/,
+    'setWelcomePreview 必须读取 options?.deferNeighborhoodReload 跳过旧邻域重载',
+  );
 });

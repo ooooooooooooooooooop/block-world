@@ -60,7 +60,7 @@ export function createSpawnHydrationCoordinator({
   }) {
     onBeforeStart?.();
     invalidate();
-    setWelcomePreview?.(false, { skipSpawnHydrate: true });
+    setWelcomePreview?.(false, { skipSpawnHydrate: true, deferNeighborhoodReload: true });
     let outcome = { status: 'ok', reason: null, clearFirstSpawn: false, abortStart: false };
     try {
       const { poiId, anchorId } = target;
