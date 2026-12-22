@@ -35,7 +35,7 @@ export function createContactShadows(worldRoot, dynamicCapacity) {
   const geometry = new THREE.PlaneGeometry().rotateX(-Math.PI / 2);
   const material = new THREE.ShaderMaterial({
     transparent: true, depthWrite: false, polygonOffset: true,
-    polygonOffsetFactor: -1, polygonOffsetUnits: -2, fog: true,
+    polygonOffsetFactor: -1.5, polygonOffsetUnits: -3, fog: true,
     blending: THREE.MultiplyBlending, premultipliedAlpha: true, toneMapped: false,
     uniforms: {
       ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog),

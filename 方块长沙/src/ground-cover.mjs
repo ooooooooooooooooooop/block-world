@@ -74,10 +74,12 @@ export function featherGreenSurface(material, entry, margins) {
    `+shader.fragmentShader.replace('#include <map_fragment>',`
     #include <map_fragment>
     vec2 greenWorld=vMapUv*greenRepeat;
+    vec2 greenFw=fwidth(greenWorld);
+    float greenDetailFade=1.0-smoothstep(.06,.36,max(greenFw.x,greenFw.y));
     float edge=texture2D(greenMargins,(greenWorld-greenOrigin)/greenChunk).r;
-    float scallop=sin(dot(greenWorld,vec2(.64,.85)))*cos(dot(greenWorld,vec2(.39,-.52)));
+    float scallop=sin(dot(greenWorld,vec2(.64,.85)))*cos(dot(greenWorld,vec2(.39,-.52)))*greenDetailFade;
     if (edge>.78+.12*scallop) discard;
-    diffuseColor.rgb*=mix(1.0,.94,smoothstep(.18,.83,edge));
+    diffuseColor.rgb*=mix(vec3(1.0),vec3(.91,.93,.88),smoothstep(.18,.83,edge));
    `);
  };
  material.customProgramCacheKey=()=>'green-edge-dither-v1';
@@ -195,12 +197,13 @@ export function coverMaterial(arrayTexture,cover,entry,{createMaterial=createCit
  material.onBeforeCompile=shader=>{
   Object.assign(shader.uniforms,{coverArray:{value:arrayTexture},coverIndex:{value:index},coverRepeat:{value:arrayTexture.userData.repeatMetres},
    coverChunk:{value:cover.size*cover.cell},coverCell:{value:cover.cell},coverOrigin:{value:new THREE.Vector2(entry.originX,entry.originZ)},coverMargins:{value:margins}});
-  shader.vertexShader='varying vec2 vCoverXZ;\n'+shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nvCoverXZ=position.xz;');
+  shader.vertexShader='varying vec2 vCoverXZ;\nvarying float vCoverNormalY;\n'+shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nvCoverXZ=position.xz;\nvCoverNormalY=normal.y;');
   shader.fragmentShader=`uniform sampler2DArray coverArray;
    uniform sampler2D coverIndex, coverMargins;
    uniform float coverRepeat, coverChunk, coverCell;
    uniform vec2 coverOrigin;
    varying vec2 vCoverXZ;
+   varying float vCoverNormalY;
    `+
    shader.fragmentShader.replace('#include <map_fragment>',`
     vec2 groundWorld=vCoverXZ+coverOrigin;
@@ -225,7 +228,9 @@ export function coverMaterial(arrayTexture,cover,entry,{createMaterial=createCit
     float earthMask=smoothstep(4.5,4.7,coverLayer)*(1.0-smoothstep(6.3,6.5,coverLayer));
     if(earthMask>.001 && coverDetailFade>.001){
       float earthUndulate=sin(dot(groundWorld,vec2(.42,-.31))+.8*coverPatch)*coverDetailFade;
-      ground*=mix(1.0,1.0+.024*earthUndulate,earthMask);
+      float bareSlope=smoothstep(.96,.72,vCoverNormalY)*coverDetailFade;
+      vec3 slopeTint=mix(vec3(1.0),vec3(.88,.85,.81),bareSlope*.45);
+      ground*=mix(vec3(1.0),slopeTint*(1.0+.024*earthUndulate),earthMask);
     }
     ${margins?'float shore=texture2D(coverMargins,vCoverXZ/coverChunk).g; ground=mix(ground,vec3(.235,.206,.146),smoothstep(.06,.72,shore*(.96+.12*coverPatch))*.65);':''}
     diffuseColor.rgb*=ground*(1.0+.024*coverPatch+.016*crossPatch);`);

@@ -90,3 +90,18 @@ test('bridge levels are distinguished and a one-way edge preserves its direction
   const againstFlow = findRoute(graph, { x: 80, y: 10, z: 0 }, { x: 20, y: 10, z: 0 });
   assert.equal(againstFlow.reason, 'disconnected-road-network');
 });
+
+test('a nearer isolated start edge yields to a qualified connected start edge within maxStartDistance', () => {
+  const graph = buildGraph({
+    nodes: [
+      [1, 0, 0, 1], [2, 10, 0, 1],
+      [3, 0, 0, 3], [4, 100, 0, 3],
+    ],
+    edges: [[1, 2, 10], [3, 4, 100]],
+    snapRadius: 20,
+  });
+  const route = findRoute(graph, { x: 5, y: 0, z: 0 }, { x: 90, y: 0, z: 3 }, { maxStartDistance: 4 });
+  assert.equal(route.reachable, true);
+  assert.equal(route.startSnapDistance, 3);
+  assert.equal(route.distance, 85);
+});

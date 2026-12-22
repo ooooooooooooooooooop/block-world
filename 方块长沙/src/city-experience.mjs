@@ -112,17 +112,119 @@ export function productionPlaces(records) {
 // The factual attraction catalogue and a loaded public scene are different
 // sources. Expose assembled named objects with real public entrances through
 // the existing map/route UI, deduplicating typed identity rather than names.
-export function registeredPlacesForMap(records,bindings=[],connections=[]){
- const out=[...records],ids=new Set(records.map(p=>p.id)),objects=new Set(records.map(poiObjectId));
+export function registeredPlacesForMap(records,bindings=[],connections=[],extraPlaces=[]){
+ const out=[],ids=new Set(),objects=new Set();
+ const pushUnique=place=>{
+  if(!place||!place.id||ids.has(place.id))return;
+  const objId=poiObjectId(place);
+  if(objId&&objects.has(objId))return;
+  out.push(place);
+  ids.add(place.id);
+  if(objId)objects.add(objId);
+ };
+ for(const r of records)pushUnique(r);
+ for(const extra of extraPlaces)pushUnique(extra);
  for(const b of bindings){if(!b.renderedRoots||!b.name||objects.has(b.objectId)||b.poiIds?.some(id=>ids.has(id)))continue;const entrance=[...(b.anchors??[]),...connectionEntranceAnchors(b.objectId,connections)].find(a=>a.role==='entrance'&&a.public),representative=b.representatives?.find(p=>p.role==='representative'&&Number.isFinite(p.world?.x)&&Number.isFinite(p.world?.z));if(!entrance)continue;const world=representative?.world??entrance.world;if(!Number.isFinite(world?.x)||!Number.isFinite(world?.z))continue;
-  const typed=b.objectId.match(/^osm:(node|way|relation)\/(\d+)$/),source=b.sources?.find(s=>/^https?:/.test(s.url??''))??{url:typed?'https://www.openstreetmap.org/'+typed[1]+'/'+typed[2]:null};out.push({id:'scene:'+b.objectId,visitPoiId:b.poiIds?.[0]??'scene:'+b.objectId,objectId:b.objectId,name:b.name,category:'城市地标',district:'长沙城区',world:{...world},pointRole:representative?'representative':'entrance',position:{...(typed?{osmType:typed[1],osmId:typed[2]}:{}),source:source.url,coordinateMethod:representative?'registered-source-representative':'registered-public-entrance'},sceneSource:{...source,kind:'loaded-public-scene'},sourceIds:[]});objects.add(b.objectId);
+  const typed=b.objectId.match(/^osm:(node|way|relation)\/(\d+)$/),source=b.sources?.find(s=>/^https?:/.test(s.url??''))??{url:typed?'https://www.openstreetmap.org/'+typed[1]+'/'+typed[2]:null};pushUnique({id:'scene:'+b.objectId,visitPoiId:b.poiIds?.[0]??'scene:'+b.objectId,objectId:b.objectId,name:b.name,category:'城市地标',district:'长沙城区',world:{...world},pointRole:representative?'representative':'entrance',position:{...(typed?{osmType:typed[1],osmId:typed[2]}:{}),source:source.url,coordinateMethod:representative?'registered-source-representative':'registered-public-entrance'},sceneSource:{...source,kind:'loaded-public-scene'},sourceIds:[]});
  }return out;
+}
+
+const STREET_SPOT_META={
+  'river-fishing':{
+    mapCategory:'leisure',
+    category:'湘江垂钓',
+    aliases:['钓鱼','垂钓','钓点','下竿','江边钓鱼','fishing','angling','fishing spot'],
+    capabilities:['fishing'],
+    serviceNote:'可在此下竿垂钓（需自备鱼竿与饵料）。',
+  },
+  tea:{
+    mapCategory:'food',
+    category:'茶饮铺',
+    aliases:['茶','茶饮','奶茶','喝茶','饮品','tea','milk tea','drink'],
+    capabilities:['tea'],
+    serviceNote:'街头茶饮铺，可现场选购长沙特色饮品。',
+  },
+  noodles:{
+    mapCategory:'food',
+    category:'粉面铺',
+    aliases:['米粉','粉','汤粉','面','粉面','小吃','noodles','rice noodles'],
+    capabilities:['noodles'],
+    serviceNote:'街头粉面铺，可现场选购长沙米粉。',
+  },
+  tofu:{
+    mapCategory:'food',
+    category:'街头小吃',
+    aliases:['臭豆腐','炸豆腐','小吃','美食','tofu','stinky tofu','snack'],
+    capabilities:['snack'],
+    serviceNote:'街头风味小吃摊。',
+  },
+  'scooter-dock':{
+    mapCategory:'transit',
+    category:'共享出行',
+    aliases:['共享电单车','共享单车','扫码骑车','停放点','scooter','bike dock'],
+    capabilities:['shared-ride'],
+    serviceNote:'共享出行停放点，3 米内扫码按时计费。',
+  },
+};
+
+export function streetLifePlacesForMap(streetLifeCatalog,{fishMarketSpotId='dufu-fishing'}={}){
+  const spots=Array.isArray(streetLifeCatalog?.spots)?streetLifeCatalog.spots:[];
+  const places=[];
+  for(const spot of spots){
+    if(!spot||!spot.id||!Number.isFinite(spot.x)||!Number.isFinite(spot.z))continue;
+    const key=spot.interactionKind==='river-fishing'?'river-fishing':spot.kind;
+    const meta=STREET_SPOT_META[key];
+    if(!meta)continue;
+    const isFishMarket=spot.id===fishMarketSpotId;
+    const aliases=[
+      ...meta.aliases,
+      ...(spot.district?[spot.district]:[]),
+      ...(isFishMarket?['鱼竿','饵料','鱼饵','渔具','收购','鱼获收购','收鱼','卖鱼','杜甫江阁钓鱼','rod','bait','tackle','fish market','sell fish']:[]),
+    ];
+    const capabilities=isFishMarket?[...meta.capabilities,'tackle-shop','fish-market']:[...meta.capabilities];
+    const name=spot.district&&spot.label&&!spot.label.includes(spot.district)
+      ?`${spot.district} · ${spot.label}`
+      :(spot.label||spot.id);
+    places.push({
+      id:`street:${spot.id}`,
+      streetAnchorId:spot.id,
+      streetAnchor:true,
+      sourceKind:'street-life',
+      name,
+      category:isFishMarket?'垂钓 · 钓具与鱼获收购':meta.category,
+      mapCategory:meta.mapCategory,
+      district:spot.district||'长沙城区',
+      world:{x:spot.x,z:spot.z},
+      interactionRadius:spot.interactionRadius??spot.radiusMeters??spot.radius??3,
+      aliases,
+      serviceCapabilities:capabilities,
+      serviceNote:isFishMarket
+        ?'可在此购买鱼竿与饵料、下竿垂钓，并出售渔获（鱼获收购点）。'
+        :meta.serviceNote,
+      position:{coordinateMethod:spot.estimated?'curated-street-life-estimate':'street-life-anchor',source:spot.source??null},
+      sourceIds:[],
+    });
+  }
+  return places;
+}
+
+export function summarizeMapPlaces(records=[]){
+  const list=Array.isArray(records)?records:[];
+  let located=0,referenceOnly=0,sceneCount=0,streetLifeCount=0,baseCount=0;
+  for(const p of list){
+    if(hasMapPosition(p))located++;
+    else referenceOnly++;
+    if(p?.sourceKind==='street-life'||String(p?.id??'').startsWith('street:'))streetLifeCount++;
+    else if(String(p?.id??'').startsWith('scene:'))sceneCount++;
+    else baseCount++;
+  }
+  return {total:list.length,located,referenceOnly,baseCount,sceneCount,streetLifeCount};
 }
 
 export function filterPlacesForVisit(records,query='',district='',origin=null,localizedAliases=()=>[]) {
   const text=query.trim().toLowerCase();
   return orderPlacesForVisit(productionPlaces(records).filter(p=>(!district||p.district===district||p.districts?.includes(district))&&
-    (!text||[p.name,...(p.aliases??[]),...localizedAliases(p)].some(name=>name.toLowerCase().includes(text)))),text,origin);
+    (!text||[p.name,p.category,p.serviceNote,p.district,...(p.aliases??[]),...localizedAliases(p)].filter(Boolean).some(name=>String(name).toLowerCase().includes(text)))),text,origin);
 }
 
 export function placeComponents(place,records) {
@@ -131,8 +233,23 @@ export function placeComponents(place,records) {
 }
 
 export function orderPlacesForVisit(records,query='',origin=null) {
+  const q=query.trim().toLowerCase();
   const located=p=>Number.isFinite(p.world?.x)&&Number.isFinite(p.world?.z);
-  const exact=p=>Boolean(query.trim())&&p.name.toLowerCase()===query.trim().toLowerCase();
+  const exact=p=>Boolean(q)&&String(p.name??'').toLowerCase()===q;
+  const serviceBoost=p=>{
+    if(!q)return 0;
+    const isStreet=p.sourceKind==='street-life'||String(p.id??'').startsWith('street:');
+    if(!isStreet)return 0;
+    const aliases=(p.aliases??[]).map(a=>String(a).toLowerCase());
+    if(aliases.some(a=>a===q))return 2;
+    if(aliases.some(a=>a.includes(q))||String(p.category??'').toLowerCase().includes(q))return 1;
+    return 0;
+  };
   const distance=p=>located(p)&&origin?Math.hypot(p.world.x-origin.x,p.world.z-origin.z):Infinity;
-  return [...records].sort((a,b)=>Number(located(b))-Number(located(a))||Number(exact(b))-Number(exact(a))||(distance(a)-distance(b)||0));
+  return [...records].sort((a,b)=>
+    Number(located(b))-Number(located(a))
+    ||Number(exact(b))-Number(exact(a))
+    ||(serviceBoost(b)-serviceBoost(a))
+    ||(distance(a)-distance(b)||0)
+  );
 }

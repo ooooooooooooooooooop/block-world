@@ -59,13 +59,23 @@ export function createSpawnHydrationCoordinator({
     onFinally = null,
   }) {
     onBeforeStart?.();
-    invalidate();
+    const travelGen = invalidate();
+    const isStale = () => travelGen !== generation;
+    const startedAt = typeof performance?.now === 'function' ? performance.now() : Date.now();
     setWelcomePreview?.(false, { skipSpawnHydrate: true, deferNeighborhoodReload: true });
-    let outcome = { status: 'ok', reason: null, clearFirstSpawn: false, abortStart: false };
+    let outcome = { status: 'ok', reason: null, clearFirstSpawn: false, abortStart: false, durationMs: 0 };
     try {
       const { poiId, anchorId } = target;
       const result = await quickTravel({ id: poiId, destinationAnchorId: anchorId });
-      if (!result?.ok) {
+      if (isStale()) {
+        outcome = {
+          status: 'stale',
+          reason: 'superseded',
+          clearFirstSpawn: false,
+          abortStart: true,
+          durationMs: 0,
+        };
+      } else if (!result?.ok) {
         const classification = classifyFirstSpawnFailure(result?.reason);
         if (classification.permanent) {
           outcome = {
@@ -73,6 +83,7 @@ export function createSpawnHydrationCoordinator({
             reason: classification.reason,
             clearFirstSpawn: true,
             abortStart: false,
+            durationMs: 0,
           };
           onPermanentFailure?.({ poiId, anchorId, reason: classification.reason });
         } else {
@@ -81,30 +92,45 @@ export function createSpawnHydrationCoordinator({
             reason: classification.reason,
             clearFirstSpawn: false,
             abortStart: true,
+            durationMs: 0,
           };
           onTransientFailure?.({ poiId, anchorId, reason: classification.reason, error: null });
         }
       }
     } catch (error) {
-      const reason = error?.message || 'exception';
-      outcome = {
-        status: 'transient-failure',
-        reason,
-        clearFirstSpawn: false,
-        abortStart: true,
-      };
-      onTransientFailure?.({
-        poiId: target?.poiId,
-        anchorId: target?.anchorId,
-        reason,
-        error,
-      });
+      if (isStale()) {
+        outcome = {
+          status: 'stale',
+          reason: 'superseded',
+          clearFirstSpawn: false,
+          abortStart: true,
+          durationMs: 0,
+        };
+      } else {
+        const reason = error?.message || 'exception';
+        outcome = {
+          status: 'transient-failure',
+          reason,
+          clearFirstSpawn: false,
+          abortStart: true,
+          durationMs: 0,
+        };
+        onTransientFailure?.({
+          poiId: target?.poiId,
+          anchorId: target?.anchorId,
+          reason,
+          error,
+        });
+      }
     } finally {
-      invalidate();
+      const endedAt = typeof performance?.now === 'function' ? performance.now() : Date.now();
+      outcome.durationMs = Math.max(0, endedAt - startedAt);
+      const stale = isStale();
+      if (!stale) invalidate();
       onFinally?.();
-    }
-    if (outcome.abortStart) {
-      setWelcomePreview?.(true);
+      if (outcome.abortStart && !stale) {
+        setWelcomePreview?.(true);
+      }
     }
     return outcome;
   }

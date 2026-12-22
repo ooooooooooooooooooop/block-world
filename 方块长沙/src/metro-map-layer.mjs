@@ -17,7 +17,21 @@ function segmentIntersects(rect,[a,b]) {
 
 const offsets=[[0,0],[0,-20],[20,0],[0,20],[-20,0],[20,-20],[20,20],[-20,20],[-20,-20],[0,-36],[36,0],[0,36],[-36,0]];
 
-export function layoutMetroMarkers(exits,{project,width,height,protectedRects=[],protectedSegments=[]}) {
+export function formatMetroClusterLabel(count, locale = 'zh') {
+  return locale === 'en' ? `${count} metro exits` : `${count} 个地铁口`;
+}
+
+function measureMetroBadgeWidth(label, isCluster) {
+  if (!isCluster) return Math.max(24, label.length * 7 + 10);
+  const cjkCount = (label.match(/[\u4e00-\u9fff]/g) ?? []).length;
+  const asciiCount = label.length - cjkCount;
+  return Math.max(54, Math.ceil(cjkCount * 10 + asciiCount * 6.5 + 12));
+}
+
+export function layoutMetroMarkers(exits,{project,width,height,protectedRects=[],protectedSegments=[],locale='zh',formatClusterLabel=null}) {
+  const clusterText = typeof formatClusterLabel === 'function'
+    ? formatClusterLabel
+    : count => formatMetroClusterLabel(count, locale);
   const points=exits.map(exit=>({id:exit.id,anchor:project(exit.x,exit.z)}))
     .filter(({anchor:[x,y]})=>x>=0&&x<width&&y>=0&&y<height);
   const groups=[];
@@ -36,9 +50,12 @@ export function layoutMetroMarkers(exits,{project,width,height,protectedRects=[]
     for (const group of groups) {
       const exitIds=group.map(p=>p.id).sort();
       const anchor=[0,1].map(axis=>group.reduce((sum,p)=>sum+p.anchor[axis],0)/group.length);
-      const label=group.length>1?`M×${group.length}`:`M${exitIds[0]}`;
+      const isCluster=group.length>1;
+      const label=isCluster?clusterText(group.length):`M${exitIds[0]}`;
+      const badgeWidth=measureMetroBadgeWidth(label,isCluster);
+      const badgeHeight=isCluster?18:16;
       for (const [dx,dy] of offsets) {
-        const rect=centeredMapRect(anchor[0]+dx,anchor[1]+dy,group.length>1?28:24,16);
+        const rect=centeredMapRect(anchor[0]+dx,anchor[1]+dy,badgeWidth,badgeHeight);
         if (rect.x<1||rect.y<1||rect.x+rect.width>width-1||rect.y+rect.height>height-1||
             protectedRects.some(r=>overlaps(rect,r))||markers.some(m=>overlaps(rect,m.rect))||
             protectedSegments.some(s=>segmentIntersects(rect,s))) continue;

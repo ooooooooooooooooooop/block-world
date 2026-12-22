@@ -2,10 +2,10 @@ import {computeUndergroundMapView,measureUndergroundMapBadge,drawUndergroundMapL
 import {mapProjection,visibleMapSegments,drawMapNavigation} from './map-navigation.mjs';
 import {COMPOUND_DRY_GROUND} from './scenic-compounds.mjs';
 import {canvasFont} from './typography.mjs';
-import {t} from './i18n.mjs';
+import {t,getLocale} from './i18n.mjs';
 import {hasMapPosition} from './city-experience.mjs';
 import {SURFACE_METRO_EXITS} from './wuyi-metro-exits.mjs';
-import {drawMetroMarkers} from './metro-map-layer.mjs';
+import {drawMetroMarkers,layoutMetroMarkers} from './metro-map-layer.mjs';
 
 export const MAP_TOUCH_HIT_SIZE = 44;
 
@@ -522,8 +522,7 @@ function paintMap(){
   stops.push({id:'current-stop',label:t('本站'),point:itineraryStop.destination.world,stop:itineraryStop.destination,itinerary:true});
  }
  const selected=hasMapPosition(ui.selectedPoi)?[{id:'selected',label:t(ui.selectedPoi.name),point:ui.selectedPoi.world,place:ui.selectedPoi}]:[];
- const exits=SURFACE_METRO_EXITS.map(exit=>({id:'M'+exit.id,point:exit,exit}));
- const special=[...selected,...stops,...exits];
+ const special=[...selected,...stops];
  const layout=layoutUndergroundExitLabels(special,{project:xy,width:w,height:h,protectedRects});
  for(const marker of layout){
   const item=special.find(entry=>entry.id===marker.id);
@@ -532,7 +531,20 @@ function paintMap(){
   ui.mapMarkers.push(hit);protectedRects.push(hit.rect);
   labelGrid.occupy(hit.rect,2);
  }
- const surface=ui.mapMarkers.filter(marker=>marker.exit&&!marker.underground);
+ const locale=typeof getLocale==='function'?getLocale():'zh';
+ const surfaceLayout=layoutMetroMarkers(SURFACE_METRO_EXITS,{
+  project:xy,width:w,height:h,protectedRects,protectedSegments:routeSegments,locale,
+ });
+ const surface=[];
+ for(const marker of surfaceLayout){
+  const exit=SURFACE_METRO_EXITS.find(entry=>entry.id===marker.exitIds[0])??null;
+  const cx=marker.rect.x+marker.rect.width/2,cy=marker.rect.y+marker.rect.height/2;
+  const hit={...marker,exit,hitRect:buildHitRect(cx,cy)};
+  surface.push(hit);
+  ui.mapMarkers.push(hit);
+  protectedRects.push(hit.rect);
+  labelGrid.occupy(hit.rect,2);
+ }
  drawMetroMarkers(c,surface,{width:w,height:h,font:canvasFont(10,700)});
 
  if(undergroundActive)drawUndergroundMapLayer(c,underground,{project:xy,width:w,height:h,font:canvasFont(10,700),protectedRects,passages:false,

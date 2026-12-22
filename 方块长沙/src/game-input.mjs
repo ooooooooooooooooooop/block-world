@@ -9,6 +9,7 @@ export const ACTION_KEYS = Object.freeze({ Escape:'back', KeyM:'map', KeyC:'came
 const MOVEMENT = new Set(['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown',
   'ArrowLeft','ArrowRight','Space','ShiftLeft','ShiftRight','KeyQ']);
 const TOUCH_RIDE_ACTIONS = ['touch-brake', 'touch-wheelie'];
+const NON_TEXT_INPUT_TYPES = new Set(['range', 'checkbox', 'radio', 'button', 'submit', 'reset', 'file', 'image']);
 const FOCUSABLE = 'button, input, select, textarea, a[href], summary, [tabindex], [contenteditable="true"]';
 
 function rideActions(held, {movement, mobility}) {
@@ -87,11 +88,34 @@ export function bindGameInput({ canvas, movePad, getContext, getModal, onAction,
     const at = Number.isFinite(stamp) && stamp >= 0 && stamp <= clock + 1 ? stamp : clock;
     changes.push({ at: Math.max(sampledAt, clearedAt, changes.at(-1)?.at ?? 0, at), code, down });
   }
-  function typing(target) { return target?.isContentEditable ||
-    target?.tagName==='TEXTAREA' || (target?.tagName==='INPUT' && !['range','checkbox','button'].includes(target.type)); }
+  function typing(target) {
+    if (!target) return false;
+    if (target.isConnected === false || target.hidden === true || target.disabled === true || target.readOnly === true) {
+      return false;
+    }
+    if (typeof target.closest === 'function' && target.closest('[hidden], [inert]')) {
+      return false;
+    }
+    return Boolean(
+      target.isContentEditable ||
+      target.tagName === 'TEXTAREA' ||
+      (target.tagName === 'INPUT' && !NON_TEXT_INPUT_TYPES.has(String(target.type || '').toLowerCase()))
+    );
+  }
+  function isLoadingVisible() {
+    const loading = doc.getElementById?.('loading');
+    return Boolean(loading && loading.hidden === false);
+  }
+  function resolveAction(e) {
+    if (e.code && ACTION_KEYS[e.code]) return ACTION_KEYS[e.code];
+    if (!e.code && typeof e.key === 'string' && e.key.length === 1 && /^[a-z]$/i.test(e.key)) {
+      return ACTION_KEYS[`Key${e.key.toUpperCase()}`];
+    }
+    return undefined;
+  }
   function inputContext() {
     const context = getContext(), modal = getModal?.();
-    const blocked = Boolean(doc.hidden || context.panel || modal || typing(doc.activeElement));
+    const blocked = Boolean(doc.hidden || context.panel || modal || isLoadingVisible() || typing(doc.activeElement));
     // Ride callers supply the live mobility snapshot alongside the play session.
     const {mode, vehicleKind} = context.mobility ?? {};
     const current = [context.mode, context.panel, modal, context.movement, blocked, mode, vehicleKind];
@@ -132,8 +156,8 @@ export function bindGameInput({ canvas, movePad, getContext, getModal, onAction,
     for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) listen(button, type, endPress);
   }
   listen(win, 'keydown', e => {
-    if (e.ctrlKey || e.metaKey || e.altKey) return;
-    const action = ACTION_KEYS[e.code];
+    if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing || e.keyCode === 229) return;
+    const action = resolveAction(e);
     if (e.defaultPrevented) { if (action === 'back') clear(); return; }
     if (action === 'back') { e.preventDefault(); clear(); if (!e.repeat) onAction(action); return; }
     const context = inputContext();
@@ -142,7 +166,7 @@ export function bindGameInput({ canvas, movePad, getContext, getModal, onAction,
       trapModalTab(e, modal);
       return;
     }
-    if (!context.started) return;
+    if (!context.started || isLoadingVisible()) return;
     const isTyping = typing(doc.activeElement) || typing(e.target);
     if (isTyping) return;
     if (context.panel || modal) {

@@ -24,16 +24,37 @@ export function neighborPriority(key, { cx, cz, fx, fz, pinned, ahead, nearby })
 export function createBudgetedChunkStreaming({
   scheduler, resourceRegistry, useWorker, createWorker, sources, keep, priority, prepare,
   fetchChunk, onChange, onError, stageSteps, onPublish, onDetach, onRollback,
-  maxBackgroundChunks = 2, maxUploadBytesPerFrame, maxMaterialVariantsPerFrame, isCoverHidden = null,
+  maxBackgroundChunks = 2, maxStartsPerFrame = 1, maxCoverHiddenChunks = maxBackgroundChunks + 2,
+  maxUploadBytesPerFrame, maxMaterialVariantsPerFrame, isCoverHidden = null,
   isWelcomeLite = null,
 }) {
   const tasks = new Map();
   const active = new Set();
   if (!Number.isSafeInteger(maxBackgroundChunks) || maxBackgroundChunks < 1) throw new RangeError('Invalid background chunk limit');
+  if (!Number.isSafeInteger(maxStartsPerFrame) || maxStartsPerFrame < 1) throw new RangeError('Invalid per-frame start limit');
+  if (!Number.isSafeInteger(maxCoverHiddenChunks) || maxCoverHiddenChunks < 1) throw new RangeError('Invalid cover-hidden chunk limit');
+  let lastStartFrameId = null;
+  let startsInFrame = 0;
+  let totalStarts = 0;
+  let staleDrops = 0;
   const critical = rank => rank === 'explicit' || rank === 'underfoot';
+  function syncStartFrame() {
+    const fid = scheduler?.frameId ?? null;
+    if (fid !== null && fid !== lastStartFrameId) {
+      lastStartFrameId = fid;
+      startsInFrame = 0;
+    }
+  }
   function canStart(key, rank) {
+    syncStartFrame();
     if (rank === 'underfoot') return true;
-    if (typeof isCoverHidden === 'function' ? isCoverHidden() : Boolean(isCoverHidden)) return true;
+    const coverHidden = typeof isCoverHidden === 'function' ? Boolean(isCoverHidden()) : Boolean(isCoverHidden);
+    if (coverHidden) {
+      return active.size < maxCoverHiddenChunks;
+    }
+    if (scheduler?.frameId != null && !critical(rank) && startsInFrame >= maxStartsPerFrame) {
+      return false;
+    }
     let background = 0, destinations = 0;
     for (const task of active) {
       if (!critical(task.priority)) background++;
@@ -58,6 +79,7 @@ export function createBudgetedChunkStreaming({
     pipeline.reprioritize(key, next);
   }
   function cancel(key, task) {
+    task.cancelled = true;
     if (!pipeline.cancelChunk(key, undefined, { interruptDecode: true })) return;
     tasks.delete(key);
     active.delete(task);
@@ -78,8 +100,15 @@ export function createBudgetedChunkStreaming({
           return existing.promise;
         }
       }
-      const task = { explicit, welcomeLite, priority: rank, phase: 'fetching' };
+      const task = { explicit, welcomeLite, priority: rank, phase: 'fetching', cancelled: false };
       task.promise = pipeline.requestChunk(key, async signal => {
+        if (task.cancelled || signal?.aborted) {
+          staleDrops++;
+          throw new DOMException('Chunk request cancelled', 'AbortError');
+        }
+        syncStartFrame();
+        if (!critical(task.priority)) startsInFrame++;
+        totalStarts++;
         active.add(task);
         let dependency;
         try { dependency = prepare?.(key); }
@@ -87,10 +116,14 @@ export function createBudgetedChunkStreaming({
         const highPriority = task.priority === 'explicit' || task.priority === 'underfoot';
         const data = typeof source === 'string' ? fetchChunk(source, signal, highPriority ? 'high' : 'auto') : source;
         const [payload] = await Promise.all([data, dependency]);
+        if (task.cancelled || signal?.aborted) {
+          staleDrops++;
+          throw new DOMException('Chunk request cancelled', 'AbortError');
+        }
         task.phase = 'building';
         return payload;
       }, { priority: rank, replace }).catch(error => {
-        if (error.name !== 'AbortError') onError?.(key, error, task.phase);
+        if (error.name !== 'AbortError' && !task.cancelled) onError?.(key, error, task.phase);
         return null;
       }).finally(() => {
         active.delete(task);
@@ -137,6 +170,7 @@ export function createBudgetedChunkStreaming({
       }
     },
     getProgress() {
+      syncStartFrame();
       let fetching = 0, building = 0, urgentPending = 0, backgroundPending = 0;
       for (const task of tasks.values()) {
         if (task.phase === 'building') building++;
@@ -151,6 +185,11 @@ export function createBudgetedChunkStreaming({
         building,
         urgentPending,
         backgroundPending,
+        startedThisFrame: startsInFrame,
+        totalStarts,
+        staleDrops,
+        maxStartsPerFrame,
+        maxBackgroundChunks,
       };
     },
     pump() { return scheduler.drainBudget('chunks'); },

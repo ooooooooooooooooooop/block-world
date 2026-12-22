@@ -242,8 +242,8 @@ export function formatNearestDockText(nearest, t) {
   const guidance = parts.join(' · ');
   return isCatalog
     ? tr(
-        `最近停放点：${label}${guidance} · 走近停放点后将自动加载并可扫码骑行`,
-        `Nearest dock: ${label}${guidance} · Walk closer to load and scan.`,
+        `最近停放点：${label}${guidance} · 走近至 3 米内可扫码骑行`,
+        `Nearest dock: ${label}${guidance} · Walk within 3 m to scan and ride.`,
         t
       )
     : tr(
@@ -295,7 +295,7 @@ function formatRefreshFeedback(snapshot, { seq = 1, sameOutcome = false, balance
   if (snapshot.kind === 'unloaded') {
     return {
       kind: 'unloaded',
-      text: `${prefix} · ${tr('当前街区仍在加载，暂未获取到附近车辆', 'Current block is still loading; no vehicles available yet.', t)}${zeroBalanceNote}`,
+      text: `${prefix} · ${tr('附近街区信息正在准备中，暂未获取到附近车辆', 'Nearby street info is getting ready; no vehicles available yet.', t)}${zeroBalanceNote}`,
     };
   }
   if (snapshot.kind === 'ready') {
@@ -316,8 +316,8 @@ function formatRefreshFeedback(snapshot, { seq = 1, sameOutcome = false, balance
   if (snapshot.kind === 'catalog') {
     const dist = snapshot.distance;
     const detail = sameOutcome
-      ? tr(`最近停放点仍在 ${dist} 米外，街区尚未加载`, `Nearest dock is still ${dist} m away; block not loaded yet.`, t)
-      : tr(`最近停放点在 ${dist} 米外，街区尚未加载`, `Nearest dock is ${dist} m away; block not loaded yet.`, t);
+      ? tr(`最近停放点仍在 ${dist} 米外，走近至 3 米内可查看实车并扫码`, `Nearest dock is still ${dist} m away; walk within 3 m to check bikes and scan.`, t)
+      : tr(`最近停放点在 ${dist} 米外，走近至 3 米内可查看实车并扫码`, `Nearest dock is ${dist} m away; walk within 3 m to check bikes and scan.`, t);
     return {
       kind: 'catalog',
       text: `${prefix} · ${detail}${zeroBalanceNote}`,
@@ -326,8 +326,8 @@ function formatRefreshFeedback(snapshot, { seq = 1, sameOutcome = false, balance
   if (snapshot.kind === 'active-far') {
     const dist = snapshot.distance;
     const detail = sameOutcome
-      ? tr(`最近已加载车辆仍在 ${dist} 米外，走近至 3 米内可扫码`, `Nearest loaded vehicle is still ${dist} m away; walk within 3 m to scan.`, t)
-      : tr(`最近已加载车辆在 ${dist} 米外，走近至 3 米内可扫码`, `Nearest loaded vehicle is ${dist} m away; walk within 3 m to scan.`, t);
+      ? tr(`最近停放车辆仍在 ${dist} 米外，走近至 3 米内可扫码`, `Nearest parked vehicle is still ${dist} m away; walk within 3 m to scan.`, t)
+      : tr(`最近停放车辆在 ${dist} 米外，走近至 3 米内可扫码`, `Nearest parked vehicle is ${dist} m away; walk within 3 m to scan.`, t);
     return {
       kind: 'active-far',
       text: `${prefix} · ${detail}${zeroBalanceNote}`,
@@ -404,6 +404,7 @@ export function buildSharedRideSheet(doc, {
     const card = createEl(doc, 'section', 'v7-mobility-card v7-mobility-shared');
     card.dataset.sheet = 'shared-ride';
     card.dataset.mode = hasSharedRide ? 'riding-shared' : 'riding-owned';
+    card.dataset.ownership = hasSharedRide ? 'rented' : 'owned';
     if (hasSharedRide && sharedRide.rideId != null) {
       card.dataset.rideId = String(sharedRide.rideId);
     }
@@ -415,7 +416,12 @@ export function buildSharedRideSheet(doc, {
       ? translateExisting(sharedRide.label ?? sharedRide.name ?? SHARED_MOBILITY_RATES[sharedRide.kind]?.name ?? '共享车辆', t)
       : translateExisting(mobility.label ?? mobility.name ?? vehicleSpec(mobility.vehicleKind)?.name ?? '自有车辆', t);
     const title = createEl(doc, 'h3', 'v7-mobility-title', titleText);
-    const statusPill = createEl(doc, 'span', 'v7-mobility-pill', tr('骑行中', 'Riding', t));
+    const statusPill = createEl(
+      doc,
+      'span',
+      'v7-mobility-pill',
+      hasSharedRide ? tr('租用中', 'Rented', t) : tr('已拥有 · 骑行中', 'Owned · Riding', t)
+    );
     statusPill.dataset.status = 'riding';
     head.append(icon, title, statusPill);
     card.append(head);
@@ -482,13 +488,18 @@ export function buildSharedRideSheet(doc, {
     return card;
   }
 
-  const hasVehicle = Boolean(candidate?.vehicleKind);
-  const nearest = candidate?.nearestVehicle ?? null;
+  const isResourceUnready = loaded === false || status === 'unloaded' || status === 'loading' || candidate?.unloaded === true;
+  const isBeyondScanLimit = Boolean(
+    candidate?.vehicleKind &&
+    candidate?.shared !== false &&
+    Number.isFinite(candidate?.distance) &&
+    candidate.distance > 3
+  );
+  const hasVehicle = !isResourceUnready && Boolean(candidate?.vehicleKind) && !isBeyondScanLimit;
+  const nearest = candidate?.nearestVehicle ?? (isBeyondScanLimit ? candidate : null);
   const hasNearest = Boolean(!hasVehicle && nearest && Number.isFinite(nearest.distance));
   const isCatalogNearest = hasNearest && nearest.source === 'catalog';
-  const isUnloaded = !hasVehicle && (
-    loaded === false || status === 'unloaded' || status === 'loading' || candidate?.unloaded === true
-  );
+  const isUnloaded = !hasVehicle && isResourceUnready;
   const sharedRateKind = hasVehicle ? resolveSharedRateKind(candidate) : null;
   const minStartFare = Number.isFinite(requiredFare)
     ? requiredFare
@@ -506,6 +517,12 @@ export function buildSharedRideSheet(doc, {
   if (isCatalogNearest) {
     card.dataset.dockSource = 'catalog';
   }
+  if (typeof selected === 'string' && selected) {
+    card.dataset.selectedVehicle = selected;
+  }
+  if (hasVehicle) {
+    card.dataset.ownership = candidate?.shared === false ? 'owned' : 'shared';
+  }
   card.dataset.mode = isUnloaded
     ? 'unloaded'
     : isInsufficientBalance
@@ -519,13 +536,13 @@ export function buildSharedRideSheet(doc, {
   const head = createEl(doc, 'header', 'v7-mobility-head');
   const icon = createVehicleIcon(doc, hasVehicle ? candidate.vehicleKind : (hasNearest ? (nearest.vehicleKind || 'none') : 'none'));
   const titleText = isUnloaded
-    ? tr('区块加载中', 'Loading area', t)
+    ? tr('附近街区加载中', 'Loading nearby area', t)
     : hasVehicle
       ? translateExisting(candidate.label ?? candidate.name ?? '停放的车辆', t)
       : isCatalogNearest
-        ? tr('附近有停放点（未加载）', 'Dock nearby (unloaded)', t)
+        ? tr('附近有停放点', 'Dock nearby', t)
         : hasNearest
-          ? tr('附近有车（超出扫码距离）', 'Vehicle nearby (out of range)', t)
+          ? tr('附近有车（超出 3 米扫码范围）', 'Vehicle nearby (beyond 3 m scan range)', t)
           : tr('附近暂无可用车辆', 'No nearby vehicle', t);
   const title = createEl(doc, 'h3', 'v7-mobility-title', titleText);
   const statusPill = createEl(
@@ -537,9 +554,9 @@ export function buildSharedRideSheet(doc, {
       : isInsufficientBalance
         ? tr('余额不足', 'Low balance', t)
         : hasVehicle
-          ? tr('可骑', 'Ready', t)
+          ? (candidate?.shared === false ? tr('已拥有', 'Owned', t) : tr('可扫码', 'Ready', t))
           : isCatalogNearest
-            ? tr('待加载', 'Unloaded', t)
+            ? tr('需走近', 'Walk closer', t)
             : hasNearest
               ? tr('超距', 'Too far', t)
               : tr('无车', 'Empty', t)
@@ -563,8 +580,8 @@ export function buildSharedRideSheet(doc, {
       'p',
       'v7-mobility-hint',
       tr(
-        '当前街区与车辆数据仍在加载，请稍候或点击刷新重试。',
-        'Nearby block and vehicle data are still loading. Wait a moment or tap refresh.',
+        '附近街区与车辆信息正在准备中，请稍候或点击刷新重试。',
+        'Nearby street and vehicle info are getting ready. Wait a moment or tap refresh.',
         t
       )
     ));
@@ -982,6 +999,7 @@ export function buildTaxiSheet(doc, {
   formatCoins = defaultFormatCoins,
   onRequest,
   onCancel,
+  onOpenDelivery,
 } = {}) {
   const docRefreshState = getDocRefreshState(doc);
   if (docRefreshState && !docRefreshState.inFlight) {
@@ -1005,7 +1023,7 @@ export function buildTaxiSheet(doc, {
   else if (resolved.mode === 'planning') pillText = tr('规划中', 'Planning', t);
   else if (resolved.mode === 'quote-pending') pillText = tr('待报价', 'No Quote', t);
   else if (resolved.mode === 'insufficient-balance') {
-    pillText = tr(`余额不足（差 ¥${deficitText}）`, `Low balance (short ¥${deficitText})`, t);
+    pillText = tr('余额不足', 'Low balance', t);
   } else if (resolved.mode === 'unavailable') pillText = tr('暂不可呼叫', 'Unavailable', t);
   else pillText = tr('可呼叫', 'Available', t);
   const statusPill = createEl(doc, 'span', 'v7-mobility-pill', pillText);
@@ -1054,7 +1072,7 @@ export function buildTaxiSheet(doc, {
   else if (resolved.mode === 'planning') requestLabel = tr('正在规划路线…', 'Planning Route…', t);
   else if (resolved.mode === 'quote-pending') requestLabel = tr('暂无报价', 'No Quote Yet', t);
   else if (resolved.mode === 'insufficient-balance') {
-    requestLabel = tr(`余额不足（差 ¥${deficitText}）`, `Insufficient Balance (short ¥${deficitText})`, t);
+    requestLabel = tr('余额不足', 'Insufficient Balance', t);
   } else if (resolved.mode === 'unavailable') requestLabel = tr('暂不可呼叫', 'Unavailable', t);
   else requestLabel = tr('立即呼叫', 'Request Ride', t);
   const requestBtn = createEl(doc, 'button', 'v7-mobility-primary', requestLabel);
@@ -1069,6 +1087,25 @@ export function buildTaxiSheet(doc, {
     };
   }
   actions.append(requestBtn);
+
+  if (resolved.mode === 'insufficient-balance' && typeof onOpenDelivery === 'function') {
+    const earnBtn = createEl(
+      doc,
+      'button',
+      'v7-mobility-secondary',
+      tr('去顺路跑腿挣钱', 'Earn via Nearby Delivery', t)
+    );
+    earnBtn.type = 'button';
+    earnBtn.dataset.mobilityAction = 'open-delivery';
+    earnBtn.onclick = () => {
+      onOpenDelivery({
+        deficit: resolved.deficit,
+        requiredFare: resolved.requiredFare,
+        balance: resolved.balance,
+      });
+    };
+    actions.append(earnBtn);
+  }
 
   if (canCancel) {
     const cancelBtn = createEl(doc, 'button', 'v7-mobility-secondary', tr('取消叫车', 'Cancel Ride', t));

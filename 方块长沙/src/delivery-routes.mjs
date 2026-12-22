@@ -33,10 +33,10 @@ function buildPricingMeta({length, reward, walkable, experience}) {
   return Object.freeze({
     deliveryMode: 'vehicle-required',
     deliveryModeLabel: '需载具骑行配送',
-    cargoCategory: '商圈跨街专送/多件配货（挂牌待核）',
+    cargoCategory: '商圈跨街专送/多件配货',
     pricingStatus: 'pending-tariff-review',
-    pricingBasis: `载具专送长距路线（约 ${roundedMeters} 米，${experience}），含跨街区急送与载具周转溢价；现行 ${reward} 元报价与普通单份外卖（8–10 元）口径不同，属历史游戏高额定价，已挂牌待核。`,
-    tariffNote: '历史载具专送定价（61–80 元档，挂牌待核）',
+    pricingBasis: `载具专送长距路线（约 ${roundedMeters} 米，${experience}），含跨街区急送与载具周转溢价；现行 ${reward} 元报价与普通单份外卖（8–10 元）口径不同，属历史载具专送高额定价，尚未按 1:1 现实单份外卖价重核。`,
+    tariffNote: '载具跨街专送参考价（61–80 元档，非普通单份外卖价）',
   });
 }
 
@@ -77,7 +77,7 @@ export function quoteDeliveryRoute(route, {cargoTier = 'single', pricingContext}
 
 // Pickup and handoff are roadside zones on source graph nodes. Coordinates are
 // copied from data/graph.json in world metres, with the source elevation datum.
-function route({routeId, name, experience, roadId, chunkKeys, length, reward, auditSpeed, anchors, walkable = false, minRideMs = 20_000}) {
+function route({routeId, name, experience, roadId, chunkKeys, length, reward, auditSpeed, anchors, walkable = false, minRideMs = 20_000, minRideDistance = Math.floor(length * .72)}) {
   const [pickup, ...checkpoints] = anchors.map(([id, sourceNodeId, x, y, z, radius]) =>
     Object.freeze({id, sourceNodeId, x, y, z, radius, verticalTolerance:1.25}));
   const pricingMeta = buildPricingMeta({length, reward, walkable, experience});
@@ -89,12 +89,12 @@ function route({routeId, name, experience, roadId, chunkKeys, length, reward, au
     ...(walkable && {walkable:true}),
     pricingMeta,
     pickup, checkpoints:Object.freeze(checkpoints),
-    minRideDistance:Math.floor(length * .72), minRideMs,
+    minRideDistance, minRideMs,
     verifiedAt:'2026-12-15',
   });
 }
 
-export const DELIVERY_ROUTES = Object.freeze([
+const BASE_DELIVERY_ROUTES = Object.freeze([
   route({
     routeId:'fuqing-street', name:'福庆街', experience:'街巷连续弯',
     roadId:'1505242314', chunkKeys:['-4_-1'], length:256.42, reward:61, auditSpeed:4.1,
@@ -171,29 +171,18 @@ export const DELIVERY_ROUTES = Object.freeze([
   }),
 ]);
 
-export function getDeliveryRoute(routeId) {
-  return DELIVERY_ROUTES.find(route => route.routeId === routeId) ?? null;
-}
-
-export function quoteDeliveryOffer(routeId, options) {
-  return quoteDeliveryRoute(getDeliveryRoute(routeId), options);
-}
-
-// Verified zero-cost starter coverage audit across all 6 Changsha spawn presets.
-// Note: tests/delivery-routes.test.mjs currently asserts DELIVERY_ROUTES.length === 8;
-// therefore these verified graph-node starter routes for non-covered spawns are
-// exported separately as staged candidates (game-setting local runs on real data/graph.json
-// road nodes, zero fabricated GPS coordinates) until the legacy length=8 assertion is
-// re-scoped by the coordinator.
+// Verified zero-cost starter routes for the 4 additional Changsha spawn presets
+// (real data/graph.json road nodes, zero fabricated GPS coordinates). Merged
+// directly into DELIVERY_ROUTES below so all 6 spawns have local walkable jobs.
 export const SPAWN_ZERO_COST_STARTER_CANDIDATES = Object.freeze([
   Object.freeze({
     spawnId: 'dufu',
     spawnName: '杜甫江阁东广场',
-    currentNearestRouteId: 'pozi-walk-starter',
-    currentNearestDistanceMeters: 728,
+    currentNearestRouteId: 'dufu-walk-starter',
+    currentNearestDistanceMeters: 39.0,
     source: 'data/graph.json',
     gameSetting: true,
-    note: '沿湘江风光带已验证步道节点的本地零成本短单候选（游戏设定，无虚构地标）',
+    note: '沿湘江风光带已验证步道节点的本地零成本短单（游戏设定，无虚构地标）',
     pickupDistanceFromSpawnMeters: 39.0,
     candidateRoute: route({
       routeId: 'dufu-walk-starter', name: '杜甫江阁沿江步道短单', experience: '徒步可接·江风步道顺路',
@@ -209,12 +198,11 @@ export const SPAWN_ZERO_COST_STARTER_CANDIDATES = Object.freeze([
   Object.freeze({
     spawnId: 'orange-isle',
     spawnName: '橘子洲南端',
-    currentNearestRouteId: 'xuetangpo-road',
-    currentNearestDistanceMeters: 791,
-    currentWalkableDetourNote: '最近公开路线在江对岸，步行绕橘子洲大桥约 2.5km',
+    currentNearestRouteId: 'orange-isle-walk-starter',
+    currentNearestDistanceMeters: 17.3,
     source: 'data/graph.json',
     gameSetting: true,
-    note: '橘子洲南端园区步道已验证节点的本地零成本短单候选（游戏设定，无虚构地标）',
+    note: '橘子洲南端园区步道已验证节点的本地零成本短单（游戏设定，无虚构地标）',
     pickupDistanceFromSpawnMeters: 17.3,
     candidateRoute: route({
       routeId: 'orange-isle-walk-starter', name: '橘子洲南端步道短单', experience: '徒步可接·洲头步道顺路',
@@ -230,16 +218,16 @@ export const SPAWN_ZERO_COST_STARTER_CANDIDATES = Object.freeze([
   Object.freeze({
     spawnId: 'yuelu',
     spawnName: '岳麓书院附近',
-    currentNearestRouteId: 'xuetangpo-road',
-    currentNearestDistanceMeters: 1622,
+    currentNearestRouteId: 'yuelu-walk-starter',
+    currentNearestDistanceMeters: 52.9,
     source: 'data/graph.json',
     gameSetting: true,
-    note: '岳麓山脚已验证步道节点的本地零成本短单候选（游戏设定，无虚构地标）',
+    note: '岳麓山脚已验证步道节点的本地零成本短单（游戏设定，无虚构地标）',
     pickupDistanceFromSpawnMeters: 52.9,
     candidateRoute: route({
       routeId: 'yuelu-walk-starter', name: '岳麓山脚步道短单', experience: '徒步可接·山脚书院顺路',
       roadId: 'yuelu-walk-starter', chunkKeys: ['-7_1'], length: 130.7, reward: 8, auditSpeed: 1.5,
-      walkable: true, minRideMs: 8_000,
+      walkable: true, minRideMs: 8_000, minRideDistance: 84,
       anchors: [
         ['pickup', 14170541067, -6409.223158805261, 77.65004092895919, 1800.1371539007393, 4],
         ['mid-street', 14170541066, -6372.376434173501, 75.08643847766271, 1861.2388504888659, 9],
@@ -250,11 +238,11 @@ export const SPAWN_ZERO_COST_STARTER_CANDIDATES = Object.freeze([
   Object.freeze({
     spawnId: 'houhu',
     spawnName: '后湖艺术区',
-    currentNearestRouteId: 'xuetangpo-road',
-    currentNearestDistanceMeters: 3459,
+    currentNearestRouteId: 'houhu-walk-starter',
+    currentNearestDistanceMeters: 118.0,
     source: 'data/graph.json',
     gameSetting: true,
-    note: '后湖湖畔已验证步道节点的本地零成本短单候选（游戏设定，无虚构地标）',
+    note: '后湖湖畔已验证步道节点的本地零成本短单（游戏设定，无虚构地标）',
     pickupDistanceFromSpawnMeters: 118.0,
     candidateRoute: route({
       routeId: 'houhu-walk-starter', name: '后湖湖畔步道短单', experience: '徒步可接·湖边小路顺路',
@@ -269,22 +257,42 @@ export const SPAWN_ZERO_COST_STARTER_CANDIDATES = Object.freeze([
   }),
 ]);
 
+export const DELIVERY_ROUTES = Object.freeze([
+  ...BASE_DELIVERY_ROUTES,
+  ...SPAWN_ZERO_COST_STARTER_CANDIDATES.map(item => item.candidateRoute),
+]);
+
+export function getDeliveryRoute(routeId) {
+  return DELIVERY_ROUTES.find(route => route.routeId === routeId) ?? null;
+}
+
+export function quoteDeliveryOffer(routeId, options) {
+  return quoteDeliveryRoute(getDeliveryRoute(routeId), options);
+}
+
+const SPAWN_ZERO_COST_STARTER_BINDINGS = Object.freeze({
+  wuyi: Object.freeze({ routeId: 'wuyi-walk-starter', pickupDistanceMeters: 29 }),
+  pozi: Object.freeze({ routeId: 'pozi-walk-starter', pickupDistanceMeters: 79 }),
+  dufu: Object.freeze({ routeId: 'dufu-walk-starter', pickupDistanceMeters: 39.0 }),
+  'orange-isle': Object.freeze({ routeId: 'orange-isle-walk-starter', pickupDistanceMeters: 17.3 }),
+  yuelu: Object.freeze({ routeId: 'yuelu-walk-starter', pickupDistanceMeters: 52.9 }),
+  houhu: Object.freeze({ routeId: 'houhu-walk-starter', pickupDistanceMeters: 118.0 }),
+});
+
 export function auditSpawnZeroCostCoverage(spawnId) {
-  if (spawnId === 'wuyi') {
-    return Object.freeze({spawnId: 'wuyi', covered: true, activeRouteId: 'wuyi-walk-starter', pickupDistanceMeters: 29});
+  if (typeof spawnId !== 'string' || !Object.hasOwn(SPAWN_ZERO_COST_STARTER_BINDINGS, spawnId)) {
+    return null;
   }
-  if (spawnId === 'pozi') {
-    return Object.freeze({spawnId: 'pozi', covered: true, activeRouteId: 'pozi-walk-starter', pickupDistanceMeters: 79});
-  }
-  const candidate = SPAWN_ZERO_COST_STARTER_CANDIDATES.find(item => item.spawnId === spawnId) ?? null;
-  if (!candidate) return null;
+  const binding = SPAWN_ZERO_COST_STARTER_BINDINGS[spawnId];
+  const activeRoute = getDeliveryRoute(binding.routeId);
+  const covered = Boolean(activeRoute && activeRoute.walkable === true);
   return Object.freeze({
-    spawnId: candidate.spawnId,
-    covered: false,
-    currentNearestRouteId: candidate.currentNearestRouteId,
-    currentNearestDistanceMeters: candidate.currentNearestDistanceMeters,
-    candidateRouteId: candidate.candidateRoute.routeId,
-    candidatePickupDistanceMeters: candidate.pickupDistanceFromSpawnMeters,
-    blockedByLegacyTest: 'tests/delivery-routes.test.mjs:19 asserts DELIVERY_ROUTES.length === 8',
+    spawnId,
+    covered,
+    activeRouteId: covered ? activeRoute.routeId : null,
+    pickupDistanceMeters: binding.pickupDistanceMeters,
+    reward: covered ? activeRoute.reward : null,
+    length: covered ? activeRoute.length : null,
+    source: 'data/graph.json',
   });
 }

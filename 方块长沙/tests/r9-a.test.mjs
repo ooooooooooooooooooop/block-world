@@ -278,8 +278,8 @@ test('Concurrent completeDelivery (double-click / E + button), aborted tx retry,
   reopened.session.dispose();
 });
 
-test('Skipping checkpoints and stationary distance farming are rejected; all 8 routes have consistent shortest-path thresholds', () => {
-  // All 8 active routes: shortest cut-corner path >= minRideDistance (never forces circling to pad distance).
+test('Skipping checkpoints and stationary distance farming are rejected; all 12 routes have consistent shortest-path thresholds', () => {
+  // All 12 active routes: shortest cut-corner path >= minRideDistance (never forces circling to pad distance).
   for (const r of DELIVERY_ROUTES) {
     const pts = [r.pickup, ...r.checkpoints];
     let minCut = 0;
@@ -312,22 +312,25 @@ test('10 CNY vs 78 CNY pricing explanation and spawn zero-cost starter coverage 
   assert.equal(yichangPrice.reward, 78);
   assert.equal(yichangPrice.pricingStatus, 'pending-tariff-review');
   assert.equal(yichangPrice.deliveryMode, 'vehicle-required');
-  assert.match(yichangPrice.pricingBasis, /挂牌待核/);
+  assert.doesNotMatch(yichangPrice.cargoCategory, /挂牌待核/);
+  assert.doesNotMatch(yichangPrice.tariffNote, /挂牌待核/);
+  assert.match(yichangPrice.pricingBasis, /8–10 元/);
 
-  // Legacy DELIVERY_ROUTES.length === 8 preserved while uncovered spawns expose verified graph.json candidates.
-  assert.equal(DELIVERY_ROUTES.length, 8);
-  assert.equal(auditSpawnZeroCostCoverage('wuyi').covered, true);
-  assert.equal(auditSpawnZeroCostCoverage('pozi').covered, true);
-  for (const spawnId of ['dufu', 'orange-isle', 'yuelu', 'houhu']) {
+  // All 6 spawns are now covered by active walkable zero-cost starter routes in DELIVERY_ROUTES (12 total).
+  assert.equal(DELIVERY_ROUTES.length, 12);
+  for (const spawnId of ['wuyi', 'pozi', 'dufu', 'orange-isle', 'yuelu', 'houhu']) {
     const audit = auditSpawnZeroCostCoverage(spawnId);
-    assert.equal(audit.covered, false);
-    assert.ok(audit.candidatePickupDistanceMeters <= 120, `${spawnId} candidate too far`);
+    assert.equal(audit.covered, true, `${spawnId} must be covered`);
+    assert.ok(audit.activeRouteId && getDeliveryRoute(audit.activeRouteId)?.walkable, `${spawnId} active route must be walkable`);
+    assert.ok(audit.pickupDistanceMeters <= 120, `${spawnId} pickup too far: ${audit.pickupDistanceMeters}`);
+    assert.equal(audit.blockedByLegacyTest, undefined);
   }
   assert.equal(SPAWN_ZERO_COST_STARTER_CANDIDATES.length, 4);
   for (const item of SPAWN_ZERO_COST_STARTER_CANDIDATES) {
     assert.equal(item.source, 'data/graph.json');
     assert.equal(item.gameSetting, true);
     assert.equal(item.candidateRoute.walkable, true);
+    assert.strictEqual(getDeliveryRoute(item.candidateRoute.routeId), item.candidateRoute);
     assert.ok(item.candidateRoute.reward >= 5 && item.candidateRoute.reward <= 12);
   }
 });

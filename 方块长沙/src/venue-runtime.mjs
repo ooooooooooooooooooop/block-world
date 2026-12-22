@@ -9,7 +9,11 @@ import {
   createSharedMaterialPool,
   resolveSurfaceForFloorFinish,
 } from './venue-interior-polish.mjs';
-import { YUEFANG_MILKTEA_DISPLAY_SPEC } from './changsha-building-interiors.mjs';
+import {
+  OFFICE_LOBBY_DIRECTORY_SPEC,
+  resolveOfficeLobbyDirectory,
+  YUEFANG_MILKTEA_DISPLAY_SPEC,
+} from './changsha-building-interiors.mjs';
 
 const domain = 'mutable-slot';
 const skin = 0.0001;
@@ -213,6 +217,7 @@ export function createVenueInstance(THREE, {
   const ownedDisposables = new Set();
   const resolvedStations = Array.isArray(venue.stations) && venue.stations.length > 0 ? [...venue.stations] : [];
   let counterShowcase = null;
+  let lobbyDirectory = null;
   const materialPool = createSharedMaterialPool(THREE, { quality });
   const polish = createInteriorPolish(THREE, { root, quality, transitionDuration });
   const cube = new THREE.BoxGeometry(1, 1, 1);
@@ -849,6 +854,84 @@ export function createVenueInstance(THREE, {
           }
         }
       }
+    } else if (venue.archetypeId === OFFICE_LOBBY_DIRECTORY_SPEC.archetypeId || venue.kind === 'office') {
+      const buildingLabel = venue.buildingName || venue.name || '写字楼首层大堂';
+      lobbyDirectory = resolveOfficeLobbyDirectory({
+        buildingName: buildingLabel,
+        buildingPos: venue.door ?? venue.world ?? null,
+        venues: VENUES,
+      });
+      const receptionRoom = layout.rooms.find(r => r.id === OFFICE_LOBBY_DIRECTORY_SPEC.concierge.roomId)
+        ?? layout.rooms.find(r => r.role === 'reception')
+        ?? layout.rooms[0];
+      const conciergeFixture = (receptionRoom?.fixtures ?? []).find(f => /concierge|reception|counter/i.test(f.kind || '')) ?? null;
+      const cx = conciergeFixture ? toLocalX(conciergeFixture.x) : toLocalX(receptionRoom.bounds.x + receptionRoom.bounds.width / 2);
+      const cz = conciergeFixture ? toLocalZ(conciergeFixture.z) : toLocalZ(receptionRoom.bounds.z + receptionRoom.bounds.depth * 0.52);
+      const counterD = conciergeFixture ? conciergeFixture.depth : 1.05;
+      const roomNorthWallZ = toLocalZ(receptionRoom.bounds.z);
+      const clerkZ = Math.max(roomNorthWallZ + 0.36, cz + OFFICE_LOBBY_DIRECTORY_SPEC.concierge.offsetFromCounterM.z);
+
+      const receptionistMesh = buildClerkNpcMesh(THREE, materialPool, {
+        x: cx,
+        y: 0,
+        z: clerkZ,
+        yaw: 0,
+      });
+      if (receptionistMesh) {
+        receptionistMesh.name = 'lobby-concierge-npc';
+        for (const geom of receptionistMesh.userData?.ownedGeometries ?? []) ownedDisposables.add(geom);
+        root.add(receptionistMesh);
+      }
+
+      const signWidth = Math.min(2.6, Math.max(1.6, receptionRoom.bounds.width * 0.58));
+      const signHeight = 1.05;
+      const signY = Math.min(receptionRoom.floorHeightM - signHeight / 2 - 0.15, 2.55);
+      const signZ = roomNorthWallZ + 0.22;
+      const directoryItems = lobbyDirectory.nearbyShops.map(shop => ({
+        name: shop.directionZh ? `${shop.name}（${shop.directionZh}）` : shop.name,
+        price: Number.isFinite(shop.distanceMeters) ? `约${shop.distanceMeters}米` : '周边门店',
+      }));
+      const signageTex = createInteriorSignageTexture(THREE, {
+        title: `${buildingLabel} · 首层大堂`,
+        subtitle: OFFICE_LOBBY_DIRECTORY_SPEC.signboard.subtitleZh,
+        items: directoryItems.length > 0 ? directoryItems : [{ name: '物业前台与访客登记', price: '1F' }],
+      });
+      piece('interior-lobby-directory-frame', cx, signY, signZ - 0.025, signWidth + 0.14, signHeight + 0.14, 0.04, 0x3a322b, { surface: 'wood' });
+      if (signageTex && typeof THREE.PlaneGeometry === 'function' && typeof THREE.MeshBasicMaterial === 'function') {
+        const signGeom = new THREE.PlaneGeometry(signWidth, signHeight);
+        const signMat = new THREE.MeshBasicMaterial({ map: signageTex });
+        ownedDisposables.add(signGeom);
+        ownedDisposables.add(signMat);
+        ownedDisposables.add(signageTex);
+        const signMesh = new THREE.Mesh(signGeom, signMat);
+        signMesh.name = 'interior-lobby-directory-sign';
+        signMesh.userData.isRetail = false;
+        signMesh.userData.buildingName = buildingLabel;
+        signMesh.position.set(cx, signY, signZ);
+        root.add(signMesh);
+      }
+
+      if (resolvedStations.length === 0) {
+        const isSolidBlocked = (x, z) => colliders.some(box => {
+          const dx = x - box.x, dz = z - box.z;
+          const lx = dx * box.cos - dz * box.sin;
+          const lz = dx * box.sin + dz * box.cos;
+          return Math.abs(lx) < box.halfX + 0.28 && Math.abs(lz) < box.halfZ + 0.28;
+        });
+        let stationZ = cz + counterD / 2 + 0.55;
+        for (const offset of [0, 0.25, 0.5, -0.15]) {
+          const testZ = cz + counterD / 2 + 0.55 + offset;
+          if (!isSolidBlocked(cx, testZ)) {
+            stationZ = testZ;
+            break;
+          }
+        }
+        resolvedStations.push(Object.freeze({
+          id: OFFICE_LOBBY_DIRECTORY_SPEC.concierge.stationId,
+          position: Object.freeze({ x: quantizeCoord(cx), y: 0, z: quantizeCoord(stationZ) }),
+          radius: 0.85,
+        }));
+      }
     }
 
     // 6. Soft ambient lighting only (strictly 0 PointLight)
@@ -981,10 +1064,24 @@ export function createVenueInstance(THREE, {
     throw error;
   }
 
+  const isRetailVenue = !lobbyDirectory && venue.kind !== 'office' && venue.kind !== 'residential';
+  const serviceBinding = Object.freeze({
+    venueId: resolvedVenueId,
+    portalId: venue.portalId ?? resolvedVenueId,
+    name: venue.name ?? venue.buildingName ?? resolvedVenueId,
+    kind: venue.kind ?? 'residential',
+    archetypeId: venue.archetypeId ?? venue.roomLayout?.archetypeId ?? null,
+    isRetail: isRetailVenue,
+    stations: Object.freeze(resolvedStations.map(s => s.id)),
+    nearbyShops: lobbyDirectory ? lobbyDirectory.nearbyShops : Object.freeze([]),
+  });
+
   return Object.freeze({
     venueId: resolvedVenueId, scene, root, entrance, colliders: Object.freeze(colliders),
     stations: Object.freeze(resolvedStations),
     counterShowcase,
+    lobbyDirectory,
+    serviceBinding,
     roomLayout: venue.roomLayout ?? null,
     get quality() { return polish.quality; },
     get transition() { return polish.getTransitionState(); },

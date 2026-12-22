@@ -18,6 +18,13 @@ const L=(id,offset=0)=>({id,offset}),P=(parameter,offset=0)=>({parameter,offset}
 const glazing={material:'podiumGlass',module:{pattern:'glazing',floorHeight:{from:'L1',to:'L2'}}};
 // These are place observations expressed as data. The compiler, wall mapping
 // and finish modules contain no Changsha building ID or named-level special case.
+export const WUYI_FACADE_AUDIT = Object.freeze({
+  '52072595': Object.freeze({
+    name: '平和堂百货',
+    verifiedForegroundOverpass: '五一大道高架桥（真实高架路面与桥墩，保留原位与结构）',
+    verifiedFacadeSign: '平和堂北侧优衣库三层门店招牌（2025-09-26 后实景标牌，保留原位）',
+  }),
+});
 export const WUYI_FACADE_PROFILES={
  'west-shield':[
   {from:'L1',to:P('westTop'),...glazing},

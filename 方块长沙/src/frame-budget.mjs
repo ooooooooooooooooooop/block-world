@@ -18,15 +18,21 @@ export function createFrameBudgetScheduler({
   quotas = {},
   metrics = createFrameMetrics(),
   agingMs = 250,
+  starvationMs = agingMs * 8,
   maxSlicesPerDrain = 64,
+  maxCommitsPerFrame = 1,
+  traceLimit = 64,
 } = {}) {
   const limits = { ...DEFAULT_STAGE_QUOTAS_MS, ...quotas };
-  if (![frameBudgetMs, agingMs].every(n => Number.isFinite(n) && n > 0) ||
+  if (![frameBudgetMs, agingMs, starvationMs].every(n => Number.isFinite(n) && n > 0) ||
       !Object.values(limits).every(n => Number.isFinite(n) && n >= 0) ||
-      !Number.isSafeInteger(maxSlicesPerDrain) || maxSlicesPerDrain < 1) {
+      !Number.isSafeInteger(maxSlicesPerDrain) || maxSlicesPerDrain < 1 ||
+      !Number.isSafeInteger(maxCommitsPerFrame) || maxCommitsPerFrame < 1 ||
+      !Number.isSafeInteger(traceLimit) || traceLimit < 0) {
     throw new RangeError('Invalid frame budget configuration');
   }
   const tasks = new Map();
+  const traces = [];
   let frame;
   let frameId = 0;
   let sequence = 0;
@@ -57,7 +63,7 @@ export function createFrameBudgetScheduler({
     metrics.beginFrame(timestamp, started - timestamp);
     frame = {
       id: ++frameId, deadline: timestamp + frameBudgetMs, spent: {}, ranInStage: {}, p95: new Map(),
-      optionalCancelled: false, indebted: enabled && started - timestamp >= frameBudgetMs,
+      commits: 0, optionalCancelled: false, indebted: enabled && started - timestamp >= frameBudgetMs,
     };
     observeAge(started);
     return frame.id;
@@ -138,9 +144,15 @@ export function createFrameBudgetScheduler({
   function rank(task, time) {
     if (memoryPressure && task.priority === 'dispose') return -2;
     if (task.priority === 'underfoot') return -1;
-    if (task.strictPriority) return ranks.get(task.priority);
+    const baseRank = ranks.get(task.priority);
     const age = Math.max(0, time - task.createdAt);
-    return Math.max(0, ranks.get(task.priority) - Math.floor(age / agingMs));
+    if (task.strictPriority) {
+      // Prevent far-view / background chunks from starving indefinitely during
+      // continuous movement, while keeping underfoot (-1) and explicit (0) first.
+      if (baseRank > 1 && age >= starvationMs) return 0.5;
+      return baseRank;
+    }
+    return Math.max(0, baseRank - Math.floor(age / agingMs));
   }
 
   function isUrgent(task, time) {
@@ -181,6 +193,7 @@ export function createFrameBudgetScheduler({
   function canAdmit(task, time, deadline, forceUrgent = false) {
     if (!frame.p95.has(task.kind)) frame.p95.set(task.kind, metrics.recentP95(task.kind));
     if (!enabled) return true;
+    if (task.kind === 'chunk-publish' && frame.commits >= maxCommitsPerFrame) return false;
     const urgent = isUrgent(task, time);
     if (frame.optionalCancelled) {
       return !frame.ranInStage[task.stage] && forceUrgent && urgent;
@@ -189,19 +202,29 @@ export function createFrameBudgetScheduler({
     // After one starved frame (or when explicitly forced), admit one urgent slice
     // even if rAF arrived late or earlier stages crossed the deadline.
     if (!frame.ranInStage[task.stage] && urgent && (time < deadline || forceUrgent)) return true;
-    return time + Math.max(frame.p95.get(task.kind), task.estimatedMs) <= deadline + timeToleranceMs;
+    const minEstimate = task.kind === 'chunk-publish' ? Math.max(task.estimatedMs, 1.5) : task.estimatedMs;
+    return time + Math.max(frame.p95.get(task.kind), minEstimate) <= deadline + timeToleranceMs;
+  }
+
+  function recordTrace(entry) {
+    if (traceLimit === 0) return;
+    traces.push(entry);
+    if (traces.length > traceLimit) traces.shift();
   }
 
   function drainBudget(stage = 'chunks', { forceUrgent = false, budgetMs = null } = {}) {
     const started = now();
     const hasBurstBudget = Number.isFinite(budgetMs) && budgetMs > 0;
-    const deadline = hasBurstBudget ? started + budgetMs : stageDeadline(stage, started);
     const allowStarvedUrgent = forceUrgent || (urgentStarvedFrames[stage] ?? 0) >= 1;
-    if (enabled && frame.optionalCancelled && !allowStarvedUrgent && !hasBurstBudget) {
+    if (enabled && frame.optionalCancelled && !allowStarvedUrgent) {
       if (hasPendingUrgent(stage, started)) {
         urgentStarvedFrames[stage] = (urgentStarvedFrames[stage] ?? 0) + 1;
       }
       return 0;
+    }
+    let deadline = hasBurstBudget ? started + budgetMs : stageDeadline(stage, started);
+    if (enabled && hasBurstBudget && frame.optionalCancelled) {
+      deadline = Math.min(deadline, Math.max(started, frame.deadline - limits.headroom));
     }
     observeAge(started);
     let slices = 0;
@@ -209,17 +232,20 @@ export function createFrameBudgetScheduler({
     try {
       while (slices < sliceCap) {
         const time = now();
-        if (hasBurstBudget && time >= deadline) break;
-        const task = nextTask(stage, time, deadline, allowStarvedUrgent || hasBurstBudget);
+        const allowUrgent = allowStarvedUrgent || (hasBurstBudget && !frame.ranInStage[stage] && !frame.optionalCancelled);
+        if (hasBurstBudget && time >= deadline && !allowUrgent) break;
+        const task = nextTask(stage, time, deadline, allowUrgent);
         if (!task) break;
         // Account for queue selection work before admitting the callback.
         const sliceStart = now();
-        if (hasBurstBudget ? sliceStart >= deadline : !canAdmit(task, sliceStart, deadline, allowStarvedUrgent)) {
+        if (!canAdmit(task, sliceStart, deadline, allowUrgent)) {
           frame.indebted = true;
           break;
         }
         let outcome;
         const sliceKind = task.kind;
+        const slicePriority = task.priority;
+        const queueAgeMs = Math.max(0, sliceStart - task.createdAt);
         frame.ranInStage[stage] = (frame.ranInStage[stage] ?? 0) + 1;
         try {
           outcome = task.step({
@@ -238,7 +264,18 @@ export function createFrameBudgetScheduler({
           else throw error;
         } finally {
           const elapsed = Math.max(0, now() - sliceStart);
+          if (sliceKind === 'chunk-publish') frame.commits++;
           if (stage === 'chunks') metrics.recordChunkSlice(sliceKind, elapsed);
+          recordTrace({
+            frameId: frame.id,
+            stage,
+            taskId: typeof task.id === 'object' && task.id !== null ? (task.id.key ?? String(task.id)) : String(task.id),
+            kind: sliceKind,
+            priority: slicePriority,
+            durationMs: elapsed,
+            queueAgeMs,
+            overBudget: sliceStart + elapsed > deadline + timeToleranceMs,
+          });
           // A slow slice updates this frame's admission immediately. The next
           // frame resumes using the rolling tail instead of a permanent maximum.
           frame.p95.set(sliceKind, Math.max(frame.p95.get(sliceKind), elapsed));
@@ -262,9 +299,12 @@ export function createFrameBudgetScheduler({
   return {
     beginFrame, runStage, enqueueTask, cancelTask, setTaskPriority, drainBudget, metrics,
     reserveRenderMs: () => renderReservation,
+    getRecentTraces: () => [...traces],
+    getLongSliceTraces: (thresholdMs = 8) => traces.filter(entry => entry.durationMs >= thresholdMs),
     get frameBudgetMs() { return frameBudgetMs; },
     setMemoryPressure: high => { memoryPressure = Boolean(high); },
     get frameId() { return frame?.id; },
+    get commitsThisFrame() { return frame?.commits ?? 0; },
     get optionalCancelled() { return frame?.optionalCancelled ?? false; },
     get degradation() { return degradation; },
     get pendingTasks() { return tasks.size; },

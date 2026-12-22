@@ -328,7 +328,7 @@ export function createThirdPersonRig(camera) {
 
     let horizontalOrbit = orbit * Math.cos(pitch);
     const baseEyeY = passage ? Math.min(y + effectiveEyeHeight, passageEyeY) : y + effectiveEyeHeight;
-    const desiredY = baseEyeY - Math.sin(pitch) * orbit;
+    let desiredY = baseEyeY - Math.sin(pitch) * orbit;
     let groundLift = 0;
     if (!passage && pitch > .12) {
       let ground = groundAt(x - fx * horizontalOrbit, z - fz * horizontalOrbit);
@@ -338,6 +338,33 @@ export function createThirdPersonRig(camera) {
           ground = groundAt(x - fx * horizontalOrbit, z - fz * horizontalOrbit);
         }
         if (Number.isFinite(ground)) groundLift = Math.max(0, ground + .8 - desiredY);
+      }
+    }
+    const meshes = occluders.filter(o => o.visible &&
+      (Array.isArray(o.material) ? o.material : [o.material]).some(m => m && !m.transparent && m.opacity > 0));
+    let underOverhead = false;
+    let overheadCeilingY = null;
+    if (!photo && !passage && meshes.length > 0) {
+      const overheadProbe = probePos.set(x, y + anchorHeight + 1.1, z);
+      let overheadCandidates = null;
+      for (let i = 0; i < meshes.length; i++) {
+        if (isPointNearMeshAabb(meshes[i], overheadProbe, 1.35)) {
+          (overheadCandidates ??= []).push(meshes[i]);
+        }
+      }
+      if (overheadCandidates) {
+        ray.set(anchor, probeDir.set(0, 1, 0));
+        ray.near = 0.05;
+        ray.far = 3.2;
+        const ceilHit = firstOpaqueHit(ray, overheadCandidates, { doubleSided: true });
+        if (ceilHit && ceilHit.point.y > y + 1.55) {
+          underOverhead = true;
+          overheadCeilingY = ceilHit.point.y;
+          const maxCamY = overheadCeilingY - 0.18;
+          if (desiredY + groundLift > maxCamY) {
+            desiredY = Math.max(y + 0.85, maxCamY - groundLift);
+          }
+        }
       }
     }
     desired.set(x - fx * horizontalOrbit, desiredY + groundLift, z - fz * horizontalOrbit);
@@ -353,8 +380,6 @@ export function createThirdPersonRig(camera) {
     const halfWidth = (halfHeight - padding) * camera.aspect + padding;
     const offsets = [[0, 0], [-halfWidth, -halfHeight], [halfWidth, -halfHeight],
       [-halfWidth, halfHeight], [halfWidth, halfHeight]];
-    const meshes = occluders.filter(o => o.visible &&
-      (Array.isArray(o.material) ? o.material : [o.material]).some(m => m && !m.transparent && m.opacity > 0));
     // Only immutable source snapshots participate. Transform, shape-buffer,
     // material, range and instance revisions remain exact inputs, not a timer
     // or rounded-position cache. Distance recovery is still integrated below.
@@ -403,7 +428,6 @@ export function createThirdPersonRig(camera) {
             hitCount++;
           }
           // 2) Short radial near-plane clearance probes around the camera position (up/down/left/right/back).
-          probePos.copy(anchor).addScaledVector(direction, limit);
           const radialFar = 0.22;
           const radialDirs = [
             probeDir.copy(up).clone(),
@@ -412,25 +436,26 @@ export function createThirdPersonRig(camera) {
             probeDir.copy(right).negate().clone(),
             probeDir.copy(direction).clone(),
           ];
-          let radialIntrusion = false;
-          for (let d = 0; d < radialDirs.length; d++) {
-            ray.set(probePos, radialDirs[d]);
-            ray.near = 0;
-            ray.far = radialFar;
-            const rHit = firstOpaqueHit(ray, dangerMeshes, { doubleSided: true });
-            if (rHit && rHit.distance < radialFar) {
-              radialIntrusion = true;
-              break;
+          for (let step = 0; step < 3; step++) {
+            probePos.copy(anchor).addScaledVector(direction, limit);
+            let radialIntrusion = false;
+            for (let d = 0; d < radialDirs.length; d++) {
+              ray.set(probePos, radialDirs[d]);
+              ray.near = 0;
+              ray.far = radialFar;
+              const rHit = firstOpaqueHit(ray, dangerMeshes, { doubleSided: true });
+              if (rHit && rHit.distance < radialFar) {
+                radialIntrusion = true;
+                break;
+              }
             }
-          }
-          if (radialIntrusion) {
+            if (!radialIntrusion) break;
             // Pull back toward anchor until clear or reaching tight safe-close threshold.
             const tightened = Math.max(passage ? 0 : 0.05, limit - 0.28);
-            if (tightened < limit) {
-              limit = tightened;
-              nearClipProtected = true;
-              hitCount++;
-            }
+            if (tightened >= limit) break;
+            limit = tightened;
+            nearClipProtected = true;
+            hitCount++;
           }
         }
       }
@@ -494,7 +519,7 @@ export function createThirdPersonRig(camera) {
     camera.lookAt(target);
     evidence = { orbitMeters: orbit, idealDistance, solvedDistance,
       blocked, hideAvatar: distance < 1.05 || safeCloseView, hitRays: hitCount, candidateMeshes: meshes.length, rayCount: 5, performedRayCount:queryReused?0:5,queryReused:Boolean(queryReused),
-      nearClipProtected, safeCloseView, cacheCleared,
+      nearClipProtected, safeCloseView, cacheCleared, underOverhead, overheadCeilingY,
       ...(feel ? { livingFeel: feel } : {}) };
     return evidence;
   }

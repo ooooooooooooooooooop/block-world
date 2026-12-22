@@ -262,13 +262,14 @@ test('WP-F: active delivery keeps 3D target marker alive (including with directi
   });
   const get = id => doc.getElementById(id);
 
-  // Offer cards include WP-A pricingMeta badges
+  // Offer cards include WP-A pricingMeta badges without internal jargon
   hud.update({ ...walkRoute.pickup, yaw: 0 });
   const offersHtml = get('delivery-offers').innerHTML;
   assert.match(offersHtml, /data-pricing-status="verified-1to1"/);
   assert.match(offersHtml, /1:1 跑腿价/);
   assert.match(offersHtml, /data-pricing-status="pending-tariff-review"/);
-  assert.match(offersHtml, /挂牌待核/);
+  assert.match(offersHtml, /需载具 · 跨街专送/);
+  assert.doesNotMatch(offersHtml, /挂牌待核/);
 
   // Active delivery emits waypoint then dropoff 3D markers even when direction is hidden
   delivery = {
@@ -406,14 +407,16 @@ test('WP-F: taxi sheet never promises 可呼叫 on unknown quote or insufficient
   });
   const zeroPill = zeroSheet.queryAll(n => n.className.includes('v7-mobility-pill'))[0];
   const zeroBtn = zeroSheet.queryAll(n => n.dataset?.mobilityAction === 'request')[0];
+  const zeroAllText = zeroSheet.queryAll(() => true).map(n => n.textContent).join(' ');
   assert.equal(zeroPill.dataset.status, 'insufficient-balance');
-  assert.equal(zeroPill.textContent, '余额不足（差 ¥8）');
-  assert.equal(zeroBtn.textContent, '余额不足（差 ¥8）');
+  assert.equal(zeroPill.textContent, '余额不足');
+  assert.equal(zeroBtn.textContent, '余额不足');
+  assert.equal((zeroAllText.match(/差 ¥8/g) ?? []).length, 1, 'taxi deficit should be shown exactly once');
   assert.equal(zeroBtn.disabled, true);
   zeroBtn.onclick?.();
   assert.equal(calls, 0);
 
-  // 3) Short by 1 yuan (balance 7, startFare 8) -> 余额不足（差 ¥1）, disabled
+  // 3) Short by 1 yuan (balance 7, startFare 8) -> deficit shown once, disabled
   const short1Sheet = buildTaxiSheet(doc, {
     quote: { startFare: 8 },
     state: { status: 'idle', tierLabel: '经济快车' },
@@ -423,8 +426,10 @@ test('WP-F: taxi sheet never promises 可呼叫 on unknown quote or insufficient
   });
   const short1Pill = short1Sheet.queryAll(n => n.className.includes('v7-mobility-pill'))[0];
   const short1Btn = short1Sheet.queryAll(n => n.dataset?.mobilityAction === 'request')[0];
-  assert.equal(short1Pill.textContent, '余额不足（差 ¥1）');
-  assert.equal(short1Btn.textContent, '余额不足（差 ¥1）');
+  const short1AllText = short1Sheet.queryAll(() => true).map(n => n.textContent).join(' ');
+  assert.equal(short1Pill.textContent, '余额不足');
+  assert.equal(short1Btn.textContent, '余额不足');
+  assert.equal((short1AllText.match(/差 ¥1/g) ?? []).length, 1, 'taxi deficit should be shown exactly once');
   assert.equal(short1Btn.disabled, true);
   short1Btn.onclick?.();
   assert.equal(calls, 0);

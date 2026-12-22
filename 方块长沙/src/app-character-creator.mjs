@@ -41,6 +41,18 @@ const pickerTools = {pen: '铅笔', eraser: '橡皮', picker: '吸管', fill: '�
 const actionNames = {idle: '站立', walk: '步行', run: '轻跑', wave: '挥手'};
 const actionOrder = Object.keys(actionNames);
 const names = ['湘江晚风', '橘洲听雨', '坡子街食客', '五一漫步者', '岳麓青衫'];
+const topSilhouettes = [
+  {id: 'crewneck', clipPath: 'polygon(30% 12%,42% 24%,58% 24%,70% 12%,98% 30%,90% 58%,74% 52%,74% 96%,26% 96%,26% 52%,10% 58%,2% 30%)', background: 'linear-gradient(135deg,#5a94bc 0%,#497fa5 100%)'},
+  {id: 'baseball-jacket', clipPath: 'polygon(30% 10%,44% 22%,56% 22%,70% 10%,98% 28%,96% 86%,78% 86%,76% 96%,24% 96%,22% 86%,4% 86%,2% 28%)', background: 'linear-gradient(90deg,#e4d9c8 0 24%,#4d6f9e 24% 48%,#f1e7d5 48% 52%,#4d6f9e 52% 76%,#e4d9c8 76% 100%)'},
+  {id: 'fishing-vest', clipPath: 'polygon(26% 8%,40% 8%,50% 42%,60% 8%,74% 8%,82% 32%,80% 96%,20% 96%,18% 32%)', background: 'linear-gradient(180deg,#7b8b68 0 58%,#596848 58% 72%,#7b8b68 72% 100%)'},
+  {id: 'cycling-jersey', clipPath: 'polygon(33% 8%,45% 18%,55% 18%,67% 8%,96% 24%,88% 52%,73% 46%,71% 96%,29% 96%,27% 46%,12% 52%,4% 24%)', background: 'linear-gradient(180deg,#4ea39d 0 38%,#f3e6bd 38% 56%,#3d8280 56% 100%)'},
+  {id: 'stand-collar', clipPath: 'polygon(34% 2%,66% 2%,72% 14%,98% 30%,95% 88%,76% 88%,76% 96%,24% 96%,24% 88%,5% 88%,2% 30%,28% 14%)', background: 'linear-gradient(90deg,#526a82 0 47%,#e9dec0 47% 53%,#526a82 53% 100%)'},
+  {id: 'hoodie', clipPath: 'polygon(32% 0%,68% 0%,74% 16%,99% 32%,96% 88%,78% 88%,78% 96%,22% 96%,22% 88%,4% 88%,1% 32%,26% 16%)', background: 'linear-gradient(180deg,#7a8fa6 0 22%,#597997 22% 66%,#445f7a 66% 84%,#597997 84% 100%)'},
+  {id: 'plaid-shirt', clipPath: 'polygon(28% 6%,44% 22%,56% 22%,72% 6%,98% 28%,94% 84%,76% 84%,76% 96%,24% 96%,24% 84%,6% 84%,2% 28%)', background: 'repeating-linear-gradient(0deg,rgba(255,255,255,.22) 0 2px,transparent 2px 6px),repeating-linear-gradient(90deg,rgba(35,45,60,.32) 0 2px,transparent 2px 6px),#a85c62'},
+  {id: 'apron', clipPath: 'polygon(32% 4%,40% 4%,40% 24%,60% 24%,60% 4%,68% 4%,70% 44%,92% 48%,92% 58%,74% 58%,78% 98%,22% 98%,26% 58%,8% 58%,8% 48%,30% 44%)', background: 'linear-gradient(180deg,#8d6e54 0 54%,#e8dbc2 54% 72%,#8d6e54 72% 100%)'},
+  {id: 'striped-knit', clipPath: 'polygon(30% 10%,43% 22%,57% 22%,70% 10%,98% 28%,94% 88%,76% 88%,76% 96%,24% 96%,24% 88%,6% 88%,2% 28%)', background: 'repeating-linear-gradient(180deg,#d8ccb8 0 3px,#536d85 3px 7px)'},
+  {id: 'windbreaker', clipPath: 'polygon(30% 6%,44% 18%,56% 18%,70% 6%,98% 26%,96% 86%,80% 86%,84% 98%,16% 98%,20% 86%,4% 86%,2% 26%)', background: 'linear-gradient(115deg,#4f7996 0 48%,#c98562 48% 100%)'},
+];
 const tabSlot = {body: 'skin', features: 'iris', hair: 'hair'};
 const wardrobe = {shirt: ['上衣', ['top']], trim: ['饰边', ['glasses', 'earrings']],
   bottoms: ['下装', ['bottoms']], shoes: ['鞋', ['shoes']], hat: ['帽', ['hat']], bag: ['包', ['backpack']]};
@@ -114,10 +126,29 @@ export function bindCharacterCreator({document, getAppearance, onConfirm, isNewS
     return element('h3', parent, caption);
   }
 
-  function icon(parent, glyph, caption, action, id) {
+  function icon(parent, glyph, caption, action, id, visibleLabel) {
     const node = button(parent, null, action, id);
-    node.textContent = glyph;
     node.className = 'workshop-icon';
+    if (visibleLabel) {
+      const glyphSpan = element('span', node);
+      glyphSpan.className = 'workshop-icon-glyph';
+      glyphSpan.textContent = glyph;
+      glyphSpan.setAttribute('aria-hidden', 'true');
+      const textSpan = element('span', node, visibleLabel);
+      textSpan.className = 'workshop-icon-label';
+      node.style.display = 'inline-flex';
+      node.style.alignItems = 'center';
+      node.style.justifyContent = 'center';
+      node.style.gap = '4px';
+      node.style.width = 'auto';
+      node.style.padding = '0 10px';
+      node.style.borderRadius = '999px';
+      node.style.fontSize = '13px';
+      node.style.whiteSpace = 'nowrap';
+      node.setAttribute('data-labeled-icon', 'true');
+    } else {
+      node.textContent = glyph;
+    }
     label(node, caption);
     label(node, caption, 'title');
     return node;
@@ -164,10 +195,10 @@ export function bindCharacterCreator({document, getAppearance, onConfirm, isNewS
     historyControls.push({undo, redo});
   }
 
-  icon(header, '🎲', '随机造型', randomizeLook, 'character-random');
-  const undo = icon(header, '↩', '撤销', () => travelHistory('undo'), 'character-undo');
+  icon(header, '🎲', '随机造型', randomizeLook, 'character-random', '随机');
+  const undo = icon(header, '↩', '撤销', () => travelHistory('undo'), 'character-undo', '撤销');
   historyControls.push({undo});
-  const actionButton = icon(header, '▶', '切换动作', cycleAction, 'character-action');
+  const actionButton = icon(header, '▶', '切换动作', cycleAction, 'character-action', '动作');
 
   function randomizeLook() {
     if (!session) return;
@@ -247,6 +278,12 @@ export function bindCharacterCreator({document, getAppearance, onConfirm, isNewS
           thumb.className = 'workshop-sample ' + (field === 'hairStyle' ? 'sample-hair' : 'sample-shirt');
           thumb.setAttribute('aria-hidden', 'true');
           thumb.style.setProperty('--variant', String(index));
+          if (field === 'top') {
+            const silhouette = topSilhouettes[index] ?? topSilhouettes[0];
+            thumb.setAttribute('data-top-silhouette', silhouette.id);
+            thumb.style.clipPath = silhouette.clipPath;
+            thumb.style.background = silhouette.background;
+          }
         }
         element('span', card, name);
         cardControls.push({field, index, card});
@@ -345,6 +382,13 @@ export function bindCharacterCreator({document, getAppearance, onConfirm, isNewS
     const locked = session.isLocked(activeSlot);
     colorTitle.textContent = t(slotNames[activeSlot]);
     colorTitle.className = locked ? 'is-locked' : '';
+    colorTitle.style.position = 'static';
+    colorTitle.style.width = 'auto';
+    colorTitle.style.height = 'auto';
+    colorTitle.style.overflow = 'visible';
+    colorTitle.style.clipPath = 'none';
+    colorTitle.setAttribute('data-visible-label', 'true');
+    dots.setAttribute('aria-label', t(slotNames[activeSlot]));
     const [field, values] = colorPalette(activeSlot);
     if (activeSlot === 'skin') {
       const visibleCount = values.length + (customButton.hidden ? 0 : 1);
@@ -508,9 +552,12 @@ export function bindCharacterCreator({document, getAppearance, onConfirm, isNewS
   }
 
   function syncAction() {
-    const caption = t('切换动作') + ' · ' + t(actionNames[session.preview.action]);
+    const actionLabel = t(actionNames[session.preview.action]);
+    const caption = t('切换动作') + ' · ' + actionLabel;
     actionButton.setAttribute('aria-label', caption);
     actionButton.title = caption;
+    const textSpan = actionButton.children?.[1];
+    if (textSpan) textSpan.textContent = actionLabel;
   }
 
   function cycleAction() {

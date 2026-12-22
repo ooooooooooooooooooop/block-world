@@ -294,8 +294,10 @@ export function applyCharacterV2Decorations(root, look) {
     piece(torso,bagCloth,.025,.287,.018,0,1.213,.251,'backpack');
   }
   if (look.backpack === 1 || look.backpack === 3) for (const side of [-1,1]) {
-    piece(torso,bagTrim,.027,.302,.018,side*.116,1.245,-.123,'backpack-strap').rotation.z=side*.09;
-    piece(torso,bagTrim,.028,.030,.265,side*.116,1.418,.008,'backpack-strap');
+    piece(torso,bagTrim,.026,.360,.018,side*.146,1.244,-.123,'backpack-strap');
+    piece(torso,bagTrim,.028,.026,.265,side*.146,1.424,.008,'backpack-strap');
+    piece(torso,bagTrim,.052,.028,.018,side*.160,1.068,-.123,'backpack-strap');
+    piece(torso,bagTrim,.024,.028,.265,side*.182,1.068,.008,'backpack-strap');
   }
   // Keep each named base mesh in its original rig. Its own geometry and the
   // added pieces share one draw and shadow submission on that rigid joint.

@@ -242,3 +242,28 @@ test('snapshotCameraOccludersSteps yields incrementally and matches sync snapsho
   for(let k=0;k<22;k++)assert.equal(stepped[i].block[stepped[i].offset+k],sync[i].block[sync[i].offset+k]);
  }
 });
+
+test('R10-B: bridge underside and Jiangge corridor overhead cap keeps camera below ceiling and avatar visible',()=>{
+ const {camera,rig}=setup();
+ // Simulate a 2.75m-high bridge underside / corridor roof spanning directly over the player.
+ const roof=new THREE.Mesh(new THREE.BoxGeometry(12,0.3,12),new THREE.MeshBasicMaterial());
+ roof.position.set(0,2.9,0); // bottom face at y = 2.75
+ roof.updateWorldMatrix(true,true);
+ const e=rig.update({...pose,pitch:-0.45,dt:0,occluders:[roof]});
+ assert.equal(e.underOverhead,true);
+ assert.ok(e.overheadCeilingY!=null && e.overheadCeilingY<2.8);
+ assert.ok(camera.position.y<2.75,'camera must stay below bridge/corridor underside');
+ assert.equal(e.hideAvatar,false,'character should remain visible under a 2.75m corridor/bridge');
+});
+
+test('R10-B: iterative radial near-plane clearance pulls camera clear of thick bus hull without clipping',()=>{
+ const {camera,rig}=setup();
+ // Thick bus body positioned just behind the player along +Z.
+ const bus=new THREE.Mesh(new THREE.BoxGeometry(2.6,3.2,8.0),new THREE.MeshBasicMaterial());
+ bus.position.set(0,1.6,5.8); // front face at z = 1.8
+ bus.updateWorldMatrix(true,true);
+ const e=rig.update({...pose,dt:0,occluders:[bus]});
+ assert.equal(e.blocked,true);
+ assert.ok(camera.position.z<1.7,'camera must stay strictly in front of the bus hull');
+ assert.ok(e.solvedDistance>=0.05);
+});

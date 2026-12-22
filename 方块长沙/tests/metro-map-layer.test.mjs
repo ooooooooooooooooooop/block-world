@@ -7,7 +7,9 @@ test('the six source points aggregate when zoomed out, then split at their CSS-p
   const transform=scale=>(x,z)=>[(x+3000)*scale+20,(z-80)*scale+20];
   const dimensions={width:400,height:200};
   const far=layoutMetroMarkers(SURFACE_METRO_EXITS,{...dimensions,project:transform(.03)});
-  assert.deepEqual(far.map(m=>[m.label,m.exitIds]),[['M×6',['1','2','4','5','7','8']]]);
+  assert.deepEqual(far.map(m=>[m.label,m.exitIds]),[['6 个地铁口',['1','2','4','5','7','8']]]);
+  const farEn=layoutMetroMarkers(SURFACE_METRO_EXITS,{...dimensions,project:transform(.03),locale:'en'});
+  assert.deepEqual(farEn.map(m=>[m.label,m.exitIds]),[['6 metro exits',['1','2','4','5','7','8']]]);
   const near=layoutMetroMarkers(SURFACE_METRO_EXITS,{...dimensions,project:transform(1)});
   assert.equal(near.length,6);
   for(const marker of near){

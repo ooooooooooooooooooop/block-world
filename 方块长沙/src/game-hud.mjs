@@ -301,9 +301,12 @@ export function streetPlayControls(state){
     else{
       const isTeaCounterVenue=Boolean(venue?.kind==='tea'||venue?.archetypeId==='shop-milktea-bar');
       if(station){
+        const isLobbyStation=station.id==='concierge'||station.id==='directory';
         const serviceLabel=station.id==='pickup'
           ? t('取餐')
-          : (isTeaCounterVenue?localizedPack('点单','Order'):t('柜台服务'));
+          : isLobbyStation
+            ? localizedPack('前台指引','Lobby Directory')
+            : (isTeaCounterVenue?localizedPack('点单','Order'):t('柜台服务'));
         add('venue-service',serviceLabel,{key:true,value:station.id});
       }
       if(atExit)add('venue-exit',t('出门'),{key:!station});
@@ -542,13 +545,24 @@ export function driverJobLine(job,position){
   return `${instruction} · ${t(label)} ${Math.round(distance)} m`;
 }
 
+const ACTIVE_PHONE_BINDINGS = new WeakMap();
+
 function bindPhone(listeners, refreshDelivery) {
   const shell = $('smartphone-shell');
   if (typeof shell?.showModal !== 'function') return;
+  ACTIVE_PHONE_BINDINGS.get(shell)?.abort();
+  const phoneController = new AbortController();
+  ACTIVE_PHONE_BINDINGS.set(shell, phoneController);
+  listeners?.signal?.addEventListener?.('abort', () => {
+    if (ACTIVE_PHONE_BINDINGS.get(shell) === phoneController) {
+      ACTIVE_PHONE_BINDINGS.delete(shell);
+    }
+    phoneController.abort();
+  }, { once: true });
   const toggle = $('phone-toggle'), home = $('phone-home'), view = $('phone-app-view');
   const title = $('phone-app-title'), content = $('phone-app-content'), board = $('delivery-board');
   const deliveryParent = board.parentElement, deliveryNext = board.nextElementSibling;
-  const options = {signal:listeners.signal};
+  const options = {signal:phoneController.signal};
 
   function placePhoneDelivery(target) {
     if (target) target.replaceChildren(board);
@@ -569,7 +583,7 @@ function bindPhone(listeners, refreshDelivery) {
   toggle.addEventListener('pointerdown', () => { pointerOnToggle = true; }, options);
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
     window.addEventListener('keydown', event => {
-      if (event.code === 'KeyU' && !shell.open && !event.ctrlKey && !event.altKey && !event.metaKey && !event.isComposing) {
+      if (event.code === 'KeyU' && !event.repeat && !shell.open && !event.ctrlKey && !event.altKey && !event.metaKey && !event.isComposing) {
         lastShortcutOpenAt = Date.now();
       }
     }, { ...options, capture: true });
@@ -1201,34 +1215,70 @@ function formatCompactDistance(m) {
   return m < 1000 ? `${Math.round(m)}m` : `${(m / 1000).toFixed(1)}km`;
 }
 
-export function deliveryHudTarget(state, run, route) {
+function resolveDeliveryRouteRemainingMeters(travel, { routeId, runId = null, pointId = null, kind = null, remainingMeters = null } = {}) {
+  if (Number.isFinite(remainingMeters) && remainingMeters >= 0) return remainingMeters;
+  if (!travel || typeof travel !== 'object') return null;
+  if (!Number.isFinite(travel.remainingMeters) || travel.remainingMeters < 0) return null;
+  const targetId = typeof travel.targetId === 'string' && travel.targetId.trim() ? travel.targetId.trim() : null;
+  if (targetId) {
+    const candidates = new Set([
+      routeId,
+      `delivery:${routeId}`,
+      kind ? `delivery:${routeId}:${kind}` : null,
+      pointId ? `delivery:${routeId}:${pointId}` : null,
+      runId ? `delivery:${runId}` : null,
+      runId,
+    ].filter(Boolean));
+    return candidates.has(targetId) ? travel.remainingMeters : null;
+  }
+  if (travel.routeId && travel.routeId === routeId) return travel.remainingMeters;
+  return null;
+}
+
+export function deliveryHudTarget(state, run, route, options = {}) {
   if (run?.status !== 'active' || route?.routeId !== run.routeId) return null;
   const point = route.checkpoints[run.nextCheckpoint] ?? route.checkpoints.at(-1);
   if (!point || !Number.isFinite(state?.x) || !Number.isFinite(state?.z)) return null;
-  const {label, distance} = bearingTo(state, point);
+  const {label, distance: straightDistance} = bearingTo(state, point);
+  const destination = route.checkpoints.at(-1);
+  const isDropoff = point === destination;
+  const routeRemainingMeters = resolveDeliveryRouteRemainingMeters(options?.travel, {
+    routeId: route.routeId,
+    runId: run.runId,
+    pointId: point.id,
+    kind: isDropoff ? 'dropoff' : 'waypoint',
+    remainingMeters: options?.remainingMeters,
+  });
+  const hasRouteRemaining = Number.isFinite(routeRemainingMeters);
+  const distance = hasRouteRemaining ? routeRemainingMeters : straightDistance;
+  const distanceSource = hasRouteRemaining ? 'route' : 'straight';
   const dx = point.x - state.x;
   const dz = point.z - state.z;
-  const nearTarget = Number.isFinite(distance) && distance < NEAR_DIRECTION_DEADZONE_M;
+  const nearTarget = Number.isFinite(straightDistance) && straightDistance < NEAR_DIRECTION_DEADZONE_M;
   const hasRelative = !nearTarget && Number.isFinite(state?.yaw) && Math.hypot(dx, dz) > 1e-6;
   const relativeDirection = hasRelative ? classifyPickupRelativeDirection(dx, dz, state.yaw) : '';
   const relativeText = relativeDirection
     ? pickupLocaleText(relativeDirection, RELATIVE_DIRECTION_EN[relativeDirection] ?? relativeDirection)
     : '';
-  const destination = route.checkpoints.at(-1);
-  const isDropoff = point === destination;
   const routeName = t(route.name);
   const name = isDropoff ? message`${routeName}交货点` : message`${routeName}途经点`;
   const stageTag = nearTarget
     ? (isDropoff ? pickupLocaleText('已到交货点', 'At drop-off') : pickupLocaleText('已到途经点', 'At waypoint'))
     : (isDropoff ? pickupLocaleText('交货', 'Drop-off') : pickupLocaleText('途经', 'Waypoint'));
+  const distDisplay = hasRouteRemaining
+    ? pickupLocaleText(`路线剩余 ${formatCompactDistance(distance)}`, `Route ${formatCompactDistance(distance)}`)
+    : formatCompactDistance(distance);
   const primaryLine = nearTarget
-    ? [stageTag, formatCompactDistance(distance)].filter(Boolean).join(' · ')
-    : [stageTag, relativeText, t(label), formatCompactDistance(distance)].filter(Boolean).join(' · ');
+    ? [stageTag, formatCompactDistance(straightDistance)].filter(Boolean).join(' · ')
+    : [stageTag, relativeText, t(label), distDisplay].filter(Boolean).join(' · ');
   const secondaryLine = name;
   return {
     point,
     destination,
     distance,
+    straightDistance,
+    remainingMeters: hasRouteRemaining ? routeRemainingMeters : null,
+    distanceSource,
     label,
     relativeDirection,
     isDropoff,
@@ -1236,8 +1286,10 @@ export function deliveryHudTarget(state, run, route) {
     primaryLine,
     secondaryLine,
     line: nearTarget
-      ? `${name} · ${pickupLocaleText('已到达附近', 'Nearby')} · ${formatDistance(distance)}`
-      : `${name} · ${t(label)} · ${formatDistance(distance)}`,
+      ? `${name} · ${pickupLocaleText('已到达附近', 'Nearby')} · ${formatDistance(straightDistance)}`
+      : hasRouteRemaining
+        ? `${name} · ${t(label)} · ${pickupLocaleText(`路线剩余 ${formatDistance(distance)}`, `Route ${formatDistance(distance)}`)}`
+        : `${name} · ${t(label)} · ${formatDistance(distance)}`,
   };
 }
 
@@ -1293,10 +1345,19 @@ function pickupLocaleText(zh, en) {
 export function deliveryPickupTarget(state, route, options = {}) {
   const point = route?.pickup;
   if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.z) || !Number.isFinite(state?.x) || !Number.isFinite(state?.z)) return null;
-  const {label, distance} = bearingTo(state, point);
+  const {label, distance: straightDistance} = bearingTo(state, point);
+  const routeRemainingMeters = resolveDeliveryRouteRemainingMeters(options?.travel, {
+    routeId: route.routeId,
+    pointId: point.id ?? 'pickup',
+    kind: 'pickup',
+    remainingMeters: options?.remainingMeters,
+  });
+  const hasRouteRemaining = Number.isFinite(routeRemainingMeters);
+  const distance = hasRouteRemaining ? routeRemainingMeters : straightDistance;
+  const distanceSource = hasRouteRemaining ? 'route' : 'straight';
   const dx = point.x - state.x;
   const dz = point.z - state.z;
-  const nearTarget = Number.isFinite(distance) && distance < NEAR_DIRECTION_DEADZONE_M;
+  const nearTarget = Number.isFinite(straightDistance) && straightDistance < NEAR_DIRECTION_DEADZONE_M;
   const hasRelative = !nearTarget && Number.isFinite(state?.yaw) && Math.hypot(dx, dz) > 1e-6;
   const relativeDirection = hasRelative ? classifyPickupRelativeDirection(dx, dz, state.yaw) : '';
   const relativeText = relativeDirection
@@ -1316,13 +1377,17 @@ export function deliveryPickupTarget(state, route, options = {}) {
   const routeName = t(route.name);
   const titlePart = pickupLocaleText(`${routeName}取货点`, `${routeName} pickup`);
   const groundTag = isGroundPickup ? pickupLocaleText('地面取货', 'Street-level pickup') : '';
-  const distancePart = pickupLocaleText(`直线 ${formatDistance(distance)}`, `Straight ${formatDistance(distance)}`);
-  const shortDist = formatCompactDistance(distance);
+  const distancePart = hasRouteRemaining
+    ? pickupLocaleText(`距取货点（路线）${formatDistance(distance)}`, `To pickup (route) ${formatDistance(distance)}`)
+    : pickupLocaleText(`距取货点（直线）${formatDistance(distance)}`, `To pickup (straight) ${formatDistance(distance)}`);
+  const shortDist = hasRouteRemaining
+    ? pickupLocaleText(`路线 ${formatCompactDistance(distance)}`, `Route ${formatCompactDistance(distance)}`)
+    : formatCompactDistance(distance);
   const compassText = t(label);
   const primaryLine = level
     ? [pickupLocaleText('请回地面', 'Return to street'), relativeText || compassText, shortDist].filter(Boolean).join(' · ')
     : nearTarget
-      ? [pickupLocaleText('已到取货点', 'At pickup'), shortDist].filter(Boolean).join(' · ')
+      ? [pickupLocaleText('已到取货点', 'At pickup'), formatCompactDistance(straightDistance)].filter(Boolean).join(' · ')
       : [
           isGroundPickup ? pickupLocaleText('地面取货', 'Street pickup') : pickupLocaleText('取货', 'Pickup'),
           relativeText,
@@ -1335,6 +1400,9 @@ export function deliveryPickupTarget(state, route, options = {}) {
     point,
     destination: point,
     distance,
+    straightDistance,
+    remainingMeters: hasRouteRemaining ? routeRemainingMeters : null,
+    distanceSource,
     label,
     relativeDirection,
     nearTarget,
@@ -1582,18 +1650,23 @@ function formatOfferPricingBadge(offer) {
   if (!pricing) return null;
   const isVerified = pricing.pricingStatus === 'verified-1to1';
   const label = getLocale() === 'en'
-    ? (isVerified ? 'Walk/Bike · 1:1 local rate' : 'Vehicle · Tariff review')
-    : (isVerified ? '步行/骑行 · 1:1 跑腿价' : '需载具 · 挂牌待核');
+    ? (isVerified ? 'Walk/Bike · 1:1 local rate' : 'Vehicle · Express cargo')
+    : (isVerified ? '步行/骑行 · 1:1 跑腿价' : '需载具 · 跨街专送');
   const title = getLocale() === 'en'
-    ? (isVerified ? 'Zero-cost walk/bike short delivery priced 1:1 with Changsha street rates.' : 'Vehicle-required long-distance route; legacy high fare flagged for tariff review.')
-    : (pricing.pricingBasis || pricing.tariffNote || label);
+    ? (isVerified
+      ? 'Zero-cost walk/bike short delivery priced 1:1 with Changsha street rates.'
+      : 'Vehicle-required long-distance express route for multi-item cargo (not standard single-meal rate).')
+    : (isVerified
+      ? (pricing.tariffNote || '1:1 现实长沙近距跑腿价（4–12 元档）')
+      : (pricing.tariffNote || '需单车或载具跨街配送多件货品，报价高于普通单份外卖。'));
   return { status: pricing.pricingStatus || 'unknown', label, title };
 }
 
 export function createRideHud({
   doc = globalThis.document, getDeliveryState = () => null, onDeliveryAction = () => {},
   getRideChallenge = () => null, onRideChallengeAction = () => {},
-  getPlayerLocation = () => null, onPickupMarkerChange = () => {}, onDeliveryMarkerChange = () => {},
+  getPlayerLocation = () => null, getTravelState = () => null,
+  onPickupMarkerChange = () => {}, onDeliveryMarkerChange = () => {},
 } = {}) {
   const listeners = new AbortController();
   const el = id => doc?.getElementById(id);
@@ -1942,10 +2015,11 @@ export function createRideHud({
     visible(el('delivery-details'), insidePhone || expanded || handoffPanelVisible);
     attribute(toggle, 'aria-expanded', String(insidePhone || expanded || handoffPanelVisible));
     const playerLocation = locatedRoute && !active && state ? getPlayerLocation(state) : null;
-    const activeTarget = active ? deliveryHudTarget(state, run, route) : null;
+    const travel = getTravelState(state);
+    const activeTarget = active ? deliveryHudTarget(state, run, route, { travel }) : null;
     const target = active && !directionHidden
       ? activeTarget
-      : (locatedRoute && !directionHidden ? deliveryPickupTarget(state, locatedRoute, { location: playerLocation }) : null);
+      : (locatedRoute && !directionHidden ? deliveryPickupTarget(state, locatedRoute, { location: playerLocation, travel }) : null);
     syncPickupMarker(!active && !directionHidden ? locatedRoute : null, !active ? target : null);
     if (active && route) {
       const markerPoint = activeTarget?.point ?? route.checkpoints?.[run.nextCheckpoint] ?? route.checkpoints?.at(-1) ?? null;
@@ -2041,7 +2115,7 @@ export function createRideHud({
       const isFar = !isLoading && offer.canPickup === false;
       const busy = Boolean(pendingDeliveryRoute) || isLoading;
       const hasDist = Number.isFinite(offer.pickupDistance);
-      const distBadge = hasDist ? `<span class="delivery-offer-dist">${escape(message`距 ${formatDistance(offer.pickupDistance)}`)}</span>` : '';
+      const distBadge = hasDist ? `<span class="delivery-offer-dist">${escape(pickupLocaleText(`距取货点 ${formatDistance(offer.pickupDistance)}`, `Pickup ${formatDistance(offer.pickupDistance)}`))}</span>` : '';
       const pricing = formatOfferPricingBadge(offer);
       const pricingBadge = pricing
         ? `<span class="delivery-offer-pricing" data-pricing-status="${escape(pricing.status)}" title="${escape(pricing.title)}">${escape(pricing.label)}</span>`
@@ -2054,9 +2128,10 @@ export function createRideHud({
         : isFar ? ' data-delivery-pickup="far"'
         : offer.canPickup === true ? ' data-delivery-pickup="ready"'
         : '';
+      const routeLengthLabel = pickupLocaleText(`配送全程 ${formatDistance(offer.length)}`, `Route ${formatDistance(offer.length)}`);
       return `<button type="button" class="delivery-offer-card" data-delivery-route="${escape(offer.routeId)}"${pickupAttr}${isPending || isLoading ? ' aria-busy="true"' : ''}${busy ? ' disabled' : ''}>`
         + `<span class="delivery-offer-head"><span class="delivery-offer-title">${escape(t(offer.name))}</span><span class="delivery-offer-reward">¥${escape(offer.reward)}</span></span>`
-        + `<span class="delivery-offer-meta"><span class="delivery-offer-action">${escape(actionLabel)}</span><span class="delivery-offer-length">${escape(formatDistance(offer.length))}</span>${distBadge}${pricingBadge}</span>`
+        + `<span class="delivery-offer-meta"><span class="delivery-offer-action">${escape(actionLabel)}</span><span class="delivery-offer-length">${escape(routeLengthLabel)}</span>${distBadge}${pricingBadge}</span>`
         + `</button>`;
     }).join('') || (insidePhone ? html`<p>附近暂无可接配送单</p>` : '')) : '';
     if (offers && offerMarkup !== lastOffers) {
@@ -2788,7 +2863,7 @@ function drawMinimapNextTurn(c, x, y, headingRad) {
   c.restore();
 }
 
-export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,onPostcard=()=>{},narratives=null,narrativesEn=null,audioGuides=null,audioGuidesV2=null,audioGuidesEn=null,pack6Art:initialPack6Art=null,onGuide=()=>{},onVoiceClip=()=>{},getGuideState=()=>({status:'idle'}),getRoute=()=>null,getTrail=()=>null,getDeliveryState,onDeliveryAction,getRideChallenge,onRideChallengeAction,audio=null,audioStorage=undefined}) {
+export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,onPostcard=()=>{},narratives=null,narrativesEn=null,audioGuides=null,audioGuidesV2=null,audioGuidesEn=null,pack6Art:initialPack6Art=null,onGuide=()=>{},onVoiceClip=()=>{},getGuideState=()=>({status:'idle'}),getRoute=()=>null,getTrail=()=>null,getTravelState,getDeliveryState,onDeliveryAction,getRideChallenge,onRideChallengeAction,audio=null,audioStorage=undefined}) {
   let signature='',statsSignature='',poiVisuals=null,pack6Art=initialPack6Art,lastTime='day';
   let buildingPlateSignature=null,buildingPlateMounted=false,buildingPlateNode=null;
   const selectedChapters=new Map();
@@ -2799,6 +2874,9 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
     getRideChallenge,
     onRideChallengeAction,
     getPlayerLocation: state => world?.getWuyiLocationAt?.(state) ?? world?.debug?.getWuyiLocationAt?.(state) ?? null,
+    getTravelState: typeof getTravelState === 'function'
+      ? getTravelState
+      : () => world?.getTravelState?.() ?? null,
     onPickupMarkerChange: target => {
       if (!world) return;
       if (target) world.setDeliveryPickupMarker?.(target);

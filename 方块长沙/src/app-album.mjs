@@ -9,6 +9,20 @@ import {PHOTO_FILTERS,UNLOCKABLE_PHOTO_FILTERS,getAvailablePhotoFilters,normaliz
 import {POSTCARD_FRAMES,renderCustomPostcard,postcardFilename,prepareBatchPostcard} from './custom-postcard.mjs';
 import {exportPostcardZip} from './postcard-zip.mjs';
 
+export function describePhotoScoreScope(meta, shot) {
+  if (!meta || typeof meta !== 'object') return null;
+  const isGroupOrPortrait = meta.photoView === 'group-photo' || meta.photoView === 'selfie' || Boolean(meta.companionId);
+  if (!isGroupOrPortrait) return null;
+  const hasLandmarkSubject = Array.isArray(meta.visibleSubjects) &&
+    meta.visibleSubjects.some(subject => subject?.name && Number.isFinite(subject.visibleSamples) && subject.visibleSamples > 0);
+  const subjectScore = shot?.breakdown?.subject;
+  if (hasLandmarkSubject && (subjectScore === undefined || subjectScore > 0)) return null;
+  return {
+    zh: '评分适用范围说明：当前 100 分评分仅依据地标主体、构图、光线与街头人气计算，不含人物合影主体专项判据；未入镜地标时主体与构图项为 0，不代表合影画面效果不佳。',
+    en: 'Scoring scope: the 100-point rubric evaluates landmark subjects, framing, light, and street life; it does not score portrait/group-photo subjects, so 0 subject/composition points without a landmark do not reflect portrait quality.',
+  };
+}
+
 export function createAlbumController(ui){
 const {$}=ui;
 function initDb(){return openPhotoAlbum();}
@@ -46,7 +60,7 @@ async function takePhoto(event){
     const albumCaption=primaryPoiId?pickAlbumCaption(ui.poiChronicles,primaryPoiId,{timeMode:captured.time,firstVisit}):null;
     ui.previewMeta={id:photoId(),place:captured.placeBinding?`${captured.placeBinding.name}${captured.placeBinding.level?' '+captured.placeBinding.level:''}`:visibleSubjects[0]?.name||(s.nearestPoi?.distance<500?s.nearestPoi.name:'长沙街头'),poiId:captured.placeBinding?.poiIds?.[0]??null,chroniclePoiId:primaryPoiId,albumCaption,placeBinding:captured.placeBinding,associationMethod:'owned-space caption; visible source objects ray-tested separately',visibleSubjects,createdAt:captured.capturedAt,visiblePeople:captured.visiblePeople,companionId:captured.companionId,photoView:captured.photoView,camera:{yaw:captured.yaw,pitch:captured.pitch,fov:captured.fov},world:{x:s.x,y:s.y,z:s.z},time:captured.time,weather:captured.weather,...(captured.timeOfDay?{timeOfDay:captured.timeOfDay}:{}),filter:captured.filter,ratio,width,height,manualTimeOrWeatherSwitch:ui.manualTimeOrWeatherSwitch};
     ui.previewBlob=capturedBlob;showPreviewImage();
-    renderPhotoScore(evaluatePhotoShot(ui.previewMeta));
+    renderPhotoScore(evaluatePhotoShot(ui.previewMeta),ui.previewMeta);
     resetPostcardOptions('preview');
     const timeLabel = captured.timeOfDay
       ? formatClockHour(captured.timeOfDay.hour) + ' · ' + t(captured.timeOfDay.phase)
@@ -89,11 +103,12 @@ async function savePhoto(){
   finally{ui.pendingPhotoSaves.delete(photo.id);if(ui.previewMeta?.id===photo.id)syncPhotoSave();}
 }
 
-function renderPhotoScore(shot){
+function renderPhotoScore(shot, meta = ui.previewMeta){
   const ratings=Object.entries({subject:['主体',35],composition:['构图',30],atmosphere:['光线与天气',20],life:['街头人气',15]});
+  const scopeNote=describePhotoScoreScope(meta, shot);
   $('photo-score').innerHTML=`<strong>${ui.escapeHtml(message`${'★'.repeat(shot.stars)} · ${shot.score}/100`)}</strong>
     <ul>${ratings.map(([key,[label,total]])=>`<li>${ui.escapeHtml(t(label))} ${shot.breakdown[key]}/${total}</li>`).join('')}</ul>
-    <p>${ui.escapeHtml(localizedText(shot.critique))}</p>`;
+    <p>${ui.escapeHtml(localizedText(shot.critique))}</p>${scopeNote?`<p class="photo-score-scope">${ui.escapeHtml(localizedText(scopeNote))}</p>`:''}`;
 }
 
 function photographyFilters(){return [...(typeof PHOTO_FILTERS==='undefined'?[]:PHOTO_FILTERS),...(typeof UNLOCKABLE_PHOTO_FILTERS==='undefined'?[]:UNLOCKABLE_PHOTO_FILTERS)];}

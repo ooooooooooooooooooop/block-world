@@ -1387,3 +1387,110 @@ export const YUEFANG_MILKTEA_DISPLAY_SPEC = deepFreeze({
   seatingRoomId: 'window-high-seats',
   pointLightCount: 0,
 });
+
+export const OFFICE_LOBBY_DIRECTORY_SPEC = deepFreeze({
+  archetypeId: 'office-tower-lobby',
+  isRetail: false,
+  usageZh: '写字楼首层大堂（非营业门店）',
+  usageEn: 'Office Tower Ground Lobby (Non-Retail)',
+  signboard: {
+    subtitleZh: '写字楼首层大堂 · 访客登记与周边店铺指引',
+    subtitleEn: 'Office Ground Lobby · Concierge & Nearby Shops',
+    canvasTexture: true,
+  },
+  concierge: {
+    roomId: 'reception-desk',
+    fixtureKind: 'concierge-counter',
+    stationId: 'concierge',
+    labelZh: '大堂物业前台',
+    labelEn: 'Lobby Concierge',
+    offsetFromCounterM: { x: 0, z: -0.78 },
+  },
+  facilities: [
+    { id: 'concierge-desk', nameZh: '物业前台与访客登记', nameEn: 'Concierge & Visitor Check-in' },
+    { id: 'building-directory', nameZh: '楼宇水牌与周边指引', nameEn: 'Building & Nearby Shop Directory' },
+    { id: 'courier-drop', nameZh: '外卖与快递暂存架', nameEn: 'Courier & Delivery Drop Shelf' },
+    { id: 'elevator-core', nameZh: '速通闸机与高低区电梯厅', nameEn: 'Speed-Gates & Elevator Core' },
+  ],
+  pointLightCount: 0,
+});
+
+const COMPASS_8 = Object.freeze([
+  { zh: '北', en: 'N' },
+  { zh: '东北', en: 'NE' },
+  { zh: '东', en: 'E' },
+  { zh: '东南', en: 'SE' },
+  { zh: '南', en: 'S' },
+  { zh: '西南', en: 'SW' },
+  { zh: '西', en: 'W' },
+  { zh: '西北', en: 'NW' },
+]);
+
+function compassBetween(from, to) {
+  const dx = to.x - from.x;
+  const dz = to.z - from.z;
+  // World coordinates: +x is east, -z is north, +z is south.
+  const angle = Math.atan2(dx, -dz);
+  const idx = ((Math.round(angle / (Math.PI / 4)) % 8) + 8) % 8;
+  return COMPASS_8[idx];
+}
+
+/**
+ * Pure helper resolving non-retail office lobby directory info and real nearby
+ * shop directions from verified venue entries (never fabricates retail stores
+ * from a building name such as 湘茶大厦).
+ */
+export function resolveOfficeLobbyDirectory({
+  buildingName = '',
+  buildingPos = null,
+  venues = [],
+  maxShops = 3,
+} = {}) {
+  const cleanName = sanitizeText(buildingName) || '写字楼大堂';
+  const hasOrigin = Number.isFinite(buildingPos?.x) && Number.isFinite(buildingPos?.z);
+  const realShops = (Array.isArray(venues) ? venues : [])
+    .filter(v => v && v.id && v.name && ['tea', 'noodles', 'fashion', 'barber', 'dealership'].includes(v.kind) && Number.isFinite(v.door?.x) && Number.isFinite(v.door?.z))
+    .map(v => {
+      const distanceMeters = hasOrigin ? Math.round(Math.hypot(v.door.x - buildingPos.x, v.door.z - buildingPos.z)) : null;
+      const dir = hasOrigin ? compassBetween(buildingPos, v.door) : null;
+      return Object.freeze({
+        venueId: v.id,
+        portalId: v.portalId ?? v.id,
+        name: v.name,
+        kind: v.kind,
+        distanceMeters,
+        directionZh: dir?.zh ?? '',
+        directionEn: dir?.en ?? '',
+        door: Object.freeze({ x: v.door.x, z: v.door.z, yaw: v.door.yaw ?? 0 }),
+        locateAction: Object.freeze({
+          type: 'locate-venue',
+          venueId: v.id,
+          portalId: v.portalId ?? v.id,
+          x: v.door.x,
+          z: v.door.z,
+        }),
+      });
+    });
+
+  // Prioritize real tea/food venues first when sorting by proximity so visitors
+  // looking for refreshments get real nearby shops (e.g. 坡子街米粉铺, 幽兰茶局).
+  const preferred = realShops.filter(s => s.kind === 'tea' || s.kind === 'noodles');
+  const others = realShops.filter(s => s.kind !== 'tea' && s.kind !== 'noodles');
+  const byDist = (a, b) => (a.distanceMeters ?? Infinity) - (b.distanceMeters ?? Infinity);
+  preferred.sort(byDist);
+  others.sort(byDist);
+  const nearbyShops = [...preferred, ...others].slice(0, Math.max(1, maxShops));
+
+  return Object.freeze({
+    archetypeId: OFFICE_LOBBY_DIRECTORY_SPEC.archetypeId,
+    isRetail: false,
+    buildingName: cleanName,
+    usageZh: OFFICE_LOBBY_DIRECTORY_SPEC.usageZh,
+    usageEn: OFFICE_LOBBY_DIRECTORY_SPEC.usageEn,
+    facilities: OFFICE_LOBBY_DIRECTORY_SPEC.facilities,
+    nearbyShops: Object.freeze(nearbyShops),
+    noticeZh: `${cleanName}为写字楼首层大堂，不设零售茶铺；如需饮茶或简餐可前往周边真实营业门店。`,
+    noticeEn: `${cleanName} is an office tower lobby (non-retail). Visit nearby real shops for tea or meals.`,
+    pointLightCount: 0,
+  });
+}

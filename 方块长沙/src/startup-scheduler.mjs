@@ -107,7 +107,11 @@ export function createAdaptiveStartupBudget({
     const renderReserve = Number.isFinite(scheduler?.reserveRenderMs?.()) ? scheduler.reserveRenderMs() : defaultRenderMs;
     let available = frameBudget - renderReserve - safetyMarginMs;
     if (Number.isFinite(recentFrameMs) && recentFrameMs > frameBudget) {
-      available -= Math.min(available - minBudgetMs, recentFrameMs - frameBudget);
+      if (recentFrameMs >= frameBudget * 2) {
+        available = minBudgetMs;
+      } else {
+        available -= Math.min(Math.max(0, available - minBudgetMs), recentFrameMs - frameBudget);
+      }
     }
     let effectiveMax = maxBudgetMs;
     if (phase === 'WELCOME_REVEALING' || phase === 'ENTERING') {
@@ -147,6 +151,7 @@ export async function driveStartupFrames(ready, {
   let timer = null;
   let idleFrames = 0;
   let lastTimestamp = null;
+  let lastDrainMs = 0;
   let cancelled = false;
   let done = false;
   let rejectScheduleError;
@@ -194,11 +199,14 @@ export async function driveStartupFrames(ready, {
   function advance(timestamp) {
     if (done || cancelled || !controller.isAuthorized(token, targetKey)) return;
     try {
-      const recentFrameMs = lastTimestamp != null && Number.isFinite(timestamp) ? Math.max(0, timestamp - lastTimestamp) : null;
+      const intervalMs = lastTimestamp != null && Number.isFinite(timestamp) ? Math.max(0, timestamp - lastTimestamp) : null;
+      const recentFrameMs = intervalMs != null || lastDrainMs > 0 ? Math.max(intervalMs ?? 0, lastDrainMs) : null;
       lastTimestamp = timestamp;
       scheduler.beginFrame(timestamp);
       const budgetMs = controller.computeBudgetMs(scheduler, { recentFrameMs });
+      const drainStart = now();
       const slices = budgetMs === 0 ? 0 : scheduler.drainBudget('chunks', { forceUrgent: idleFrames >= 1, budgetMs });
+      lastDrainMs = Math.max(0, now() - drainStart);
       idleFrames = slices > 0 ? 0 : idleFrames + 1;
       if (done || cancelled || !controller.isAuthorized(token, targetKey)) return;
       scheduleNext();

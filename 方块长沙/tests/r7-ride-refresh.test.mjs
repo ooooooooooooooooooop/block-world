@@ -150,8 +150,8 @@ test('synchronous DOM replacement reports repeatable refresh feedback, keeps foc
   assert.equal(doc.activeElement, btn2, 'focus must be preserved on the new refresh button');
   assert.equal(status1.dataset.refreshKind, 'catalog');
   assert.equal(status1.dataset.refreshSeq, '1');
-  assert.match(status1.textContent, /已刷新.*152 米外.*街区尚未加载/);
-  assert.doesNotMatch(status1.textContent, /联网|云端|已加载车辆/);
+  assert.match(status1.textContent, /已刷新.*152 米外.*3 米内/);
+  assert.doesNotMatch(status1.textContent, /联网|云端|已加载车辆|尚未加载|未加载|待加载/);
 
   // 2nd & 3rd consecutive clicks with unchanged result: text updates repeatably, only latest status exists
   const textBefore2 = status1.textContent;
@@ -242,7 +242,8 @@ test('transitions from catalog -> active-far (>3m) -> ready (<=3m) use fresh mea
   assert.strictEqual(statusBefore, statusActiveFar);
   assert.equal(sheet.dataset.mode, 'out-of-range');
   assert.equal(statusActiveFar.dataset.refreshKind, 'active-far');
-  assert.match(statusActiveFar.textContent, /已加载车辆.*4 米外.*3 米内/);
+  assert.match(statusActiveFar.textContent, /停放车辆.*4 米外.*3 米内/);
+  assert.doesNotMatch(statusActiveFar.textContent, /已加载车辆/);
   const refreshBtn2 = sheet.queryAll(n => n.dataset.mobilityAction === 'refresh')[0];
   assert.equal(doc.activeElement, refreshBtn2);
 
@@ -295,7 +296,7 @@ test('covers empty, unloaded, error (sync & async), zero-balance note, external 
   sheet.queryAll(n => n.dataset.mobilityAction === 'refresh')[0].onclick();
   const unloadedStatus = getStatusNode(sheet);
   assert.equal(unloadedStatus.dataset.refreshKind, 'unloaded');
-  assert.match(unloadedStatus.textContent, /街区仍在加载/);
+  assert.match(unloadedStatus.textContent, /街区信息正在准备中/);
 
   // 3. Synchronous error in onRefresh
   sheet = buildSharedRideSheet(doc, {
@@ -367,7 +368,7 @@ test('covers empty, unloaded, error (sync & async), zero-balance note, external 
     enSheet.queryAll(n => n.dataset.mobilityAction === 'refresh')[0].onclick();
     const enStatus = getStatusNode(enSheet);
     assert.equal(enStatus.dataset.refreshKind, 'catalog');
-    assert.match(enStatus.textContent, /Refreshed · Nearest dock is still 152 m away; block not loaded yet\./);
+    assert.match(enStatus.textContent, /Refreshed · Nearest dock is still 152 m away; walk within 3 m to check bikes and scan\./);
   } finally {
     setLocale(prevLang);
   }

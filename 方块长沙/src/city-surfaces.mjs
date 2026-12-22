@@ -50,6 +50,40 @@ function clip(subject,triangle,scratch){
   }
   return result;
 }
+export function computeSmoothGroundNormals(geometry){
+  const pos=geometry.attributes.position;
+  if(!pos||!pos.count){geometry.computeVertexNormals();return geometry;}
+  const index=geometry.index,triCount=index?index.count:pos.count;
+  const accum=new Map(),keys=new Array(pos.count);
+  for(let i=0;i<pos.count;i++){
+    const key=`${Math.round(pos.getX(i)*1000)},${Math.round(pos.getY(i)*1000)},${Math.round(pos.getZ(i)*1000)}`;
+    keys[i]=key;
+    if(!accum.has(key))accum.set(key,[0,0,0]);
+  }
+  for(let i=0;i+2<triCount;i+=3){
+    const ia=index?index.getX(i):i,ib=index?index.getX(i+1):i+1,ic=index?index.getX(i+2):i+2;
+    const ax=pos.getX(ia),ay=pos.getY(ia),az=pos.getZ(ia);
+    const abx=pos.getX(ib)-ax,aby=pos.getY(ib)-ay,abz=pos.getZ(ib)-az;
+    const acx=pos.getX(ic)-ax,acy=pos.getY(ic)-ay,acz=pos.getZ(ic)-az;
+    const nx=aby*acz-abz*acy,ny=abz*acx-abx*acz,nz=abx*acy-aby*acx;
+    for(const vi of [ia,ib,ic]){
+      const sum=accum.get(keys[vi]);
+      sum[0]+=nx;sum[1]+=ny;sum[2]+=nz;
+    }
+  }
+  const normals=new Float32Array(pos.count*3);
+  for(let i=0;i<pos.count;i++){
+    const sum=accum.get(keys[i]);
+    const len=Math.hypot(sum[0],sum[1],sum[2]);
+    if(len>1e-12){
+      normals[i*3]=sum[0]/len;normals[i*3+1]=sum[1]/len;normals[i*3+2]=sum[2]/len;
+    }else{
+      normals[i*3]=0;normals[i*3+1]=1;normals[i*3+2]=0;
+    }
+  }
+  geometry.setAttribute('normal',new THREE.BufferAttribute(normals,3));
+  return geometry;
+}
 export function conformGroundGeometry(geometry,entry,sampleGround,offset=.055){
   const p=geometry.attributes.position,index=geometry.index,step=entry.terrain.size/(entry.terrain.resolution-1),last=entry.terrain.resolution-2;
   const count=index?.count??p.count,clamp=i=>Math.max(0,Math.min(last,Math.floor(i/step)));
@@ -117,7 +151,7 @@ export function conformGroundGeometry(geometry,entry,sampleGround,offset=.055){
   // 65535 is reserved for primitive restart in Three's index selection.
   const usedIndices=indices.subarray(0,indexCount);
   result.setIndex(new THREE.BufferAttribute(vertexCount>65535?usedIndices.slice():new Uint16Array(usedIndices),1));
-  result.computeVertexNormals();geometry.dispose();return result;
+  computeSmoothGroundNormals(result);geometry.dispose();return result;
 }
 // Resolve height on the shared fine terrain triangles before clipping. Cuts
 // then interpolate within those actual 3D faces, preserving the finished edge
@@ -141,7 +175,7 @@ export function cutGroundGeometry(g,entry,openings,{rejectFlatFloat32Slivers=fal
    const n=out.length/3;out.push(...a,...b,...c);outIndex.push(n,n+1,n+2);
   }
  }
- g.dispose();g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(out,3));g.setIndex(outIndex);g.computeVertexNormals();return g;
+ g.dispose();g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(out,3));g.setIndex(outIndex);computeSmoothGroundNormals(g);return g;
 }
 
 // Rounding can leave an upward finish between the ownership collector's

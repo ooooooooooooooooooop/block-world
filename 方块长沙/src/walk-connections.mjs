@@ -73,6 +73,8 @@ export function traceLoadedWalk(from,to,{trace,isLoaded,heightAt,chunkSize,suppo
  return{allowed:true,reason:null,checked,deferred};
 }
 
+const walkTraceCacheGraph=new WeakMap();
+
 /** Lazy physical validation on the explicit graph, never new shortcut edges.
  * Rejected directed intervals are excluded from this query. Partial start and
  * target intervals retain their own validity and source fractional costs.
@@ -81,11 +83,23 @@ export function traceLoadedWalk(from,to,{trace,isLoaded,heightAt,chunkSize,suppo
 export async function findWalkRoute(graph,start,target,{trace,isCurrent=()=>true,cache=new Map(),budgetMs=24,anchorId=null,...options}={}){
  if(typeof trace!=='function')throw new TypeError('A walking route requires a physical trace');
  if(!(budgetMs>0)||!Number.isFinite(budgetMs))throw new RangeError('Invalid route work budget');
+ if(cache&&typeof cache.clear==='function'){
+  const owner=walkTraceCacheGraph.get(cache);
+  if(owner&&owner!==graph)cache.clear();
+  walkTraceCacheGraph.set(cache,graph);
+ }
  const excluded=new Set(),evidence={attempts:0,computed:0,reused:0,rejected:[],deferred:[],yieldCount:0},now=()=>performance.now();let slice=now();
  const check=()=>{if(!isCurrent())throw new Error('navigation-environment-changed');};
  const checkpoint=async()=>{check();if(now()-slice<budgetMs)return;await new Promise(resolve=>setTimeout(resolve,0));evidence.yieldCount++;slice=now();check();};
  const key=(edgeId,fromT,toT)=>JSON.stringify([edgeId,fromT,toT]);
  let preferBands=graph?.hasWalkingBands;
+ let bestVerifiedPoint=null,bestVerifiedDist=Infinity;
+ const considerVerified=(pt,fallbackY=0)=>{
+  if(!pt||!Number.isFinite(Number(pt.x))||!Number.isFinite(Number(pt.z)))return;
+  const point={x:Number(pt.x),y:Number.isFinite(Number(pt.y))?Number(pt.y):fallbackY,z:Number(pt.z)};
+  const d=horizontal(point,target);
+  if(d<bestVerifiedDist){bestVerifiedDist=d;bestVerifiedPoint=point;}
+ };
  while(true){
   await checkpoint();evidence.attempts++;
   const route=await findRouteAsync(graph,start,target,{...options,checkpoint,segmentAccept:(edge,fromT,toT)=>(!preferBands||!edge.hasSidewalk||fromT===toT)&&!excluded.has(key(edge.id,fromT,toT))&&(!options.segmentAccept||options.segmentAccept(edge,fromT,toT))});
@@ -93,8 +107,15 @@ export async function findWalkRoute(graph,start,target,{trace,isCurrent=()=>true
   if(!route.reachable&&preferBands){preferBands=false;continue;}
   route.anchorId=anchorId;
   route.rejectReason=route.reachable?null:evidence.rejected.at(-1)?.rejectReason??route.reason;
-  if(!route.reachable)return{...route,physicalValidation:evidence};
-  let invalid=false;const deferred=[];
+  if(!route.reachable){
+   if(evidence.rejected.length&&route.reason==='disconnected-road-network')route.reason='physical-validation-failed';
+   if(bestVerifiedPoint&&(!route.lastReachablePoint||bestVerifiedDist<(route.lastReachableDistance??Infinity))){
+    route.lastReachablePoint=bestVerifiedPoint;
+    route.lastReachableDistance=bestVerifiedDist;
+   }
+   return{...route,physicalValidation:evidence};
+  }
+  let invalid=false,prefixValid=true;const deferred=[];
   for(const segment of route.segments){
    await checkpoint();
    const edge=graph.edges[segment.edgeId];
@@ -103,9 +124,15 @@ export async function findWalkRoute(graph,start,target,{trace,isCurrent=()=>true
    if(cache.has(k)){result=cache.get(k);evidence.reused++;}else{
     result=await trace(segment.from,segment.to,segment);check();
     if(typeof result?.allowed!=='boolean')throw new TypeError('Invalid route physical result');
-    cache.set(k,result);
-    if(result.reverseProof)cache.set(key(segment.edgeId,segment.toT,segment.fromT),result.reverseProof);
+    if(!result.deferred?.length){
+     cache.set(k,result);
+     if(result.reverseProof&&!result.reverseProof.deferred?.length)cache.set(key(segment.edgeId,segment.toT,segment.fromT),result.reverseProof);
+    }
     evidence.computed++;
+   }
+   if(prefixValid){
+    if(result.allowed){considerVerified(segment.to,segment.from?.y??0);}
+    else{considerVerified(result.last,segment.from?.y??0);considerVerified(segment.from,segment.from?.y??0);prefixValid=false;}
    }
    if(!result.allowed){excluded.add(k);invalid=true;evidence.rejected.push({...segment,anchorId,rejectReason:result.reason,reason:result.reason,at:result.last});}
    if(result.deferred?.length)deferred.push({edgeId:segment.edgeId,sourceEdge:segment.sourceEdge,fromT:segment.fromT,toT:segment.toT,from:segment.from,to:segment.to,ranges:result.deferred});
@@ -297,30 +324,65 @@ export async function buildWalkNetwork(roads,connections,{trace,bodyTrace=trace,
   }
   await yieldFrame();
  }
+ const roadCompSize=new Map(),roadParent=new Map();
+ const roadRoot=id=>{let r=id;while((roadParent.get(r)??r)!==r)r=roadParent.get(r);let cur=id;while(cur!==r){const nxt=roadParent.get(cur)??cur;roadParent.set(cur,r);cur=nxt;}return r;};
+ if(roadCandidates.length){
+  let edgeOps=0;
+  for(const e of roads.edges){
+   const ra=roadRoot(e.fromId),rb=roadRoot(e.toId);
+   if(ra!==rb)roadParent.set(ra,rb);
+   if(++edgeOps%2048===0)await yieldFrame();
+  }
+  for(const id of roads.nodes.keys()){const r=roadRoot(id);roadCompSize.set(r,(roadCompSize.get(r)??0)+1);}
+  for(const c of roadCandidates){const r=roadRoot(c.p.edge.fromId);c.roadComp=r;c.roadCompSize=roadCompSize.get(r)??1;}
+ }
  roadCandidates.sort((a,b)=>distance(a.n,a.point)-distance(b.n,b.point));
- const attached=new Map(),attachedEndpoints=new Map(),usedContacts=new Set();
+ const attached=new Map(),attachedEndpoints=new Map(),attachedRoadComps=new Map(),maxRoadCompSize=new Map(),usedContacts=new Set();
+ const maxCandidateCompSize=new Map();
+ for(const c of roadCandidates){
+  const prev=maxCandidateCompSize.get(c.component)??0;
+  if((c.roadCompSize??1)>prev)maxCandidateCompSize.set(c.component,c.roadCompSize??1);
+ }
  // Give distinct public endpoints their first physical road contact before
  // using the second slot on another road at an already connected endpoint.
- // Otherwise a two-level stair may spend both slots on ground roads and never
- // attach its bridge end. The second pass preserves two-road access for a
- // component which has only one usable terminal.
- for(const pass of [0,1])for(const {n,p,point,component}of roadCandidates){
-   if((attached.get(component)??0)>=2)continue;
-   const endpoints=attachedEndpoints.get(component)??new Set(),contactKey=n.id+':'+p.edge.id+':'+p.t.toFixed(8);
-   if(usedContacts.has(contactKey)||pass===0&&endpoints.has(n.id))continue;
-   const needsBody=n.recordIds.some(id=>bodyRecords.has(id));
-   const bridgeSidewalk=n.level==='bridge-sidewalk';
-   const traceContact=bridgeSidewalk?bridgeContactTrace:needsBody?checkedBodyTrace:checkedTrace;
-   const key=p.edge.id+':'+p.t.toFixed(8),existing=ports.get(key);
-   const port=existing??{...point,id:`road-contact:${key}`,edge:p.edge,t:p.t};
-   const forward=await traceContact(n,port),back=forward.allowed?await traceContact(port,n):null;
-   await yieldFrame();
-   if(!forward.allowed||!back?.allowed)continue;
-   // Bridge contacts have a finer sweep spacing than the general trace cache.
-   const check=bridgeSidewalk?(a=>a===n?forward:back):traceContact;
-   if(!await link(n,port,{kind:'road-contact',roadEdge:p.edge.id,basis:'source road projection on finished road; loaded-model physical walk',...(needsBody?{physicalValidation:'body'}:{})},check))continue;
-   if(!existing){ports.set(key,port);nodes.push([port.id,port.x,port.y,port.z,{network:'road'}]);}
-   attached.set(component,(attached.get(component)??0)+1);endpoints.add(n.id);attachedEndpoints.set(component,endpoints);usedContacts.add(contactKey);
+ // Prefer connecting to a distinct/larger road component so isolated stubs
+ // cannot starve a local component of its real city road connection.
+ const tryAttach=async({n,p,point,component,roadComp,roadCompSize:compSize})=>{
+  const contactKey=n.id+':'+p.edge.id+':'+p.t.toFixed(8);
+  if(usedContacts.has(contactKey))return false;
+  const needsBody=n.recordIds.some(id=>bodyRecords.has(id));
+  const bridgeSidewalk=n.level==='bridge-sidewalk';
+  const traceContact=bridgeSidewalk?bridgeContactTrace:needsBody?checkedBodyTrace:checkedTrace;
+  const key=p.edge.id+':'+p.t.toFixed(8),existing=ports.get(key);
+  const port=existing??{...point,id:`road-contact:${key}`,edge:p.edge,t:p.t};
+  const forward=await traceContact(n,port),back=forward.allowed?await traceContact(port,n):null;
+  await yieldFrame();
+  if(!forward.allowed||!back?.allowed)return false;
+  // Bridge contacts have a finer sweep spacing than the general trace cache.
+  const check=bridgeSidewalk?(a=>a===n?forward:back):traceContact;
+  if(!await link(n,port,{kind:'road-contact',roadEdge:p.edge.id,basis:'source road projection on finished road; loaded-model physical walk',...(needsBody?{physicalValidation:'body'}:{})},check))return false;
+  if(!existing){ports.set(key,port);nodes.push([port.id,port.x,port.y,port.z,{network:'road'}]);}
+  attached.set(component,(attached.get(component)??0)+1);
+  const endpoints=attachedEndpoints.get(component)??new Set();endpoints.add(n.id);attachedEndpoints.set(component,endpoints);
+  const comps=attachedRoadComps.get(component)??new Set();if(roadComp!=null)comps.add(roadComp);attachedRoadComps.set(component,comps);
+  maxRoadCompSize.set(component,Math.max(maxRoadCompSize.get(component)??0,compSize??1));
+  usedContacts.add(contactKey);
+  return true;
+ };
+ for(const pass of [0,1,2,3])for(const item of roadCandidates){
+  const {n,component,roadComp,roadCompSize:compSize}=item;
+  const count=attached.get(component)??0;
+  const endpoints=attachedEndpoints.get(component)??new Set();
+  const comps=attachedRoadComps.get(component)??new Set();
+  if(pass===0){if(count>=2||endpoints.has(n.id))continue;}
+  else if(pass===1){if(count>=2||comps.has(roadComp))continue;}
+  else if(pass===2){if(count>=2)continue;}
+  else{
+   const bestAttached=maxRoadCompSize.get(component)??0;
+   const targetMax=maxCandidateCompSize.get(component)??0;
+   if(bestAttached>=targetMax||(compSize??1)<=bestAttached||comps.has(roadComp))continue;
+  }
+  await tryAttach(item);
  }
  timings.roadContacts=now()-began-timings.connectionLayout-timings.roadHeights-timings.authoredPaths-timings.localContacts;
  const assemblyBegan=now();

@@ -84,7 +84,9 @@ import {createChunkedHeightEvidenceResolver,expandRuntimeHeightEvidence} from '.
 
 import {normalizePhotoFilter} from './photo-filters.mjs';
 import {sha256} from './browser-crypto.mjs';
-import {createCityExperience,bearingTo,canQuickTravel,filterPlacesForVisit,hasMapPosition,placeComponents,playerDistrict,productionPlaces} from './city-experience.mjs';
+import {createCityExperience,bearingTo,canQuickTravel,filterPlacesForVisit,hasMapPosition,placeComponents,playerDistrict,productionPlaces,streetLifePlacesForMap,summarizeMapPlaces} from './city-experience.mjs';
+import {resolveOfficeLobbyDirectory} from './changsha-building-interiors.mjs';
+import {VENUES} from './venue-registry.mjs';
 // lazy-loaded via gameplay-runtime-loader.mjs: npc-dialogue.mjs
 // lazy-loaded via gameplay-runtime-loader.mjs: poi-visuals.mjs
 // lazy-loaded via gameplay-runtime-loader.mjs: audio-guide-v2.mjs
@@ -458,6 +460,7 @@ const hudIds=['topbar','compass','minimap-button','toolbar'];
 const modalBackgroundIds=['world','touch-controls','loading','topbar','target-bearing','compass','arrival-banner','minimap-button','welcome','walk-hint','route-card','toolbar','photo-panel','npc-hint','guide-player','street-life-bar','delivery-board','ride-challenge','completion-card','attribution'];
 function syncModalOverlay(){
   const phoneOpen=Boolean($('smartphone-shell')?.open);
+  if(document?.documentElement)document.documentElement.dataset.phoneOpen=phoneOpen?'true':'';
   if(!phoneOpen)overlays?.close('smartphone-shell');
   const lightboxOpen=visible('postcard-lightbox');
   const confirmOpen=visible('confirm-dialog');
@@ -2028,6 +2031,14 @@ function bindSmartphone(listen){
             quote,state:sheetState,balance:sheetBalance,serviceAvailable,t,formatCoins,
             onRequest:()=>{if(destinations.length)void callTaxi(tier.value,destinations[Number(destination.value)].world);},
             onCancel:()=>{taxiAction('taxi-cancel');taxiPhoneRefresh?.();},
+            onOpenDelivery:()=>{
+              if(phoneOS){
+                phoneOS.openApp('delivery');
+                syncPhoneApps?.();
+              }else{
+                closePhone?.();
+              }
+            },
           }));
         }
         tier.disabled=destination.disabled=disabled;
@@ -2873,6 +2884,10 @@ async function enterWorld(){
     $('loading').hidden=true;$('welcome').hidden=true;
     recordEnterFrameTiming(t0,last);
     for(const id of hudIds)$(id).hidden=false;
+    if(typeof document!=='undefined'&&document.activeElement&&document.activeElement!==$('world')){
+      try{document.activeElement.blur?.();}catch{}
+    }
+    try{$('world')?.focus?.({preventScroll:true});}catch{}
     hud?.update(world.getState());
     if(!economyUi){
       await bindEconomy();
@@ -3626,6 +3641,7 @@ const focusUndergroundMap=(...args)=>mapController?.focusUndergroundMap(...args)
 const stopMapDrawing=()=>mapController?.stopMapDrawing();
 const drawMap=()=>mapController?.drawMap();
 
+let mapInitialFocusApplied=false;
 async function openMap(district=null,trigger){
  if(!session.started)return;
  if(typeof district==='string'){
@@ -3641,6 +3657,9 @@ async function openMap(district=null,trigger){
  const undergroundNow=typeof world?.getWuyiUndergroundMap==='function'?world.getWuyiUndergroundMap():null;
  syncUndergroundMapFocus(undergroundNow);
  if(typeof district==='string'&&mapData&&!isUndergroundMapActive(undergroundNow))resetMap();
+ else if(mapData&&!isUndergroundMapActive(undergroundNow)&&!mapInitialFocusApplied){
+  if(mapController?.locatePlayer?.(0.055))mapInitialFocusApplied=true;
+ }
  const renderMapStatusOverlay=(state,errorMessage='')=>{
   const host=$('city-map')?.parentElement;
   if(!host)return;
@@ -3684,6 +3703,9 @@ async function openMap(district=null,trigger){
   const underground=typeof world?.getWuyiUndergroundMap==='function'?world.getWuyiUndergroundMap():null;
   syncUndergroundMapFocus(underground);
   if(undergroundMapFocus.shouldAutoFocus(underground))focusUndergroundMap(underground);
+  else if(typeof district!=='string'&&!isUndergroundMapActive(underground)&&!mapInitialFocusApplied){
+   if(mapController?.locatePlayer?.(0.055))mapInitialFocusApplied=true;
+  }
   drawMap();
  }catch(e){
   if(panelRevision===openRevision&&visible('map-panel')){
@@ -3693,7 +3715,18 @@ async function openMap(district=null,trigger){
   toast(e.message,{safety:true});
  }
 }
-let mapNearestOnly=false,mapNearestIds=null,mapCategoryFilter='all',lastMapRouteError='';
+let mapNearestOnly=false,mapNearestIds=null,mapCategoryFilter='all',lastMapRouteError='',lastReachableAlternative=null;
+const streetLifeMapPlaces=Object.freeze(streetLifePlacesForMap(streetLifeCatalog,{fishMarketSpotId}));
+function getUnifiedMapPlaces(){
+ const base=world?.getMapPlaces?.()??pois;
+ const out=[],seen=new Set();
+ for(const p of [...base,...streetLifeMapPlaces]){
+  if(!p?.id||seen.has(p.id))continue;
+  seen.add(p.id);
+  out.push(p);
+ }
+ return out;
+}
 const MAP_FAVORITES_KEY='block-changsha-map-favorites-v1';
 const mapFavorites=(()=>{
  try{
@@ -3730,12 +3763,34 @@ function classifyPlaceForMap(p){
  if(/配送|跑腿|快递|驿站|收购|鱼市|码头|工坊|写字楼|金融|中心|广场|政务|产业|园区|办公|work|delivery|market|office|station/i.test(text)&&!/公园|景区|山|湖|洲|寺|故居|博物馆|纪念|遗址|美术馆/.test(text))return 'work';
  return 'leisure';
 }
+function formatMetersText(meters,{straight=false}={}){
+ if(!Number.isFinite(meters)||meters<0)return '';
+ if(meters<1000){
+  const rounded=Math.round(meters);
+  return straight
+   ?localizedText({zh:`直线约 ${rounded} 米`,en:`~${rounded} m straight`})
+   :localizedText({zh:`步行约 ${rounded} 米`,en:`~${rounded} m walk`});
+ }
+ const km=(meters/1000).toFixed(1);
+ return straight
+  ?localizedText({zh:`直线约 ${km} 公里`,en:`~${km} km straight`})
+  :localizedText({zh:`步行约 ${km} 公里`,en:`~${km} km walk`});
+}
+function resolveActiveRouteMeters(travel=world?.getTravelState?.(),activeRoute=typeof route!=='undefined'?route:null,targetPoiId=null){
+ if(!activeRoute?.reachable)return null;
+ if(targetPoiId&&activeRoute.poiId!==targetPoiId&&travel?.targetId!==targetPoiId)return null;
+ if(Number.isFinite(travel?.remainingMeters))return Math.max(0,travel.remainingMeters);
+ if(Number.isFinite(activeRoute.distance))return Math.max(0,activeRoute.distance);
+ if(Number.isFinite(activeRoute.distanceMeters))return Math.max(0,activeRoute.distanceMeters);
+ return null;
+}
 function formatPlaceDistance(p,pose=world?.getMapPose?.()){
+ const activeMeters=resolveActiveRouteMeters(world?.getTravelState?.(),typeof route!=='undefined'?route:null,p?.id??null);
+ if(Number.isFinite(activeMeters))return formatMetersText(activeMeters,{straight:false});
  if(!hasMapPosition(p)||!pose||!Number.isFinite(pose.x)||!Number.isFinite(pose.z))return '';
  const d=Math.hypot(p.world.x-pose.x,p.world.z-pose.z);
  if(!Number.isFinite(d))return '';
- if(d<1000)return localizedText({zh:`约 ${Math.round(d)} 米`,en:`~${Math.round(d)} m`});
- return localizedText({zh:`约 ${(d/1000).toFixed(1)} 公里`,en:`~${(d/1000).toFixed(1)} km`});
+ return formatMetersText(d,{straight:true});
 }
 function clearMapClusterPicker(){
  const picker=$('map-cluster-picker');
@@ -3782,16 +3837,16 @@ function renderMapClusterPicker(places){
  picker.hidden=false;
  list.firstElementChild?.focus?.();
 }
-function syncMapRouteBanner(errorMessage=lastMapRouteError){
+function syncMapRouteBanner(errorMessage=lastMapRouteError,alternative=lastReachableAlternative){
  lastMapRouteError=errorMessage||'';
+ lastReachableAlternative=errorMessage?alternative??null:null;
  const banner=$('map-route-banner');
  if(!banner)return;
  const activeRoute=typeof route!=='undefined'?route:null;
  if(activeRoute?.reachable){
   const travel=world?.getTravelState?.();
-  const distText=Number.isFinite(travel?.route?.remainingMeters)
-    ?formatPlaceDistance({world:{x:(travel.x??0)+travel.route.remainingMeters,z:travel.z??0}},travel)
-    :(Number.isFinite(activeRoute.distanceMeters)?localizedText({zh:`约 ${Math.round(activeRoute.distanceMeters)} 米`,en:`~${Math.round(activeRoute.distanceMeters)} m`}):'');
+  const routeMeters=resolveActiveRouteMeters(travel,activeRoute);
+  const distText=Number.isFinite(routeMeters)?formatMetersText(routeMeters,{straight:false}):'';
   if(banner.dataset)banner.dataset.state='active';
   banner.replaceChildren?.();
   const text=document.createElement('span');
@@ -3813,12 +3868,31 @@ function syncMapRouteBanner(errorMessage=lastMapRouteError){
   banner.replaceChildren?.();
   const text=document.createElement('span');
   text.textContent=lastMapRouteError;
+  const nodes=[text];
+  if(lastReachableAlternative&&Number.isFinite(lastReachableAlternative.x)&&Number.isFinite(lastReachableAlternative.z)){
+   const altBtn=document.createElement('button');
+   altBtn.type='button';
+   altBtn.className='map-route-cancel';
+   const gap=Number.isFinite(lastReachableAlternative.distance)?Math.round(lastReachableAlternative.distance):null;
+   altBtn.textContent=gap!=null
+    ?localizedText({zh:`前往最近可达点（距目标约 ${gap} 米）`,en:`Route to nearest reachable (${gap} m away)`})
+    :t('前往最近可达点');
+   const altTarget={
+    id:`reachable:${lastReachableAlternative.targetId??'spot'}`,
+    name:lastReachableAlternative.name?`${lastReachableAlternative.name}（最近可达点）`:'最近可达点',
+    world:{x:lastReachableAlternative.x,z:lastReachableAlternative.z},
+    streetAnchor:true,
+   };
+   altBtn.onclick=()=>{syncMapRouteBanner('');void planRoute(altTarget,{track:false,streetAnchor:true});};
+   nodes.push(altBtn);
+  }
   const dismissBtn=document.createElement('button');
   dismissBtn.type='button';
   dismissBtn.className='map-route-cancel';
   dismissBtn.textContent=t('知道了');
-  dismissBtn.onclick=()=>{lastMapRouteError='';banner.hidden=true;banner.replaceChildren?.();};
-  banner.append?.(text,dismissBtn);
+  dismissBtn.onclick=()=>{lastMapRouteError='';lastReachableAlternative=null;banner.hidden=true;banner.replaceChildren?.();};
+  nodes.push(dismissBtn);
+  banner.append?.(...nodes);
   banner.hidden=false;
   return;
  }
@@ -3828,7 +3902,7 @@ function syncMapRouteBanner(errorMessage=lastMapRouteError){
 function computeNearestPoiIds(){
  const pose=world?.getMapPose?.();
  if(!pose||!Number.isFinite(pose.x)||!Number.isFinite(pose.z))return null;
- const places=world?.getMapPlaces?.()??pois;
+ const places=getUnifiedMapPlaces();
  const scored=[];
  for(const p of places){
   if(!hasMapPosition(p))continue;
@@ -3841,7 +3915,7 @@ function computeNearestPoiIds(){
  return new Set(scored.slice(0,10).map(item=>item.id));
 }
 function filteredPois(){
- const places=world?.getMapPlaces()??pois;
+ const places=getUnifiedMapPlaces();
  for(const p of places)if(p.visitPoiId)experience.registerPlace(p);
  const district=$('district-filter').value;
  let scope=district===UNKNOWN_DISTRICT?places.filter(p=>!DISTRICTS.includes(p.district)&&!p.id.startsWith('scene:')):places;
@@ -4017,13 +4091,54 @@ function appendPoiVisuals(container,poi){
  const caption=document.createElement('span');caption.className='poi-postcard-caption';caption.textContent=t('星城明信片 · 点击查看大图');button.append(media,caption);button.onclick=()=>openPostcardLightbox(postcard,button);section.append(button);
  container.prepend(section);
 }
-const mapCount=list=>message`当前地图显示 ${list.length} 处 · ${list.filter(hasMapPosition).length} 处可在地图查看`;
+const mapCount=list=>{
+ const s=summarizeMapPlaces(list);
+ const details=[];
+ if(s.streetLifeCount>0)details.push(localizedText({zh:`生活服务 ${s.streetLifeCount} 处`,en:`${s.streetLifeCount} street life`}));
+ if(s.sceneCount>0)details.push(localizedText({zh:`附近建筑 ${s.sceneCount} 处`,en:`${s.sceneCount} nearby`}));
+ if(s.referenceOnly>0)details.push(localizedText({zh:`仅资料 ${s.referenceOnly} 处`,en:`${s.referenceOnly} ref-only`}));
+ const base=message`当前地图显示 ${s.total} 处 · ${s.located} 处可在地图查看`;
+ return details.length?`${base}（${details.join(' · ')}）`:base;
+};
 const placeCategoryLabel=p=>p.grade||p.category?t(p.grade||p.category):localizedText({zh:'城市地点',en:'City place'});
+function clearMapSearchFilters(){
+ $('poi-search').value='';
+ $('district-filter').value='';
+ mapNearestOnly=false;
+ mapNearestIds=null;
+ mapCategoryFilter='all';
+ $('poi-nearest-toggle')?.setAttribute('aria-pressed','false');
+ const host=$('map-category-filters');
+ if(host){
+  for(const chip of host.querySelectorAll('[data-map-cat]')){
+   const active=chip.dataset.mapCat==='all';
+   chip.classList.toggle('active',active);
+   chip.setAttribute('aria-pressed',String(active));
+  }
+ }
+ clearMapClusterPicker();
+ renderPoiList();
+ drawMap();
+}
 function renderPoiList(){
  const list=filteredPois();
  const pose=world?.getMapPose?.();
  $('poi-count').textContent=mapCount(list);
  $('poi-list').replaceChildren();
+ if(!list.length){
+  const empty=document.createElement('div');
+  empty.className='poi-empty-state';
+  const msg=document.createElement('p');
+  msg.textContent=t('未找到匹配的地点，可尝试搜索“钓鱼”“鱼竿”“收购”“茶饮”“米粉”或清空筛选。');
+  const resetBtn=document.createElement('button');
+  resetBtn.type='button';
+  resetBtn.className='secondary';
+  resetBtn.textContent=t('清空筛选');
+  resetBtn.onclick=clearMapSearchFilters;
+  empty.append(msg,resetBtn);
+  $('poi-list').append(empty);
+  return;
+ }
  for(const p of list){
   const cat=classifyPlaceForMap(p);
   const meta=MAP_CAT_META[cat]??MAP_CAT_META.leisure;
@@ -4041,6 +4156,7 @@ function selectPoi(p){
  const changed=selectedPoi?.id!==p.id;
  if(changed){
   quickTravelRequest?.abort();quickTravelRequest=null;
+  syncMapRouteBanner('');
   if(planningPoi&&visible('map-panel'))cancelRoute({renderSelection:false});
  }
  clearMapClusterPicker();
@@ -4050,9 +4166,11 @@ function selectPoi(p){
  const cat=classifyPlaceForMap(p);
  const distText=formatPlaceDistance(p);
  const statusFacts=[districtLabel(p),t(MAP_CAT_META[cat]?.label??'休闲'),placeCategoryLabel(p),distText].filter(Boolean).join(' · ');
- const placeNote=located?t('可规划前往该地点附近的步行路线。'):components.length
+ const placeNote=p.serviceNote
+  ?t(p.serviceNote)
+  :(located?t('可规划前往该地点附近的步行路线。'):components.length
   ?localizedText({zh:'选择下方地点查看详情和规划路线。',en:'Choose a place below for details or a walking route.'})
-  :localizedText({zh:'此地点目前仅提供资料。',en:'Only reference material is available for this place.'});
+  :localizedText({zh:'此地点目前仅提供资料。',en:'Only reference material is available for this place.'}));
  d.innerHTML=html`<h3>${escapeHtml(t(p.name))}</h3><p>${escapeHtml(statusFacts)}<br>${placeNote}</p><div class="poi-actions"></div><div class="scenic-stops"></div><div class="poi-components"></div><p>资料来源 <a href="${escapeHtml(sourceUrl(p))}" target="_blank" rel="noreferrer">查看原始来源</a></p>`;
  appendPoiVisuals(d,p);
  const actions=d.querySelector('.poi-actions');
@@ -4394,30 +4512,49 @@ async function planRoute(p,{track=true,closePanel=true,walk=false,streetAnchor=f
   const originPanel=session.panel,originRevision=panelRevision;
   const closeOriginPanel=()=>{if(closePanel&&isCurrent()&&panelRevision===originRevision&&session.panel===originPanel)closePanels();};
   try{
-    const rawInteractionRadius=Number(p?.interactionRadius??p?.radius??p?.world?.interactionRadius??p?.world?.radius);
-    const interactionRadius=Number.isFinite(rawInteractionRadius)&&rawInteractionRadius>0?rawInteractionRadius:3;
-    const maxTargetSnapDistance=Math.max(12,interactionRadius+4);
-    const reachabilityOptions={verifyTargetReachable:true,interactionRadius,maxTargetSnapDistance};
-    const result=await planCurrentRoute({prepare:ensureGraph,plan:current=>streetAnchor
-      ?world.planWalkingRoute(graph,p.world,{...reachabilityOptions,isCurrent:current})
-      :world.planPlaceRoute(graph,p,{...reachabilityOptions,isCurrent:current}),isCurrent});
-    if(!isCurrent()||!result)return null;
-    planningPoi=null;
-    if(!result.reachable){
-      if(result.reason==='off-road-start'&&result.startRoadPosition){
-        route=null;auto=false;world.setRoute(null);world.setAutoWalk(false);
-        pendingRoute={poi:p,roadStart:result.startRoadPosition,walk};
-        $('route-phase').textContent=t('先到道路');$('route-name').textContent=t(p.name);showRoadApproach(world.getState());
-        $('auto-walk').textContent=t('重新规划路线');$('route-card').hidden=false;
-        if(track)journey.track(experience.registerPlace(p).id);closeOriginPanel();hud.update(world.getState());saveProgress();
-        toast(t('目的地已保留。先沿步道走到道路附近，再继续规划。'));return result;
-      }
-      if(p.itineraryStopKey){journey.exploration.pause();updatePassport();}
-       const reasons={'scenic-anchor-unavailable':t('本站公开观景锚点尚不可用，请稍后重试。'),'unreachable-start-layer':t('当前位置与附近路线之间的入口或楼层尚未接通，请沿现有通道走近后重试。'),'disconnected-road-network':t('现有道路与空间连接中这段路线未连通。'),'no-nearby-road-node':t('附近缺少可核实道路节点，请靠近道路后再试。'),'start-too-far-from-road':t('请先走到附近道路。'),'target-too-far-from-road':t('景点入口与道路尚未完成核对。'),'target-off-road-unreachable':t('目的地偏离可步行道路过远，暂时无法直达。'),'target-final-leg-blocked':t('目的地末段存在障碍阻挡，暂时无法直达。')};
-      const reasonText=reasons[result.reason]||t('暂时无法规划步行路线，请选择附近地点重试。');
-      syncMapRouteBanner(reasonText);
-      toast(reasonText);return result;
+  const useStreetAnchor=Boolean(streetAnchor||p.streetAnchor);
+  const rawInteractionRadius=Number(p?.interactionRadius??p?.radius??p?.world?.interactionRadius??p?.world?.radius);
+  const interactionRadius=Number.isFinite(rawInteractionRadius)&&rawInteractionRadius>0?rawInteractionRadius:3;
+  const maxTargetSnapDistance=Math.max(12,interactionRadius+4);
+  const reachabilityOptions={verifyTargetReachable:true,interactionRadius,maxTargetSnapDistance,targetId:p.id};
+  syncMapRouteBanner('');
+  const result=await planCurrentRoute({prepare:ensureGraph,plan:current=>useStreetAnchor
+    ?world.planWalkingRoute(graph,p.world,{...reachabilityOptions,isCurrent:current})
+    :world.planPlaceRoute(graph,p,{...reachabilityOptions,isCurrent:current}),isCurrent});
+  if(!isCurrent()||!result)return null;
+  planningPoi=null;
+  if(!result.reachable){
+    if(result.reason==='off-road-start'&&result.startRoadPosition){
+      route=null;auto=false;world.setRoute(null);world.setAutoWalk(false);
+      pendingRoute={poi:p,roadStart:result.startRoadPosition,walk};
+      $('route-phase').textContent=t('先到道路');$('route-name').textContent=t(p.name);showRoadApproach(world.getState());
+      $('auto-walk').textContent=t('重新规划路线');$('route-card').hidden=false;
+      if(track)journey.track(experience.registerPlace(p).id);closeOriginPanel();hud.update(world.getState());saveProgress();
+      toast(t('目的地已保留。先沿步道走到道路附近，再继续规划。'));return result;
     }
+    if(p.itineraryStopKey){journey.exploration.pause();updatePassport();}
+    const reasons={
+      'scenic-anchor-unavailable':t('本站公开观景锚点尚不可用，请稍后重试。'),
+      'unreachable-start-layer':t('当前位置与附近路线之间的入口或楼层尚未接通，请沿现有通道走近后重试。'),
+      'layer-mismatch':t('起点与目标楼层或通道尚未贯通，请沿公共步道靠近后重试。'),
+      'disconnected-road-network':t('现有道路与空间连接中这段路线未连通。'),
+      'graph-disconnected':t('现有道路与空间连接中这段路线未连通。'),
+      'no-nearby-road-node':t('附近缺少可核实道路节点，请靠近道路后再试。'),
+      'no-walkable-node':t('附近无可用步行节点，请靠近道路后重试。'),
+      'validation-failed':t('路段通行校验未通过，请改选附近入口或手动走近。'),
+      'chunk-not-resident':t('目标街区仍在加载中，请稍候片刻再重试。'),
+      'start-too-far-from-road':t('请先走到附近道路。'),
+      'target-too-far-from-road':t('景点入口与道路尚未完成核对。'),
+      'target-off-road-unreachable':t('目的地偏离可步行道路过远，暂时无法直达。'),
+      'target-final-leg-blocked':t('目的地末段存在障碍阻挡，暂时无法直达。'),
+    };
+    const reasonText=reasons[result.reason]||t('暂时无法规划步行路线，请选择附近地点重试。');
+    const altPoint=result.lastReachablePoint&&Number.isFinite(result.lastReachablePoint.x)&&Number.isFinite(result.lastReachablePoint.z)
+      ?{x:result.lastReachablePoint.x,z:result.lastReachablePoint.z,distance:result.lastReachableDistance,targetId:p.id,name:p.name}
+      :null;
+    syncMapRouteBanner(reasonText,altPoint);
+    toast(reasonText);return result;
+  }
     pendingRoute=null;route={...result,poiId:p.id,name:p.name,requestPoi:p,...(p.itineraryStopKey?{itineraryStopKey:p.itineraryStopKey}:{})};auto=false;world.setRoute(route);
     syncMapRouteBanner('');
     $('route-phase').textContent=t('步行前往');$('route-name').textContent=t(p.name);
@@ -4476,13 +4613,17 @@ function syncRouteLocale(){
   else if(pendingRoute)showRoadApproach(world.getState());
   else {
     const travel=world.getTravelState();
+    const recoverBtn=$('route-recover');
+    const canRecover=Boolean(travel?.phase==='blocked'||travel?.stopReason?.recoveryActions?.includes?.('recover-nearby')||travel?.blocked?.recoverable);
+    if(recoverBtn)recoverBtn.hidden=!canRecover;
     const destination=route.targetKind==='surface-return'?t('沿现有通道与楼梯返回地面。'):
       route.targetKind==='scenic-observation'?localizedText({zh:'终点位于该地点的公共步道上。',en:'The route ends on the public path at this location.'}):
       route.destination?.role==='entrance'?t('终点位于已建公共入口前。'):
       route.targetSnapDistance>4?message`终点距来源地图点约 ${Math.round(route.targetSnapDistance)} 米，请寻找实际入口。`:
       t('终点位于来源位置附近道路。');
     const reflection=itineraryChapter(route.itineraryStopKey?.split(':')[0],route.itineraryStopKey).reflection;
-    const detail=[routeProgressText(travel),destination,...(reflection?[reflection]:[])].join('\n');
+    const blockedLine=canRecover?t('路线受阻，可点击“安全脱困”移至附近安全地面或手动绕行。'):'';
+    const detail=[routeProgressText(travel),blockedLine,destination,...(reflection?[reflection]:[])].filter(Boolean).join('\n');
     if($('route-distance').textContent!==detail)$('route-distance').textContent=detail;
   }
 }
@@ -5385,6 +5526,10 @@ function bind(){
   if(helpRecoverBtn)helpRecoverBtn.onclick=()=>{
     triggerNearbyRecovery({closeOrigin:closePanels,statusEl:$('help-recover-status')});
   };
+  const routeRecoverBtn=$('route-recover');
+  if(routeRecoverBtn)routeRecoverBtn.onclick=()=>{
+    triggerNearbyRecovery();
+  };
   $('map-zoom-in').onclick=()=>{mapView.scale=Math.min(MAP_MAX_SCALE,mapView.scale*1.5);drawMap();};$('map-zoom-out').onclick=()=>{mapView.scale=Math.max(MAP_MIN_SCALE,mapView.scale/1.5);drawMap();};$('map-reset').onclick=resetMap;
   const canvas=$('city-map');let moved=false;canvas.onpointerdown=e=>{mapView.drag=true;mapView.lastX=e.clientX;mapView.lastY=e.clientY;moved=false;canvas.setPointerCapture(e.pointerId);};canvas.onpointermove=e=>{if(!mapView.drag)return;const dx=e.clientX-mapView.lastX,dy=e.clientY-mapView.lastY;if(Math.abs(dx)+Math.abs(dy)>2)moved=true;mapView.cx-=dx/mapView.scale;mapView.cz-=dy/mapView.scale;mapView.lastX=e.clientX;mapView.lastY=e.clientY;drawMap();};canvas.onpointerup=e=>{
    mapView.drag=false;
@@ -5683,6 +5828,75 @@ function openPlace({place}){
   }
 }
 
+function openOfficeLobbyDirectoryPanel(dir){
+  if(!dir)return;
+  const titleEl=$('place-title'),basisEl=$('place-basis'),basisHost=$('place-basis-disclosure');
+  const descEl=$('place-description'),headingEl=$('place-nearby-heading'),listEl=$('place-nearby'),routeBtn=$('place-route');
+  if(!titleEl||!listEl)return;
+  titleEl.textContent=localizedText({zh:`${dir.buildingName} · 首层大堂`,en:`${dir.buildingName} · Ground Lobby`});
+  if(basisEl){
+    basisEl.hidden=false;
+    basisEl.textContent=localizedText({zh:dir.usageZh||'写字楼首层大堂',en:dir.usageEn||'Office tower ground lobby'});
+  }
+  basisHost?.replaceChildren?.();
+  if(descEl){
+    descEl.hidden=false;
+    descEl.textContent=localizedText({zh:dir.noticeZh||'',en:dir.noticeEn||''});
+  }
+  const shops=Array.isArray(dir.nearbyShops)?dir.nearbyShops:[];
+  if(headingEl){
+    headingEl.hidden=!shops.length;
+    headingEl.textContent=t('周边真实营业门店');
+  }
+  const navigateToShop=shop=>{
+    const action=shop?.locateAction;
+    if(!action||!Number.isFinite(action.x)||!Number.isFinite(action.z))return;
+    closePanels();
+    if(world?.getVenueInteraction?.()?.inside){
+      if(world.exitVenue?.()){
+        venueServiceToken=null;
+        activities?.exit('indoor');
+        trail?.breakSegment?.();
+        lastWalkPosition=null;
+      }
+    }
+    void planRoute({
+      id:`venue:${action.venueId??shop.venueId}`,
+      name:shop.name,
+      world:{x:action.x,z:action.z},
+      streetAnchor:true,
+    },{track:false,streetAnchor:true});
+  };
+  listEl.replaceChildren(...shops.map(shop=>{
+    const li=document.createElement('li');
+    li.className='place-lobby-shop-row';
+    const dirLabel=localizedText({zh:shop.directionZh||'',en:shop.directionEn||''});
+    const distLabel=Number.isFinite(shop.distanceMeters)
+      ?localizedText({zh:`约 ${shop.distanceMeters} 米（直线）`,en:`~${shop.distanceMeters} m straight`})
+      :'';
+    const info=document.createElement('span');
+    info.textContent=[shop.name,dirLabel,distLabel].filter(Boolean).join(' · ');
+    li.append(info);
+    if(shop.locateAction){
+      const btn=document.createElement('button');
+      btn.type='button';
+      btn.className='secondary';
+      btn.textContent=t('步行前往');
+      btn.onclick=()=>navigateToShop(shop);
+      li.append(btn);
+    }
+    return li;
+  }));
+  if(routeBtn){
+    const firstShop=shops.find(s=>s?.locateAction);
+    routeBtn.hidden=!firstShop;
+    routeBtn.disabled=false;
+    routeBtn.textContent=firstShop?localizedText({zh:`步行前往 ${firstShop.name}`,en:`Walk to ${firstShop.name}`}):t('导航到最近地点');
+    routeBtn.onclick=firstShop?()=>navigateToShop(firstShop):null;
+  }
+  showPanel('place-panel');
+}
+
 function streetControls(state){
   if(state.venue?.inside||state.spot?.interactionKind==='river-fishing')return streetPlayControls(state);
   const taxi=taxiDisplay();
@@ -5915,6 +6129,17 @@ function streetAction(action,value){
           trail?.breakSegment();lastWalkPosition=null;
         }
       }else if((action==='venue-service'||action==='interact')&&portal.station){
+        const isOfficeLobby=portal.venue.kind==='office'||portal.venue.archetypeId==='office-lobby-directory'||portal.station.id==='concierge';
+        if(isOfficeLobby){
+          const dir=portal.lobbyDirectory??resolveOfficeLobbyDirectory({
+            buildingName:portal.venue.buildingName||portal.venue.name||'写字楼首层大堂',
+            buildingPos:portal.venue.door??portal.venue.world??null,
+            venues:VENUES,
+          });
+          openOfficeLobbyDirectoryPanel(dir);
+          syncStreetPlay();
+          return true;
+        }
         const token=world.issueVenueServiceToken(value??portal.station.id);
         if(token){
           venueServiceToken=token;

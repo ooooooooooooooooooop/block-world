@@ -73,6 +73,24 @@ function releaseLight(light) {
   light.shadow.needsUpdate = false;
 }
 
+export function computeCascadeShadowBias(extent, mapSize, sunElevation, isNear = true) {
+  const safeMap = Math.max(256, Number.isFinite(mapSize) ? mapSize : 1024);
+  const safeExtent = Math.max(16, Number.isFinite(extent) ? extent : 80);
+  const texel = (2 * safeExtent) / safeMap;
+  const elevation = THREE.MathUtils.clamp(Number.isFinite(sunElevation) ? sunElevation : 0.5, 0.12, 1);
+  const grazing = 1 - elevation;
+  if (isNear) {
+    return {
+      normalBias: THREE.MathUtils.clamp(texel * (1.05 + 0.65 * grazing), 0.10, 0.42),
+      bias: -(0.00022 + 0.00028 * grazing),
+    };
+  }
+  return {
+    normalBias: THREE.MathUtils.clamp(texel * (0.85 + 0.45 * grazing), 0.14, 0.95),
+    bias: -(0.00035 + 0.00025 * grazing),
+  };
+}
+
 export function createCascadedShadows(scene, sun) {
   installCascadeShader();
   const far = [1, 2].map(index => {
@@ -83,8 +101,8 @@ export function createCascadedShadows(scene, sun) {
   });
   for (const light of [sun, ...far.map(cascade => cascade.light)]) {
     light.shadow.autoUpdate = false;
-    light.shadow.bias = -.0005;
-    light.shadow.normalBias = .06;
+    light.shadow.bias = -.00035;
+    light.shadow.normalBias = .12;
   }
 
   const eye = new THREE.Vector3(), origin = new THREE.Vector3(), lastOrigin = new THREE.Vector3();
@@ -94,6 +112,9 @@ export function createCascadedShadows(scene, sun) {
 
   function place(light, anchor, lightBasis, extent) {
     const shadow = light.shadow, camera = shadow.camera;
+    const tuned = computeCascadeShadowBias(extent, shadow.mapSize.x, lightBasis.direction.y, light === sun);
+    shadow.normalBias = tuned.normalBias;
+    shadow.bias = tuned.bias;
     if (camera.right !== extent) {
       camera.left = camera.bottom = -extent;
       camera.right = camera.top = extent;

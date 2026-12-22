@@ -17,10 +17,15 @@ const pose = (x, z, distanceRidden, {mode = 'ride', speed = 4, stopReason = null
   ({x, y, z, mobility:{mode,speed,stopReason,distanceRidden}});
 
 test('delivery routes expose bounded rewards and ledger IDs with source anchors', () => {
-  assert.equal(DELIVERY_ROUTES.length, 8);
+  assert.equal(DELIVERY_ROUTES.length, 12);
   assert.equal(new Set(DELIVERY_ROUTES.map(route => route.routeId)).size, DELIVERY_ROUTES.length);
   assert.equal(new Set(DELIVERY_ROUTES.flatMap(route => route.roadIds)).size, DELIVERY_ROUTES.length);
-  for (const id of ['wuyi-walk-starter', 'pozi-walk-starter', 'fuqing-street', 'yichang-street', 'xuetangpo-road']) assert.ok(getDeliveryRoute(id), id);
+  for (const id of [
+    'fuqing-street', 'yichang-street', 'xuetangpo-road', 'tongtai-street',
+    'maojiaqiao-alley', 'dujiatang-road',
+    'wuyi-walk-starter', 'pozi-walk-starter',
+    'dufu-walk-starter', 'orange-isle-walk-starter', 'yuelu-walk-starter', 'houhu-walk-starter',
+  ]) assert.ok(getDeliveryRoute(id), id);
   assert.ok(DELIVERY_ROUTES.some(route => route.chunkKeys.length > 1));
   for (const route of DELIVERY_ROUTES) {
     assert.equal(getDeliveryRoute(route.routeId), route);

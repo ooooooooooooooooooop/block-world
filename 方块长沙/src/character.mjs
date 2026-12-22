@@ -439,10 +439,12 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
   const shirtWidth=isNpc&&recipe.id==='relaxed-hoodie'?.392:.374;
   box(torso, 'shirt-body', shirtWidth,.548,.231,0,1.153,0,shirt);
   box(torso, 'neck', .103,.096,.104,0,1.452,0,skin);
-  box(torso, 'shirt-collar', recipe.collar,.05,.235,0,1.407,-.002,trim);
+  box(torso, 'shirt-collar', recipe.collar,.05,.239,0,1.407,0,trim);
   if(!isNpc){
-    box(torso, 'shirt-button', .014,.014,.009,0,1.225,-.129,eyeWhite);
-    box(torso, 'shirt-pocket', .082,.086,.012,-.105,1.28,-.119,trim);
+    const shirtButton = box(torso, 'shirt-button', .014,.014,.009,0,1.225,-.129,eyeWhite);
+    shirtButton.visible = false;
+    shirtButton.userData.renderEnabled = false;
+    box(torso, 'shirt-pocket', .072,.082,.012,-.092,1.28,-.119,trim);
   }
   const pelvis = box(rig,'pelvis',.289,PELVIS_HEIGHT,.207,0,hipY,0,trousers);
 
@@ -1135,6 +1137,12 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
       if(gripBlend===1){arm.rotation.x=ax;arm.rotation.z=az;}
       else{arm.rotation.x+=(ax-arm.rotation.x)*gripBlend;arm.rotation.z+=(az-arm.rotation.z)*gripBlend;}
       arm.rotation.y=0;
+      const abduct=Math.min(1,Math.abs(arm.rotation.z)/1.5);
+      if(abduct>1e-4){
+        const tuckX=abduct*Math.max(0,shoulderX-body.chestWidth*.5+body.sleeveWidth*.28);
+        const tuckY=abduct*Math.max(0,body.sleeveWidth*.18);
+        arm.position.set(side*(shoulderX-tuckX),shoulderY-tuckY,0).applyEuler(torso.rotation).add(torso.position);
+      }
       const bentArm=(carrying||toyHand)&&i===1||photographing&&i===0;
       elbow.rotation.set(swimming?.35:raise?1.2:gesture==='gift'?0:bentArm?.65:gaitActive?
         gait.elbow+gait.elbowSwing*Math.cos(phase+i*Math.PI):0,0,0);
