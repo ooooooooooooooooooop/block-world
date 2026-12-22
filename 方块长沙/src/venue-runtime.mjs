@@ -167,6 +167,28 @@ function slide(colliders, pos, delta, radius) {
   return { ...pos, x, z };
 }
 
+function segmentIntersectsBox(ax, az, bx, bz, box, pad = 0) {
+  const { cos, sin } = box;
+  const dx0 = ax - box.x, dz0 = az - box.z;
+  const dx1 = bx - box.x, dz1 = bz - box.z;
+  const x0 = dx0 * cos - dz0 * sin, z0 = dx0 * sin + dz0 * cos;
+  const x1 = dx1 * cos - dz1 * sin, z1 = dx1 * sin + dz1 * cos;
+  const vx = x1 - x0, vz = z1 - z0;
+  const hx = box.halfX + pad, hz = box.halfZ + pad;
+  let tMin = 0, tMax = 1;
+  for (const [p, d, extent] of [[x0, vx, hx], [z0, vz, hz]]) {
+    if (Math.abs(d) < 1e-9) {
+      if (Math.abs(p) > extent) return false;
+      continue;
+    }
+    const a = (-extent - p) / d, b = (extent - p) / d;
+    tMin = Math.max(tMin, Math.min(a, b));
+    tMax = Math.min(tMax, Math.max(a, b));
+    if (tMin > tMax) return false;
+  }
+  return tMax >= 0 && tMin <= 1;
+}
+
 export function createVenueInstance(THREE, {
   venueId,
   venue: venueOverride,
@@ -188,6 +210,9 @@ export function createVenueInstance(THREE, {
   scene.add(root);
   const colliders = [];
   const models = [];
+  const ownedDisposables = new Set();
+  const resolvedStations = Array.isArray(venue.stations) && venue.stations.length > 0 ? [...venue.stations] : [];
+  let counterShowcase = null;
   const materialPool = createSharedMaterialPool(THREE, { quality });
   const polish = createInteriorPolish(THREE, { root, quality, transitionDuration });
   const cube = new THREE.BoxGeometry(1, 1, 1);
@@ -336,13 +361,17 @@ export function createVenueInstance(THREE, {
     counterX = 0,
     counterY = 1.04,
     counterZ = 0,
+    counterWidth = 1.7,
+    counterDepth = 0.7,
     wallZ = 0,
     signY = 2.35,
+    signWidth = 2.4,
+    signHeight = 1.12,
     clerkX = 0,
     clerkZ = 0,
     clerkYaw = 0,
   } = {}) {
-    const identityText = `${venue.id ?? ''} ${venue.name ?? ''} ${venue.buildingName ?? ''}`;
+    const identityText = `${venue.id ?? ''} ${venue.name ?? ''} ${venue.buildingName ?? ''} ${venue.communityName ?? ''}`;
     const isYuefang = /yuefang|悦方/i.test(identityText);
     const title = isYuefang
       ? YUEFANG_MILKTEA_DISPLAY_SPEC.signboard.title
@@ -364,21 +393,37 @@ export function createVenueInstance(THREE, {
       z: clerkZ,
       yaw: clerkYaw,
     });
-    if (clerkMesh) root.add(clerkMesh);
+    if (clerkMesh) {
+      for (const geom of clerkMesh.userData?.ownedGeometries ?? []) ownedDisposables.add(geom);
+      root.add(clerkMesh);
+    }
 
     const drinkDisplay = buildCounterDrinkDisplay(THREE, materialPool, {
       x: counterX,
       y: counterY,
       z: counterZ,
       count: 4,
-      spacing: 0.24,
+      spacing: Math.min(0.26, Math.max(0.18, (counterWidth - 0.4) / 4)),
+      detailed: isYuefang,
     });
-    if (drinkDisplay) root.add(drinkDisplay);
+    if (drinkDisplay) {
+      for (const geom of drinkDisplay.userData?.ownedGeometries ?? []) ownedDisposables.add(geom);
+      root.add(drinkDisplay);
+    }
+
+    // Add a warm timber backing frame behind the menu signboard for crisp contrast (0 PointLight).
+    if (isYuefang) {
+      piece('interior-signboard-frame', counterX, signY, wallZ - 0.025, signWidth + 0.14, signHeight + 0.14, 0.04, 0x3b271c, { surface: 'wood' });
+    }
 
     const signageTex = createInteriorSignageTexture(THREE, { title, subtitle, items });
     if (signageTex && typeof THREE.PlaneGeometry === 'function' && typeof THREE.MeshBasicMaterial === 'function') {
+      const signGeom = new THREE.PlaneGeometry(signWidth, signHeight);
       const signMat = new THREE.MeshBasicMaterial({ map: signageTex });
-      const signMesh = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 1.2), signMat);
+      ownedDisposables.add(signGeom);
+      ownedDisposables.add(signMat);
+      ownedDisposables.add(signageTex);
+      const signMesh = new THREE.Mesh(signGeom, signMat);
       signMesh.name = 'interior-signboard-menu';
       signMesh.userData.signTitle = title;
       signMesh.userData.signSubtitle = subtitle;
@@ -386,6 +431,14 @@ export function createVenueInstance(THREE, {
       signMesh.position.set(counterX, signY, wallZ);
       root.add(signMesh);
     }
+
+    counterShowcase = Object.freeze({
+      isYuefang,
+      counter: Object.freeze({ x: quantizeCoord(counterX), y: quantizeCoord(counterY), z: quantizeCoord(counterZ), width: counterWidth, depth: counterDepth }),
+      clerk: Object.freeze({ x: quantizeCoord(clerkX), y: 0, z: quantizeCoord(clerkZ), yaw: clerkYaw }),
+      signboard: Object.freeze({ x: quantizeCoord(counterX), y: quantizeCoord(signY), z: quantizeCoord(wallZ) }),
+      frontNormal: Object.freeze({ x: 0, z: 1 }),
+    });
   }
 
   function buildMultiRoomFixture(fixture, cx, cz, solid) {
@@ -693,37 +746,109 @@ export function createVenueInstance(THREE, {
       }
     }
 
-    // 5b. Mount counter showcase (clerk NPC, drink cup display, identity-aware signboard) for tea / Yuefang multi-room venues
-    const multiIdentity = `${venue.id ?? ''} ${venue.name ?? ''} ${venue.buildingName ?? ''} ${venue.archetypeId ?? ''}`;
-    if (venue.kind === 'tea' || /yuefang|悦方|tea|milk|cafe|beverage/i.test(multiIdentity)) {
+    // 5b. Mount counter showcase (clerk NPC, drink cup display, identity-aware signboard) and aligned stations for tea / Yuefang multi-room venues
+    const multiIdentity = `${venue.id ?? ''} ${venue.name ?? ''} ${venue.buildingName ?? ''} ${venue.communityName ?? ''} ${venue.archetypeId ?? ''}`;
+    const isTeaMultiRoom = venue.kind === 'tea'
+      || venue.archetypeId === YUEFANG_MILKTEA_DISPLAY_SPEC.archetypeId
+      || /yuefang|悦方|tea|milk|cafe|beverage/i.test(multiIdentity);
+    if (isTeaMultiRoom) {
       let counterFixture = null;
       let counterRoom = null;
-      for (const room of layout.rooms) {
-        for (const fixture of room.fixtures ?? []) {
-          if (/counter|bar|pass|pos|tea-extractor|espresso|reception|concierge|island/i.test(fixture.kind || '')) {
-            counterFixture = fixture;
-            counterRoom = room;
-            break;
+      const preferredRoom = layout.rooms.find(r => r.id === YUEFANG_MILKTEA_DISPLAY_SPEC.clerk.roomId)
+        ?? layout.rooms.find(r => r.role === 'checkout')
+        ?? null;
+      if (preferredRoom) {
+        counterFixture = (preferredRoom.fixtures ?? []).find(f => /pos|counter/i.test(f.kind || '')) ?? null;
+        if (counterFixture) counterRoom = preferredRoom;
+      }
+      if (!counterFixture) {
+        for (const room of layout.rooms) {
+          for (const fixture of room.fixtures ?? []) {
+            if (/pos|counter|bar|pass|tea-extractor|espresso|reception|concierge|island/i.test(fixture.kind || '')) {
+              counterFixture = fixture;
+              counterRoom = room;
+              break;
+            }
           }
+          if (counterFixture) break;
         }
-        if (counterFixture) break;
       }
       const targetRoom = counterRoom ?? layout.rooms[0];
       const cx = counterFixture ? toLocalX(counterFixture.x) : toLocalX(targetRoom.bounds.x + targetRoom.bounds.width / 2);
-      const cz = counterFixture ? toLocalZ(counterFixture.z) : toLocalZ(targetRoom.bounds.z + targetRoom.bounds.depth * 0.35);
+      const cz = counterFixture ? toLocalZ(counterFixture.z) : toLocalZ(targetRoom.bounds.z + targetRoom.bounds.depth * 0.65);
+      const counterW = counterFixture ? counterFixture.width : Math.min(2.0, targetRoom.bounds.width * 0.6);
+      const counterD = counterFixture ? counterFixture.depth : 0.7;
       const cy = counterFixture ? Math.min(0.96, counterFixture.height * 0.86) + 0.07 : 1.03;
-      const roomBackWallZ = toLocalZ(targetRoom.bounds.z) + 0.2;
+      const roomNorthWallZ = toLocalZ(targetRoom.bounds.z);
+      const roomBackWallZ = roomNorthWallZ + 0.2;
       const clerkSpec = YUEFANG_MILKTEA_DISPLAY_SPEC.clerk;
+      const rawClerkZ = cz + clerkSpec.offsetFromCounterM.z;
+      const shelfFixture = (targetRoom.fixtures ?? []).find(f => f.kind === YUEFANG_MILKTEA_DISPLAY_SPEC.shelfDisplay.fixtureKind);
+      const minClerkZ = shelfFixture
+        ? Math.max(roomNorthWallZ + 0.36, toLocalZ(shelfFixture.z) + shelfFixture.depth / 2 + 0.24)
+        : roomNorthWallZ + 0.36;
+      const maxClerkZ = cz - counterD / 2 - 0.18;
+      const clerkZ = minClerkZ <= maxClerkZ
+        ? Math.max(minClerkZ, Math.min(maxClerkZ, rawClerkZ))
+        : Math.max(roomNorthWallZ + 0.32, rawClerkZ);
+      const signWidth = Math.min(2.2, Math.max(1.4, targetRoom.bounds.width - 0.45));
+      const signHeight = 0.96;
+      const shelfTopY = shelfFixture ? shelfFixture.height : 1.65;
+      const signY = Math.min(targetRoom.floorHeightM - signHeight / 2 - 0.12, Math.max(2.35, shelfTopY + signHeight / 2 + 0.08));
+
       mountInteriorCounterShowcase({
         counterX: cx,
         counterY: cy,
         counterZ: cz,
-        wallZ: Math.min(roomBackWallZ, cz - 0.6),
-        signY: Math.min(targetRoom.floorHeightM - 0.65, 2.35),
+        counterWidth: counterW,
+        counterDepth: counterD,
+        wallZ: roomBackWallZ + 0.02,
+        signY,
+        signWidth,
+        signHeight,
         clerkX: cx + clerkSpec.offsetFromCounterM.x,
-        clerkZ: cz + clerkSpec.offsetFromCounterM.z,
+        clerkZ,
         clerkYaw: 0,
       });
+
+      // Align interactive service stations with the visual counter front (standard 0.85m radius, never enlarged).
+      if (resolvedStations.length === 0) {
+        const isSolidBlocked = (x, z) => colliders.some(box => {
+          const dx = x - box.x, dz = z - box.z;
+          const lx = dx * box.cos - dz * box.sin;
+          const lz = dx * box.sin + dz * box.cos;
+          return Math.abs(lx) < box.halfX + 0.28 && Math.abs(lz) < box.halfZ + 0.28;
+        });
+        let orderZ = cz + counterD / 2 + 0.55;
+        for (const offset of [0, 0.2, 0.4, -0.15]) {
+          const testZ = cz + counterD / 2 + 0.55 + offset;
+          if (!isSolidBlocked(cx, testZ)) {
+            orderZ = testZ;
+            break;
+          }
+        }
+        resolvedStations.push(Object.freeze({
+          id: 'order',
+          position: Object.freeze({ x: quantizeCoord(cx), y: 0, z: quantizeCoord(orderZ) }),
+          radius: 0.85,
+        }));
+
+        const waitingRoom = layout.rooms.find(r => r.id === 'pickup-waiting');
+        const pickupFixture = waitingRoom?.fixtures?.find(f => /pickup/i.test(f.kind || ''));
+        if (pickupFixture) {
+          const px = quantizeCoord(toLocalX(pickupFixture.x));
+          const pz = quantizeCoord(toLocalZ(pickupFixture.z) + pickupFixture.depth / 2 + 0.35);
+          const farEnoughFromOrder = Math.hypot(px - cx, pz - orderZ) >= 1.6;
+          const farEnoughFromExit = Math.hypot(px - entrance.x, pz - entrance.z) > 1.5;
+          if (farEnoughFromOrder && farEnoughFromExit && !isSolidBlocked(px, pz)) {
+            resolvedStations.push(Object.freeze({
+              id: 'pickup',
+              position: Object.freeze({ x: px, y: 0, z: pz }),
+              radius: 0.85,
+            }));
+          }
+        }
+      }
     }
 
     // 6. Soft ambient lighting only (strictly 0 PointLight)
@@ -758,12 +883,24 @@ export function createVenueInstance(THREE, {
   }
 
   function getStation(id) {
-    return disposed ? null : venue.stations.find(station => station.id === id) ?? null;
+    return disposed ? null : resolvedStations.find(station => station.id === id) ?? null;
+  }
+
+  function isBlockedByWall(from, to) {
+    if (!venue.roomLayout) return false;
+    for (const box of colliders) {
+      if (!/wall/i.test(box.id)) continue;
+      if (segmentIntersectsBox(from.x, from.z, to.x, to.z, box, 0.01)) return true;
+    }
+    return false;
   }
 
   function findStation(position) {
     if (disposed || !hasXZ(position)) return null;
-    return venue.stations.find(station => distance(station.position, position) <= station.radius) ?? null;
+    return resolvedStations.find(station =>
+      distance(station.position, position) <= station.radius
+      && !isBlockedByWall(position, station.position),
+    ) ?? null;
   }
 
   function update(dt, playerPosition, { serving = false } = {}) {
@@ -819,6 +956,8 @@ export function createVenueInstance(THREE, {
     arm.clear();
     // Each model owns its own geometry, materials and any textures it created.
     for (const model of models.splice(0)) model?.dispose?.();
+    for (const res of ownedDisposables) res?.dispose?.();
+    ownedDisposables.clear();
     cube.dispose();
     round?.dispose();
     polish.dispose();
@@ -843,7 +982,9 @@ export function createVenueInstance(THREE, {
   }
 
   return Object.freeze({
-    venueId: resolvedVenueId, scene, root, entrance, colliders: Object.freeze(colliders), stations: venue.stations,
+    venueId: resolvedVenueId, scene, root, entrance, colliders: Object.freeze(colliders),
+    stations: Object.freeze(resolvedStations),
+    counterShowcase,
     roomLayout: venue.roomLayout ?? null,
     get quality() { return polish.quality; },
     get transition() { return polish.getTransitionState(); },

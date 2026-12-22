@@ -337,15 +337,24 @@ export const DEFAULT_MILKTEA_MENU_ITEMS = Object.freeze([
   Object.freeze({ id: 'mango-pomelo', name: '杨枝甘露', price: 18 }),
 ]);
 
+function formatMenuPrice(price) {
+  if (typeof price === 'number' && Number.isFinite(price)) return `¥${price}`;
+  const text = String(price ?? '').trim();
+  if (!text) return '';
+  if (/^[¥￥]/.test(text) || /元$/.test(text)) return text;
+  return `¥${text}`;
+}
+
 export function createInteriorSignageTexture(THREE, {
   title = '悦方茶饮铺',
   subtitle = '现萃原叶 · 1:1长沙物价',
   items = DEFAULT_MILKTEA_MENU_ITEMS,
-  bgColor = '#2b211b',
-  textColor = '#f7ecd8',
-  accentColor = '#d49a5a',
-  width = 512,
-  height = 256,
+  cupLine = '中杯 / 大杯 · 鲜奶现萃 · 柜台点单',
+  bgColor = '#241a15',
+  textColor = '#fbf1df',
+  accentColor = '#e2a962',
+  width = 640,
+  height = 320,
 } = {}) {
   if (typeof THREE?.CanvasTexture !== 'function') return null;
   if (typeof globalThis.document?.createElement !== 'function') return null;
@@ -358,32 +367,59 @@ export function createInteriorSignageTexture(THREE, {
 
     ctx.fillStyle = bgColor;
     ctx.fillRect(0, 0, width, height);
+
     ctx.strokeStyle = accentColor;
     ctx.lineWidth = 8;
     ctx.strokeRect(10, 10, width - 20, height - 20);
+    ctx.lineWidth = 2;
+    ctx.strokeRect(20, 20, width - 40, height - 40);
+
+    // Header band
+    ctx.fillStyle = '#34241c';
+    ctx.fillRect(24, 24, width - 48, 84);
 
     ctx.fillStyle = accentColor;
-    ctx.font = 'bold 34px sans-serif';
+    ctx.font = 'bold 40px sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(title, width / 2, 54);
+    ctx.fillText(title, width / 2, 68);
 
     ctx.fillStyle = textColor;
-    ctx.font = '18px sans-serif';
-    ctx.fillText(subtitle, width / 2, 84);
+    ctx.font = 'bold 19px sans-serif';
+    ctx.fillText(subtitle, width / 2, 98);
 
-    ctx.textAlign = 'left';
-    ctx.font = 'bold 20px sans-serif';
+    // Menu cards (2x2) with authentic 1:1 Changsha prices
     const list = Array.isArray(items) ? items.slice(0, 4) : [];
+    const cardW = (width - 96) / 2;
+    const cardH = 54;
     list.forEach((item, idx) => {
       const col = idx % 2;
       const row = Math.floor(idx / 2);
-      const x = col === 0 ? 44 : width / 2 + 16;
-      const y = 136 + row * 48;
+      const x = 36 + col * (cardW + 24);
+      const y = 128 + row * (cardH + 14);
+      ctx.fillStyle = '#33251d';
+      ctx.fillRect(x, y, cardW, cardH);
+      ctx.strokeStyle = 'rgba(226, 169, 98, 0.45)';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(x, y, cardW, cardH);
+
+      ctx.textAlign = 'left';
+      ctx.font = 'bold 24px sans-serif';
       ctx.fillStyle = textColor;
-      ctx.fillText(String(item.name ?? ''), x, y);
+      ctx.fillText(String(item.name ?? ''), x + 16, y + 35);
+
+      ctx.textAlign = 'right';
+      ctx.font = 'bold 26px sans-serif';
       ctx.fillStyle = accentColor;
-      ctx.fillText(`¥${item.price ?? 0}`, x + 132, y);
+      ctx.fillText(formatMenuPrice(item.price), x + cardW - 16, y + 36);
     });
+
+    // Cup-size & counter cue footer
+    ctx.fillStyle = '#1b130f';
+    ctx.fillRect(24, height - 56, width - 48, 32);
+    ctx.textAlign = 'center';
+    ctx.font = 'bold 18px sans-serif';
+    ctx.fillStyle = '#f0d8b2';
+    ctx.fillText(cupLine, width / 2, height - 34);
 
     const tex = new THREE.CanvasTexture(canvas);
     tex.needsUpdate = true;
@@ -411,6 +447,8 @@ export function buildClerkNpcMesh(THREE, materialPool, {
   group.position.set(x, y, z);
   group.rotation.y = yaw;
   const cube = new THREE.BoxGeometry(1, 1, 1);
+  if (!group.userData) group.userData = {};
+  group.userData.ownedGeometries = [cube];
 
   const addPart = (name, px, py, pz, w, h, d, color, surface) => {
     const mat = materialPool.get(color, { surface });
@@ -438,6 +476,7 @@ export function buildCounterDrinkDisplay(THREE, materialPool, {
   z = 0,
   count = 4,
   spacing = 0.24,
+  detailed = false,
 } = {}) {
   if (typeof THREE?.Group !== 'function' || typeof THREE?.BoxGeometry !== 'function' || typeof THREE?.Mesh !== 'function') {
     return null;
@@ -451,20 +490,61 @@ export function buildCounterDrinkDisplay(THREE, materialPool, {
   const lidGeom = typeof THREE.CylinderGeometry === 'function'
     ? new THREE.CylinderGeometry(0.068, 0.068, 0.022, 10)
     : new THREE.BoxGeometry(0.12, 0.022, 0.12);
-  const cupColors = [0xd8c39e, 0xc78f5f, 0xe8d9be, 0xb8865c];
+  const ownedGeometries = [geom, lidGeom];
+  const sleeveGeom = detailed
+    ? (typeof THREE.CylinderGeometry === 'function'
+      ? new THREE.CylinderGeometry(0.064, 0.058, 0.062, 10)
+      : new THREE.BoxGeometry(0.118, 0.062, 0.118))
+    : null;
+  const strawGeom = detailed
+    ? (typeof THREE.CylinderGeometry === 'function'
+      ? new THREE.CylinderGeometry(0.008, 0.008, 0.085, 6)
+      : new THREE.BoxGeometry(0.014, 0.085, 0.014))
+    : null;
+  if (sleeveGeom) ownedGeometries.push(sleeveGeom);
+  if (strawGeom) ownedGeometries.push(strawGeom);
+  if (!group.userData) group.userData = {};
+  group.userData.ownedGeometries = ownedGeometries;
+
+  // Distinct Changsha milk-tea palette & cup sizes (中杯 / 大杯)
+  const cupVariants = [
+    { color: 0xe6d5b8, sleeveColor: 0x8f4c2f, size: '中杯', sx: 0.94, sy: 0.92, lidColor: 0xf7f1e5 },
+    { color: 0xc98b54, sleeveColor: 0x3b6b59, size: '大杯', sx: 1.06, sy: 1.18, lidColor: 0xf2ece1 },
+    { color: 0x9db487, sleeveColor: 0x4b3227, size: '中杯', sx: 0.96, sy: 0.96, lidColor: 0xf7f1e5 },
+    { color: 0xe4b24d, sleeveColor: 0xa84d32, size: '大杯', sx: 1.08, sy: 1.22, lidColor: 0xfff4de },
+  ];
   const startX = -((count - 1) * spacing) / 2;
 
   for (let i = 0; i < count; i += 1) {
     const cx = startX + i * spacing;
-    const cup = new THREE.Mesh(geom, materialPool.get(cupColors[i % cupColors.length], { surface: 'ceramic' }));
+    const variant = cupVariants[i % cupVariants.length];
+    const cupH = 0.17 * variant.sy;
+    const cup = new THREE.Mesh(geom, materialPool.get(variant.color, { surface: 'ceramic' }));
     cup.name = `display-cup-${i}`;
-    cup.position.set(cx, 0.085, 0);
+    cup.position.set(cx, cupH / 2, 0);
+    cup.scale?.set?.(variant.sx, variant.sy, variant.sx);
+    if (!cup.userData) cup.userData = {};
+    cup.userData.cupSize = variant.size;
     group.add(cup);
 
-    const lid = new THREE.Mesh(lidGeom, materialPool.get(0xf2ece1, { surface: 'ceramic' }));
+    const lid = new THREE.Mesh(lidGeom, materialPool.get(variant.lidColor, { surface: 'ceramic' }));
     lid.name = `display-cup-lid-${i}`;
-    lid.position.set(cx, 0.18, 0);
+    lid.position.set(cx, cupH + 0.011, 0);
+    lid.scale?.set?.(variant.sx, 1, variant.sx);
     group.add(lid);
+
+    if (detailed && sleeveGeom && strawGeom) {
+      const sleeve = new THREE.Mesh(sleeveGeom, materialPool.get(variant.sleeveColor, { surface: 'matte' }));
+      sleeve.name = `display-cup-sleeve-${i}`;
+      sleeve.position.set(cx, cupH * 0.48, 0);
+      sleeve.scale?.set?.(variant.sx, 1, variant.sx);
+      group.add(sleeve);
+
+      const straw = new THREE.Mesh(strawGeom, materialPool.get(0x3a2a22, { surface: 'matte' }));
+      straw.name = `display-cup-straw-${i}`;
+      straw.position.set(cx + 0.015, cupH + 0.048, 0);
+      group.add(straw);
+    }
   }
   return group;
 }

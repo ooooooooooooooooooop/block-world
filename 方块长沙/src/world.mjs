@@ -18,6 +18,8 @@ import {ensureWorldGameplayModules,getWorldGameplayModules,FISHING_ACTIVE_PHASES
 import {createRiverPlay,RIVER_FISHING_RANGE_M} from './river-play.mjs';
 import {VENUES,getVenue,createOsmBuildingVenueSpec,ensureChangshaBuildingInteriors} from './venue-registry.mjs';
 import {createVenueInstance,createVenueTransitionController} from './venue-runtime.mjs';
+import {isYuefangTeaVenue,resolveTeaEntry} from './r8-venue-entry.mjs';
+import {createSquareForegroundKit} from './r8-square.mjs';
 import {canUseFastIndex,getOrBuildMeshBvh,hasOpaqueMaterial} from './camera-ray-index.mjs';
 import {exposeWorldDebug} from './world-debug.mjs';
 import {bikeBodyPoints,classifyRideBand,stepBike,stepScooter} from './bike-motion.mjs';
@@ -2361,6 +2363,12 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         ?createChunkedBuildingExteriorResolver(buildingExteriorResolver,exteriorResolverOptions)
         :createBuildingExteriorResolver(exteriorCatalog,exteriorResolverOptions)));
   const entries = new Map(), failed = createChunkFailures(message=>emitNotice(message)), neighborhood = new Set(), restorePins=new Map();
+  const squareForegroundKit = createSquareForegroundKit({ quality: qualityMode });
+  const spawnTimingDiagnostics = {
+    lastRestoreHome: null,
+    lastHydrate: null,
+    lastRestore: null,
+  };
   const buildingDirectory = createBuildingDirectory(buildingDirectoryOptions ?? undefined);
   const atmosphereController = createAtmosphereController({
     waterProximityRadiusM: 450,
@@ -4135,6 +4143,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
      const islandAccess=assembleIslandBridgeAccesses(entry,ORANGE_BRIDGE_ACCESSES,{groundAt:heightAt,materials:{...accessMaterials,structure:archStructureMaterial}});
      entry.surfaceEvidence.push(...islandAccess.map(fact=>({...fact,role:'island-bridge-access'})));
     assembleArchBridges(entry,ARCH_BRIDGES,{groundAt:heightAt,material:archStructureMaterial,archRibMaterial:archLighting.archRibMaterial,deckRailMaterial:archLighting.deckRailMaterial,hour:currentNightCraftHour(),weather});
+    if(sliced)yield;
     const mapped=[],conflicts=[];
     for(const source of environmentSource?.forChunk(entry.key)??[]){
       const y=sampleTerrain(entry,source.x,source.z);
@@ -4143,6 +4152,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     }
     const protectedFootprints=[...(entry.heritageFootprints??[]),...(entry.sourceModelFootprints??[])];
     const landscape=compileLandscapeAssembly({entry,data,cover,airClearances:compoundAirClearances(entry),sites:landscapeSitesForEntry(pois,entry),heightAt,paths:entry.walkConnections??[],regions:protectedFootprints,sourceCrownOverlap:(p,r)=>environmentSource?.suppressesProxy(p.x,p.z,r)??false});
+    if(sliced)yield;
     const proxyCrownRadius=ENVIRONMENT_PROFILES['canopy-proxy'].crownDiameter/2;
     // Match the sway allowance used by the landscape aerial clearance check.
     const procedural=trees.filter(t=>{
@@ -4214,6 +4224,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       entry.buildingIndex=createPlanarIndex(entry.buildings,outlineBounds);
     }else{
       entry.walkSurfaceIndex=createWalkSurfaceIndex(entry.group,{fastWalkExtraction:visualDetails.fastWalkExtraction,compactWalkContacts:visualDetails.compactWalkContacts});
+      if(sliced)yield;
       entry.walkBounds=new THREE.Box3();
       const supportBounds=new THREE.Box3(),localSize=new THREE.Vector3();
       entry.group.traverse(mesh=>{
@@ -4231,6 +4242,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       scenicFurniture=validateScenicFurniture(entry,heightAt,[
         ...entry.publicAreas,...entry.elevatedPublicAreas,...protectedFootprints
       ]);
+      if(sliced)yield;
       priorFurniture=[...entry.furniture,...scenicFurniture.objects.flatMap(o=>environmentColliders(o,{baseElevation:o.y}))];
       entry.environmentEvidence.scenicRejected=scenicFurniture.rejected;
       entry.furnitureIndex=createPlanarIndex(priorFurniture,furnitureBounds);
@@ -4341,11 +4353,13 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       }));
       // Mount after occluder capture and static batching. The normal chunk
       // resource visitor owns these meshes, including their instance buffers.
+      if(sliced)yield;
       entry.facadeRelief=createFacadeReliefChunk(entry.facadeReliefPlans,entry);
       entry.facadeRelief.setNightWeight?.(clockSample?.glow.facade??({day:0,sunset:.48,night:1}[timeMode]??0));
       entry.facadeReliefPlans=null;
       cityBuildingKit.syncRelief(entry.facadeRelief,camera.position.x+renderOriginX,camera.position.z+renderOriginZ);
       entry.group.add(entry.facadeRelief.root);
+      if(sliced)yield;
       entry.neonTrim=createNeonTrim(entry.facadeRelief.root,entry);
       const commitReliefNightWeight=clockSample?.glow.facade??({day:0,sunset:.48,night:1}[timeMode]??0);
       const commitNeonHour=clockSample?.hour??clock.hour;
@@ -4354,6 +4368,12 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       entry.neonTrim?.updateRhythm?.(stepClock,{hour:commitNeonHour,reducedMotion:Boolean(visualDetails.reducedMotion||motionPreference?.matches)});
     }
     if(isWelcomeLite)return;
+    entry.r8SquareSource = {
+      landuse: data.landuse ?? [],
+      buildings: data.buildings ?? [],
+      roads: data.roads ?? [],
+      water: data.water ?? [],
+    };
     const stoolSurface={
       roads:entry.roads,areas:entry.publicAreas,water:entry.water,heightAt,paths:entry.walkConnections,
       placementIndex,
@@ -5169,6 +5189,10 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         streetCorners.mount(entry,entry.streetCorners);
         entry.streetCornersMounted=true;
       }
+      if(!entry.welcomeLite&&entry.r8SquareSource){
+        squareForegroundKit.mountChunk(entry,entry.r8SquareSource,sampleTerrain);
+        entry.r8SquareSource=null;
+      }
       artLayerHost.onChunkLoaded({ key, entry });
       if(previousEntry&&previousEntry!==entry){
         detachChunk(previousEntry);
@@ -5405,6 +5429,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     if(isCurrent){
       buildingDirectory.evictChunk(entry.key);placeBindings.release(entry.key);wuyiKit.releaseEntry(entry);sourceModelKit.releaseEntry(entry);nonGeoPropKit.releaseEntry(entry);
     }
+    squareForegroundKit.releaseEntry(entry);
+    entry.r8SquareSource=null;
     worldRoot.remove(entry.group);
     if(!frameScheduler||!entry.pipelineResources)disposeTree(entry.group,(_kind,id,release)=>{
       if(!entry.pipelineResources?.has(id)&&!entry.pooledGeometries?.has(id))release();
@@ -5446,6 +5472,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     const neonReducedMotion=Boolean(visualDetails.reducedMotion||motionPreference?.matches);
     const neonGlow=reliefNightWeight>0?facadeGlowCurrent:0;
     const wuyiDist = Math.hypot(x - wuyiStart.x, z - wuyiStart.z);
+    squareForegroundKit.syncVisibility(x, z);
     for(const entry of entries.values()){
       if (entry.wuyiGroup) {
         const shouldShowWuyi = welcomePreview ? true : (entry.wuyiGroup.visible ? wuyiDist <= 565 : wuyiDist <= 535);
@@ -6004,7 +6031,14 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       const exitDist=Math.hypot(position.x-instance.entrance.x,position.z-instance.entrance.z);
       const stationDist=station?.position?Math.hypot(position.x-station.position.x,position.z-station.position.z):Infinity;
       const atStation=Boolean(station)&&stationDist<=exitDist;
-      return {venue,inside:true,position,station:atStation?station:null,atExit:exitDist<=1.4&&!atStation};
+      const isYuefangTea=isYuefangTeaVenue(venue);
+      const stations=instance.stations??venue?.stations??[];
+      const hasDiscoverableCounter=isYuefangTea&&(
+        Boolean(instance.counterShowcase?.counter)
+        ||stations.some(s=>s&&(s.id==='order'||s.kind==='order')&&Number.isFinite(s.position?.x)&&Number.isFinite(s.position?.z))
+      );
+      const counterHint=Boolean(hasDiscoverableCounter&&!atStation);
+      return {venue,inside:true,position,station:atStation?station:null,atExit:exitDist<=1.4&&!atStation,counterHint};
     }
     const at={x:player.x,y:player.groundY,z:player.z};
     const venue=findNearbyStaticVenue(at);
@@ -6200,8 +6234,20 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     cancelSpawnCameraWarmup();
     venueEntryYaw=finite(player.yaw)?player.yaw:0;
     osmVenueCache=null;
-    venueYaw=computeVenueEntryYaw(resolvedVenue,venues.position);
-    venuePitch=0;
+    const teaEntry=isYuefangTeaVenue(resolvedVenue)
+      ?resolveTeaEntry({venue:resolvedVenue,instance:venues.instance,position:venues.position})
+      :null;
+    if(teaEntry&&Number.isFinite(teaEntry.x)&&Number.isFinite(teaEntry.z)){
+      const clamped=clampIndoorCameraPosition({x:teaEntry.x,z:teaEntry.z},resolvedVenue,0.28);
+      venues.position.x=clamped.x;
+      venues.position.z=clamped.z;
+      venueYaw=Number.isFinite(teaEntry.yaw)?teaEntry.yaw:computeVenueEntryYaw(resolvedVenue,venues.position);
+      venuePitch=Number.isFinite(teaEntry.pitch)?clamp(teaEntry.pitch,-0.35,0.25):0;
+    }else{
+      venueYaw=computeVenueEntryYaw(resolvedVenue,venues.position);
+      venuePitch=0;
+    }
+    if(deliveryPickupMarker)deliveryPickupMarker.visible=false;
     syncVenueCamera();
     return true;
   }
@@ -6840,14 +6886,26 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   }
 
   async function restoreHomeSpawn(homeId){
+    const startedAt=performance.now();
     const anchor=housingSpec(homeId)?.anchor;
-    if(!anchor)return false;
+    if(!anchor){
+      spawnTimingDiagnostics.lastRestoreHome={homeId,ok:false,candidateCount:0,totalMs:performance.now()-startedAt};
+      return false;
+    }
     const candidates=[[0,2],[0,-2],[2,0],[-2,0],[0,4],[0,-4],[4,0],[-4,0],[0,0]].map(([side,depth])=>{
       const x=anchor.x+side*Math.cos(anchor.yaw)+depth*Math.sin(anchor.yaw);
       const z=anchor.z-side*Math.sin(anchor.yaw)+depth*Math.cos(anchor.yaw);
       return {x,z,yaw:anchor.yaw};
     });
-    return restore(candidates[0],{alternativeSpawns:candidates.slice(1)});
+    const ok=await restore(candidates[0],{alternativeSpawns:candidates.slice(1)});
+    spawnTimingDiagnostics.lastRestoreHome={
+      homeId,
+      ok:Boolean(ok),
+      candidateCount:candidates.length,
+      totalMs:performance.now()-startedAt,
+      restore:spawnTimingDiagnostics.lastRestore,
+    };
+    return ok;
   }
 
   function mountGarageVehicle(kind,site){
@@ -8186,7 +8244,11 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     const hydrateVersion = travelVersion;
     const hydrateInWelcome = welcomePreview;
     const key = currentKey;
+    const hydrateStartedAt = performance.now();
+    let chunkLoadMs = 0;
+    let gameplayModulesMs = 0;
     const loadSpawnEntry = async () => {
+      const t0 = performance.now();
       const startedInWelcome = welcomePreview;
       let entry = await loadChunkKey(key, true);
       if (
@@ -8201,11 +8263,22 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       ) {
         entry = await loadChunkKey(key, true);
       }
+      chunkLoadMs = performance.now() - t0;
       return entry;
     };
-    const selfPromise = Promise.all([loadSpawnEntry(), hydrateWorldGameplayModules().catch(()=>null)]).then(([entry]) => {
+    const loadGameplay = () => {
+      const t0 = performance.now();
+      return hydrateWorldGameplayModules()
+        .catch(() => null)
+        .finally(() => { gameplayModulesMs = performance.now() - t0; });
+    };
+    const selfPromise = Promise.all([loadSpawnEntry(), loadGameplay()]).then(([entry]) => {
       if (disposed || (spawnChunkHydrated && isSpawnChunkReady()) || travelVersion !== hydrateVersion || keyAt(player.x, player.z) !== key) {
         if (spawnChunkHydratePromise === selfPromise) clearSpawnHydrateCache();
+        spawnTimingDiagnostics.lastHydrate = {
+          key, version: hydrateVersion, welcomePreview: hydrateInWelcome,
+          chunkLoadMs, gameplayModulesMs, totalMs: performance.now() - hydrateStartedAt, ok: false, reason: 'stale',
+        };
         return false;
       }
       const groundY = sampleTerrain(entry, player.x, player.z);
@@ -8226,6 +8299,10 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
           emitNotice(blocked.message, blocked);
         }
         if (spawnChunkHydratePromise === selfPromise) clearSpawnHydrateCache();
+        spawnTimingDiagnostics.lastHydrate = {
+          key, version: hydrateVersion, welcomePreview: hydrateInWelcome,
+          chunkLoadMs, gameplayModulesMs, totalMs: performance.now() - hydrateStartedAt, ok: false, reason: groundY == null ? 'no-ground' : 'not-ready',
+        };
         return false;
       }
       if (!welcomePreview && !hydrateInWelcome) {
@@ -8244,9 +8321,17 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       updateCamera(0, true);
       scheduleSpawnCameraWarmup();
       notifyState(true);
+      spawnTimingDiagnostics.lastHydrate = {
+        key, version: hydrateVersion, welcomePreview: hydrateInWelcome,
+        chunkLoadMs, gameplayModulesMs, totalMs: performance.now() - hydrateStartedAt, ok: true, reason: null,
+      };
       return true;
     }).catch((error) => {
       if (spawnChunkHydratePromise === selfPromise) clearSpawnHydrateCache();
+      spawnTimingDiagnostics.lastHydrate = {
+        key, version: hydrateVersion, welcomePreview: hydrateInWelcome,
+        chunkLoadMs, gameplayModulesMs, totalMs: performance.now() - hydrateStartedAt, ok: false, reason: error?.message ?? 'error',
+      };
       throw error;
     });
     spawnChunkHydratePromise = selfPromise;
@@ -9281,6 +9366,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     const threeTierMode = mode === 'ultra' ? 'high' : mode;
     syncColourOutput();
     traffic.setQuality(threeTierMode);
+    squareForegroundKit.setQuality(qualityMode);
     riverBoats.setQuality(threeTierMode);
     if (shadowQuality!==mode) {
       sceneryShadow.release();
@@ -9594,7 +9680,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     if(!frameScheduler)resourcePool.drainEvictions(4);
     syncRealtimeClock(frame);
     if(routeLine)routeLine.visible=!photoMode;
-    if(deliveryPickupMarker)deliveryPickupMarker.visible=!photoMode&&Boolean(deliveryPickupMarkerTarget);
+    updateDeliveryPickupMarker(frame);
     prepareFrame();renderOutdoor();
     streaming.markFirstFrameRendered();
   }
@@ -9689,6 +9775,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     if(enabled&&venues.instance)return;
     if(enabled&&!photoMode&&!riding())exitStreetPlay({preserveToyHold:true});
     const result=changePhotoMode(enabled,options);
+    updateDeliveryPickupMarker();
     g4TaaTiltShift.setConfig({ photoMode: Boolean(photoMode) });
     streetToyContext();
     syncStreetEffects(!photoMode&&cameraMode==='first');
@@ -9773,9 +9860,50 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     return null;
   }
 
+  function createDeliveryPickupSignTexture() {
+    const doc = canvas?.ownerDocument ?? globalThis.document;
+    if (!doc || typeof doc.createElement !== 'function') return null;
+    try {
+      const el = doc.createElement('canvas');
+      if (!el || typeof el.getContext !== 'function') return null;
+      el.width = 256;
+      el.height = 128;
+      const ctx = el.getContext('2d');
+      if (!ctx) return null;
+      ctx.clearRect(0, 0, 256, 128);
+      // High-contrast rounded pill with warm gold trim and teal core for 40m-80m legibility.
+      ctx.fillStyle = '#0f2833';
+      ctx.strokeStyle = '#ffd978';
+      ctx.lineWidth = 8;
+      ctx.beginPath();
+      if (typeof ctx.roundRect === 'function') ctx.roundRect(10, 10, 236, 108, 26);
+      else ctx.rect(10, 10, 236, 108);
+      ctx.fill();
+      ctx.stroke();
+      // Parcel icon on left
+      ctx.fillStyle = '#ffd978';
+      ctx.fillRect(36, 38, 44, 48);
+      ctx.fillStyle = '#0f2833';
+      ctx.fillRect(54, 38, 8, 48);
+      ctx.fillRect(36, 56, 44, 7);
+      // Clear bold label on right
+      ctx.fillStyle = '#fff6dc';
+      ctx.font = 'bold 42px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('取货点', 158, 66);
+      const tex = new THREE.CanvasTexture(el);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.needsUpdate = true;
+      return tex;
+    } catch {
+      return null;
+    }
+  }
+
   function ensureDeliveryPickupMarker() {
     if (deliveryPickupMarker) return deliveryPickupMarker;
-    // Lazy-created, zero PointLight, depth-tested ground ring + low pickup diamond.
+    // Lazy-created, zero PointLight, depth-tested ground rings + 6.8m tapered beam + double-sided floating pickup sign.
     const group = new THREE.Group();
     group.name = 'delivery-pickup-marker';
     group.userData.decorativeVisual = true;
@@ -9812,6 +9940,73 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       depthWrite: false,
       toneMapped: false,
     });
+
+    // 6.8m tall semi-transparent vertical beam fading softly toward the top (zero PointLight).
+    const beamHeight = 6.8;
+    const beamGeo = new THREE.CylinderGeometry(0.32, 0.56, beamHeight, 16, 1, true);
+    const beamPos = beamGeo.attributes.position;
+    const beamColors = new Float32Array(beamPos.count * 3);
+    for (let i = 0; i < beamPos.count; i++) {
+      const yNorm = clamp((beamPos.getY(i) + beamHeight * 0.5) / beamHeight, 0, 1);
+      // Warm-aqua gradient fading softly from strong base to subtle tip.
+      const fade = 1 - yNorm * 0.72;
+      beamColors[i * 3] = (0.38 + 0.52 * (1 - yNorm)) * fade;
+      beamColors[i * 3 + 1] = (0.85 + 0.1 * (1 - yNorm)) * fade;
+      beamColors[i * 3 + 2] = (0.94 - 0.18 * (1 - yNorm)) * fade;
+    }
+    beamGeo.setAttribute('color', new THREE.BufferAttribute(beamColors, 3));
+    const beamMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.34,
+      side: THREE.DoubleSide,
+      depthTest: true,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    const beam = new THREE.Mesh(beamGeo, beamMat);
+    beam.position.y = beamHeight * 0.5;
+    beam.name = 'delivery-pickup-beam';
+    beam.raycast = () => {};
+    beam.userData.decorativeVisual = true;
+
+    // Double-sided floating pickup sign atop the 6.8m beam (y = 6.95m), readable from 40m-80m over railings.
+    const signGroup = new THREE.Group();
+    signGroup.name = 'delivery-pickup-sign';
+    signGroup.position.y = 6.95;
+    signGroup.userData.decorativeVisual = true;
+    const signTex = createDeliveryPickupSignTexture();
+    const signMat = new THREE.MeshBasicMaterial({
+      color: signTex ? 0xffffff : 0xffd978,
+      map: signTex ?? null,
+      transparent: true,
+      opacity: 0.96,
+      side: THREE.DoubleSide,
+      depthTest: true,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    const signBoard = new THREE.Mesh(new THREE.PlaneGeometry(2.3, 1.15), signMat);
+    signBoard.name = 'delivery-pickup-sign-board';
+    signBoard.raycast = () => {};
+    signBoard.userData.decorativeVisual = true;
+    const signFrameMat = new THREE.MeshBasicMaterial({
+      color: 0x56d9ee,
+      transparent: true,
+      opacity: 0.85,
+      side: THREE.DoubleSide,
+      depthTest: true,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    const signFrame = new THREE.Mesh(new THREE.PlaneGeometry(2.44, 1.29), signFrameMat);
+    signFrame.position.z = -0.01;
+    signFrame.name = 'delivery-pickup-sign-frame';
+    signFrame.raycast = () => {};
+    signFrame.userData.decorativeVisual = true;
+    signGroup.add(signFrame, signBoard);
+
     const outerRing = new THREE.Mesh(new THREE.RingGeometry(1.55, 1.95, 32), ringMat);
     outerRing.rotation.x = -Math.PI / 2;
     outerRing.name = 'delivery-pickup-outer-ring';
@@ -9832,9 +10027,55 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     beacon.raycast = () => {};
     beacon.userData.decorativeVisual = true;
 
-    group.add(outerRing, innerRing, beacon);
+    group.add(outerRing, innerRing, beacon, beam, signGroup);
+    group.userData.parts = {
+      outerRing,
+      innerRing,
+      beacon,
+      beam,
+      signGroup,
+      beamMat,
+      signMat,
+      signFrameMat,
+      beaconMat,
+    };
     deliveryPickupMarker = group;
     return group;
+  }
+
+  function updateDeliveryPickupMarker(frameMs = performance.now()) {
+    if (!deliveryPickupMarker) return;
+    const visible = !photoMode && !venues.instance && Boolean(deliveryPickupMarkerTarget);
+    deliveryPickupMarker.visible = visible;
+    if (!visible) return;
+    const parts = deliveryPickupMarker.userData.parts;
+    if (!parts) return;
+    const reduced = Boolean(visualDetails.reducedMotion || motionPreference?.matches);
+    const t = reduced ? 0 : (Number.isFinite(frameMs) ? frameMs : performance.now()) * 0.001;
+    const bob = reduced ? 0 : Math.sin(t * 2.1) * 0.16;
+    parts.beacon.position.y = 1.15 + bob * 0.5;
+    parts.beacon.rotation.y = reduced ? 0 : t * 1.1;
+    parts.signGroup.position.y = 6.95 + bob;
+
+    // Face camera horizontally so the top sign stays readable from any approach angle.
+    const camWorldX = camera.position.x + renderOriginX;
+    const camWorldZ = camera.position.z + renderOriginZ;
+    const dxCam = camWorldX - deliveryPickupMarkerTarget.x;
+    const dzCam = camWorldZ - deliveryPickupMarkerTarget.z;
+    if (dxCam * dxCam + dzCam * dzCam > 1e-4) {
+      parts.signGroup.rotation.y = Math.atan2(dxCam, dzCam);
+    }
+
+    // Fade tall beam and top sign near the 3m scan zone while keeping the ground ring crisp.
+    const playerDist = Number.isFinite(player.x) && Number.isFinite(player.z)
+      ? Math.hypot(player.x - deliveryPickupMarkerTarget.x, player.z - deliveryPickupMarkerTarget.z)
+      : 40;
+    const farFade = clamp((playerDist - 3.5) / 8.5, 0, 1);
+    parts.beamMat.opacity = 0.34 * farFade;
+    parts.beam.visible = farFade > 0.02;
+    parts.signMat.opacity = 0.96 * farFade;
+    parts.signFrameMat.opacity = 0.85 * farFade;
+    parts.signGroup.visible = farFade > 0.02;
   }
 
   function setDeliveryPickupMarker(target) {
@@ -9867,7 +10108,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       z: point.z,
     };
     if (marker.parent !== worldRoot) worldRoot.add(marker);
-    marker.visible = !photoMode;
+    updateDeliveryPickupMarker();
     return deliveryPickupMarkerTarget;
   }
 
@@ -10069,8 +10310,14 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     }
   }
   async function restore(state,{alternativeSpawns=[]}={}) {
-    if(venues.instance)return false;
+    const restoreStartedAt=performance.now();
+    if(venues.instance){
+      spawnTimingDiagnostics.lastRestore={ok:false,reason:'inside-venue',totalMs:performance.now()-restoreStartedAt};
+      return false;
+    }
+    const gmStart=performance.now();
     await hydrateWorldGameplayModules().catch(()=>null);
+    const gameplayModulesMs=performance.now()-gmStart;
     exitStreetPlay();
     holdStreetItem(null);
     streetLineTime=bitePuff=benchBlend=0;
@@ -10082,19 +10329,29 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     vehiclePositionReset();
     const saved=state?.mobility;
     mobility.distanceRidden=Number.isFinite(saved?.distanceRidden)&&saved.distanceRidden>=0?saved.distanceRidden:0;
-    if (!state || ![state.x, state.z].every(finite)) return false;
+    if (!state || ![state.x, state.z].every(finite)) {
+      spawnTimingDiagnostics.lastRestore={ok:false,reason:'invalid-state',gameplayModulesMs,totalMs:performance.now()-restoreStartedAt};
+      return false;
+    }
     const held=new Set();
     let restored=false;
+    let chosenCandidateIndex=-1;
+    let chosenKey=null;
+    let supportLoadMs=0;
     const retain=key=>{
       if(!held.has(key)){held.add(key);restorePins.set(key,(restorePins.get(key)??0)+1);}
       return loadChunkKey(key,true);
     };
     try{
     let landing;
-    for(const candidate of [state,...alternativeSpawns]){
+    const allCandidates=[state,...alternativeSpawns];
+    const loadStart=performance.now();
+    for(let idx=0;idx<allCandidates.length;idx++){
+      const candidate=allCandidates[idx];
       const x=Number(candidate.x),z=Number(candidate.z);
       if(![x,z].every(finite))continue;
-      const entry=await retain(keyAt(x,z));
+      const candKey=keyAt(x,z);
+      const entry=await retain(candKey);
       if(disposed)return false;
       if(!entry)continue;
       const owners=await Promise.all([...compoundSupportOwners(entry,x,z)].map(retain));
@@ -10108,9 +10365,19 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       if(y==null||finite(candidate.y)&&Math.abs(y-Number(candidate.y))>1.25||
         collisionReason(x,z,false,y,{x,z},{resolvedY:y})||!standingSupport({x,y,z},{resolvedY:y}))continue;
       landing={x,y,z};
+      chosenCandidateIndex=idx;
+      chosenKey=candKey;
       break;
     }
-    if(!landing)return false;
+    supportLoadMs=performance.now()-loadStart;
+    if(!landing){
+      spawnTimingDiagnostics.lastRestore={
+        ok:false,reason:'no-landing',gameplayModulesMs,supportLoadMs,
+        candidateCount:allCandidates.length,candidateIndex:-1,candidateKey:null,
+        totalMs:performance.now()-restoreStartedAt,
+      };
+      return false;
+    }
     const {x,y,z}=landing;
     vehiclePositionReset();
     stride.reset();footsteps.length=0;
@@ -10142,6 +10409,11 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     for(const npc of npcs)npc.shelter=null;
     shadowDirty=true;syncNpcPoses();rebaseIfNeeded(); requestNeighborhood(); streetToyContext(); updateCamera(); notifyState(true);
     restored=true;
+    spawnTimingDiagnostics.lastRestore={
+      ok:true,reason:null,gameplayModulesMs,supportLoadMs,
+      candidateCount:allCandidates.length,candidateIndex:chosenCandidateIndex,candidateKey:chosenKey,
+      totalMs:performance.now()-restoreStartedAt,
+    };
     return true;
     }finally{
       for(const key of held){
@@ -10266,7 +10538,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     for (const material of surfaceMaterials.values())material.dispose();
     materialGrain.dispose();
     reliefUnitBox?.dispose();reliefUnitBox=null;
-    worldRoot.remove(peopleBatch.root);peopleBatch.dispose();cityBuildingKit.dispose();heritageKit.dispose();sourceModelKit.dispose();nonGeoPropKit.dispose();wuyiKit.dispose();surfaces.dispose();materials.dispose();lighting.dispose();heightRiverFog.dispose();
+    worldRoot.remove(peopleBatch.root);peopleBatch.dispose();cityBuildingKit.dispose();heritageKit.dispose();sourceModelKit.dispose();nonGeoPropKit.dispose();wuyiKit.dispose();squareForegroundKit.dispose();surfaces.dispose();materials.dispose();lighting.dispose();heightRiverFog.dispose();
     garageDisplay?.dispose();canopyFoliage?.dispose();sceneryShadow.dispose();cascades.release();renderer.dispose();
   }
 
@@ -10373,6 +10645,11 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       welcomeChunksReady,
       welcomeHeroReady,
       welcomeShadersReady: !renderer.compile || welcomeShadersReady || welcomeCoverRevealed || !welcomePreview,
+      spawnTiming: {
+        lastRestoreHome: spawnTimingDiagnostics.lastRestoreHome,
+        lastHydrate: spawnTimingDiagnostics.lastHydrate,
+        lastRestore: spawnTimingDiagnostics.lastRestore,
+      },
     };
   }
 
@@ -10442,6 +10719,12 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     inspectActorSpatialGrid:{value:bounds=>actorSpatialGrid.queryInto(bounds,[]).map(entry=>entry.id)},
     qualityGovernor:{get:()=>qualityGovernor},
     artLayerHost:{get:()=>artLayerHost},
+    spawnTiming:{get:()=>({
+      lastRestoreHome:spawnTimingDiagnostics.lastRestoreHome,
+      lastHydrate:spawnTimingDiagnostics.lastHydrate,
+      lastRestore:spawnTimingDiagnostics.lastRestore,
+    })},
+    squareForeground:{get:()=>squareForegroundKit.evidence()},
     g4CinemaHud:{get:()=>g4CinemaHud},
     g4:{get:()=>({
       simplifiedGI:g4SimplifiedGI,

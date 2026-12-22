@@ -346,6 +346,28 @@ export function bindCharacterCreator({document, getAppearance, onConfirm, isNewS
     colorTitle.textContent = t(slotNames[activeSlot]);
     colorTitle.className = locked ? 'is-locked' : '';
     const [field, values] = colorPalette(activeSlot);
+    if (activeSlot === 'skin') {
+      const visibleCount = values.length + (customButton.hidden ? 0 : 1);
+      dots.setAttribute('data-swatch-group', 'skin');
+      dots.setAttribute('data-swatch-count', String(visibleCount));
+      dots.style.setProperty('--swatch-count', String(visibleCount));
+      dots.style.setProperty('--swatch-split-cols', String(Math.ceil(visibleCount / 2)));
+    } else {
+      if (typeof dots.removeAttribute === 'function') {
+        dots.removeAttribute('data-swatch-group');
+        dots.removeAttribute('data-swatch-count');
+      } else {
+        dots.setAttribute('data-swatch-group', '');
+        dots.setAttribute('data-swatch-count', '');
+      }
+      if (typeof dots.style?.removeProperty === 'function') {
+        dots.style.removeProperty('--swatch-count');
+        dots.style.removeProperty('--swatch-split-cols');
+      } else {
+        dots.style.setProperty('--swatch-count', '');
+        dots.style.setProperty('--swatch-split-cols', '');
+      }
+    }
     paletteButtons.forEach((node, index) => {
       node.hidden = index >= values.length;
       if (node.hidden) return;

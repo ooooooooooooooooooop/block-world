@@ -294,13 +294,23 @@ export function streetPlayControls(state){
   let line=localizedText(state.line);
   const {spot,candidate,food,river,held,order,toy}=state;
   if(state.venue){
-    const {venue,inside,station,atExit}=state.venue;
+    const {venue,inside,station,atExit,counterHint}=state.venue;
     line=t(venue.name);
     if(!inside)add('venue-enter',t('进店'),{key:true,value:venue.portalId});
     else{
-      if(station)add('venue-service',t(station.id==='pickup'?'取餐':'柜台服务'),{key:true,value:station.id});
+      const isTeaCounterVenue=Boolean(venue?.kind==='tea'||venue?.archetypeId==='shop-milktea-bar');
+      if(station){
+        const serviceLabel=station.id==='pickup'
+          ? t('取餐')
+          : (isTeaCounterVenue?localizedPack('点单','Order'):t('柜台服务'));
+        add('venue-service',serviceLabel,{key:true,value:station.id});
+      }
       if(atExit)add('venue-exit',t('出门'),{key:!station});
-      if(!station&&!atExit)line='';
+      if(!station&&counterHint===true){
+        line=localizedPack('前方茶饮柜台 · 靠近点单','Tea counter ahead · Walk closer to order');
+      }else if(!station&&!atExit){
+        line='';
+      }
     }
     return {line,buttons};
   }
@@ -1185,15 +1195,42 @@ const CHALLENGE_STATUS = Object.freeze({
   expired: '骑行比拼已超时',
 });
 
+function formatCompactDistance(m) {
+  if (!Number.isFinite(m) || m < 0) return '0m';
+  return m < 1000 ? `${Math.round(m)}m` : `${(m / 1000).toFixed(1)}km`;
+}
+
 export function deliveryHudTarget(state, run, route) {
   if (run?.status !== 'active' || route?.routeId !== run.routeId) return null;
   const point = route.checkpoints[run.nextCheckpoint] ?? route.checkpoints.at(-1);
   if (!point || !Number.isFinite(state?.x) || !Number.isFinite(state?.z)) return null;
   const {label, distance} = bearingTo(state, point);
+  const dx = point.x - state.x;
+  const dz = point.z - state.z;
+  const hasRelative = Number.isFinite(state?.yaw) && Math.hypot(dx, dz) > 1e-6;
+  const relativeDirection = hasRelative ? classifyPickupRelativeDirection(dx, dz, state.yaw) : '';
+  const relativeText = relativeDirection
+    ? pickupLocaleText(relativeDirection, RELATIVE_DIRECTION_EN[relativeDirection] ?? relativeDirection)
+    : '';
   const destination = route.checkpoints.at(-1);
+  const isDropoff = point === destination;
   const routeName = t(route.name);
-  const name = point === destination ? message`${routeName}交货点` : message`${routeName}途经点`;
-  return {point, destination, line: `${name} · ${t(label)} · ${formatDistance(distance)}`};
+  const name = isDropoff ? message`${routeName}交货点` : message`${routeName}途经点`;
+  const stageTag = isDropoff
+    ? pickupLocaleText('交货', 'Drop-off')
+    : pickupLocaleText('途经', 'Waypoint');
+  const primaryLine = [stageTag, relativeText, t(label), formatCompactDistance(distance)].filter(Boolean).join(' · ');
+  const secondaryLine = name;
+  return {
+    point,
+    destination,
+    distance,
+    label,
+    relativeDirection,
+    primaryLine,
+    secondaryLine,
+    line: `${name} · ${t(label)} · ${formatDistance(distance)}`,
+  };
 }
 
 const RELATIVE_DIRECTION_EN = Object.freeze({
@@ -1271,7 +1308,18 @@ export function deliveryPickupTarget(state, route, options = {}) {
   const titlePart = pickupLocaleText(`${routeName}取货点`, `${routeName} pickup`);
   const groundTag = isGroundPickup ? pickupLocaleText('地面取货', 'Street-level pickup') : '';
   const distancePart = pickupLocaleText(`直线 ${formatDistance(distance)}`, `Straight ${formatDistance(distance)}`);
-  const parts = [titlePart, groundTag, relativeText, t(label), distancePart, levelHint].filter(Boolean);
+  const shortDist = formatCompactDistance(distance);
+  const compassText = t(label);
+  const primaryLine = level
+    ? [pickupLocaleText('请回地面', 'Return to street'), relativeText || compassText, shortDist].filter(Boolean).join(' · ')
+    : [
+        isGroundPickup ? pickupLocaleText('地面取货', 'Street pickup') : pickupLocaleText('取货', 'Pickup'),
+        relativeText,
+        compassText,
+        shortDist,
+      ].filter(Boolean).join(' · ');
+  const secondaryLine = titlePart;
+  const parts = [titlePart, groundTag, relativeText, compassText, distancePart, levelHint].filter(Boolean);
   return {
     point,
     destination: point,
@@ -1281,6 +1329,8 @@ export function deliveryPickupTarget(state, route, options = {}) {
     level,
     levelHint,
     isGroundPickup,
+    primaryLine,
+    secondaryLine,
     line: parts.join(' · '),
   };
 }
@@ -1333,6 +1383,53 @@ export function createRideHud({
   let challenge = null, acceptedChallenge = null, dismissedChallenge = null, lastOffers = null, deliveryAction = null;
   let pendingDeliveryRoute = null, localDeliveryFeedback = null, locatedRouteId = null;
   let lastPickupMarkerKey = null;
+  let statusPrimaryEl = null, statusSepNode = null, statusSecondaryEl = null, statusMountedOn = null;
+  const syncStatusNode = (status, line, primaryLine, secondaryLine) => {
+    visible(status, Boolean(line));
+    attribute(status, 'title', line);
+    attribute(status, 'aria-label', line);
+    if (!status) return;
+    const canStructure = typeof doc?.createElement === 'function'
+      && (typeof status.replaceChildren === 'function' || typeof status.appendChild === 'function');
+    if (!canStructure) {
+      write(status, line);
+      return;
+    }
+    const nextPrimary = line ? (primaryLine || line) : '';
+    const nextSecondary = line ? (secondaryLine || '') : '';
+    if (statusMountedOn !== status) {
+      statusPrimaryEl = status.querySelector?.('[data-r8-nav="primary"]') ?? null;
+      statusSecondaryEl = status.querySelector?.('[data-r8-nav="secondary"]') ?? null;
+      if (!statusPrimaryEl) {
+        statusPrimaryEl = doc.createElement('span');
+        statusPrimaryEl.setAttribute?.('data-r8-nav', 'primary');
+        if (statusPrimaryEl.dataset) statusPrimaryEl.dataset.r8Nav = 'primary';
+      }
+      if (!statusSecondaryEl) {
+        statusSecondaryEl = doc.createElement('span');
+        statusSecondaryEl.setAttribute?.('data-r8-nav', 'secondary');
+        if (statusSecondaryEl.dataset) statusSecondaryEl.dataset.r8Nav = 'secondary';
+      }
+      statusSepNode = typeof doc.createTextNode === 'function' ? doc.createTextNode('') : null;
+      const children = statusSepNode ? [statusPrimaryEl, statusSepNode, statusSecondaryEl] : [statusPrimaryEl, statusSecondaryEl];
+      if (typeof status.replaceChildren === 'function') {
+        status.replaceChildren(...children);
+      } else {
+        status.textContent = '';
+        for (const child of children) status.appendChild(child);
+      }
+      statusMountedOn = status;
+    }
+    write(statusPrimaryEl, nextPrimary);
+    visible(statusPrimaryEl, Boolean(nextPrimary));
+    if (statusSepNode) {
+      const sep = nextPrimary && nextSecondary ? ' ' : '';
+      if (statusSepNode.nodeValue !== sep) statusSepNode.nodeValue = sep;
+    }
+    write(statusSecondaryEl, nextSecondary);
+    visible(statusSecondaryEl, Boolean(nextSecondary));
+    attribute(status, 'data-r8-nav-layout', nextSecondary ? 'two-line' : (nextPrimary ? 'single-line' : ''));
+  };
   const syncPickupMarker = (route, target) => {
     const point = route && target?.point ? target.point : null;
     const nextKey = point ? `${route.routeId}:${point.x}:${point.y ?? ''}:${point.z}` : null;
@@ -1392,9 +1489,13 @@ export function createRideHud({
       const dirSummary = pickupInfo
         ? [pickupInfo.relativeDirection && t(pickupInfo.relativeDirection), t(pickupInfo.label), `直线 ${formatDistance(pickupInfo.distance)}`].filter(Boolean).join(' · ')
         : '';
-      const text = pickupInfo
-        ? message`已定位${t(route.name)}取货点（${dirSummary}），抵达后可接单。${pickupInfo.levelHint ? ` ${pickupInfo.levelHint}。` : ''}`
-        : route ? message`已定位${t(route.name)}取货点，抵达后可接单。` : t('已定位取货点，抵达后可接单。');
+      const text = getLocale() === 'en'
+        ? (pickupInfo
+          ? `Located ${t(route.name)} pickup (${pickupInfo.primaryLine}). Walk there to accept.${pickupInfo.levelHint ? ` ${pickupInfo.levelHint}.` : ''}`
+          : route ? `Located ${t(route.name)} pickup. Walk there to accept.` : 'Pickup located. Walk there to accept.')
+        : (pickupInfo
+          ? message`已定位${t(route.name)}取货点（${dirSummary}），抵达后可接单。${pickupInfo.levelHint ? ` ${pickupInfo.levelHint}。` : ''}`
+          : route ? message`已定位${t(route.name)}取货点，抵达后可接单。` : t('已定位取货点，抵达后可接单。'));
       localDeliveryFeedback = { state: 'located', routeId, runId: null, text };
       update(lastState);
       try {
@@ -1552,9 +1653,9 @@ export function createRideHud({
     const status = el('delivery-status');
     const line = target?.line ?? (active && !directionHidden ? t('配送进行中') : completed
       ? message`配送完成，获得 ${completed.reward} ${t(CURRENCY.name)}。` : '');
-    visible(status, Boolean(line));
-    write(status, line);
-    attribute(status, 'title', line);
+    const primaryLine = target?.primaryLine ?? line;
+    const secondaryLine = target?.secondaryLine ?? '';
+    syncStatusNode(status, line, primaryLine, secondaryLine);
     visible(cancel, active);
     visible(direction, active);
     attribute(direction, 'aria-pressed', String(directionHidden));

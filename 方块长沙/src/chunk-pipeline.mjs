@@ -12,6 +12,7 @@ export const DEFAULT_PIPELINE_LIMITS = Object.freeze({
 });
 
 export const chunkPriorities = Object.freeze(['underfoot', 'explicit', 'near', 'visible', 'prefetch']);
+const isUrgentPriority = priority => priority === 'underfoot' || priority === 'explicit';
 const abortError = message => new DOMException(message, 'AbortError');
 
 // Prepare Three's external-buffer representation without losing CPU attributes
@@ -113,6 +114,7 @@ export function createChunkPipeline({
   maxUploadBytesPerFrame = DEFAULT_PIPELINE_LIMITS.maxUploadBytesPerFrame,
   maxMaterialVariantsPerFrame = DEFAULT_PIPELINE_LIMITS.maxMaterialVariantsPerFrame,
   sliceTargetMs = DEFAULT_PIPELINE_LIMITS.sliceTargetMs,
+  maxStarveYields = 6,
   createWorker = () => new Worker(new URL('./chunk-worker.mjs', import.meta.url), { type: 'module' }),
   workerTimeoutMs = 10000,
   buildGeometry = false,
@@ -127,11 +129,13 @@ export function createChunkPipeline({
   onError = () => {},
 } = {}) {
   if (![maxUploadBytesPerFrame, maxMaterialVariantsPerFrame].every(n => Number.isSafeInteger(n) && n > 0) ||
+      !Number.isSafeInteger(maxStarveYields) || maxStarveYields < 1 ||
       ![sliceTargetMs, workerTimeoutMs].every(n => Number.isFinite(n) && n > 0) ||
       !Array.isArray(stageSteps) ||
       stageSteps.some(step => typeof step !== 'function' && (typeof step !== 'string' || typeof onStage !== 'function'))) {
     throw new TypeError('Invalid chunk pipeline configuration');
   }
+  const urgentSliceTargetMs = Math.max(sliceTargetMs, 2);
   const steps = [...stageSteps];
   const pending = new Map();
   const ready = new Map();
@@ -151,6 +155,59 @@ export function createChunkPipeline({
   const urgentUpload = { bytes: 0, variants: 0 };
   let workerFallbacks = 0;
   let degradedMainThreadDecodes = 0;
+  let priorityPromotions = 0;
+  let backgroundYields = 0;
+
+  function hasUrgentDecodeWaiting(excludeEntry) {
+    for (const other of pending.values()) {
+      if (other === excludeEntry || !isUrgentPriority(other.priority)) continue;
+      if (other.state === 'decoding' && !other.decoded) return true;
+      if (other.state === 'queued' && other.source !== undefined) return true;
+    }
+    return false;
+  }
+
+  function hasUrgentCpuWork(excludeEntry) {
+    for (const other of pending.values()) {
+      if (other === excludeEntry || !isUrgentPriority(other.priority)) continue;
+      if (other.state === 'decoding' || other.state === 'staging' || other.state === 'uploading') return true;
+      if (other.state === 'queued' && other.source !== undefined) return true;
+    }
+    return false;
+  }
+
+  function shouldYieldToUrgent(entry, urgentExists) {
+    if (isUrgentPriority(entry.priority) || !urgentExists) {
+      entry.starveCount = 0;
+      return false;
+    }
+    if (entry.starveCount < maxStarveYields) {
+      entry.starveCount++;
+      backgroundYields++;
+      return true;
+    }
+    // Anti-starvation: allow one slice after maxStarveYields consecutive yields.
+    entry.starveCount = 0;
+    return false;
+  }
+
+  function dispatchNextDecode() {
+    if (!workerAllowed || workerJob || closed || resetting) return false;
+    let best = null;
+    let bestRank = Infinity;
+    for (const candidate of pending.values()) {
+      if (candidate.state !== 'decoding' || candidate.decoded) continue;
+      const r = chunkPriorities.indexOf(candidate.priority);
+      if (r < bestRank) {
+        best = candidate;
+        bestRank = r;
+        if (bestRank === 0) break;
+      }
+    }
+    if (!best) return false;
+    if (!isUrgentPriority(best.priority) && hasUrgentDecodeWaiting(best)) return false;
+    return dispatchDecode(best);
+  }
 
   function current(entry) {
     return entry.worldGen === worldGeneration && pending.get(entry.key) === entry;
@@ -195,6 +252,7 @@ export function createChunkPipeline({
             ? { ok: false, key: data.key, worldGen: data.worldGen, requestGen: data.requestGen, error: data.message ?? 'Worker error' }
             : data;
         }
+        dispatchNextDecode();
         pumpImmediately();
       };
       instance.onerror = instance.onmessageerror = () => {
@@ -293,12 +351,20 @@ export function createChunkPipeline({
 
   function decodeStep(entry, ctx) {
     if (!entry.decoded && workerAllowed) {
+      if (!workerJob && shouldYieldToUrgent(entry, hasUrgentDecodeWaiting(entry))) {
+        ctx.defer();
+        return 'continue';
+      }
       if (workerJob || dispatchDecode(entry)) {
         ctx.defer();
         return 'continue';
       }
     }
     if (!entry.decoded) {
+      if (shouldYieldToUrgent(entry, hasUrgentCpuWork(entry))) {
+        ctx.defer();
+        return 'continue';
+      }
       if (!entry.decodeStepper) {
         entry.decodeStepper = createChunkDecodeStepper(entry.raw, entry.identity);
         degradedMainThreadDecodes++;
@@ -326,12 +392,17 @@ export function createChunkPipeline({
   }
 
   function stageStep(entry, ctx) {
+    if (shouldYieldToUrgent(entry, hasUrgentCpuWork(entry))) {
+      ctx.defer();
+      return 'continue';
+    }
     const step = steps[entry.stageIndex];
     if (step !== undefined) {
+      const targetSliceMs = isUrgentPriority(entry.priority) ? urgentSliceTargetMs : sliceTargetMs;
       const args = {
         ...ctx, key: entry.key, meta: entry.meta, signal: entry.controller.signal,
         decoded: entry.decoded, staged: entry.staged,
-        sliceDeadline: Math.min(ctx.deadline, ctx.now() + sliceTargetMs),
+        sliceDeadline: Math.min(ctx.deadline, ctx.now() + targetSliceMs),
         trackResource: resource => trackResource(entry, resource),
         queueUpload: upload => queueUpload(entry, upload),
       };
@@ -365,9 +436,14 @@ export function createChunkPipeline({
 
   function uploadStep(entry, ctx) {
     if (!entry.uploads[entry.uploadIndex]) return publish(entry);
+    if (shouldYieldToUrgent(entry, hasUrgentCpuWork(entry))) {
+      ctx.defer();
+      return 'continue';
+    }
     const coverHidden = typeof isCoverHidden === 'function' ? Boolean(isCoverHidden()) : Boolean(isCoverHidden);
-    const urgent = coverHidden || entry.priority === 'underfoot' || entry.priority === 'explicit';
-    const deadline = coverHidden ? ctx.deadline : Math.min(ctx.deadline, ctx.now() + sliceTargetMs);
+    const urgent = coverHidden || isUrgentPriority(entry.priority);
+    const targetSliceMs = urgent ? urgentSliceTargetMs : sliceTargetMs;
+    const deadline = coverHidden ? ctx.deadline : Math.min(ctx.deadline, ctx.now() + targetSliceMs);
     const maxDescriptors = urgent ? Infinity : 32;
     let processed = 0;
     while (processed < maxDescriptors && ctx.now() < deadline && current(entry) && !entry.controller.signal.aborted) {
@@ -537,7 +613,12 @@ export function createChunkPipeline({
     if (existing) {
       if (chunkPriorities.indexOf(priority) < chunkPriorities.indexOf(existing.priority)) {
         existing.priority = priority;
+        existing.starveCount = 0;
+        priorityPromotions++;
         scheduler.setTaskPriority(existing, priority);
+        if (existing.state === 'decoding' && !existing.decoded && workerAllowed && !workerJob) {
+          dispatchDecode(existing);
+        }
       }
       return existing.promise;
     }
@@ -554,7 +635,7 @@ export function createChunkPipeline({
     const identity = { key, worldGen: worldGeneration, requestGen: ++nextRequestGeneration };
     const entry = {
       ...identity, identity, meta: { ...identity, owner: Symbol(key) },
-      state: 'queued', source, priority, staged: {}, resources: [], uploads: [],
+      state: 'queued', source, priority, starveCount: 0, staged: {}, resources: [], uploads: [],
       stageIndex: 0, uploadIndex: 0, controller: new AbortController(), ...Promise.withResolvers(),
     };
     pending.set(key, entry);
@@ -649,13 +730,25 @@ export function createChunkPipeline({
     reprioritize(key, priority) {
       const entry = pending.get(key);
       if (!entry || !chunkPriorities.includes(priority)) return false;
+      const promoted = chunkPriorities.indexOf(priority) < chunkPriorities.indexOf(entry.priority);
       entry.priority = priority;
-      return scheduler.setTaskPriority(entry, priority);
+      if (promoted) {
+        entry.starveCount = 0;
+        priorityPromotions++;
+      }
+      const ok = scheduler.setTaskPriority(entry, priority);
+      if (promoted && entry.state === 'decoding' && !entry.decoded && workerAllowed && !workerJob) {
+        dispatchDecode(entry);
+      }
+      return ok;
     },
+    getPendingPriority: key => pending.get(key)?.priority ?? null,
     getState: key => pending.get(key)?.state ?? ready.get(key)?.state ??
       ([...retiring].some(job => job.entry.key === key) ? 'retiring' : 'disposed'),
     get worldGeneration() { return worldGeneration; },
     get workerFallbacks() { return workerFallbacks; },
     get degradedMainThreadDecodes() { return degradedMainThreadDecodes; },
+    get priorityPromotions() { return priorityPromotions; },
+    get backgroundYields() { return backgroundYields; },
   };
 }

@@ -67,6 +67,9 @@ export function evaluateTrafficNightLightGrade(hour, weather = 'clear') {
 }
 const SAME_LEVEL_TOLERANCE = .8;
 const LANE_EDGE_CLEARANCE = .07;
+const BRIDGE_EDGE_CLEARANCE = .14;
+const BRIDGE_BUS_MIN_LANE_WIDTH = 3.25;
+const BRIDGE_BUS_MIN_CARRIAGEWAY_WIDTH = 3.8;
 const CRUISE_SPEED = 9, YIELD_LOOKAHEAD = 22, YIELD_CLEARANCE = .65;
 const BODY_LIFT = .018;
 const VEHICLE_BOUNDS = Object.fromEntries(Object.keys(VEHICLE_MODELS).map(type=>{
@@ -78,10 +81,30 @@ const VEHICLE_BOUNDS = Object.fromEntries(Object.keys(VEHICLE_MODELS).map(type=>
   }];
 }));
 
+export function inspectBridgeLaneClearance(lane, type = 'bus') {
+  const bounds = VEHICLE_BOUNDS[type] ?? VEHICLE_BOUNDS.sedan;
+  const isBridge = Boolean(lane?.isBridge);
+  const laneWidth = Number(lane?.width) || 0;
+  const carriagewayWidth = Number.isFinite(lane?.carriagewayWidth) ? lane.carriagewayWidth : laneWidth;
+  const edgeClearance = isBridge ? BRIDGE_EDGE_CLEARANCE : LANE_EDGE_CLEARANCE;
+  const lateralMargin = laneWidth / 2 - bounds.halfWidth - edgeClearance;
+  const bridgeWidthOk = !isBridge || type !== 'bus'
+    || (laneWidth >= BRIDGE_BUS_MIN_LANE_WIDTH && carriagewayWidth >= BRIDGE_BUS_MIN_CARRIAGEWAY_WIDTH);
+  return {
+    allowed: lateralMargin >= 0 && bridgeWidthOk,
+    isBridge,
+    laneWidth,
+    carriagewayWidth,
+    vehicleHalfWidth: bounds.halfWidth,
+    edgeClearance,
+    lateralMargin,
+  };
+}
+
 function vehicleType(id, lane) {
   const pick=hash(id+':type');
-  const busLane = /^(trunk|primary|secondary)$/.test(lane.roadKind) &&
-    lane.width >= 2 * (VEHICLE_BOUNDS.bus.halfWidth + LANE_EDGE_CLEARANCE);
+  const busClearance = inspectBridgeLaneClearance(lane, 'bus');
+  const busLane = /^(trunk|primary|secondary)$/.test(lane.roadKind) && busClearance.allowed;
   if(busLane && pick>=.91)return 'bus';
   return pick>= (busLane ? .81 : .86) && pick< (busLane ? .91 : .96)?'taxi':pick>=.61?'suv':'sedan';
 }
@@ -276,7 +299,10 @@ export function compileTrafficRoad(entry, road, topGeometry) {
           pieces.push({start:point(span[0]),end:point(span[1])});
       }
     }
-    return { ...lane, roadKind: road.kind ?? road.sourceTags?.highway, pieces,
+    return { ...lane, roadKind: road.kind ?? road.sourceTags?.highway,
+      isBridge: Boolean(bridge || road.elevationMode === 'elevated'),
+      carriagewayWidth: band ? band.max - band.min : lane.width,
+      pieces,
       key: JSON.stringify([sourceKey, lane.direction, lane.index]) };
   }).filter(lane => lane.pieces.length);
   return { sourceKey, lanes, overhead, basis: resolved.basis, reason: lanes.length ? null : 'no-supported-surface' };
@@ -331,7 +357,9 @@ function pedestrianRoom(lane, s, {halfLength,halfWidth}, actors) {
 function vehiclePose(lane, piece, s, type) {
   const {halfAxle}=VEHICLE_MODELS[type];
   const {halfWidth,halfLength:overhang,height}=VEHICLE_BOUNDS[type];
-  const lateralRoom=Math.min(.3,lane.width/2-halfWidth-LANE_EDGE_CLEARANCE);
+  const edgeClearance=lane.isBridge?BRIDGE_EDGE_CLEARANCE:LANE_EDGE_CLEARANCE;
+  const lateralRoom=Math.min(.3,lane.width/2-halfWidth-edgeClearance);
+  if (lateralRoom < 0) return null;
   const { direction } = lane;
   const lo = s - overhang, hi = s + overhang;
   const covering = lanePiecesBetween(lane, lo, hi);

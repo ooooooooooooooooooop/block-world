@@ -2532,6 +2532,7 @@ function invalidateSpawnHydration(){
 }
 let spawnHydrationAbort=null;
 let spawnHydrationRestoreTick=false;
+let entryStallTimeoutMs=20000;
 function stopSpawnHydrationDriver(){
   if(spawnHydrationAbort){
     spawnHydrationAbort.abort();
@@ -2539,9 +2540,25 @@ function stopSpawnHydrationDriver(){
   }
   spawnHydrationRestoreTick=false;
 }
-function driveWithStartupFrames(ready,{targetKey='spawn',takeover=false}={}){
+function createEntryDriverError(code){
+  const error=new Error(code);
+  error.code=code;
+  return error;
+}
+function driveWithStartupFrames(ready,{targetKey='spawn',takeover=false,stallTimeoutMs=null,rejectOnAbort=false}={}){
+  const timeoutMs=Number.isFinite(stallTimeoutMs)&&stallTimeoutMs>0?stallTimeoutMs:0;
   if(!frameScheduler||session.started||appSuspended||graphicsPaused){
-    return ready;
+    if(!timeoutMs)return ready;
+    let timer=null;
+    return Promise.race([
+      Promise.resolve(ready).finally(()=>{if(timer){clearTimeout(timer);timer=null;}}),
+      new Promise((_,reject)=>{
+        timer=setTimeout(()=>{
+          timer=null;
+          reject(createEntryDriverError('entry-stall-timeout'));
+        },timeoutMs);
+      }),
+    ]);
   }
   let inheritedRestoreTick=false;
   if(spawnHydrationAbort){
@@ -2559,6 +2576,15 @@ function driveWithStartupFrames(ready,{targetKey='spawn',takeover=false}={}){
   spawnHydrationRestoreTick=hadTickFrame;
   const requestFrame=typeof requestAnimationFrame==='function'?requestAnimationFrame:()=>null;
   const cancelFrame=typeof cancelAnimationFrame==='function'?cancelAnimationFrame:()=>{};
+  const cleanupDriverState=()=>{
+    const isCurrent=spawnHydrationAbort===abort;
+    if(isCurrent){
+      spawnHydrationAbort=null;
+      spawnHydrationRestoreTick=false;
+    }
+    abort.abort();
+    if(isCurrent&&(hadTickFrame||session.started)&&!tickFrame&&!appSuspended&&!graphicsPaused)scheduleTick();
+  };
   const driver=driveStartupFrames(ready,{
     scheduler:frameScheduler,
     requestFrame,
@@ -2567,15 +2593,46 @@ function driveWithStartupFrames(ready,{targetKey='spawn',takeover=false}={}){
     signal:abort.signal,
     fallbackDelayMs:28,
   });
-  return driver.finally(()=>{
-    const isCurrent=spawnHydrationAbort===abort;
-    if(isCurrent){
-      spawnHydrationAbort=null;
-      spawnHydrationRestoreTick=false;
+  if(!timeoutMs&&!rejectOnAbort){
+    return driver.finally(cleanupDriverState);
+  }
+  let settled=false;
+  let stallTimer=null;
+  let rejectGuard=null;
+  const clearGuard=()=>{
+    if(stallTimer){clearTimeout(stallTimer);stallTimer=null;}
+    abort.signal.removeEventListener('abort',onExternalAbort);
+  };
+  const failGuard=code=>{
+    if(settled)return;
+    settled=true;
+    clearGuard();
+    cleanupDriverState();
+    rejectGuard?.(createEntryDriverError(code));
+  };
+  const onExternalAbort=()=>failGuard('entry-aborted');
+  const guardPromise=new Promise((_,reject)=>{
+    rejectGuard=reject;
+    abort.signal.addEventListener('abort',onExternalAbort,{once:true});
+    if(timeoutMs){
+      stallTimer=setTimeout(()=>failGuard('entry-stall-timeout'),timeoutMs);
     }
-    abort.abort();
-    if(isCurrent&&(hadTickFrame||session.started)&&!tickFrame&&!appSuspended&&!graphicsPaused)scheduleTick();
   });
+  const settledDriver=driver.then(
+    value=>{
+      if(!settled){settled=true;clearGuard();cleanupDriverState();}
+      return value;
+    },
+    error=>{
+      if(!settled){settled=true;clearGuard();cleanupDriverState();}
+      throw error;
+    },
+  );
+  settledDriver.catch(()=>{});
+  return Promise.race([settledDriver,guardPromise]);
+}
+function driveEntryStep(ready){
+  return driveWithStartupFrames(ready,{targetKey:'spawn',takeover:true,stallTimeoutMs:entryStallTimeoutMs,rejectOnAbort:true});
 }
 function hydrateSpawnChunkCoalesced(){
   return driveWithStartupFrames(spawnHydrationCoordinator.hydrateCoalesced(),{targetKey:'spawn'});
@@ -2585,8 +2642,7 @@ function bindWelcomeStarts(requireAccount){
     startup?.mark('entry-click');
     if(savedCharacter)return continueJourney();
     if(newCharacterConfirmed)return start();
-    // Pre-hydrate spawn chunk while player customizes avatar/name so confirming enters immediately.
-    if(world?.ensureSpawnChunkHydrated)void hydrateSpawnChunkCoalesced().catch(()=>{});
+    // Keep welcomeLazyChunkCount=0 while player is still in welcome/character-creator.
     void openCharacterCreator({enter:true});
   }
   const button=$('start-button');
@@ -2612,7 +2668,81 @@ function queueWelcomeEntry(action){
   setWelcomeBootStatus(t('正在准备街区 2/3 · 加载出生街景…'));
 }
 let enteringWorld=false;
+let startingWorld=false;
+let entryAttemptGen=0;
+let activeEntryPrewarm=null;
+let activeEntryTiming=null;
 let pendingEnterRetry=null;
+function entryNow(){
+  return typeof performance?.now==='function'?performance.now():Date.now();
+}
+function isEnglishLocale(){
+  return typeof getLocale==='function'&&/^en(?:-|$)/i.test(String(getLocale()||''));
+}
+function resolveEntryTargetInfo(homeSpec=null){
+  const en=isEnglishLocale();
+  if(firstSpawn?.target?.kind==='anchor'&&!readProgress()){
+    const label=(en?firstSpawn.name?.en:firstSpawn.name?.zh)||firstSpawn.name?.zh||firstSpawn.name?.en||firstSpawn.id||t('目标地点');
+    return {mode:'first-spawn',label,chunkKey:firstSpawn.expectedChunk||null,id:firstSpawn.id||null};
+  }
+  if(homeSpec){
+    const label=(en?homeSpec.nameEn:homeSpec.name)||homeSpec.name||t('住所');
+    return {mode:'home',label,chunkKey:homeSpec.expectedChunk||null,id:homeSpec.id||null};
+  }
+  const presetLabel=(en?firstSpawn?.name?.en:firstSpawn?.name?.zh)||firstSpawn?.name?.zh||t('五一广场');
+  return {mode:'default',label:presetLabel,chunkKey:firstSpawn?.expectedChunk||'-3_0',id:firstSpawn?.id||'wuyi'};
+}
+function entryStageMessage(targetLabel,zhStage,enStage){
+  const place=targetLabel||t('五一广场');
+  return localizedText({
+    zh:`正在前往${place} · ${zhStage}`,
+    en:`Heading to ${place} · ${enStage}`,
+  });
+}
+function invalidateEntryPrewarm(){
+  activeEntryPrewarm=null;
+}
+function prewarmSingleEntryChunk(chunkKey,gen){
+  if(!chunkKey||typeof world?.prefetchChunk!=='function'||appSuspended)return null;
+  if(activeEntryPrewarm&&activeEntryPrewarm.key===chunkKey&&activeEntryPrewarm.gen===gen){
+    return activeEntryPrewarm.promise;
+  }
+  const request={key:chunkKey,gen,promise:null};
+  activeEntryPrewarm=request;
+  request.promise=Promise.resolve()
+    .then(()=>world.prefetchChunk(chunkKey,{priority:'explicit'}))
+    .catch(()=>null)
+    .then(result=>(activeEntryPrewarm===request&&entryAttemptGen===gen?result:null));
+  return request.promise;
+}
+function beginEntryTiming(targetInfo){
+  const timing={
+    gen:entryAttemptGen,
+    mode:targetInfo.mode,
+    targetId:targetInfo.id,
+    targetLabel:targetInfo.label,
+    targetChunkKey:targetInfo.chunkKey,
+    confirmedAt:entryNow(),
+    stages:{},
+    outcome:'in-progress',
+    failureReason:null,
+  };
+  activeEntryTiming=timing;
+  try{globalThis.__r8EntryTiming=timing;}catch{}
+  return timing;
+}
+function finishEntryTiming(timing,outcome,failureReason=null){
+  if(!timing||timing.outcome!=='in-progress')return;
+  timing.outcome=outcome;
+  timing.failureReason=failureReason;
+  timing.totalMs=Math.max(0,entryNow()-timing.confirmedAt);
+  try{globalThis.__r8EntryTiming={...timing,stages:{...timing.stages}};}catch{}
+}
+function recordEnterFrameTiming(enterStart,frameWaitStart){
+  if(!activeEntryTiming||activeEntryTiming.outcome!=='in-progress')return;
+  activeEntryTiming.stages.firstFrameMs=Math.max(0,entryNow()-frameWaitStart);
+  activeEntryTiming.stages.enterWorldMs=Math.max(0,entryNow()-enterStart);
+}
 function yieldLoadingPaint(){
   return new Promise(resolve=>{
     let done=false,rafId=0,timerId=0;
@@ -2653,9 +2783,18 @@ function resetEnterWorldState(){
   world.setPlayerAppearance?.(playerAppearance);trail?.reset();lastWalkPosition=null;arrivalBanner.reset();
   announcedDiscoveries=new Set(Object.keys(journey?.snapshot().discoveries??{}));
 }
+function setTargetStage(zh,en){
+  const label=activeEntryTiming?.targetLabel||resolveEntryTargetInfo().label;
+  setEnterLoadingStage(entryStageMessage(label,zh,en));
+}
+async function refreshHomeLease(){
+  const r=await scooterSession.commit(s=>s.refreshHousingLeases());
+  return r?.ok?{ok:true,homeId:r.snapshot?.homeSpawnId??null}:{ok:false,reason:r?.code||'lease-failed'};
+}
 async function prepareEnterWorldSpawn(onRetry){
   invalidateSpawnHydration();world.pumpStreaming?.();
   if(!await hydrateSpawnChunkCoalesced()||!world.isSpawnChunkHydrated()){
+    finishEntryTiming(activeEntryTiming,'failed','spawn-not-hydrated');
     world.setWelcomePreview?.(true);setEnterLoadingStage(t('起点地形暂未就绪，请稍后重试。'),{retry:true,onRetry});
     setWelcomeEntryDisabled(false);return false;
   }
@@ -2664,18 +2803,19 @@ async function prepareEnterWorldSpawn(onRetry){
 async function enterWorld(){
   if(enteringWorld)return false;
   const onRetry=pendingEnterRetry||enterWorld;pendingEnterRetry=null;
-  enteringWorld=true;setWelcomeEntryDisabled(true);
+  const t0=entryNow();enteringWorld=true;setWelcomeEntryDisabled(true);
   try{
-    setEnterLoadingStage(t('正在加载出生区块…'));resetEnterWorldState();
+    setTargetStage('加载出生街景…','loading…');resetEnterWorldState();
     if(typeof world.isSpawnChunkHydrated==='function'&&!world.isSpawnChunkHydrated()){
       world.setWelcomePreview?.(false,{skipSpawnHydrate:true});
       if(!await prepareEnterWorldSpawn(onRetry))return false;
     }
-    session.start();syncAudioActivity();setEnterLoadingStage(t('正在准备基础系统…'));
+    session.start();syncAudioActivity();setTargetStage('准备系统…','systems…');
     await ensureGameplayRuntime();if(!hud)await ensureGameplayHud();
     loadGameplayModules();mountV7Overlays();last=performance.now();scheduleTick();
-    setEnterLoadingStage(t('正在准备街景…'));await waitFirstWorldFrame();
+    setTargetStage('准备首帧…','frame…');await waitFirstWorldFrame();
     $('loading').hidden=true;$('welcome').hidden=true;
+    recordEnterFrameTiming(t0,last);
     for(const id of hudIds)$(id).hidden=false;
     hud?.update(world.getState());
     if(!economyUi){
@@ -2683,9 +2823,11 @@ async function enterWorld(){
       await releaseStaleGarageVehicles();
       taxiReceipt=readPendingTaxiReceipt();
     }
+    finishEntryTiming(activeEntryTiming,'ok');
     return true;
   }catch(error){
     console.error('进入世界失败',error);
+    finishEntryTiming(activeEntryTiming,'failed',error?.message||'enter-world-error');
     setEnterLoadingStage(t('进入世界失败，请重试。'),{retry:true,onRetry:session.started?enterWorld:onRetry});
     setWelcomeEntryDisabled(false);
     return false;
@@ -2694,14 +2836,38 @@ async function enterWorld(){
   }
 }
 async function start(){
-  if(session.started||resumingJourney||pendingStart)return;
+  if(session.started||resumingJourney||startingWorld||pendingStart)return;
   if(!world){queueWelcomeEntry('start');return;}
-  setEnterLoadingStage(t('正在准备系统…'));
+  startingWorld=true;
+  const myGen=++entryAttemptGen;
+  invalidateEntryPrewarm();
+  const initialHome=phoneEconomy?.homeSpawnId&&housingSpec(phoneEconomy.homeSpawnId);
+  let targetInfo=resolveEntryTargetInfo(initialHome);
+  const timing=beginEntryTiming(targetInfo);
+  const abortWithRetry=(zhMsg,enMsg,reason)=>{
+    if(myGen===entryAttemptGen)entryAttemptGen+=1;
+    stopSpawnHydrationDriver();
+    invalidateEntryPrewarm();
+    world.setWelcomePreview?.(true);
+    const msg=localizedText({zh:zhMsg,en:enMsg});
+    finishEntryTiming(timing,appSuspended?'suspended':'failed',reason);
+    setWelcomeBootStatus(msg);
+    setEnterLoadingStage(msg,{retry:true,onRetry:start});
+    toast(msg,{safety:true});
+  };
+  setEnterLoadingStage(entryStageMessage(targetInfo.label,'准备系统…','preparing systems…'));
+  try{
+  // Explicitly left welcome phase after confirm: promote only the single latest target chunk while systems warm up.
+  if(targetInfo.chunkKey&&!appSuspended){
+    world.setWelcomePreview?.(false,{skipSpawnHydrate:true});
+    void prewarmSingleEntryChunk(targetInfo.chunkKey,myGen);
+  }
+  const sysStart=entryNow();
   if((hudReadyPromise||backgroundSystemsPromise)&&(!hud||!journey)){
     resumingJourney=true;
     setWelcomeEntryDisabled(true);
-    setWelcomeBootStatus(t('正在准备基础系统…'));
-    setEnterLoadingStage(t('正在准备基础系统…'));
+    setWelcomeBootStatus(entryStageMessage(targetInfo.label,'准备基础系统…','preparing core systems…'));
+    setEnterLoadingStage(entryStageMessage(targetInfo.label,'准备基础系统…','preparing core systems…'));
     try{await (hudReadyPromise||backgroundSystemsPromise);}
     catch(error){console.error('后台系统初始化失败',error);setWelcomeBootStatus(t('基础系统加载失败，请重试。'));setEnterLoadingStage(t('基础系统加载失败，请重试。'),{retry:true,onRetry:start});}
     finally{resumingJourney=false;setWelcomeEntryDisabled(false);}
@@ -2709,13 +2875,17 @@ async function start(){
   if(!hud||!journey){
     resumingJourney=true;
     setWelcomeEntryDisabled(true);
-    setWelcomeBootStatus(t('正在准备基础系统…'));
-    setEnterLoadingStage(t('正在准备基础系统…'));
+    setWelcomeBootStatus(entryStageMessage(targetInfo.label,'准备基础系统…','preparing core systems…'));
+    setEnterLoadingStage(entryStageMessage(targetInfo.label,'准备基础系统…','preparing core systems…'));
     try{await ensureGameplayRuntime();await ensureGameplayHud();}
     catch(error){console.error('后台系统初始化失败',error);setWelcomeBootStatus(t('基础系统加载失败，请重试。'));setEnterLoadingStage(t('基础系统加载失败，请重试。'),{retry:true,onRetry:start});}
     finally{resumingJourney=false;setWelcomeEntryDisabled(false);}
   }
-  if(!hud||!journey){setEnterLoadingStage(t('基础系统加载失败，请重试。'),{retry:true,onRetry:start});return;}
+  timing.stages.systemsMs=Math.max(0,entryNow()-sysStart);
+  if(myGen!==entryAttemptGen){finishEntryTiming(timing,'superseded','superseded-after-systems');return;}
+  if(appSuspended){abortWithRetry('页面已挂起，请点击重试继续进入。','Page was suspended. Tap retry to continue.','suspended-after-systems');return;}
+  if(!hud||!journey){finishEntryTiming(timing,'failed','runtime-not-ready');setEnterLoadingStage(t('基础系统加载失败，请重试。'),{retry:true,onRetry:start});return;}
+  const econStart=entryNow();
   if(!economyUi){
     resumingJourney=true;
     setWelcomeEntryDisabled(true);
@@ -2723,13 +2893,19 @@ async function start(){
     catch(error){console.error('经济系统初始化失败',error);}
     finally{resumingJourney=false;setWelcomeEntryDisabled(false);}
   }
+  timing.stages.economyMs=Math.max(0,entryNow()-econStart);
+  if(myGen!==entryAttemptGen){finishEntryTiming(timing,'superseded','superseded-after-economy');return;}
+  if(appSuspended){abortWithRetry('页面已挂起，请点击重试继续进入。','Page was suspended. Tap retry to continue.','suspended-after-economy');return;}
   const home=phoneEconomy?.homeSpawnId&&housingSpec(phoneEconomy.homeSpawnId);
+  targetInfo=resolveEntryTargetInfo(home);
+  timing.mode=targetInfo.mode;timing.targetLabel=targetInfo.label;timing.targetChunkKey=targetInfo.chunkKey;
   if(firstSpawn?.target.kind==='anchor'&&!readProgress()){
+    const travelStart=entryNow();
     const travelOutcome=await spawnHydrationCoordinator.runFirstSpawnTravel({
       target:firstSpawn.target,
-      quickTravel:params=>world.quickTravelTo(params),
+      quickTravel:params=>driveEntryStep(world.quickTravelTo(params)),
       setWelcomePreview:(enabled,opts)=>world.setWelcomePreview?.(enabled,opts),
-      onBeforeStart:()=>{resumingJourney=true;setWelcomeEntryDisabled(true);setEnterLoadingStage(t('正在加载出生区块…'));},
+      onBeforeStart:()=>{resumingJourney=true;setWelcomeEntryDisabled(true);setEnterLoadingStage(entryStageMessage(targetInfo.label,'加载出生街景…','loading starting streets…'));},
       onPermanentFailure:({poiId,anchorId,reason})=>{
         console.warn('[v3-spawn] 所选出生点锚点不可用，降级默认出生点:',{poiId,anchorId,reason});
         firstSpawn=null;
@@ -2739,51 +2915,63 @@ async function start(){
         if(error)console.warn('[v3-spawn] 首次出生点传送异常，保留选点待重试:',error);
         else console.warn('[v3-spawn] 首次出生点传送临时失败，保留选点待重试:',{poiId,anchorId,reason});
       },
-      onFinally:()=>{resumingJourney=false;setWelcomeEntryDisabled(false);},
+      onFinally:()=>{stopSpawnHydrationDriver();resumingJourney=false;setWelcomeEntryDisabled(false);},
     });
+    timing.stages.travelMs=Math.max(0,entryNow()-travelStart);
+    if(myGen!==entryAttemptGen){finishEntryTiming(timing,'superseded','superseded-after-travel');return;}
+    if(appSuspended){abortWithRetry('页面已挂起，请点击重试继续进入。','Page was suspended. Tap retry to continue.','suspended-after-travel');return;}
     if(travelOutcome.abortStart){
-      setWelcomeBootStatus(t('起点地形暂未就绪，请稍后重试。'));
-      setEnterLoadingStage(t('起点地形暂未就绪，请稍后重试。'),{retry:true,onRetry:start});
-      toast(t('起点地形暂未就绪，请稍后重试。'),{safety:true});
+      abortWithRetry(`${targetInfo.label}街景暂未就绪，请点击重试。`,`${targetInfo.label} is not ready yet. Please retry.`,travelOutcome.reason||'first-spawn-transient-failure');
       return;
     }
   }else if(home){
-    resumingJourney=true;
-    setWelcomeEntryDisabled(true);
-    setEnterLoadingStage(t('正在加载出生区块…'));
-    invalidateSpawnHydration();
-    world.setWelcomePreview?.(false,{skipSpawnHydrate:true});
+    resumingJourney=true;setWelcomeEntryDisabled(true);setTargetStage('恢复落户点…','home…');
+    invalidateSpawnHydration();world.setWelcomePreview?.(false,{skipSpawnHydrate:true});
+    let homeErr=null,t0=entryNow();
     try{
-      const refreshed=await scooterSession.commit(store=>store.refreshHousingLeases());
-      if(refreshed.ok&&refreshed.snapshot.homeSpawnId===home.id){
-        await driveWithStartupFrames(world.restoreHomeSpawn(home.id),{targetKey:'spawn',takeover:true});
-      }
-    }finally{
-      stopSpawnHydrationDriver();
-      invalidateSpawnHydration();
-      resumingJourney=false;
-      setWelcomeEntryDisabled(false);
+      const r=await refreshHomeLease();
+      if(!r.ok)homeErr=r.reason;
+      else if(r.homeId===home.id&&!await driveEntryStep(world.restoreHomeSpawn(home.id)))homeErr='restore-home-false';
+    }catch(e){homeErr=e?.message||'restore-home-error';}
+    finally{invalidateSpawnHydration();stopSpawnHydrationDriver();resumingJourney=false;setWelcomeEntryDisabled(false);}
+    timing.stages.restoreMs=Math.max(0,entryNow()-t0);
+    if(myGen!==entryAttemptGen){finishEntryTiming(timing,'superseded','superseded-after-home');return;}
+    if(appSuspended){abortWithRetry('页面已挂起，请点击重试继续进入。','Page was suspended. Tap retry to continue.','suspended-after-home');return;}
+    if(homeErr){
+      abortWithRetry(`${targetInfo.label}落点暂未就绪，请点击重试。`,`Could not restore ${targetInfo.label}. Please retry.`,homeErr);
+      return;
     }
   }
   if(!appSuspended){
     if(world?.ensureSpawnChunkHydrated){
+      const hydrateStart=entryNow();
       setWelcomeEntryDisabled(true);
-      setWelcomeBootStatus(t('正在加载出生区块…'));
-      setEnterLoadingStage(t('正在加载出生区块…'));
-      // Exit welcome preview before hydrating spawn chunk so chunk pipeline prioritizes Wuyi Square.
+      setWelcomeBootStatus(entryStageMessage(targetInfo.label,'加载出生街景…','loading starting streets…'));
+      setEnterLoadingStage(entryStageMessage(targetInfo.label,'加载出生街景…','loading starting streets…'));
+      // Exit welcome preview before hydrating spawn chunk so chunk pipeline prioritizes target spawn.
       world.setWelcomePreview?.(false,{skipSpawnHydrate:true});
       let hydrated=false;
       try{hydrated=Boolean(await hydrateSpawnChunkCoalesced());}
       catch{hydrated=false;}
       finally{setWelcomeEntryDisabled(false);}
-      if(!hydrated||appSuspended){world.setWelcomePreview?.(true);setWelcomeBootStatus(t('起点地形暂未就绪，请稍后重试。'));setEnterLoadingStage(t('起点地形暂未就绪，请稍后重试。'),{retry:true,onRetry:start});toast(t('起点地形暂未就绪，请稍后重试。'),{safety:true});return;}
+      timing.stages.hydrateMs=Math.max(0,entryNow()-hydrateStart);
+      if(myGen!==entryAttemptGen){finishEntryTiming(timing,'superseded','superseded-after-hydrate');return;}
+      if(!hydrated||appSuspended){
+        abortWithRetry(`${targetInfo.label}地形暂未就绪，请稍后重试。`,`${targetInfo.label} terrain is not ready yet. Please retry.`,appSuspended?'suspended-after-hydrate':'hydrate-false');
+        return;
+      }
       world.scheduleSpawnCameraWarmup?.();
     }
     setWelcomeBootStatus(t('已就绪，正在进入长沙…'));
-    setEnterLoadingStage(t('正在准备街景…'));
+    setEnterLoadingStage(entryStageMessage(targetInfo.label,'准备首帧画面…','rendering first frame…'));
     pendingEnterRetry=start;
     if(!await enterWorld())return;
     saveProgress();
+  }else{
+    abortWithRetry('页面已挂起，请点击重试继续进入。','Page was suspended. Tap retry to continue.','suspended-before-enter');
+  }
+  }finally{
+    startingWorld=false;
   }
 }
 async function continueJourney(){
@@ -6738,6 +6926,7 @@ async function boot(){try{
     }else{
       savePendingResidentDraft({appearance:value,name:value?.nickname??'',spawnPresetId:spawnId});
       firstSpawn=pickSpawnPreset(spawnPresets,spawnId);
+      invalidateEntryPrewarm();
     }
     newCharacterConfirmed=!savedCharacter;
     playerAppearance=value;
