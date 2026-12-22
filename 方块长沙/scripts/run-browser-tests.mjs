@@ -141,6 +141,8 @@ async function main() {
   const chromiumPath = resolveChromiumPath();
   const env = { ...process.env };
   if (!env.BROWSER_QA_ROOT) env.BROWSER_QA_ROOT = 'dist';
+  // WP6 hard gate: never allow headed browser windows or focus stealing.
+  env.BROWSER_QA_HEADLESS = '1';
   if (playwrightPath) env.PLAYWRIGHT_PATH = playwrightPath;
   if (chromiumPath) env.CHROMIUM_PATH = chromiumPath;
   if (!env.BROWSER_QA_TIMEOUT_MS) env.BROWSER_QA_TIMEOUT_MS = '1200000';

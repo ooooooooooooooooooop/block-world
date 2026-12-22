@@ -10,6 +10,20 @@ export const DELIVERY_CARGO_TIERS = Object.freeze({
 
 const freightTimePremium = new Map([['evening', 8], ['late-night', 15]]);
 
+export const DELIVERY_PRICING_EVIDENCE_POLICY = Object.freeze({
+  city: '长沙',
+  sourceDate: '2026-12-22',
+  effectiveRange: '2026-12-15~2026-12-31',
+  excludesConsumerFreightRate: true,
+  legacyContractPreserved: true,
+  freightPremiums: Object.freeze({
+    eveningPct: 8,
+    lateNightPct: 15,
+    rainPct: 12,
+    appliesToTiers: Object.freeze(['batch', 'bulk']),
+  }),
+});
+
 export function canCarryDelivery(vehicleKind, cargoTier) {
   if (typeof cargoTier !== 'string' || !Object.hasOwn(DELIVERY_CARGO_TIERS, cargoTier)) return false;
   const {minCargoSlots, cargoWeightKg} = DELIVERY_CARGO_TIERS[cargoTier];
@@ -21,6 +35,20 @@ export function canCarryDelivery(vehicleKind, cargoTier) {
 function buildPricingMeta({length, reward, walkable, experience}) {
   const roundedMeters = Math.round(length);
   if (walkable) {
+    const pricingEvidence = Object.freeze({
+      sourceDate: DELIVERY_PRICING_EVIDENCE_POLICY.sourceDate,
+      effectiveRange: DELIVERY_PRICING_EVIDENCE_POLICY.effectiveRange,
+      city: DELIVERY_PRICING_EVIDENCE_POLICY.city,
+      distanceMeters: roundedMeters,
+      cargoWeightKg: 0,
+      expressTier: 'standard-short',
+      riderIncomeRangeCny: Object.freeze([4, 12]),
+      excludesConsumerFreightRate: true,
+      evidenceStatus: 'verified-1to1',
+      claimsOneToOne: true,
+      legacyContractPreserved: true,
+      auditNote: `长沙同城近距零工具短单（${roundedMeters}m），按骑手实得收入区间 4–12 元核定，未以消费者端运费替代骑手收入。`,
+    });
     return Object.freeze({
       deliveryMode: 'foot-or-bike',
       deliveryModeLabel: '步行/骑行均可',
@@ -28,8 +56,23 @@ function buildPricingMeta({length, reward, walkable, experience}) {
       pricingStatus: 'verified-1to1',
       pricingBasis: `零工具门槛短距顺路单（约 ${roundedMeters} 米，${experience}），按 1:1 长沙同城近距跑腿费定价 ${reward} 元。`,
       tariffNote: '1:1 现实长沙近距跑腿价（4–12 元档）',
+      pricingEvidence,
     });
   }
+  const pricingEvidence = Object.freeze({
+    sourceDate: DELIVERY_PRICING_EVIDENCE_POLICY.sourceDate,
+    effectiveRange: DELIVERY_PRICING_EVIDENCE_POLICY.effectiveRange,
+    city: DELIVERY_PRICING_EVIDENCE_POLICY.city,
+    distanceMeters: roundedMeters,
+    cargoWeightKg: 0,
+    expressTier: 'cross-street-express-legacy',
+    riderIncomeRangeCny: Object.freeze([61, 80]),
+    excludesConsumerFreightRate: true,
+    evidenceStatus: 'pending-external-rider-income-audit',
+    claimsOneToOne: false,
+    legacyContractPreserved: true,
+    auditNote: `载具跨街专送历史基础价 ${reward} 元（${roundedMeters}m），尚缺同城同期长沙骑手大件/急送实测收入外部证据，暂维持 pending-tariff-review，不宣称 1:1 通过；旧已接单保留锁定金额。`,
+  });
   return Object.freeze({
     deliveryMode: 'vehicle-required',
     deliveryModeLabel: '需载具骑行配送',
@@ -37,6 +80,7 @@ function buildPricingMeta({length, reward, walkable, experience}) {
     pricingStatus: 'pending-tariff-review',
     pricingBasis: `载具专送长距路线（约 ${roundedMeters} 米，${experience}），含跨街区急送与载具周转溢价；现行 ${reward} 元报价与普通单份外卖（8–10 元）口径不同，属历史载具专送高额定价，尚未按 1:1 现实单份外卖价重核。`,
     tariffNote: '载具跨街专送参考价（61–80 元档，非普通单份外卖价）',
+    pricingEvidence,
   });
 }
 
@@ -48,16 +92,36 @@ export function explainDeliveryPricing(route, {cargoTier = 'single', pricingCont
   const tierLabel = cargoTier === 'bulk' ? '大宗货车专送（4倍基价+时段/雨天溢价）'
     : cargoTier === 'batch' ? '批量三轮/货箱配货（2倍基价+时段/雨天溢价）'
     : base.cargoCategory;
+  const evidence = base.pricingEvidence ? Object.freeze({
+    ...base.pricingEvidence,
+    cargoTier,
+    cargoWeightKg: offer.cargoWeightKg,
+    minCargoSlots: offer.minCargoSlots,
+    rewardMultiplier: offer.rewardMultiplier,
+    timePremiumPct: offer.timePremiumPct,
+    weatherPremiumPct: offer.weatherPremiumPct,
+    totalPremiumPct: offer.totalPremiumPct,
+  }) : null;
   return Object.freeze({
     routeId: target.routeId,
     cargoTier,
     reward: offer.reward,
+    baseReward: offer.baseReward,
+    rewardMultiplier: offer.rewardMultiplier,
+    timePremiumPct: offer.timePremiumPct,
+    weatherPremiumPct: offer.weatherPremiumPct,
+    totalPremiumPct: offer.totalPremiumPct,
     deliveryMode: base.deliveryMode,
     deliveryModeLabel: base.deliveryModeLabel,
     cargoCategory: tierLabel,
     pricingStatus: base.pricingStatus,
     pricingBasis: base.pricingBasis,
     tariffNote: base.tariffNote,
+    sourceDate: evidence?.sourceDate ?? DELIVERY_PRICING_EVIDENCE_POLICY.sourceDate,
+    effectiveRange: evidence?.effectiveRange ?? DELIVERY_PRICING_EVIDENCE_POLICY.effectiveRange,
+    excludesConsumerFreightRate: evidence?.excludesConsumerFreightRate ?? true,
+    claimsOneToOne: evidence?.claimsOneToOne ?? (base.pricingStatus === 'verified-1to1'),
+    pricingEvidence: evidence,
   });
 }
 
@@ -67,12 +131,43 @@ export function quoteDeliveryRoute(route, {cargoTier = 'single', pricingContext}
   const {minCargoSlots, cargoWeightKg, rewardMultiplier} = DELIVERY_CARGO_TIERS[cargoTier];
   // Legacy single deliveries keep their fixed tariff. Freight pays a rain
   // premium for slower trips and an evening/night premium for scarce capacity.
-  const premium = cargoTier === 'single' ? 0 :
-    (freightTimePremium.get(resolvePricingTimeBand(pricingContext ?? {})) ?? 0) +
-    (pricingContext?.weather === 'rain' ? 12 : 0);
-  const reward = Math.round(route.reward * rewardMultiplier * (1 + premium / 100));
+  const timePremiumPct = cargoTier === 'single'
+    ? 0
+    : (freightTimePremium.get(resolvePricingTimeBand(pricingContext ?? {})) ?? 0);
+  const weatherPremiumPct = cargoTier === 'single' ? 0 : (pricingContext?.weather === 'rain' ? 12 : 0);
+  const totalPremiumPct = timePremiumPct + weatherPremiumPct;
+  const baseReward = route.reward;
+  const reward = Math.round(baseReward * rewardMultiplier * (1 + totalPremiumPct / 100));
   if (!Number.isSafeInteger(reward) || reward <= 0) return null;
-  return {routeId:route.routeId, cargoTier, minCargoSlots, cargoWeightKg, reward};
+  return {
+    routeId: route.routeId,
+    cargoTier,
+    minCargoSlots,
+    cargoWeightKg,
+    baseReward,
+    rewardMultiplier,
+    timePremiumPct,
+    weatherPremiumPct,
+    totalPremiumPct,
+    reward,
+  };
+}
+
+export function resolveDeliverySettlementReward(route, run = null, {cargoTier = 'single', pricingContext} = {}) {
+  if (run && Number.isSafeInteger(run.lockedReward) && run.lockedReward > 0) {
+    return Object.freeze({
+      reward: run.lockedReward,
+      source: 'locked-contract',
+      cargoTier: run.cargoTier ?? cargoTier,
+    });
+  }
+  const offer = quoteDeliveryRoute(route, {cargoTier: run?.cargoTier ?? cargoTier, pricingContext});
+  if (!offer) return null;
+  return Object.freeze({
+    reward: offer.reward,
+    source: 'live-quote',
+    cargoTier: offer.cargoTier,
+  });
 }
 
 // Pickup and handoff are roadside zones on source graph nodes. Coordinates are
@@ -294,5 +389,51 @@ export function auditSpawnZeroCostCoverage(spawnId) {
     reward: covered ? activeRoute.reward : null,
     length: covered ? activeRoute.length : null,
     source: 'data/graph.json',
+  });
+}
+
+export function auditDeliveryPricingCoverage(pricingContext = {hour: 12, weather: 'clear'}) {
+  const tiers = Object.keys(DELIVERY_CARGO_TIERS);
+  const items = [];
+  let coveredCount = 0;
+  let sameSourceCount = 0;
+  let totalChecks = 0;
+  for (const item of DELIVERY_ROUTES) {
+    for (const cargoTier of tiers) {
+      totalChecks += 1;
+      const quote = quoteDeliveryRoute(item, {cargoTier, pricingContext});
+      const explained = explainDeliveryPricing(item, {cargoTier, pricingContext});
+      const hasEvidence = Boolean(
+        explained?.pricingEvidence &&
+        typeof explained.sourceDate === 'string' && explained.sourceDate.length > 0 &&
+        typeof explained.effectiveRange === 'string' && explained.effectiveRange.length > 0 &&
+        explained.excludesConsumerFreightRate === true &&
+        (explained.pricingStatus === 'verified-1to1'
+          ? explained.claimsOneToOne === true
+          : explained.claimsOneToOne === false)
+      );
+      const sameSource = Boolean(quote && explained && quote.reward === explained.reward);
+      if (hasEvidence) coveredCount += 1;
+      if (sameSource) sameSourceCount += 1;
+      items.push(Object.freeze({
+        routeId: item.routeId,
+        cargoTier,
+        reward: quote?.reward ?? null,
+        pricingStatus: explained?.pricingStatus ?? 'unknown',
+        claimsOneToOne: explained?.claimsOneToOne ?? false,
+        hasEvidence,
+        sameSource,
+      }));
+    }
+  }
+  return Object.freeze({
+    routeCount: DELIVERY_ROUTES.length,
+    tierCount: tiers.length,
+    totalChecks,
+    coveredCount,
+    sameSourceCount,
+    coverageRatio: totalChecks > 0 ? coveredCount / totalChecks : 0,
+    sameSourceRatio: totalChecks > 0 ? sameSourceCount / totalChecks : 0,
+    items: Object.freeze(items),
   });
 }

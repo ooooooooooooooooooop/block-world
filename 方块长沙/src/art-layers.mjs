@@ -421,7 +421,7 @@ export function createArtLayerHost({
     return currentProfileConfig;
   }
 
-  function onChunkLoaded(chunkMeta) {
+  function* onChunkLoadedSteps(chunkMeta) {
     assertNotDisposed('onChunkLoaded');
     if (!chunkMeta || typeof chunkMeta.key !== 'string' || chunkMeta.key.length === 0) {
       throw new TypeError('onChunkLoaded requires chunkMeta with a non-empty string key');
@@ -432,8 +432,13 @@ export function createArtLayerHost({
         runLayerCallbackWithValidation(entry, () => {
           entry.descriptor.onChunkLoaded(chunkMeta, entry.context);
         });
+        yield;
       }
     }
+  }
+
+  function onChunkLoaded(chunkMeta) {
+    for (const _ of onChunkLoadedSteps(chunkMeta)) {}
   }
 
   function onChunkDisposed(chunkKey) {
@@ -579,6 +584,7 @@ export function createArtLayerHost({
     unregisterLayer,
     update,
     onChunkLoaded,
+    onChunkLoadedSteps,
     onChunkDisposed,
     setProfile,
     getProfile: () => currentProfile,

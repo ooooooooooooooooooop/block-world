@@ -19,7 +19,7 @@ import {getFoodConsumeAction,NOODLE_STYLES} from './food-play.mjs';
 import {RIVER_CATCH_POOL} from './river-play.mjs';
 import {quoteCatch,quoteFishMarketV2} from './fish-market.mjs';
 import {CURRENCY} from './economy-catalog.mjs';
-import {explainDeliveryPricing,getDeliveryRoute} from './delivery-routes.mjs';
+import {DELIVERY_ROUTES,explainDeliveryPricing,getDeliveryRoute,quoteDeliveryRoute} from './delivery-routes.mjs';
 import {NEAR_DIRECTION_DEADZONE_M} from './nearby-interaction.mjs';
 import {formatEconomyError} from './economy-ui.mjs';
 import {applyFishingFx,fishingFxState} from './fishing-meter-fx.mjs';
@@ -1662,6 +1662,475 @@ function formatOfferPricingBadge(offer) {
   return { status: pricing.pricingStatus || 'unknown', label, title };
 }
 
+export const DELIVERY_COMPLETED_BANNER_TTL_MS = 4000;
+
+export function createDeliveryCompletionBannerState({
+  ttlMs = DELIVERY_COMPLETED_BANNER_TTL_MS,
+  now = () => (globalThis.performance?.now?.() ?? Date.now()),
+} = {}) {
+  let seq = 0;
+  let current = null;
+  const read = (nowMs = now()) => {
+    if (!current) return null;
+    if (Number.isFinite(current.expiresAtMs) && nowMs >= current.expiresAtMs) {
+      current = null;
+      return null;
+    }
+    return current;
+  };
+  return {
+    record({ runId = null, routeId = null, reward } = {}, nowMs = now()) {
+      const eventId = `delivery-complete-${++seq}`;
+      const createdAtMs = Number.isFinite(nowMs) ? nowMs : now();
+      current = Object.freeze({
+        eventId,
+        runId: runId ?? null,
+        routeId: routeId ?? null,
+        reward,
+        createdAtMs,
+        expiresAtMs: createdAtMs + Math.max(1, Number(ttlMs) || DELIVERY_COMPLETED_BANNER_TTL_MS),
+      });
+      return current;
+    },
+    read,
+    expireIfMatching(eventId, nowMs = now()) {
+      if (!current || current.eventId !== eventId) return false;
+      if (Number.isFinite(current.expiresAtMs) && nowMs < current.expiresAtMs) return false;
+      current = null;
+      return true;
+    },
+    dismiss(reason = 'manual') {
+      if (!current) return false;
+      current = null;
+      return Boolean(reason);
+    },
+    isActive(nowMs = now()) {
+      return read(nowMs) !== null;
+    },
+  };
+}
+
+function measurePickupDistance(route, position, offer = null) {
+  if (Number.isFinite(offer?.pickupDistance)) return offer.pickupDistance;
+  if (!route?.pickup || !Number.isFinite(position?.x) || !Number.isFinite(position?.z)) return null;
+  return Math.hypot(position.x - route.pickup.x, position.z - route.pickup.z);
+}
+
+function isWithinPickupRange(route, position, offer = null) {
+  if (!route?.pickup) return false;
+  const dist = measurePickupDistance(route, position, offer);
+  if (!Number.isFinite(dist)) return false;
+  const radius = Number.isFinite(route.pickup.radius) ? route.pickup.radius : 4;
+  if (dist > radius) return false;
+  if (Number.isFinite(position?.y) && Number.isFinite(route.pickup.y)) {
+    const tol = Number.isFinite(route.pickup.verticalTolerance) ? route.pickup.verticalTolerance : 1.25;
+    if (Math.abs(position.y - route.pickup.y) > tol) return false;
+  }
+  return true;
+}
+
+export function resolveDeliveryPrimaryInteract({
+  delivery = null,
+  position = null,
+  locatedRouteId = null,
+  nowMs = (globalThis.performance?.now?.() ?? Date.now()),
+} = {}) {
+  if (!delivery) return null;
+  const loading = Boolean(delivery.loading);
+  const run = delivery.run?.status === 'active' ? delivery.run : null;
+  const activeLocatedId = locatedRouteId ?? delivery.locatedRouteId ?? null;
+  if (run) {
+    const route = delivery.route ?? getDeliveryRoute(run.routeId);
+    const handoff = route?.checkpoints?.at(-1) ?? null;
+    const distance = handoff && Number.isFinite(position?.x) && Number.isFinite(position?.z)
+      ? Math.hypot(position.x - handoff.x, position.z - handoff.z)
+      : null;
+    if (delivery.canComplete) {
+      return Object.freeze({
+        action: 'complete',
+        consume: true,
+        loading,
+        runId: run.runId,
+        routeId: run.routeId,
+        locatedRouteId: null,
+        distance,
+        routeName: route?.name ?? '',
+        label: route ? message`交货 · ${t(route.name)}` : t('交货'),
+        reason: 'active-handoff-ready',
+        atMs: nowMs,
+      });
+    }
+    return null;
+  }
+  const offers = Array.isArray(delivery.offers) ? delivery.offers : [];
+  if (activeLocatedId) {
+    const locatedOffer = offers.find(o => o.routeId === activeLocatedId) ?? null;
+    const route = locatedOffer ?? getDeliveryRoute(activeLocatedId);
+    const distance = measurePickupDistance(route, position, locatedOffer);
+    const inRange = isWithinPickupRange(route, position, locatedOffer);
+    if (locatedOffer?.pickupState === 'ready' || locatedOffer?.canPickup === true) {
+      return Object.freeze({
+        action: 'begin',
+        consume: true,
+        loading: false,
+        runId: null,
+        routeId: activeLocatedId,
+        locatedRouteId: activeLocatedId,
+        distance,
+        routeName: route?.name ?? '',
+        label: route ? message`取货接单 · ${t(route.name)}` : t('取货接单'),
+        reason: 'located-pickup-ready',
+        atMs: nowMs,
+      });
+    }
+    if (loading && inRange) {
+      return Object.freeze({
+        action: 'begin-loading',
+        consume: true,
+        loading: true,
+        runId: null,
+        routeId: activeLocatedId,
+        locatedRouteId: activeLocatedId,
+        distance,
+        routeName: route?.name ?? '',
+        label: route ? message`正在准备取货 · ${t(route.name)}` : t('正在准备取货…'),
+        reason: 'located-pickup-loading-in-range',
+        atMs: nowMs,
+      });
+    }
+    // Located route is far away: do NOT fall back to another route; preserve social interaction.
+    return null;
+  }
+  const ready = offers.find(o => o.pickupState === 'ready' || o.canPickup === true) ?? null;
+  if (ready) {
+    const route = getDeliveryRoute(ready.routeId) ?? ready;
+    const distance = measurePickupDistance(route, position, ready);
+    return Object.freeze({
+      action: 'begin',
+      consume: true,
+      loading: false,
+      runId: null,
+      routeId: ready.routeId,
+      locatedRouteId: null,
+      distance,
+      routeName: route?.name ?? '',
+      label: route ? message`取货接单 · ${t(route.name)}` : t('取货接单'),
+      reason: 'unlocated-nearest-ready',
+      atMs: nowMs,
+    });
+  }
+  return null;
+}
+
+export function createDeliveryPrimaryInteractQueue({
+  loadModule = () => Promise.resolve(),
+  resolveState = () => ({ delivery: null, position: null, locatedRouteId: null }),
+  executeBegin = () => Promise.resolve({ ok: false }),
+  executeComplete = () => Promise.resolve({ ok: false }),
+  onFeedback = () => {},
+  now = () => (globalThis.performance?.now?.() ?? Date.now()),
+  maxLog = 40,
+} = {}) {
+  const logs = [];
+  let pendingRouteId = null;
+  let pendingSeq = 0;
+  let inFlightBeginRouteId = null;
+  let inFlightCompleteRunId = null;
+  const record = entry => {
+    logs.push(Object.freeze(entry));
+    if (logs.length > maxLog) logs.splice(0, logs.length - maxLog);
+  };
+  function trigger() {
+    const snapshot = resolveState() ?? {};
+    const atMs = now();
+    const resolved = resolveDeliveryPrimaryInteract({
+      delivery: snapshot.delivery,
+      position: snapshot.position,
+      locatedRouteId: snapshot.locatedRouteId,
+      nowMs: atMs,
+    });
+    if (!resolved) {
+      record({
+        loading: Boolean(snapshot.delivery?.loading),
+        runId: snapshot.delivery?.run?.runId ?? null,
+        routeId: null,
+        locatedRouteId: snapshot.locatedRouteId ?? snapshot.delivery?.locatedRouteId ?? null,
+        distance: null,
+        action: 'pass-through',
+        reason: 'no-eligible-delivery-interact',
+        atMs,
+      });
+      return { consumed: false, action: null, resolved: null };
+    }
+    if (resolved.action === 'complete') {
+      if (inFlightCompleteRunId === resolved.runId) {
+        record({ ...resolved, action: 'complete-deduped', reason: 'complete-in-flight' });
+        return { consumed: true, action: 'complete-deduped', resolved };
+      }
+      inFlightCompleteRunId = resolved.runId;
+      record(resolved);
+      Promise.resolve(executeComplete(resolved.runId)).finally(() => {
+        if (inFlightCompleteRunId === resolved.runId) inFlightCompleteRunId = null;
+      });
+      return { consumed: true, action: 'complete', resolved };
+    }
+    if (resolved.action === 'begin') {
+      if (inFlightBeginRouteId === resolved.routeId) {
+        record({ ...resolved, action: 'begin-deduped', reason: 'begin-in-flight' });
+        return { consumed: true, action: 'begin-deduped', resolved };
+      }
+      pendingRouteId = null;
+      inFlightBeginRouteId = resolved.routeId;
+      record(resolved);
+      Promise.resolve(executeBegin(resolved.routeId)).finally(() => {
+        if (inFlightBeginRouteId === resolved.routeId) inFlightBeginRouteId = null;
+      });
+      return { consumed: true, action: 'begin', resolved };
+    }
+    if (resolved.action === 'begin-loading') {
+      if (pendingRouteId === resolved.routeId) {
+        record({ ...resolved, action: 'begin-loading-deduped', reason: 'load-already-queued' });
+        return { consumed: true, action: 'begin-loading-deduped', resolved };
+      }
+      pendingRouteId = resolved.routeId;
+      const mySeq = ++pendingSeq;
+      record(resolved);
+      onFeedback({
+        state: 'pending',
+        routeId: resolved.routeId,
+        text: t('配送模块加载中，就绪后自动确认取货…'),
+      });
+      Promise.resolve(loadModule()).then(() => {
+        if (pendingSeq !== mySeq || pendingRouteId !== resolved.routeId) return;
+        pendingRouteId = null;
+        const nextSnap = resolveState() ?? {};
+        const recheckAt = now();
+        const nextResolved = resolveDeliveryPrimaryInteract({
+          delivery: nextSnap.delivery,
+          position: nextSnap.position,
+          locatedRouteId: nextSnap.locatedRouteId,
+          nowMs: recheckAt,
+        });
+        const sameId = nextResolved?.action === 'begin' && nextResolved.routeId === resolved.routeId;
+        if (sameId && !inFlightBeginRouteId) {
+          inFlightBeginRouteId = resolved.routeId;
+          record({ ...nextResolved, reason: 'post-load-reverified-begin' });
+          Promise.resolve(executeBegin(resolved.routeId)).finally(() => {
+            if (inFlightBeginRouteId === resolved.routeId) inFlightBeginRouteId = null;
+          });
+        } else {
+          const reason = nextSnap.delivery?.run?.status === 'active'
+            ? 'post-load-already-active'
+            : (nextSnap.locatedRouteId ?? nextSnap.delivery?.locatedRouteId) !== resolved.routeId
+              ? 'post-load-located-changed'
+              : 'post-load-out-of-range-or-unready';
+          record({
+            loading: Boolean(nextSnap.delivery?.loading),
+            runId: nextSnap.delivery?.run?.runId ?? null,
+            routeId: resolved.routeId,
+            locatedRouteId: nextSnap.locatedRouteId ?? nextSnap.delivery?.locatedRouteId ?? null,
+            distance: nextResolved?.distance ?? null,
+            action: 'begin-aborted',
+            reason,
+            atMs: recheckAt,
+          });
+          if (reason === 'post-load-out-of-range-or-unready') {
+            onFeedback({
+              state: 'error',
+              routeId: resolved.routeId,
+              text: t('取货点已超出范围或暂不可接单，请靠近取货点后重试。'),
+            });
+          }
+        }
+      }, () => {
+        if (pendingSeq !== mySeq) return;
+        pendingRouteId = null;
+        record({
+          loading: false,
+          runId: null,
+          routeId: resolved.routeId,
+          locatedRouteId: resolved.locatedRouteId,
+          distance: resolved.distance,
+          action: 'begin-load-failed',
+          reason: 'module-load-error',
+          atMs: now(),
+        });
+        onFeedback({
+          state: 'error',
+          routeId: resolved.routeId,
+          text: t('配送模块加载失败，请稍后重试。'),
+        });
+      });
+      return { consumed: true, action: 'begin-loading', resolved };
+    }
+    return { consumed: false, action: null, resolved };
+  }
+  return {
+    trigger,
+    cancelPending() {
+      pendingRouteId = null;
+      pendingSeq += 1;
+    },
+    getLogs: () => [...logs],
+  };
+}
+
+export function createNavigationFocusController() {
+  let activeSource = 'none'; // 'none' | 'place' | 'delivery'
+  let deliverySuppressed = false;
+  let placeTarget = null;
+  let deliveryTarget = null;
+  let revision = 0;
+  function snapshot() {
+    const activeTarget = activeSource === 'delivery'
+      ? deliveryTarget
+      : activeSource === 'place'
+        ? placeTarget
+        : null;
+    return Object.freeze({
+      activeSource,
+      deliverySuppressed,
+      activeTarget,
+      backgroundDelivery: activeSource !== 'delivery' && deliveryTarget ? deliveryTarget : null,
+      backgroundPlace: activeSource !== 'place' && placeTarget ? placeTarget : null,
+      activeTargetCount: activeTarget ? 1 : 0,
+      revision,
+    });
+  }
+  return {
+    selectPlace(target) {
+      placeTarget = target ? Object.freeze({ ...target, source: 'place' }) : null;
+      if (placeTarget) {
+        activeSource = 'place';
+        if (deliveryTarget) deliverySuppressed = true;
+      } else if (activeSource === 'place') {
+        activeSource = 'none';
+      }
+      revision += 1;
+      return snapshot();
+    },
+    selectDelivery(target) {
+      deliveryTarget = target ? Object.freeze({ ...target, source: 'delivery' }) : null;
+      if (deliveryTarget) {
+        activeSource = 'delivery';
+        deliverySuppressed = false;
+      } else {
+        deliverySuppressed = false;
+        if (activeSource === 'delivery') activeSource = 'none';
+      }
+      revision += 1;
+      return snapshot();
+    },
+    clearPlace() {
+      placeTarget = null;
+      if (activeSource === 'place') activeSource = 'none';
+      revision += 1;
+      return snapshot();
+    },
+    clearDelivery() {
+      deliveryTarget = null;
+      deliverySuppressed = false;
+      if (activeSource === 'delivery') activeSource = 'none';
+      revision += 1;
+      return snapshot();
+    },
+    resumeDelivery() {
+      if (!deliveryTarget) return snapshot();
+      activeSource = 'delivery';
+      deliverySuppressed = false;
+      revision += 1;
+      return snapshot();
+    },
+    resumePlace() {
+      if (!placeTarget) return snapshot();
+      activeSource = 'place';
+      if (deliveryTarget) deliverySuppressed = true;
+      revision += 1;
+      return snapshot();
+    },
+    snapshot,
+  };
+}
+
+export function buildDeliveryTemporaryMapPlaces(delivery = null) {
+  if (!delivery || typeof delivery !== 'object') return [];
+  const items = [];
+  const run = delivery.run?.status === 'active' ? delivery.run : null;
+  if (run) {
+    const route = delivery.route ?? getDeliveryRoute(run.routeId);
+    if (route && Array.isArray(route.checkpoints) && route.checkpoints.length) {
+      const nextIndex = Math.max(0, Math.min(route.checkpoints.length - 1, Number(run.nextCheckpoint) || 0));
+      const lastIndex = route.checkpoints.length - 1;
+      if (nextIndex < lastIndex) {
+        const cp = route.checkpoints[nextIndex];
+        items.push(Object.freeze({
+          id: `delivery:${route.routeId}:waypoint:${cp.id}`,
+          name: `途经点 · ${route.name}`,
+          district: '配送任务',
+          category: '跑腿配送',
+          mapCategory: 'work',
+          temporary: true,
+          streetAnchor: true,
+          deliveryTargetKind: 'waypoint',
+          routeId: route.routeId,
+          runId: run.runId,
+          world: Object.freeze({ x: cp.x, y: cp.y, z: cp.z }),
+          radius: cp.radius ?? 9,
+          serviceNote: `当前配送途经点（${route.name}），可规划步行路线前往确认。`,
+          searchAliases: Object.freeze(['途经', '途经点', '配送', '跑腿', route.name, route.routeId]),
+        }));
+      }
+      const handoff = route.checkpoints[lastIndex];
+      items.push(Object.freeze({
+        id: `delivery:${route.routeId}:handoff`,
+        name: `交货点 · ${route.name}`,
+        district: '配送任务',
+        category: '跑腿配送',
+        mapCategory: 'work',
+        temporary: true,
+        streetAnchor: true,
+        deliveryTargetKind: 'handoff',
+        routeId: route.routeId,
+        runId: run.runId,
+        world: Object.freeze({ x: handoff.x, y: handoff.y, z: handoff.z }),
+        radius: handoff.radius ?? 4,
+        serviceNote: `当前配送交货点（${route.name}），到达后按 E 或点击交货完成结算。`,
+        searchAliases: Object.freeze(['交货', '交货点', '送达', '配送', '跑腿', route.name, route.routeId]),
+      }));
+    }
+    return items;
+  }
+  const seenRouteIds = new Set();
+  const pushPickup = route => {
+    if (!route?.pickup || seenRouteIds.has(route.routeId)) return;
+    seenRouteIds.add(route.routeId);
+    items.push(Object.freeze({
+      id: `delivery:${route.routeId}:pickup`,
+      name: `取货点 · ${route.name}`,
+      district: '配送任务',
+      category: '跑腿配送',
+      mapCategory: 'work',
+      temporary: true,
+      streetAnchor: true,
+      deliveryTargetKind: 'pickup',
+      routeId: route.routeId,
+      world: Object.freeze({ x: route.pickup.x, y: route.pickup.y, z: route.pickup.z }),
+      radius: route.pickup.radius ?? 4,
+      serviceNote: `配送取货点（${route.name}，全程约 ${Math.round(route.length)} 米），到达取货点后可接单。`,
+      searchAliases: Object.freeze(['取货', '取货点', '接单', '配送', '跑腿', route.name, route.routeId]),
+    }));
+  };
+  if (delivery.locatedRouteId) {
+    pushPickup(getDeliveryRoute(delivery.locatedRouteId));
+  }
+  if (Array.isArray(delivery.offers)) {
+    for (const offer of delivery.offers.slice(0, 6)) {
+      pushPickup(getDeliveryRoute(offer.routeId) ?? offer);
+    }
+  }
+  return items;
+}
+
 export function createRideHud({
   doc = globalThis.document, getDeliveryState = () => null, onDeliveryAction = () => {},
   getRideChallenge = () => null, onRideChallengeAction = () => {},
@@ -1824,6 +2293,16 @@ export function createRideHud({
     }
   });
   listen(offers, event => {
+    const resumeNavBtn = event.target.closest?.('[data-delivery-action="resume-nav"]');
+    if (resumeNavBtn?.dataset?.deliveryAction === 'resume-nav') {
+      try {
+        void onDeliveryAction('resume-nav');
+      } catch {
+        // Keep local HUD resilient if optional host hook fails.
+      }
+      update(lastState);
+      return;
+    }
     const clearLocateBtn = event.target.closest?.('[data-delivery-action="clear-locate"]');
     if (clearLocateBtn?.dataset?.deliveryAction === 'clear-locate') {
       locatedRouteId = null;
@@ -1952,7 +2431,12 @@ export function createRideHud({
     const delivery = getDeliveryState();
     const {run, route = getDeliveryRoute(run?.routeId)} = delivery ?? {};
     const active = run?.status === 'active';
-    const completed = delivery?.completed;
+    const rawCompleted = delivery?.completed ?? null;
+    const nowClockMs = globalThis.performance?.now?.() ?? Date.now();
+    const completed = rawCompleted && (!Number.isFinite(rawCompleted.expiresAtMs) || nowClockMs < rawCompleted.expiresAtMs)
+      ? rawCompleted
+      : null;
+    const navigationSuppressed = Boolean(delivery?.navigationSuppressed);
     const insidePhone = Boolean(board?.closest?.('#smartphone-shell') || board?.parentElement?.id === 'phone-app-content');
     const nextRunId = active ? run.runId : null;
     if (active) locatedRouteId = null;
@@ -2017,11 +2501,13 @@ export function createRideHud({
     const playerLocation = locatedRoute && !active && state ? getPlayerLocation(state) : null;
     const travel = getTravelState(state);
     const activeTarget = active ? deliveryHudTarget(state, run, route, { travel }) : null;
-    const target = active && !directionHidden
-      ? activeTarget
-      : (locatedRoute && !directionHidden ? deliveryPickupTarget(state, locatedRoute, { location: playerLocation, travel }) : null);
-    syncPickupMarker(!active && !directionHidden ? locatedRoute : null, !active ? target : null);
-    if (active && route) {
+    const target = navigationSuppressed
+      ? null
+      : (active && !directionHidden
+        ? activeTarget
+        : (locatedRoute && !directionHidden ? deliveryPickupTarget(state, locatedRoute, { location: playerLocation, travel }) : null));
+    syncPickupMarker(!navigationSuppressed && !active && !directionHidden ? locatedRoute : null, !active ? target : null);
+    if (!navigationSuppressed && active && route) {
       const markerPoint = activeTarget?.point ?? route.checkpoints?.[run.nextCheckpoint] ?? route.checkpoints?.at(-1) ?? null;
       const flavor = delivery?.flavor ?? route?.flavor ?? null;
       syncDeliveryMarker(markerPoint ? {
@@ -2036,7 +2522,7 @@ export function createRideHud({
         itemName: flavor?.itemName ?? '',
         dropoffHint: flavor?.dropoffHint ?? '',
       } : null);
-    } else if (!active && !directionHidden && locatedRoute && target?.point) {
+    } else if (!navigationSuppressed && !active && !directionHidden && locatedRoute && target?.point) {
       syncDeliveryMarker({
         kind: 'pickup',
         routeId: locatedRoute.routeId,
@@ -2053,8 +2539,10 @@ export function createRideHud({
       syncDeliveryMarker(null);
     }
     const status = el('delivery-status');
-    const line = target?.line ?? (active && !directionHidden ? t('配送进行中') : completed
-      ? message`配送完成，获得 ${completed.reward} ${t(CURRENCY.name)}。` : '');
+    const line = target?.line ?? (navigationSuppressed && (active || locatedRoute)
+      ? t('配送任务在后台静默进行，可随时恢复指引')
+      : active && !directionHidden ? t('配送进行中') : completed
+        ? message`配送完成，获得 ${completed.reward} ${t(CURRENCY.name)}。` : '');
     const primaryLine = target?.primaryLine ?? line;
     const secondaryLine = target?.secondaryLine ?? '';
     syncStatusNode(status, line, primaryLine, secondaryLine);
@@ -2106,10 +2594,13 @@ export function createRideHud({
     visible(feedback, Boolean(feedbackText));
     write(feedback, feedbackText);
     attribute(feedback, 'data-delivery-feedback-state', feedbackState);
+    const resumeNavMarkup = navigationSuppressed && (active || locatedRoute)
+      ? `<button type="button" data-delivery-action="resume-nav">${escape(t('恢复配送指引'))}</button>`
+      : '';
     const clearLocateMarkup = !active && locatedRoute
       ? `<button type="button" data-delivery-action="clear-locate">${escape(t('取消定位'))}</button>`
       : '';
-    const offerMarkup = !active ? clearLocateMarkup + (availableOffers.map(offer => {
+    const offerMarkup = !active ? resumeNavMarkup + clearLocateMarkup + (availableOffers.map(offer => {
       const isPending = pendingDeliveryRoute === offer.routeId;
       const isLoading = Boolean(delivery?.loading || offer.pickupState === 'loading');
       const isFar = !isLoading && offer.canPickup === false;
@@ -2120,6 +2611,9 @@ export function createRideHud({
       const pricingBadge = pricing
         ? `<span class="delivery-offer-pricing" data-pricing-status="${escape(pricing.status)}" title="${escape(pricing.title)}">${escape(pricing.label)}</span>`
         : '';
+      const displayReward = Number.isSafeInteger(offer.quotedReward)
+        ? offer.quotedReward
+        : (quoteDeliveryRoute(offer, { cargoTier: offer.cargoTier ?? 'single' })?.reward ?? offer.reward);
       const actionLabel = isPending ? t('接单中…')
         : isLoading ? t('加载中…')
         : isFar ? t('定位取货')
@@ -2130,10 +2624,10 @@ export function createRideHud({
         : '';
       const routeLengthLabel = pickupLocaleText(`配送全程 ${formatDistance(offer.length)}`, `Route ${formatDistance(offer.length)}`);
       return `<button type="button" class="delivery-offer-card" data-delivery-route="${escape(offer.routeId)}"${pickupAttr}${isPending || isLoading ? ' aria-busy="true"' : ''}${busy ? ' disabled' : ''}>`
-        + `<span class="delivery-offer-head"><span class="delivery-offer-title">${escape(t(offer.name))}</span><span class="delivery-offer-reward">¥${escape(offer.reward)}</span></span>`
+        + `<span class="delivery-offer-head"><span class="delivery-offer-title">${escape(t(offer.name))}</span><span class="delivery-offer-reward">¥${escape(displayReward)}</span></span>`
         + `<span class="delivery-offer-meta"><span class="delivery-offer-action">${escape(actionLabel)}</span><span class="delivery-offer-length">${escape(routeLengthLabel)}</span>${distBadge}${pricingBadge}</span>`
         + `</button>`;
-    }).join('') || (insidePhone ? html`<p>附近暂无可接配送单</p>` : '')) : '';
+    }).join('') || (insidePhone ? html`<p>附近暂无可接配送单</p>` : '')) : resumeNavMarkup;
     if (offers && offerMarkup !== lastOffers) {
       offers.innerHTML = offerMarkup;
       lastOffers = offerMarkup;
@@ -2863,7 +3357,7 @@ function drawMinimapNextTurn(c, x, y, headingRad) {
   c.restore();
 }
 
-export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,onPostcard=()=>{},narratives=null,narrativesEn=null,audioGuides=null,audioGuidesV2=null,audioGuidesEn=null,pack6Art:initialPack6Art=null,onGuide=()=>{},onVoiceClip=()=>{},getGuideState=()=>({status:'idle'}),getRoute=()=>null,getTrail=()=>null,getTravelState,getDeliveryState,onDeliveryAction,getRideChallenge,onRideChallengeAction,audio=null,audioStorage=undefined}) {
+export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,onPostcard=()=>{},narratives=null,narrativesEn=null,audioGuides=null,audioGuidesV2=null,audioGuidesEn=null,pack6Art:initialPack6Art=null,onGuide=()=>{},onVoiceClip=()=>{},getGuideState=()=>({status:'idle'}),getRoute=()=>null,getTrail=()=>null,getTravelState,getDeliveryState,onDeliveryAction,getRideChallenge,onRideChallengeAction,getNavigationFocus=null,audio=null,audioStorage=undefined}) {
   let signature='',statsSignature='',poiVisuals=null,pack6Art=initialPack6Art,lastTime='day';
   let buildingPlateSignature=null,buildingPlateMounted=false,buildingPlateNode=null;
   const selectedChapters=new Map();
@@ -3156,13 +3650,15 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
         return html`<article class="field-card guide-place-card">${postcardMarkup}<small>已到访</small><h3>${escape(t(p.name))}</h3>${n?.culturalIntro?`<p class="guide-narrative">${escape(n.culturalIntro)}</p>`:''}${photo?.framing?html`<p class="guide-narrative">拍摄建议 · ${escape(photo.framing)}${timeLabel?message` · 建议${timeLabel}`:''}</p>`:''}${guide?html`${chapterTabs}<button class="secondary guide-audio-button" data-guide-poi="${escape(p.id)}" data-guide-id="${escape(guide.id)}">${escape(guideButtonLabel)}</button><details class="guide-transcript"${guideExpanded?' open':''}><summary>${transcriptSummary}</summary><p${transcriptLang}>${escape(guide.transcript)}</p></details>`:''}${n?.stampNote?`<small class="stamp-note">${escape(n.stampNote)}</small>`:''}</article>`;
       }).join('')||html`<p class="empty-note">这里会显示你去过的地点。</p>`;
     }
-    const bearing=trackedRow?
+    const navFocus = getNavigationFocus?.() ?? null;
+    const deliveryOwnsHud = navFocus?.activeSource === 'delivery';
+    const bearing=!deliveryOwnsHud && trackedRow?
       `${trackedRow.done?t('✓ 已记录'):t(trackedRow.label)} · ${t(trackedRow.short)} · ${formatDistance(trackedRow.distance)}`:'';
     $('target-bearing').hidden=!bearing;
     if($('target-bearing').textContent!==bearing)$('target-bearing').textContent=bearing;
-    if (!document.hidden && !$("minimap-button").hidden) drawMinimap(state,data,deliveryTarget);
+    if (!document.hidden && !$("minimap-button").hidden) drawMinimap(state,data,deliveryTarget,navFocus);
   }
-  function drawMinimap(state, data, deliveryTarget) {
+  function drawMinimap(state, data, deliveryTarget, navFocus = null) {
     const canvas = $('mini-map'), size = canvas.clientWidth||196, dpr = Math.min(devicePixelRatio || 1, 2);
     const underground=typeof world.getWuyiUndergroundMap==='function'?world.getWuyiUndergroundMap():null;
     const undergroundActive=isUndergroundMapActive(underground);
@@ -3178,7 +3674,7 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
     const arrowMargin=12;
     const playerX=undergroundActive?Math.max(arrowMargin,Math.min(size-arrowMargin,rawPlayerX)):size/2;
     const playerY=undergroundActive?Math.max(arrowMargin,Math.min(size-arrowMargin,rawPlayerY)):size/2;
-    const trackedGoal=experience.tracked(data);
+    const trackedGoal=navFocus?.activeSource==='delivery'?null:experience.tracked(data);
     const goal=trackedGoal&&trackedGoal.type!=='photo'?trackedGoal:null;
     let goalPoint=null;
     if(goal){const [gx,gy]=xy(goal.world.x,goal.world.z);const dx=gx-size/2,dy=gy-size/2;

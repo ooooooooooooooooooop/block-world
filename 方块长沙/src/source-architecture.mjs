@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {regionShape,regionContains,createSurfaceOpenings} from './surface-openings.mjs';
 import {regionClearance} from './space-boundaries.mjs';
-import {conformGroundGeometry,terrainEdgeCuts,cutGroundGeometry} from './city-surfaces.mjs';
+import {conformGroundGeometry,conformGroundGeometrySteps,terrainEdgeCuts,cutGroundGeometry,cutGroundGeometrySteps} from './city-surfaces.mjs';
 import {curvedRoofGeometry,roofProfileSections,gablePanelGeometry,gableRidgeGeometry,roofSlabFromCap} from './heritage-roofs.mjs';
 import {walkSolid,walkSurface} from './walk-spaces.mjs';
 import {ACTOR_BODY} from './actor-motion.mjs';
@@ -225,7 +225,7 @@ function addAcademyGateDetails({group,entry,site,sign,heightAt,signs}){
  group.add(mesh);
 }
 
-export function assembleSourceArchitecture(site,entry,{material:siteMaterial,heightAt,profile,signs=true,lighting=null}){
+export function* assembleSourceArchitectureSteps(site,entry,{material:siteMaterial,heightAt,profile,signs=true,lighting=null},{sliced=true}={}){
  const material=(site,role,lightRole=null)=>siteMaterial(site,role,role==='glass'&&lighting?.glassShells?'glass':lightRole);
  const terrainHeightAt=heightAt,publicPlanes=(site.groundApproaches??[]).filter(a=>a.grading);
  // A public ground recipe may cross its owner's tile. Its metre plane is
@@ -267,7 +267,9 @@ export function assembleSourceArchitecture(site,entry,{material:siteMaterial,hei
  };
  const polygon=(x,z,r,n=8)=>({polygon:Array.from({length:n},(_,i)=>[x+Math.cos(i*2*Math.PI/n)*r,z+Math.sin(i*2*Math.PI/n)*r]),holes:[]});
  const beam=(a,b,width,role,id)=>{const av=new THREE.Vector3(a[0]-entry.originX,a[1],a[2]-entry.originZ),bv=new THREE.Vector3(b[0]-entry.originX,b[1],b[2]-entry.originZ),delta=bv.clone().sub(av),mesh=add(new THREE.BoxGeometry(width,delta.length(),width),role,id,{solid:false});mesh.position.copy(av.add(bv).multiplyScalar(.5));mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),delta.normalize());};
+ let shellWork=0;
  for(const [i,shell]of site.shells.entries())for(const [j,r]of shell.regions.entries()){
+  if(sliced&&++shellWork>=2){shellWork=0;yield;}
   const mesh=prism(r,shell.from,shell.to,shell.role,'shell-'+i+'-'+j,{solid:shell.solid!==false,topPlane:shell.heightPlane,parent:parentFor(shell)});
   if(mesh&&lighting?.glassShells?.includes(i)){
    const {geometry}=mesh,weights=geometry.attributes.heritageLightWeight.array;
@@ -276,10 +278,12 @@ export function assembleSourceArchitecture(site,entry,{material:siteMaterial,hei
   }
  }
  for(const [i,c]of site.columns.entries()){
+  if(sliced&&(i&3)===3)yield;
   prism(polygon(...c.point,c.radius),c.from,c.to,c.role??'wood','column-'+i,{parent:parentFor(c)});
   prism(polygon(...c.point,c.radius+.08,4),c.from,c.from+.17,'stone','column-foot-'+i,{parent:parentFor(c)});
  }
  for(const [i,w]of (site.windows??[]).entries())if(w.to>w.from){
+  if(sliced&&(i&3)===3)yield;
   const [x,z]=w.point,[tx,tz]=w.axis,nx=-tz,nz=tx,rectangle=(width,depth,along=0)=>({polygon:[[-width/2,-depth/2],[width/2,-depth/2],[width/2,depth/2],[-width/2,depth/2]].map(([a,b])=>[x+tx*(a+along)+nx*b,z+tz*(a+along)+nz*b]),holes:[]});
   const paper=lighting?.window==='paper';
   const lattice=academyGate&&Math.hypot(x-academyGate.point[0],z-academyGate.point[1])<13;
@@ -301,6 +305,7 @@ export function assembleSourceArchitecture(site,entry,{material:siteMaterial,hei
   return material(site,role,lighting?.roof??null);
  };
  for(const [i,r]of site.roofs.entries()){
+  if(sliced)yield;
   const addRoofPart=(geometry,role,id)=>add(geometry,role,id,{profiled:true,parent:parentFor(r)});
   if(r.profile){
    const p=r.profile;if(p.kind!=='hip-gable'||!p.frame)throw new RangeError('Invalid source roof profile');
@@ -428,10 +433,10 @@ export function assembleSourceArchitecture(site,entry,{material:siteMaterial,hei
   // creates needless near-coincident edges at its cut boundaries.
   const ownedPlane=approach.sectionDepth!=null||approach.capMode==='affine';
   const cap=new THREE.ShapeGeometry(regionShape(r,ownedPlane?entry:owner)).rotateX(-Math.PI/2);
-  let ground=ownedPlane?cap.clone():conformGroundGeometry(cap,owner,(_,x,z)=>heightAt(x,z)+.018,0);cap.dispose();
+  let ground=ownedPlane?cap.clone():(yield* conformGroundGeometrySteps(cap,owner,(_,x,z)=>heightAt(x,z)+.018,0,{sliced}));cap.dispose();
   // Fixed-plane regions are already reserved against floors and stair mouths
   // by the checked compiler. Re-cutting them here creates tiny duplicate edges.
-  if(!ownedPlane){ground=cutGroundGeometry(ground,owner,groundCuts,{useOpeningGrid:entry.useOpeningGrid});ground.translate(x-entry.originX,0,z-entry.originZ);}
+  if(!ownedPlane){ground=yield* cutGroundGeometrySteps(ground,owner,groundCuts,{useOpeningGrid:entry.useOpeningGrid,sliced});ground.translate(x-entry.originX,0,z-entry.originZ);}
   if(ownedPlane){const positions=ground.attributes.position;for(let i=0;i<positions.count;i++){
    const key=approach.surfaceRole+':'+positions.getX(i)+':'+positions.getZ(i),y=gradingTargetHeight(approach.grading,positions.getX(i)+entry.originX,positions.getZ(i)+entry.originZ)+.018,shared=sectionVertices.get(key);
    positions.setY(i,shared!=null&&Math.abs(shared-y)<.0001?shared:y);if(shared==null)sectionVertices.set(key,positions.getY(i));
@@ -459,4 +464,8 @@ export function assembleSourceArchitecture(site,entry,{material:siteMaterial,hei
  const evidence={id:site.id,objectId:site.objectId,name:site.name,poiId:site.poiId,sourceKeys:site.sourceKeys,source:site.source,photo:site.photo,shape:site.shape,frame:site.frame,platform:{region:site.sourceRegion,topY:site.baseY,mountY:site.baseY-.18,bottomY:site.baseY-.3},levels,claims:site.claims,dimensionsEstimated:['photo-based exterior bands and columns','source DEM courtyard datums and stair allocation','public access station'],assemblyVersion:version,sourceCourtyardCount:site.sourceCourtyardCount??site.sourceRegion.holes.length,roofs:site.roofs.map(r=>({sourceKey:r.sourceKey??(site.sourceKeys.length===1?site.sourceKeys[0]:null),...(r.profile?{profile:r.profile}:{}),lowerY:r.from-site.baseY,topY:r.to-site.baseY,region:r.region})),components:components.length,publicRoute:circulation.path,sourceFloors:site.floors,floorSections};
  group.userData.heritage=gate?{...evidence,sourceKeys:evidence.sourceKeys.filter(key=>key!==gate.sourceKey)}:evidence;
  entry.heritage??=[];entry.heritage.push(evidence);entry.heritageFootprints??=[];entry.heritageFootprints.push(...(site.occupationRegions??[site.sourceRegion,...site.floors.flatMap(f=>f.regions)]));return{group,evidence,gateRoot};
+}
+
+export function assembleSourceArchitecture(site,entry,options){
+ return assembleSourceArchitectureSteps(site,entry,options,{sliced:false}).next().value;
 }

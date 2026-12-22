@@ -1,4 +1,4 @@
-import {computeUndergroundMapView,measureUndergroundMapBadge,drawUndergroundMapLayer,layoutUndergroundExitLabels,layoutMapPlaces,drawUndergroundMapBadge,formatMapScaleText} from './game-hud.mjs';
+import {computeUndergroundMapView,measureUndergroundMapBadge,drawUndergroundMapLayer,layoutUndergroundExitLabels,drawUndergroundMapBadge,formatMapScaleText} from './game-hud.mjs';
 import {mapProjection,visibleMapSegments,drawMapNavigation} from './map-navigation.mjs';
 import {COMPOUND_DRY_GROUND} from './scenic-compounds.mjs';
 import {canvasFont} from './typography.mjs';
@@ -6,8 +6,77 @@ import {t,getLocale} from './i18n.mjs';
 import {hasMapPosition} from './city-experience.mjs';
 import {SURFACE_METRO_EXITS} from './wuyi-metro-exits.mjs';
 import {drawMetroMarkers,layoutMetroMarkers} from './metro-map-layer.mjs';
+import {toSimplifiedZh} from './changsha-commercial-districts.mjs';
 
 export const MAP_TOUCH_HIT_SIZE = 44;
+
+export function formatMapDisplayName(name, locale = typeof getLocale === 'function' ? getLocale() : 'zh-CN') {
+  const translated = t(String(name ?? ''));
+  if (String(locale ?? '').toLowerCase().startsWith('en')) return translated;
+  return toSimplifiedZh(translated);
+}
+
+function rectsOverlap(a, b, pad = 0) {
+  if (!a || !b) return false;
+  return a.x - pad < b.x + b.width &&
+    b.x - pad < a.x + a.width &&
+    a.y - pad < b.y + b.height &&
+    b.y - pad < a.y + a.height;
+}
+
+function pointInRect(x, y, rect) {
+  return Boolean(rect) && x >= rect.x && y >= rect.y && x <= rect.x + rect.width && y <= rect.y + rect.height;
+}
+
+function unionRects(a, b) {
+  if (!a) return b ? { ...b } : null;
+  if (!b) return { ...a };
+  const x = Math.min(a.x, b.x);
+  const y = Math.min(a.y, b.y);
+  const right = Math.max(a.x + a.width, b.x + b.width);
+  const bottom = Math.max(a.y + a.height, b.y + b.height);
+  return { x, y, width: right - x, height: bottom - y };
+}
+
+function rectInBounds(rect, width, height, margin = 2) {
+  return Boolean(rect) &&
+    rect.width > 0 && rect.height > 0 &&
+    rect.x >= margin && rect.y >= margin &&
+    rect.x + rect.width <= width - margin &&
+    rect.y + rect.height <= height - margin;
+}
+
+export function clusterScreenDistanceForScale(scale, { searchActive = false } = {}) {
+  if (searchActive) return 14;
+  const s = Number(scale) || 0.01;
+  if (s < 0.015) return 46;
+  if (s < 0.032) return 36;
+  if (s < 0.06) return 26;
+  return 16;
+}
+
+export function expandClusterView(marker, view, rect, { maxScale = 0.25, clusterScale = 0.06 } = {}) {
+  const places = Array.isArray(marker?.places) ? marker.places : [];
+  if (places.length <= 1) return { action: 'select', place: places[0] ?? null };
+  if (isSameLocationCluster(places)) return { action: 'picker', places };
+  const xs = places.map(p => p.world.x);
+  const zs = places.map(p => p.world.z);
+  const minX = Math.min(...xs), maxX = Math.max(...xs);
+  const minZ = Math.min(...zs), maxZ = Math.max(...zs);
+  if ((view?.scale ?? 0) >= clusterScale || Math.hypot(maxX - minX, maxZ - minZ) < 18) {
+    return { action: 'picker', places };
+  }
+  const w = Math.max(80, (rect?.width ?? 360) - 36);
+  const h = Math.max(80, (rect?.height ?? 360) - 36);
+  const fit = Math.min(w / Math.max(1, maxX - minX), h / Math.max(1, maxZ - minZ));
+  const nextScale = Math.min(maxScale, Math.max((view?.scale ?? 0.01) * 2, Math.min(clusterScale, fit)));
+  return {
+    action: 'zoom',
+    cx: (minX + maxX) / 2,
+    cz: (minZ + maxZ) / 2,
+    scale: nextScale,
+  };
+}
 
 export const MAP_CATEGORY_META = Object.freeze({
   food: { id: 'food', label: '餐饮', color: '#d46331', stroke: '#ffffff' },
@@ -91,21 +160,190 @@ export function pickCityMapMarker(markers, x, y) {
   let best = null;
   let bestScore = Infinity;
   for (const marker of markers) {
+    const exactVisual = pointInRect(x, y, marker.iconRect) ||
+      pointInRect(x, y, marker.badgeRect) ||
+      pointInRect(x, y, marker.labelRect) ||
+      pointInRect(x, y, marker.rect);
     const hit = marker.hitRect ?? marker.rect;
-    if (!hit) continue;
-    if (x < hit.x || y < hit.y || x > hit.x + hit.width || y > hit.y + hit.height) continue;
-    const vis = marker.rect ?? hit;
+    if (!exactVisual && !pointInRect(x, y, hit)) continue;
+    const vis = marker.iconRect ?? marker.rect ?? hit;
     const cx = vis.x + vis.width / 2;
     const cy = vis.y + vis.height / 2;
     const dist = Math.hypot(x - cx, y - cy);
-    const priorityBias = marker.place ? -14 : (marker.exit || marker.underground || marker.stop) ? -8 : 0;
-    const score = dist + priorityBias;
+    const exactBonus = exactVisual ? -120 : 0;
+    const priorityBias = marker.place || marker.isTemporary
+      ? -18
+      : (marker.exit || marker.underground || marker.stop)
+        ? -10
+        : (marker.places?.length === 1 ? -6 : 0);
+    const score = dist + exactBonus + priorityBias;
     if (score < bestScore) {
       bestScore = score;
       best = marker;
     }
   }
   return best;
+}
+
+export function layoutCityMapPlaces(places, {
+  project,
+  width,
+  height,
+  scale,
+  selectedId,
+  searchActive = false,
+  protectedRects = [],
+  labelGrid = null,
+  priorityIds = null,
+  measureText = null,
+  locale = typeof getLocale === 'function' ? getLocale() : 'zh-CN',
+} = {}) {
+  const grid = labelGrid ?? createLabelCollisionGrid(width, height, 16);
+  const occupied = [...protectedRects];
+  const clusterDist = clusterScreenDistanceForScale(scale, { searchActive });
+
+  const isPriorityPlace = (place) => Boolean(
+    place?.isTemporaryTarget ||
+    place?.temporary ||
+    place?.temporaryRole ||
+    priorityIds?.has?.(place?.id),
+  );
+
+  // Separate high-priority targets (temporary delivery targets) from regular places
+  const priorityMarkers = [];
+  const regularClusters = [];
+
+  for (const place of places ?? []) {
+    if (!place || place.id === selectedId || !place.world) continue;
+    if (!Number.isFinite(place.world.x) || !Number.isFinite(place.world.z)) continue;
+    const [x, y] = project(place.world.x, place.world.z);
+    if (!Number.isFinite(x) || !Number.isFinite(y) || x < 8 || y < 8 || x > width - 8 || y > height - 8) continue;
+
+    if (isPriorityPlace(place)) {
+      priorityMarkers.push({ x, y, places: [place], isTemporary: true, isSearchHit: Boolean(searchActive) });
+      continue;
+    }
+
+    const group = regularClusters.find(m => Math.hypot(x - m.x, y - m.y) < clusterDist);
+    if (group) {
+      const n = group.places.length;
+      group.x = (group.x * n + x) / (n + 1);
+      group.y = (group.y * n + y) / (n + 1);
+      group.places.push(place);
+    } else {
+      regularClusters.push({ x, y, places: [place], isTemporary: false, isSearchHit: Boolean(searchActive) });
+    }
+  }
+
+  const ordered = [...priorityMarkers, ...regularClusters];
+  const iconOffsets = [
+    [0, 0], [0, -22], [22, 0], [0, 22], [-22, 0],
+    [18, -18], [18, 18], [-18, 18], [-18, -18],
+  ];
+  const priorityExtraOffsets = [
+    [0, -38], [38, 0], [0, 38], [-38, 0],
+    [30, -30], [30, 30], [-30, 30], [-30, -30],
+  ];
+
+  // Phase 1: Place all icons + cluster count badges with strict collision checks
+  const placed = [];
+  for (const entry of ordered) {
+    const cluster = entry.places.length > 1;
+    const boxSize = cluster ? 18 : 16;
+    const radius = boxSize / 2;
+    const badgeText = cluster ? (entry.places.length > 99 ? '99+' : String(entry.places.length)) : '';
+    const bw = cluster ? (badgeText.length > 2 ? 20 : badgeText.length > 1 ? 16 : 13) : 0;
+    const bh = cluster ? 12 : 0;
+    const offsets = (entry.isTemporary || searchActive)
+      ? [...iconOffsets, ...priorityExtraOffsets]
+      : iconOffsets;
+
+    let chosen = null;
+    for (const [dx, dy] of offsets) {
+      const cx = entry.x + dx;
+      const cy = entry.y + dy;
+      const iconRect = { x: cx - radius, y: cy - radius, width: boxSize, height: boxSize };
+      const badgeRect = cluster
+        ? { x: cx + radius - 4, y: cy - radius - 5, width: bw, height: bh }
+        : null;
+      const visualRect = badgeRect ? unionRects(iconRect, badgeRect) : iconRect;
+      if (!rectInBounds(visualRect, width, height, 2)) continue;
+      if (occupied.some(o => rectsOverlap(iconRect, o, 2) || (badgeRect && rectsOverlap(badgeRect, o, 2)))) continue;
+      chosen = { cx, cy, iconRect, badgeRect, visualRect };
+      break;
+    }
+
+    if (!chosen) continue;
+    occupied.push(chosen.iconRect);
+    grid.occupy(chosen.iconRect, 2);
+    if (chosen.badgeRect) {
+      occupied.push(chosen.badgeRect);
+      grid.occupy(chosen.badgeRect, 2);
+    }
+
+    placed.push({
+      ...entry,
+      cx: chosen.cx,
+      cy: chosen.cy,
+      radius,
+      boxSize,
+      badgeText,
+      iconRect: chosen.iconRect,
+      badgeRect: chosen.badgeRect,
+      rect: chosen.visualRect,
+      labelRect: null,
+      labelText: null,
+      hitRect: buildHitRect(chosen.cx, chosen.cy),
+    });
+  }
+
+  // Phase 2: Place labels strictly after all icons & badges have occupied space
+  // Guarantees zero icon-over-label and zero label-over-label overlap.
+  for (const marker of placed) {
+    const cluster = marker.places.length > 1;
+    const shouldLabel = marker.isTemporary || (searchActive && !cluster) || (!cluster && scale >= 0.032);
+    if (!shouldLabel) continue;
+    const primary = marker.places[0];
+    const labelText = formatMapDisplayName(primary.name, locale);
+    if (!labelText) continue;
+    const rawW = typeof measureText === 'function'
+      ? measureText(labelText)
+      : labelText.length * 10;
+    const tw = Math.min(110, Math.max(20, rawW));
+    const lw = tw + 6;
+    const lh = 14;
+    const { cx, cy, radius } = marker;
+    const candidates = [
+      { x: cx + radius + 4, y: cy - lh / 2, width: lw, height: lh, align: 'left', tx: cx + radius + 6, ty: cy },
+      { x: cx - radius - 4 - lw, y: cy - lh / 2, width: lw, height: lh, align: 'right', tx: cx - radius - 6, ty: cy },
+      { x: cx - lw / 2, y: cy - radius - lh - 4, width: lw, height: lh, align: 'center', tx: cx, ty: cy - radius - lh / 2 - 4 },
+      { x: cx - lw / 2, y: cy + radius + 4, width: lw, height: lh, align: 'center', tx: cx, ty: cy + radius + lh / 2 + 4 },
+      { x: cx + radius + 4, y: cy - radius - lh - 2, width: lw, height: lh, align: 'left', tx: cx + radius + 6, ty: cy - radius - lh / 2 - 2 },
+      { x: cx - radius - 4 - lw, y: cy - radius - lh - 2, width: lw, height: lh, align: 'right', tx: cx - radius - 6, ty: cy - radius - lh / 2 - 2 },
+      { x: cx + radius + 4, y: cy + radius + 2, width: lw, height: lh, align: 'left', tx: cx + radius + 6, ty: cy + radius + lh / 2 + 2 },
+      { x: cx - radius - 4 - lw, y: cy + radius + 2, width: lw, height: lh, align: 'right', tx: cx - radius - 6, ty: cy + radius + lh / 2 + 2 },
+      ...(marker.isTemporary || searchActive ? [
+        { x: cx - lw / 2, y: cy - radius - lh - 22, width: lw, height: lh, align: 'center', tx: cx, ty: cy - radius - lh / 2 - 22 },
+        { x: cx - lw / 2, y: cy + radius + 22, width: lw, height: lh, align: 'center', tx: cx, ty: cy + radius + lh / 2 + 22 },
+      ] : []),
+    ];
+
+    for (const cand of candidates) {
+      const rect = { x: cand.x, y: cand.y, width: cand.width, height: cand.height };
+      if (!rectInBounds(rect, width, height, 2)) continue;
+      if (occupied.some(o => rectsOverlap(rect, o, 2))) continue;
+      marker.labelRect = rect;
+      marker.labelAlign = cand.align;
+      marker.labelPos = [cand.tx, cand.ty];
+      marker.labelText = labelText;
+      marker.hitRect = unionRects(marker.hitRect, rect);
+      occupied.push(rect);
+      grid.occupy(rect, 1);
+      break;
+    }
+  }
+
+  return { markers: placed, occupied };
 }
 
 export function roadStyleForScale(kind, scale) {
@@ -412,7 +650,7 @@ function paintBaseLayer(c,w,h,xy,elevatedAreas){
  }
 }
 
-function paintDistrictLabels(c,places,xy,w,h,labelGrid){
+function paintDistrictLabels(c,places,xy,w,h,labelGrid,occupiedRects,locale){
  if(mapView.scale>=0.045)return;
  const buckets=new Map();
  for(const p of places){
@@ -429,11 +667,13 @@ function paintDistrictLabels(c,places,xy,w,h,labelGrid){
   if(b.n<3)continue;
   const [dx,dy]=xy(b.sx/b.n,b.sz/b.n);
   if(dx<24||dy<20||dx>w-24||dy>h-20)continue;
-  const label=t(district);
+  const label=formatMapDisplayName(district,locale);
   const tw=c.measureText?.(label)?.width??label.length*11;
   const rect={x:dx-tw/2-4,y:dy-8,width:tw+8,height:16};
   if(!labelGrid.canPlace(rect,4))continue;
+  if(occupiedRects?.some(o=>rectsOverlap(rect,o,3)))continue;
   labelGrid.occupy(rect,4);
+  occupiedRects?.push(rect);
   c.lineWidth=3;
   c.strokeStyle='rgba(244,241,234,0.92)';
   c.strokeText?.(label,dx,dy);
@@ -475,24 +715,48 @@ function paintMap(){
  const c=canvas.getContext('2d');c.setTransform(dpr,0,0,dpr,0,0);c.drawImage(mapBase,0,0,w,h);
  const scenic=ui.world.getScenicRoutes().find(a=>a.poiId===ui.selectedPoi?.id||a.objectId===ui.selectedPoi?.objectId);
  const state=ui.world.getMapPose(),[px,py]=xy(state.x,state.z);
+ const locale=typeof getLocale==='function'?getLocale():'zh-CN';
  const labelGrid=createLabelCollisionGrid(w,h,16);
- const protectedRects=[{x:px-14,y:py-14,width:76,height:28},{x:w-95,y:h-34,width:84,height:24}];
+
+ // P0: Protect player pin + "我在这里" label, scale bar, and overlay legends
+ c.save();
+ c.font=canvasFont(10,700);
+ const playerLabel=formatMapDisplayName('我在这里',locale);
+ const playerLabelW=c.measureText?.(playerLabel)?.width??playerLabel.length*10;
+ c.restore();
+ const playerRect={x:px-14,y:py-14,width:Math.max(76,28+playerLabelW),height:28};
+ const scaleRect={x:w-95,y:h-34,width:84,height:24};
+ const protectedRects=[playerRect,scaleRect];
 
  let legendBottom=0;
  for(const id of ['map-metro-legend','map-zoom-controls','map-navigation-legend']){
   const el=$(id);
   if(!el)continue;
   const box=el.getBoundingClientRect();
+  if(!box.width||!box.height)continue;
   const local={x:box.left-rect.left,y:box.top-rect.top,width:box.width,height:box.height};
   protectedRects.push(local);
   labelGrid.occupy(local,4);
   if(id==='map-navigation-legend'&&box.height>0)legendBottom=Math.max(legendBottom,local.y+local.height);
  }
- labelGrid.occupy({x:px-14,y:py-14,width:76,height:28},4);
- labelGrid.occupy({x:w-95,y:h-34,width:84,height:24},4);
+ labelGrid.occupy(playerRect,4);
+ labelGrid.occupy(scaleRect,4);
 
- const filteredList=ui.filteredPois();
- paintDistrictLabels(c,filteredList,xy,w,h,labelGrid);
+ const rawFiltered=ui.filteredPois();
+ const tempTargets=typeof ui.getTemporaryMapTargets==='function'
+  ?ui.getTemporaryMapTargets()
+  :(Array.isArray(ui.temporaryTargets)?ui.temporaryTargets:[]);
+ const filteredIds=new Set(rawFiltered.map(p=>p?.id).filter(Boolean));
+ const priorityIds=new Set();
+ const mergedPlaces=[...rawFiltered];
+ for(const item of tempTargets??[]){
+  if(!item||!hasMapPosition(item))continue;
+  if(item.id)priorityIds.add(item.id);
+  if(!item.id||!filteredIds.has(item.id))mergedPlaces.push({...item,isTemporaryTarget:true});
+ }
+ const searchInputEl=typeof $==='function'?$('poi-search'):null;
+ const searchQuery=String(ui.searchQuery??searchInputEl?.value??'').trim();
+ const searchActive=Boolean(searchQuery);
 
  const routeSegments=visibleMapSegments(ui.route?.reachable?ui.route.points??[]:[],xy,w,h);
  const trailSegments=visibleMapSegments(ui.trail.points(),xy,w,h);
@@ -511,35 +775,40 @@ function paintMap(){
  if(scenic)for(const leg of scenic.legs){
   path(c,leg.points.map(p=>[p[0],p[2]]));c.setLineDash([5,4]);c.lineWidth=2;c.strokeStyle='#2d7d62';c.stroke();c.setLineDash([]);
  }
+
+ // P1: Selected POI & itinerary/scenic stops (shared final rect for draw + pick)
  const itineraryStop=ui.journey.exploration.current();
  const stops=(scenic?.stops??[]).map((stop,i)=>({
-  id:String(i+1),point:stop.world,stop:{id:scenic.poiId,name:stop.name,world:stop.world,objectId:scenic.objectId,
+  id:String(i+1),point:stop.world,stop:{id:scenic.poiId,name:formatMapDisplayName(stop.name,locale),world:stop.world,objectId:scenic.objectId,
    scenicAreaId:scenic.id,destinationAnchorId:scenic.id+':'+stop.id+':arrival'},
  }));
  if(itineraryStop){
   const existing=stops.findIndex(item=>item.stop.destinationAnchorId===itineraryStop.key);
   if(existing>=0)stops.splice(existing,1);
-  stops.push({id:'current-stop',label:t('本站'),point:itineraryStop.destination.world,stop:itineraryStop.destination,itinerary:true});
+  stops.push({id:'current-stop',label:formatMapDisplayName('本站',locale),point:itineraryStop.destination.world,stop:itineraryStop.destination,itinerary:true});
  }
- const selected=hasMapPosition(ui.selectedPoi)?[{id:'selected',label:t(ui.selectedPoi.name),point:ui.selectedPoi.world,place:ui.selectedPoi}]:[];
+ const selected=hasMapPosition(ui.selectedPoi)?[{id:'selected',label:formatMapDisplayName(ui.selectedPoi.name,locale),point:ui.selectedPoi.world,place:ui.selectedPoi}]:[];
  const special=[...selected,...stops];
  const layout=layoutUndergroundExitLabels(special,{project:xy,width:w,height:h,protectedRects});
  for(const marker of layout){
   const item=special.find(entry=>entry.id===marker.id);
-  const cx=marker.rect.x+marker.rect.width/2,cy=marker.rect.y+marker.rect.height/2;
-  const hit={...marker,...item,hitRect:buildHitRect(cx,cy)};
-  ui.mapMarkers.push(hit);protectedRects.push(hit.rect);
-  labelGrid.occupy(hit.rect,2);
+  const pillRect={x:marker.rect.x-2,y:marker.rect.y-1,width:marker.rect.width+4,height:marker.rect.height+2};
+  const cx=pillRect.x+pillRect.width/2,cy=pillRect.y+pillRect.height/2;
+  const hit={...marker,...item,rect:pillRect,labelRect:pillRect,hitRect:unionRects(buildHitRect(cx,cy),pillRect)};
+  ui.mapMarkers.push(hit);protectedRects.push(pillRect);
+  labelGrid.occupy(pillRect,2);
  }
- const locale=typeof getLocale==='function'?getLocale():'zh';
+
+ // P2: Metro markers (occupy shared protectedRects + labelGrid)
  const surfaceLayout=layoutMetroMarkers(SURFACE_METRO_EXITS,{
   project:xy,width:w,height:h,protectedRects,protectedSegments:routeSegments,locale,
  });
  const surface=[];
  for(const marker of surfaceLayout){
+  if(protectedRects.some(o=>rectsOverlap(marker.rect,o,2)))continue;
   const exit=SURFACE_METRO_EXITS.find(entry=>entry.id===marker.exitIds[0])??null;
   const cx=marker.rect.x+marker.rect.width/2,cy=marker.rect.y+marker.rect.height/2;
-  const hit={...marker,exit,hitRect:buildHitRect(cx,cy)};
+  const hit={...marker,exit,hitRect:unionRects(buildHitRect(cx,cy),marker.rect)};
   surface.push(hit);
   ui.mapMarkers.push(hit);
   protectedRects.push(hit.rect);
@@ -551,38 +820,49 @@ function paintMap(){
   onExitLayout:layouts=>{for(const marker of layouts){
    const exit=underground.exits.find(item=>item.id===marker.id);
    const cx=marker.rect.x+marker.rect.width/2,cy=marker.rect.y+marker.rect.height/2;
-   ui.mapMarkers.push({...marker,exit,underground:true,hitRect:buildHitRect(cx,cy)});protectedRects.push(marker.rect);
+   ui.mapMarkers.push({...marker,exit,underground:true,hitRect:unionRects(buildHitRect(cx,cy),marker.rect)});
+   protectedRects.push(marker.rect);
+   labelGrid.occupy(marker.rect,2);
   }},
  });
 
- // Compact vector icons + numeric badges (zero visited/stamp/large-circle clutter)
+ // P3: Default clustered / search-preserved POIs with unified icon + badge + label occupancy
  const favorites=ui.favorites;
- const places=layoutMapPlaces(filteredList,{project:xy,width:w,height:h,scale:mapView.scale,selectedId:ui.selectedPoi?.id,protectedRects});
- for(const marker of places){
-  const {rect,radius}=marker,x=rect.x+radius,y=rect.y+radius,cluster=marker.places.length>1;
+ c.save();
+ c.font=canvasFont(10,600);
+ const measureLabelText=text=>c.measureText?.(text)?.width??text.length*10;
+ const {markers:placedPlaces,occupied:finalOccupied}=layoutCityMapPlaces(mergedPlaces,{
+  project:xy,width:w,height:h,scale:mapView.scale,
+  selectedId:ui.selectedPoi?.id,
+  searchActive,
+  protectedRects,
+  labelGrid,
+  priorityIds,
+  measureText:measureLabelText,
+  locale,
+ });
+ c.restore();
+
+ for(const marker of placedPlaces){
+  const {cx:x,cy:y,iconRect,badgeRect,badgeText,labelRect,labelText,labelAlign,labelPos}=marker;
+  const cluster=marker.places.length>1;
   const primary=marker.places[0];
   const category=classifyMapPlaceCategory(primary);
   const meta=MAP_CATEGORY_META[category]??MAP_CATEGORY_META.leisure;
   const isFav=Boolean(favorites?.size&&marker.places.some(p=>favorites.has(p.id)));
-  if(x!==marker.x||y!==marker.y){
+  if(Math.hypot(x-marker.x,y-marker.y)>1){
    c.beginPath();c.moveTo(marker.x,marker.y);c.lineTo(x,y);c.strokeStyle='rgba(44, 62, 54, 0.55)';c.lineWidth=1;c.stroke();
   }
-  const boxSize=cluster?18:16;
-  const bx=x-boxSize/2,by=y-boxSize/2;
   c.save();
-  drawRoundedRect(c,bx,by,boxSize,boxSize,cluster?5:8);
-  c.fillStyle=meta.color;
+  drawRoundedRect(c,iconRect.x,iconRect.y,iconRect.width,iconRect.height,cluster?5:8);
+  c.fillStyle=marker.isTemporary?'#d94e2a':meta.color;
   c.fill();
   c.strokeStyle=isFav?'#f5c542':'#ffffff';
-  c.lineWidth=isFav?2:1.5;
+  c.lineWidth=isFav||marker.isTemporary?2:1.5;
   c.stroke();
   drawCategoryVectorGlyph(c,category,x,y,cluster?4.6:4.2);
-  if(cluster){
-   const badgeText=marker.places.length>99?'99+':String(marker.places.length);
-   const bw=badgeText.length>2?20:badgeText.length>1?16:13;
-   const bh=12;
-   const rx=x+boxSize/2-4,ry=y-boxSize/2-5;
-   drawRoundedRect(c,rx,ry,bw,bh,6);
+  if(cluster&&badgeRect){
+   drawRoundedRect(c,badgeRect.x,badgeRect.y,badgeRect.width,badgeRect.height,6);
    c.fillStyle='#1f2c36';
    c.fill();
    c.strokeStyle='#ffffff';
@@ -592,24 +872,24 @@ function paintMap(){
    c.textAlign='center';
    c.textBaseline='middle';
    c.fillStyle='#ffffff';
-   c.fillText(badgeText,rx+bw/2,ry+bh/2+0.5);
-  }else if(mapView.scale>=0.032){
-   // Screen-grid collision-avoided place label at street zoom
-   const label=t(primary.name);
+   c.fillText(badgeText,badgeRect.x+badgeRect.width/2,badgeRect.y+badgeRect.height/2+0.5);
+  }
+  if(labelRect&&labelText&&labelPos){
    c.font=canvasFont(10,600);
-   const tw=Math.min(110,c.measureText?.(label)?.width??label.length*10);
-   const lRect={x:x+10,y:y-7,width:tw+4,height:14};
-   if(labelGrid.canPlace(lRect,2)){
-    labelGrid.occupy(lRect,2);
-    c.textAlign='left';c.textBaseline='middle';
-    c.lineWidth=2.5;c.strokeStyle='rgba(255,255,255,0.92)';
-    c.strokeText?.(label,x+11,y,108);
-    c.fillStyle='#24312d';
-    c.fillText(label,x+11,y,108);
-   }
+   c.textAlign=labelAlign||'left';
+   c.textBaseline='middle';
+   c.lineWidth=2.5;c.strokeStyle='rgba(255,255,255,0.94)';
+   c.strokeText?.(labelText,labelPos[0],labelPos[1],108);
+   c.fillStyle=marker.isTemporary?'#8a2a14':'#24312d';
+   c.fillText(labelText,labelPos[0],labelPos[1],108);
   }
   c.restore();
-  ui.mapMarkers.push({...marker,category,hitRect:buildHitRect(x,y)});
+  ui.mapMarkers.push({...marker,category});
+ }
+
+ // P4: District labels drawn strictly in remaining empty grid cells (zero icon-over-text)
+ if(!searchActive){
+  paintDistrictLabels(c,mergedPlaces,xy,w,h,labelGrid,finalOccupied,locale);
  }
 
  // Highest priority layer: navigation route & trail -> selected anchor -> player heading
@@ -626,13 +906,13 @@ function paintMap(){
   c.beginPath();c.arc(anchor[0],anchor[1],5.5,0,Math.PI*2);
   c.fillStyle=place?'#d94e2a':'#2d7d62';c.fill();
   c.strokeStyle='#ffffff';c.lineWidth=2;c.stroke();
-  drawRoundedRect(c,mRect.x-2,mRect.y-1,mRect.width+4,mRect.height+2,5);
+  drawRoundedRect(c,mRect.x,mRect.y,mRect.width,mRect.height,5);
   c.fillStyle=place?'#202d38':'#f4f1e6';c.fill();
   c.strokeStyle=place?'#d94e2a':'#2d7d62';c.lineWidth=1.5;c.stroke();
   c.font=canvasFont(10,700);
   c.fillStyle=place?'#ffffff':'#1f332a';
   c.textAlign='center';c.textBaseline='middle';
-  c.fillText(label,x,y,mRect.width-2);
+  c.fillText(label,x,y,mRect.width-4);
   c.restore();
  }
 
@@ -648,13 +928,13 @@ function paintMap(){
  c.save();
  c.font=canvasFont(10,700);
  c.lineWidth=2.5;c.strokeStyle='rgba(255,255,255,0.92)';
- c.strokeText?.(t('我在这里'),px+12,py+4);
- c.fillStyle='#154ea3';c.fillText(t('我在这里'),px+12,py+4);
+ c.strokeText?.(playerLabel,px+12,py+4);
+ c.fillStyle='#154ea3';c.fillText(playerLabel,px+12,py+4);
  c.restore();
 
  if(undergroundActive)drawUndergroundMapBadge(c,underground,{x:12,y:undergroundBadgeY,width:w,font:canvasFont(11,700)});
  $('map-scale').textContent=formatMapScaleText(mapView.scale,80,{underground:undergroundActive});
  setMapStatus('ready');
 }
-return {ensureMap,resetMap,locatePlayer,syncUndergroundMapFocus,focusUndergroundMap,stopMapDrawing,drawMap,setMapStatus,pickMarker:pickCityMapMarker,isSameLocationCluster,classifyPlace:classifyMapPlaceCategory};
+return {ensureMap,resetMap,locatePlayer,syncUndergroundMapFocus,focusUndergroundMap,stopMapDrawing,drawMap,setMapStatus,pickMarker:pickCityMapMarker,expandClusterView,isSameLocationCluster,classifyPlace:classifyMapPlaceCategory};
 }

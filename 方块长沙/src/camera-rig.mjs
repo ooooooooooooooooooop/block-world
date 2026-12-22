@@ -22,6 +22,54 @@ export function resolvePortraitFramingAdjust(aspect) {
   };
 }
 
+export function resolvePortraitInitialPitch(camera, {
+  basePitch = -0.10,
+  orbitMeters = STREET_ORBIT_METRES,
+  eyeHeight = CHARACTER_BODY.eyeY,
+  targetHeight = CHARACTER_BODY.shoulderY,
+  lookAhead = 2,
+  roadAheadMeters = 2.0,
+} = {}) {
+  const aspect = camera?.aspect;
+  if (!Number.isFinite(aspect) || aspect <= 0 || aspect >= 0.75) {
+    return { pitch: basePitch, adjusted: false, roadAheadNdcY: null, inFrame: true };
+  }
+  const fov = Number.isFinite(camera?.fov) && camera.fov > 0 ? camera.fov : 65;
+  const near = Number.isFinite(camera?.near) && camera.near > 0 ? camera.near : DEFAULT_NEAR;
+  const far = Number.isFinite(camera?.far) && camera.far > near ? camera.far : 500;
+  const adjust = resolvePortraitFramingAdjust(aspect);
+  const orbit = orbitMeters * adjust.orbitScale;
+  const effectiveEyeHeight = eyeHeight + adjust.eyeHeightOffset;
+  const effectiveTargetHeight = targetHeight + adjust.targetHeightOffset;
+  const probeCam = new THREE.PerspectiveCamera(fov, aspect, near, far);
+  const roadPoint = new THREE.Vector3(0, 0, -roadAheadMeters);
+  const projected = new THREE.Vector3();
+
+  const evalPitch = candidatePitch => {
+    const horizontalOrbit = orbit * Math.cos(candidatePitch);
+    const camY = effectiveEyeHeight - Math.sin(candidatePitch) * orbit;
+    probeCam.position.set(0, camY, horizontalOrbit);
+    probeCam.lookAt(0, effectiveTargetHeight, -lookAhead);
+    probeCam.updateMatrixWorld(true);
+    probeCam.updateProjectionMatrix();
+    projected.copy(roadPoint).project(probeCam);
+    return projected.y;
+  };
+
+  let pitch = -0.10;
+  let roadAheadNdcY = evalPitch(pitch);
+  for (let i = 0; i < 8 && roadAheadNdcY < -0.78; i++) {
+    pitch = Math.max(-0.26, pitch - 0.02);
+    roadAheadNdcY = evalPitch(pitch);
+  }
+  return {
+    pitch: clampCameraPitch(pitch, false),
+    adjusted: true,
+    roadAheadNdcY,
+    inFrame: roadAheadNdcY > -0.95 && roadAheadNdcY < 0.95,
+  };
+}
+
 function firstOpaqueHit(ray, meshes, options) {
   return findFirstOpaqueHit(ray, meshes, options);
 }
@@ -289,10 +337,13 @@ export function createThirdPersonRig(camera) {
   const direction = new THREE.Vector3(), right = new THREE.Vector3(), up = new THREE.Vector3();
   const origin = new THREE.Vector3(), target = new THREE.Vector3();
   const probePos = new THREE.Vector3(), probeDir = new THREE.Vector3();
+  const candAnchor = new THREE.Vector3(), candDesired = new THREE.Vector3(), candDir = new THREE.Vector3();
+  const candOrigin = new THREE.Vector3(), candCamPos = new THREE.Vector3();
   const lastAnchor = new THREE.Vector3();
   const ray = new THREE.Raycaster();
   ray.layers.enable(SCENIC_QUERY_LAYER);
   let distance = null, evidence = null, lastQuery = null, smoothedFovDelta = 0;
+  let smoothedShoulder = 0, smoothedLift = 0;
   let lastPassage = null, lastZoneKey = null, hasLastAnchor = false;
 
   function update({ x, y, z, yaw, pitch, photo = false, dt = 0, occluders = [],
@@ -316,8 +367,14 @@ export function createThirdPersonRig(camera) {
     const cacheCleared = Boolean(portalTransition || passageChanged || zoneChanged || anchorTeleported);
     if (cacheCleared) {
       lastQuery = null;
-      if (portalTransition || passageChanged || zoneChanged) {
+      if (portalTransition || zoneChanged) {
         distance = null;
+        smoothedShoulder = 0;
+        smoothedLift = 0;
+        clearCameraRayIndexCache();
+      } else if (passageChanged) {
+        smoothedShoulder = 0;
+        smoothedLift = 0;
         clearCameraRayIndexCache();
       }
     }
@@ -396,6 +453,9 @@ export function createThirdPersonRig(camera) {
     const queryReused=reusable&&lastQuery?.key.length===key.length&&key.every((v,i)=>v===lastQuery.key[i]);
     let limit=queryReused?lastQuery.limit:idealDistance,hitCount=queryReused?lastQuery.hitCount:0;
     let nearClipProtected=queryReused?Boolean(lastQuery.nearClipProtected):false;
+    let nearPlaneSweepHits=queryReused?(lastQuery.nearPlaneSweepHits??0):0;
+    let targetShoulder=queryReused?(lastQuery.targetShoulder??0):0;
+    let targetLift=queryReused?(lastQuery.targetLift??0):0;
     if(!queryReused){
       for (const [rx, vertical] of offsets) {
         origin.copy(anchor).addScaledVector(right,rx).addScaledVector(up,vertical);
@@ -403,9 +463,8 @@ export function createThirdPersonRig(camera) {
         const hit=firstOpaqueHit(ray,meshes);
         if (hit) { limit = Math.min(limit, Math.max(passage?0:.05, hit.distance - .25)); hitCount++; }
       }
-      // Zero-raycast AABB danger-zone prefilter: only run double-sided & radial near-clip
-      // probes when the candidate camera position or anchor intrudes into a nearby occluder AABB
-      // (catches underside/overhang/sculpture backface-culled clipping without extra cost in open air).
+      // Zero-raycast AABB danger-zone prefilter: only run double-sided, near-plane 4-corner sweep
+      // & radial probes when the candidate camera position or anchor intrudes into a nearby occluder AABB.
       if (meshes.length > 0) {
         probePos.copy(anchor).addScaledVector(direction, limit);
         const dangerMargin = 0.22;
@@ -427,7 +486,42 @@ export function createThirdPersonRig(camera) {
             nearClipProtected = true;
             hitCount++;
           }
-          // 2) Short radial near-plane clearance probes around the camera position (up/down/left/right/back).
+          // 2) Near-plane 4-corner sweep around the candidate camera position to catch railings/corners/bumpers.
+          const nearHalfH = Math.max(0.06, camera.near * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) + 0.05);
+          const nearHalfW = Math.max(0.06, nearHalfH * camera.aspect);
+          const nearCorners = [
+            [-nearHalfW, -nearHalfH],
+            [nearHalfW, -nearHalfH],
+            [-nearHalfW, nearHalfH],
+            [nearHalfW, nearHalfH],
+          ];
+          const sweepForward = Math.max(camera.near + 0.06, 0.14);
+          for (let step = 0; step < 3; step++) {
+            probePos.copy(anchor).addScaledVector(direction, limit);
+            let cornerIntrusion = false;
+            for (let c = 0; c < nearCorners.length; c++) {
+              const [cx, cy] = nearCorners[c];
+              probeDir.copy(direction).multiplyScalar(-sweepForward).addScaledVector(right, cx).addScaledVector(up, cy);
+              const sweepDist = probeDir.length();
+              if (sweepDist <= 1e-5) continue;
+              ray.set(probePos, probeDir.divideScalar(sweepDist));
+              ray.near = 0;
+              ray.far = sweepDist;
+              const cHit = firstOpaqueHit(ray, dangerMeshes, { doubleSided: true });
+              if (cHit && cHit.distance < sweepDist) {
+                cornerIntrusion = true;
+                nearPlaneSweepHits++;
+                break;
+              }
+            }
+            if (!cornerIntrusion) break;
+            const tightened = Math.max(passage ? 0 : 0.05, limit - 0.22);
+            if (tightened >= limit) break;
+            limit = tightened;
+            nearClipProtected = true;
+            hitCount++;
+          }
+          // 3) Short radial near-plane clearance probes around the camera position (up/down/left/right/back).
           const radialFar = 0.22;
           const radialDirs = [
             probeDir.copy(up).clone(),
@@ -459,15 +553,97 @@ export function createThirdPersonRig(camera) {
           }
         }
       }
+      // 4) Short-distance shoulder swap & lift: before collapsing into close-up behind a railing,
+      // corner, or vehicle, try shifting shoulder laterally or lifting slightly to preserve visibility.
+      if (!photo && !passage && limit < 1.35 && meshes.length > 0) {
+        let bestLimit = limit;
+        let bestShoulder = 0;
+        let bestLift = 0;
+        const maxLift = underOverhead && Number.isFinite(overheadCeilingY)
+          ? Math.max(0, overheadCeilingY - 0.22 - (desiredY + groundLift))
+          : 0.36;
+        const candidates = [
+          [0.44, 0],
+          [-0.44, 0],
+          [0.64, 0],
+          [-0.64, 0],
+          ...(maxLift >= 0.14 ? [[0, Math.min(0.34, maxLift)], [0.44, Math.min(0.28, maxLift)], [-0.44, Math.min(0.28, maxLift)]] : []),
+        ];
+        for (const [lat, lift] of candidates) {
+          candAnchor.copy(anchor).addScaledVector(right, lat);
+          candAnchor.y += lift;
+          // Ensure the shift from anchor to shifted anchor is unobstructed.
+          candDir.copy(candAnchor).sub(anchor);
+          const shiftDist = candDir.length();
+          if (shiftDist > 1e-4) {
+            ray.set(anchor, candDir.divideScalar(shiftDist));
+            ray.near = 0.02;
+            ray.far = shiftDist + 0.12;
+            if (firstOpaqueHit(ray, meshes, { doubleSided: true })) continue;
+          }
+          candDesired.copy(desired).addScaledVector(right, lat);
+          candDesired.y += lift;
+          candDir.copy(candDesired).sub(candAnchor);
+          const candIdeal = candDir.length();
+          if (candIdeal <= 1e-4) continue;
+          candDir.divideScalar(candIdeal);
+          let candLimit = candIdeal;
+          for (const [rx, vertical] of offsets) {
+            candOrigin.copy(candAnchor).addScaledVector(right, rx).addScaledVector(up, vertical);
+            ray.set(candOrigin, candDir);
+            ray.near = 0.05;
+            ray.far = candIdeal + 0.25;
+            const cHit = firstOpaqueHit(ray, meshes);
+            if (cHit) candLimit = Math.min(candLimit, Math.max(0.05, cHit.distance - 0.25));
+          }
+          if (candLimit > bestLimit + 0.25) {
+            // Confirm sightline from candidate camera back to original player anchor is clear.
+            candCamPos.copy(candAnchor).addScaledVector(candDir, candLimit);
+            probeDir.copy(anchor).sub(candCamPos);
+            const sightDist = probeDir.length();
+            if (sightDist > 0.1) {
+              ray.set(candCamPos, probeDir.divideScalar(sightDist));
+              ray.near = 0.05;
+              ray.far = Math.max(0.05, sightDist - 0.12);
+              if (firstOpaqueHit(ray, meshes, { doubleSided: true })) continue;
+            }
+            bestLimit = candLimit;
+            bestShoulder = lat;
+            bestLift = lift;
+          }
+        }
+        if (bestLimit > limit + 0.25) {
+          limit = Math.min(bestLimit, idealDistance);
+          targetShoulder = bestShoulder;
+          targetLift = bestLift;
+        }
+      }
     }
-    if(!queryReused)lastQuery=reusable?{key,limit,hitCount,nearClipProtected}:null;
+    if(!queryReused)lastQuery=reusable?{key,limit,hitCount,nearClipProtected,nearPlaneSweepHits,targetShoulder,targetLift}:null;
+    // Fast pull-in, gradual ease-out (进快退缓).
     if (distance == null || dt <= 0 || limit < distance) distance = limit;
-    else distance += (limit - distance) * (1 - Math.exp(-10 * dt));
+    else distance += (limit - distance) * (1 - Math.exp(-8 * dt));
+    if (dt <= 0) {
+      smoothedShoulder = targetShoulder;
+      smoothedLift = targetLift;
+    } else {
+      const shoulderRate = Math.abs(targetShoulder) > Math.abs(smoothedShoulder) ? 18 : 6;
+      const liftRate = targetLift > smoothedLift ? 18 : 6;
+      smoothedShoulder += (targetShoulder - smoothedShoulder) * (1 - Math.exp(-shoulderRate * dt));
+      smoothedLift += (targetLift - smoothedLift) * (1 - Math.exp(-liftRate * dt));
+      if (Math.abs(targetShoulder - smoothedShoulder) < 1e-4) smoothedShoulder = targetShoulder;
+      if (Math.abs(targetLift - smoothedLift) < 1e-4) smoothedLift = targetLift;
+    }
     const solvedDistance=Math.min(distance,limit);
     const blocked = limit < idealDistance - 1e-5;
     const safeCloseView = !photo && solvedDistance < 0.45 && (blocked || nearClipProtected);
     const feel = livingFeel ? evaluateCameraLivingFeel(livingFeel) : null;
-    camera.position.copy(anchor).addScaledVector(direction,solvedDistance);
+    camera.position.copy(anchor).addScaledVector(direction,solvedDistance).addScaledVector(right,smoothedShoulder);
+    camera.position.y += smoothedLift;
+    const planarDistance = Math.hypot(camera.position.x - x, camera.position.z - z);
+    const crowded = !photo && planarDistance < 0.85;
+    const passageTight = !photo && passage && solvedDistance < 1.05;
+    const hideAvatar = !photo && (solvedDistance < 0.85 || crowded || passageTight || safeCloseView);
     // When the boom gets close, follow the torso to keep the feet in the frustum.
     const closeFraming=photo?0:1-THREE.MathUtils.smoothstep(solvedDistance,1.4,2.7);
     const aimAhead=lookAhead*(1-.7*closeFraming);
@@ -518,12 +694,13 @@ export function createThirdPersonRig(camera) {
     }
     camera.lookAt(target);
     evidence = { orbitMeters: orbit, idealDistance, solvedDistance,
-      blocked, hideAvatar: distance < 1.05 || safeCloseView, hitRays: hitCount, candidateMeshes: meshes.length, rayCount: 5, performedRayCount:queryReused?0:5,queryReused:Boolean(queryReused),
+      blocked, hideAvatar, crowded, planarDistance, shoulderOffset: smoothedShoulder, liftOffset: smoothedLift,
+      nearPlaneSweepHits, hitRays: hitCount, candidateMeshes: meshes.length, rayCount: 5, performedRayCount:queryReused?0:5,queryReused:Boolean(queryReused),
       nearClipProtected, safeCloseView, cacheCleared, underOverhead, overheadCeilingY,
       ...(feel ? { livingFeel: feel } : {}) };
     return evidence;
   }
 
-  return { update, reset() { distance = null; evidence = null; lastQuery = null; smoothedFovDelta = 0; lastPassage = null; lastZoneKey = null; hasLastAnchor = false; },
+  return { update, reset() { distance = null; evidence = null; lastQuery = null; smoothedFovDelta = 0; smoothedShoulder = 0; smoothedLift = 0; lastPassage = null; lastZoneKey = null; hasLastAnchor = false; },
     getEvidence: () => evidence ? { ...evidence } : null };
 }

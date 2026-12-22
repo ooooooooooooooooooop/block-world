@@ -317,12 +317,14 @@ function queryCutters(node,t,out){
 
 // Resolve an immutable assembly before render batching, after physical indices
 // have copied their source triangles. Neither anchors nor solids are displaced.
-export function resolveVisibleSurfaces(root){
+export function* resolveVisibleSurfacesSteps(root,{sliced=true}={}){
  const began=performance.now(),report={version:1,frame:'actual assembly world frame',claims:0,finishedOwners:0,structuralOwners:0,claimTriangles:0,changedMeshes:0,removedSquareMetres:0,receivers:[]};
  root.updateWorldMatrix(true,true);const ox=root.matrixWorld.elements[12],oz=root.matrixWorld.elements[14],meshes=[],references=new Map(),claims=[];
  root.traverse(mesh=>{if(!mesh.isMesh||mesh.isInstancedMesh)return;references.set(mesh.geometry,(references.get(mesh.geometry)??0)+1);const walk=mesh.userData.walkSurface,owner=mesh.userData.visibleSurfaceOwner??(walk&&!walk.footprintOnly?walk:null);if(owner||mesh.userData.buildingVolume)meshes.push({mesh,owner,priority:owner?.priority??100,key:owner?owner.id+':'+mesh.name:'structure:'+mesh.userData.buildingVolume+':'+mesh.name,order:meshes.length});});
  const points=[new Vector3(),new Vector3(),new Vector3()],ids=[0,0,0],normal=new Vector3(),edge=new Vector3();
+ let collectWork=0;
  for(const row of meshes){
+  if(sliced&&++collectWork>=8){collectWork=0;yield;}
   const {mesh}=row,g=mesh.geometry,p=g.attributes.position,ix=g.index,m=mesh.matrixWorld.elements;
   const start=g.drawRange.start,end=Math.min(ix?.count??p.count,start+g.drawRange.count);
   const input=rawArray(p),indices=ix&&rawArray(ix);
@@ -399,15 +401,20 @@ export function resolveVisibleSurfaces(root){
  const fallback=maxTolerance/heightCell>10?buildBoundsTree(claims):null;
  if(!fallback)for(const [level,triangles] of levels)heightIndexes.set(level,triangles.length>GRID_THRESHOLD?buildLevelGrid(triangles):buildBoundsTree(triangles));
  const tops=createPlanarIndex(meshes.filter(r=>r.triangles.length),r=>r,{cellSize:32});
+ if(sliced)yield;
  const receivers=[];
+ let queryWork=0;
  for(const row of meshes){
+  if(sliced&&++queryWork>=8){queryWork=0;yield;}
   if(Object.keys(row.mesh.geometry.morphAttributes).length)throw new TypeError('Visible surface receiver cannot have morph targets');
   if(!row.triangles.length||!tops.query(row.minX,row.minZ,row.maxX,row.maxZ).some(c=>{
    const pad=Math.max(c.tolerance,row.tolerance)*(1+1e-12);
    return higher(c,row)&&c.maxY>=row.minY-pad&&c.minY<=row.maxY+pad;
   }))continue;
   const pairs=[],bucketPad=maxTolerance*(1+1e-12);
-  for(const t of row.triangles){
+  for(let ti=0;ti<row.triangles.length;ti++){
+   const t=row.triangles[ti];
+   if(sliced&&(ti&63)===63)yield;
    const near=[];
    const first=Math.floor((t.y-bucketPad)/heightCell),last=Math.floor((t.y+bucketPad)/heightCell);
    if(fallback)queryCutters(fallback,t,near);
@@ -435,7 +442,9 @@ export function resolveVisibleSurfaces(root){
   for(let j=0,offset=3;j<attrs.length;j++){offsets.push(j===position?0:offset);if(j!==position)offset+=sizes[j];}
   const clipped=new Map();let vertexDelta=0;
   let removed=0;
+  let clipWork=0;
   for(const [t,near] of pairs){
+   if(sliced&&++clipWork>=16){clipWork=0;yield;}
    arena.used=0;
    for(let k=0;k<3;k++){
     const p=t.points[k];
@@ -529,4 +538,8 @@ export function resolveVisibleSurfaces(root){
   const evidence={name:mesh.name,id:row.owner?.id??mesh.userData.buildingVolume,kind:row.owner?'finish':'structure',changedTriangles,removedSquareMetres:removed};mesh.userData.visibleSurfaceResolution=evidence;report.receivers.push(evidence);report.changedMeshes++;report.removedSquareMetres+=removed;
  }
  report.timings.resolve=performance.now()-began-report.timings.collect-report.timings.compile;return{...report,elapsedMs:performance.now()-began};
+}
+
+export function resolveVisibleSurfaces(root){
+ return resolveVisibleSurfacesSteps(root,{sliced:false}).next().value;
 }

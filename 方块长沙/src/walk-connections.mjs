@@ -102,7 +102,12 @@ export async function findWalkRoute(graph,start,target,{trace,isCurrent=()=>true
  };
  while(true){
   await checkpoint();evidence.attempts++;
-  const route=await findRouteAsync(graph,start,target,{...options,checkpoint,segmentAccept:(edge,fromT,toT)=>(!preferBands||!edge.hasSidewalk||fromT===toT)&&!excluded.has(key(edge.id,fromT,toT))&&(!options.segmentAccept||options.segmentAccept(edge,fromT,toT))});
+  const route=await findRouteAsync(graph,start,target,{
+   ...options,
+   checkpoint,
+   ...(preferBands?{}:{edgeCost:(edge,dist)=>(edge.hasSidewalk?dist*1.45:dist)}),
+   segmentAccept:(edge,fromT,toT)=>(!preferBands||!edge.hasSidewalk||fromT===toT)&&!excluded.has(key(edge.id,fromT,toT))&&(!options.segmentAccept||options.segmentAccept(edge,fromT,toT)),
+  });
   check();
   if(!route.reachable&&preferBands){preferBands=false;continue;}
   route.anchorId=anchorId;

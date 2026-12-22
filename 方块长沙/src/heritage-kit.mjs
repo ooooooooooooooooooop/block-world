@@ -12,7 +12,7 @@ import {heritagePrecinct,resolveHeritageTerrainPort,precinctLocal,pathDistance} 
 import {conformGroundGeometry,terrainFootprintRange,terrainEdgeCuts} from './city-surfaces.mjs';
 import {fontStack} from './typography.mjs';
 import {createSceneSignTexture} from './scene-signs.mjs';
-import {assembleSourceArchitecture} from './source-architecture.mjs';
+import {assembleSourceArchitecture,assembleSourceArchitectureSteps} from './source-architecture.mjs';
 import {compoundGroundCuts} from './scenic-compounds.mjs';
 import {assembleOrangeSouthTip,isOrangeSouthTip,orangeSouthTipPrecinct} from './orange-south-tip.mjs';
 import {assembleOrangeMidNorth,isOrangeMidNorth,orangeMidNorthPrecinct,ORANGE_STELE_KEY} from './orange-mid-north.mjs';
@@ -204,7 +204,7 @@ export function createHeritageKit({surfaces=null,createMaterial=createCityMateri
    group.add(mesh);components.push({id,role});return mesh;
   };
   const prism=(polygon,lo,hi,role,id,options={})=>{if(!(hi>lo))throw new RangeError('Invalid heritage prism');const g=new THREE.ExtrudeGeometry(regionShape({polygon,holes:[]},{originX:0,originZ:0}),{depth:hi-lo,bevelEnabled:false,steps:1,curveSegments:1}).rotateX(-Math.PI/2);boxSurfaceUV(g,material(site,role).map?.userData.repeatMetres??2);g.computeBoundingBox();g.translate(0,-g.boundingBox.max.y,0);return add(g,role,id,{y:hi,...options});};
-  const block=(x,z,u,v,lo,hi,role,id,options)=>prism(rectangle(u,v).map(p=>[p[0]+x,p[1]+z]),lo,hi,role,id,options);
+  const block=(x,z,u,v,lo,hi,role,id,options={})=>{if(!(hi>lo))throw new RangeError('Invalid heritage prism');const g=new THREE.BoxGeometry(u*2,hi-lo,v*2);g.translate(x,-(hi-lo)/2,z);boxSurfaceUV(g,material(site,role).map?.userData.repeatMetres??2);g.computeBoundingBox();return add(g,role,id,{y:hi,...options});};
   const level=id=>levelElevation(site.levels,id);
   prism(site.platform.region.polygon.map(toLocal),site.platform.bottomY-site.platform.topY,0,'masonry','platform',{support:true});
   const column=(x,z,bottom,top,{stone=false,radius=.25,footOverhang=.08}={})=>{
@@ -345,6 +345,24 @@ export function createHeritageKit({surfaces=null,createMaterial=createCityMateri
    return key===ORANGE_STELE_KEY?Boolean(entry?.heritageSites?.some(site=>site.building===building)):HERITAGE_SOURCE_KEYS.has(key);
   },ownsPoi:poi=>Boolean(heritageBindingForPoi(poi)),assemble,
   prepare(entry,data,pois,heightAt){const sites=heritageSitesForEntry(entry,data,pois,(x,z)=>heightAt(entry,x,z));entry.heritageSites=sites.map(site=>({...site,precinct:isOrangeMidNorth(site)?orangeMidNorthPrecinct(site):isOrangeSouthTip(site)?orangeSouthTipPrecinct(site):site.shape==='source-compound'?compoundGroundCuts(site):site.precinct??heritagePrecinct(site)}));return entry.heritageSites.map(s=>s.precinct);},
+  *decorateSteps(entry,data,pois,heightAt,{sliced=true}={}){
+   const sample=(x,z)=>heightAt(entry,x,z),sites=entry.heritageSites??heritageSitesForEntry(entry,data,pois,sample);
+   for(const site of sites)if(site.renderOwner!==false){
+    if(sliced)yield;
+    let built;
+    if(site.shape==='source-compound'){
+     built=yield* assembleSourceArchitectureSteps(site,entry,{material,heightAt:sample,profile,signs,lighting:COMPOUND_LIGHTING.get(site.id)??null},{sliced});
+     if(sliced)yield;
+     optimizeHeritageGroup(built?.group);
+     optimizeHeritageGroup(built?.gateRoot);
+    }else{
+     built=assemble(site,entry,sample);
+    }
+    const {group,gateRoot}=built;
+    entry.group.add(group);
+    if(gateRoot)entry.group.add(gateRoot);
+   }
+  },
   decorate(entry,data,pois,heightAt){
    const sample=(x,z)=>heightAt(entry,x,z),sites=entry.heritageSites??heritageSitesForEntry(entry,data,pois,sample);
    for(const site of sites)if(site.renderOwner!==false){

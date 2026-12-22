@@ -172,7 +172,8 @@ const edgePoint=(edge,t)=>t===0?pointOf(edge.from):t===1?pointOf(edge.to):{
 const routeSegment=(edge,fromT,toT)=>({edgeId:edge.id,sourceEdge:edge.sourceEdge,network:edge.network,record:edge.record,...(edge.sourceBinding?{sourceBinding:edge.sourceBinding,physicalValidation:edge.physicalValidation}:{}),fromT,toT,from:edgePoint(edge,fromT),to:edgePoint(edge,toT),distance:Math.abs(toT-fromT)*edge.distance});
 
 /** Dijkstra between projections that lie on explicit graph edges. */
-function* routeSearch(graph, startPosition, targetPosition,{maxStartVertical=.9,maxTargetVertical=.9,maxStartDistance=4,startAccept,targetAccept=()=>true,targetRadius=graph?.snapRadius??150,segmentAccept=()=>true,allStarts=false,maxTargetSnapDistance=Infinity,targetEndTrace=null}={}) {
+function* routeSearch(graph, startPosition, targetPosition,{maxStartVertical=.9,maxTargetVertical=.9,maxStartDistance=4,startAccept,targetAccept=()=>true,targetRadius=graph?.snapRadius??150,segmentAccept=()=>true,edgeCost=null,allStarts=false,maxTargetSnapDistance=Infinity,targetEndTrace=null}={}) {
+  const weightOf = typeof edgeCost === 'function' ? edgeCost : (_edge, dist) => dist;
   const hasCustomStartAccept = typeof startAccept === 'function';
   const acceptStart = hasCustomStartAccept ? startAccept : () => true;
   const empty = (reason, extra = {}) => ({ points: [], distance: 0, reachable: false, reason, lastReachablePoint: null, ...extra });
@@ -251,16 +252,17 @@ function* routeSearch(graph, startPosition, targetPosition,{maxStartVertical=.9,
     };
     for (const departure of starts) {
       const { edge, t } = departure, cost = approachCost(departure);
-      if (edge.forward && segmentAccept(edge, t, 1)) seed(edge.toId, cost + (1 - t) * edge.distance, routeSegment(edge, t, 1), departure);
-      if (edge.reverse && segmentAccept(edge, t, 0)) seed(edge.fromId, cost + t * edge.distance, routeSegment(edge, t, 0), departure);
+      if (edge.forward && segmentAccept(edge, t, 1)) seed(edge.toId, cost + weightOf(edge, (1 - t) * edge.distance), routeSegment(edge, t, 1), departure);
+      if (edge.reverse && segmentAccept(edge, t, 0)) seed(edge.fromId, cost + weightOf(edge, t * edge.distance), routeSegment(edge, t, 0), departure);
     }
     while (heap.size) {
       const current = heap.pop();
       if (current.cost !== distances.get(current.id)) continue;
       for (const edge of graph.adjacency.get(current.id) ?? []) {
         if (++processed % 128 === 0) yield;
-        if (!segmentAccept(graph.edges[edge.edgeId], edge.forward ? 0 : 1, edge.forward ? 1 : 0)) continue;
-        const nextCost = current.cost + edge.distance;
+        const graphEdge = graph.edges[edge.edgeId];
+        if (!segmentAccept(graphEdge, edge.forward ? 0 : 1, edge.forward ? 1 : 0)) continue;
+        const nextCost = current.cost + weightOf(graphEdge, edge.distance);
         if (nextCost >= (distances.get(edge.id) ?? Infinity)) continue;
         distances.set(edge.id, nextCost); previous.set(edge.id, { id: current.id, edgeId: edge.edgeId, forward: edge.forward }); seeds.delete(edge.id);
         heap.push({ id: edge.id, cost: nextCost });
@@ -303,7 +305,7 @@ function* routeSearch(graph, startPosition, targetPosition,{maxStartVertical=.9,
         const { edge, t } = departure, forward = target.t >= t;
         if ((forward && edge.forward || target.t <= t && edge.reverse) && segmentAccept(edge, t, target.t)) {
           consider(target, {
-            departure, distance: approachCost(departure) + Math.abs(target.t - t) * edge.distance,
+            departure, distance: approachCost(departure) + weightOf(edge, Math.abs(target.t - t) * edge.distance),
             points: dedupePoints([departure.point, target.point]), segments: [routeSegment(edge, t, target.t)],
             startNodeId: forward ? edge.fromId : edge.toId, targetNodeId: forward ? edge.toId : edge.fromId,
           });
@@ -311,8 +313,8 @@ function* routeSearch(graph, startPosition, targetPosition,{maxStartVertical=.9,
       }
 
       const targetOptions = [];
-      if (target.edge.forward && segmentAccept(target.edge, 0, target.t)) targetOptions.push({ id: target.edge.fromId, cost: target.t * target.edge.distance, fromT: 0 });
-      if (target.edge.reverse && segmentAccept(target.edge, 1, target.t)) targetOptions.push({ id: target.edge.toId, cost: (1 - target.t) * target.edge.distance, fromT: 1 });
+      if (target.edge.forward && segmentAccept(target.edge, 0, target.t)) targetOptions.push({ id: target.edge.fromId, cost: weightOf(target.edge, target.t * target.edge.distance), fromT: 0 });
+      if (target.edge.reverse && segmentAccept(target.edge, 1, target.t)) targetOptions.push({ id: target.edge.toId, cost: weightOf(target.edge, (1 - target.t) * target.edge.distance), fromT: 1 });
       for (const option of targetOptions) {
         const routeCost = distances.get(option.id);
         if (!Number.isFinite(routeCost)) continue;
@@ -424,9 +426,12 @@ function* routeSearch(graph, startPosition, targetPosition,{maxStartVertical=.9,
   }
   const endPoint = pointOf(bestTarget.point);
   const endGap = bestTarget.horizontalDistance;
-  const routeDist = bestRoute.distance - approachCost(bestRoute.departure);
+  const segments = bestRoute.segments.filter((s) => Math.hypot(s.from.x - s.to.x, s.from.y - s.to.y, s.from.z - s.to.z) > 1e-7);
+  const routeDist = typeof edgeCost === 'function'
+    ? segments.reduce((sum, s) => sum + s.distance, 0)
+    : bestRoute.distance - approachCost(bestRoute.departure);
   return {
-    points: bestRoute.points, segments: bestRoute.segments.filter((s) => Math.hypot(s.from.x - s.to.x, s.from.y - s.to.y, s.from.z - s.to.z) > 1e-7), distance: routeDist, reachable: true, reason: null,
+    points: bestRoute.points, segments, distance: routeDist, reachable: true, reason: null,
     lastReachablePoint: endPoint, exactTargetReached: endGap <= 0.25,
     startNodeId: bestRoute.startNodeId, targetNodeId: bestRoute.targetNodeId, ...endpointMeta(bestTarget, bestRoute.departure),
   };

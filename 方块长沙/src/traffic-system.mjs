@@ -577,6 +577,42 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
   let lightGrade = evaluateTrafficNightLightGrade(currentHour, currentWeather);
   let poolOpacity = 0;
   let spatialIndex = null, overheadIndex = null, rejections = {}, counts = {};
+  const modelIndexByType = Object.fromEntries(modelNames.map((name, idx) => [name, idx]));
+  const syncNowMs = () => (typeof performance !== 'undefined' && typeof performance.now === 'function'
+    ? performance.now()
+    : Date.now());
+  function createEmptySyncStats() {
+    return {
+      calls: 0,
+      last: {
+        totalMs: 0,
+        candidateMs: 0,
+        transformMs: 0,
+        uploadMs: 0,
+        candidateCount: 0,
+        vehicleCount: 0,
+      },
+      totals: {
+        totalMs: 0,
+        candidateMs: 0,
+        transformMs: 0,
+        uploadMs: 0,
+      },
+      max: {
+        totalMs: 0,
+        candidateMs: 0,
+        transformMs: 0,
+        uploadMs: 0,
+      },
+    };
+  }
+  let syncStats = createEmptySyncStats();
+  function placePart(mesh, y, z, sx, sy, sz, index) {
+    part.position.set(0, y, z);
+    part.scale.set(sx, sy, sz);
+    part.updateMatrix();
+    mesh.setMatrixAt(index, matrix.multiplyMatrices(body.matrix, part.matrix));
+  }
   function clear() {
     vehicleCount = 0;
     audible.length = 0;
@@ -769,7 +805,14 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
       let stoppedInLane=0;
       for(const car of cars.values())if(car.speed<0.5)stoppedInLane++;
       if(stoppedInLane>=MAX_STOPPED_QUEUE_PER_LANE)continue;
-      if([...cars.values()].some(car=>Math.abs(car.s-s)<car.halfLength+halfLength+QUEUE_STOPPED_GAP))continue;
+      let tooCloseInLane = false;
+      for (const car of cars.values()) {
+        if (Math.abs(car.s - s) < car.halfLength + halfLength + QUEUE_STOPPED_GAP) {
+          tooCloseInLane = true;
+          break;
+        }
+      }
+      if (tooCloseInLane) continue;
       if(activePoses.some(other=>vehicleFootprintsOverlap(pose,other,0.5)))continue;
       cars.set(id,{id,lane,s,speed:9,halfLength,type,enteredAt:time});
       activePoses.push(pose);
@@ -812,8 +855,9 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
     }
     return output;
   }
-  function sync({ cameraWorld, renderOriginX = 0, renderOriginZ = 0, weather = 'clear', signalSeconds = time }) {
+  function sync({ cameraWorld, renderOriginX = 0, renderOriginZ = 0, weather = 'clear', signalSeconds = time, excludeVehicle = null }) {
     if (!enabled || disposed) return;
+    const tSyncStart = syncNowMs();
     if (dirty) rebuild();
     if (weather !== currentWeather) {
       currentWeather = weather;
@@ -832,6 +876,9 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
       const tailRatio = THREE.MathUtils.clamp(lightGrade.taillightGlow / lightGrade.headlightGlow, 0.55, 1.25);
       tailColor.multiplyScalar(tailRatio);
     }
+
+    // Phase 1: candidate discovery, traffic simulation & ordering
+    const tCandStart = syncNowMs();
     let candidates = [];
     const seen = new Set();
     const { x, z } = cameraWorld;
@@ -851,31 +898,33 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
     }
     candidates=syncTraffic(candidates,x,z,range,signalSeconds);
     candidates.sort((a, b) => a.distance - b.distance || a.id.localeCompare(b.id));
+    const tCandEnd = syncNowMs();
+
+    // Phase 2: pose transform, instance matrices, colors & collision envelopes
+    const tTransformStart = tCandEnd;
     root.position.set(renderOriginX, 0, renderOriginZ);
     clear();
     let count = 0;
+    const bodyModelAttr = meshes[0]?.geometry?.attributes?.vehicleModel ?? null;
+    const trimModelAttr = meshes[1]?.geometry?.attributes?.vehicleModel ?? null;
     for (const { id, s, lane, piece, speed = CRUISE_SPEED, yielding = false } of candidates) {
       if (count >= limit) break;
       const type = vehicleType(id,lane);
       const pose = vehiclePose(lane, piece, s, type);
       if (!pose || !hasOverheadRoom(overheadIndex,pose)) continue;
+      if (excludeVehicle && Math.abs(pose.y - excludeVehicle.y) < 3.5 &&
+          Math.hypot(pose.x - excludeVehicle.x, pose.z - excludeVehicle.z) < (excludeVehicle.radius ?? 7.5)) continue;
       const bus = type === 'bus', {width, length, height, lampY} = VEHICLE_MODELS[type];
       body.position.set(pose.x - renderOriginX, pose.y + BODY_LIFT, pose.z - renderOriginZ);
       body.rotation.set(-pose.pitch, pose.yaw, 0, 'YXZ');
       body.updateMatrix();
-      const place = (mesh, y, z, sx, sy, sz, index = count) => {
-        part.position.set(0, y, z);
-        part.scale.set(sx, sy, sz);
-        part.updateMatrix();
-        mesh.setMatrixAt(index, matrix.multiplyMatrices(body.matrix, part.matrix));
-      };
-      place(meshes[0], height / 2, 0, width, height, length);
+      placePart(meshes[0], height / 2, 0, width, height, length, count);
       meshes[1].setMatrixAt(count, matrix);
-      for (const mesh of [meshes[0], meshes[1]]) {
-        mesh.geometry.attributes.vehicleModel.setX(count, modelNames.indexOf(type));
-      }
-      place(meshes[2], lampY, length / 2-.0125, width, .18, .025, count * 2);
-      place(meshes[2], lampY, -length / 2+.0125, width, .15, .025, count * 2 + 1);
+      const modelIdx = modelIndexByType[type] ?? -1;
+      if (bodyModelAttr) bodyModelAttr.setX(count, modelIdx);
+      if (trimModelAttr) trimModelAttr.setX(count, modelIdx);
+      placePart(meshes[2], lampY, length / 2-.0125, width, .18, .025, count * 2);
+      placePart(meshes[2], lampY, -length / 2+.0125, width, .15, .025, count * 2 + 1);
       meshes[2].setColorAt(count * 2, headColor);
       meshes[2].setColorAt(count * 2 + 1, tailColor);
       const poolStart = length / 2 + 1;
@@ -895,12 +944,12 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
       coordinates[count * 3] = pose.x;
       coordinates[count * 3 + 1] = pose.y;
       coordinates[count * 3 + 2] = pose.z;
+      const grade = Math.tan(pose.pitch);
       audible.push({id,type,x:pose.x,y:pose.y,z:pose.z,yaw:pose.yaw,speed,yielding,
         state:speed===0?'stopped':yielding?'yielding':'moving',
         halfWidth:pose.halfWidth,halfLength:pose.halfLength,minY:pose.minY,maxY:pose.maxY,
-        roadY:pose.roadY,grade:Math.tan(pose.pitch),
+        roadY:pose.roadY,grade,
       });
-      const grade = Math.tan(pose.pitch);
       const offset = count * 7;
       contacts[offset] = pose.x;
       contacts[offset + 1] = pose.y;
@@ -912,6 +961,10 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
       count++;
     }
     vehicleCount = count;
+    const tTransformEnd = syncNowMs();
+
+    // Phase 3: GPU buffer dirty-flag & count upload handoff
+    const tUploadStart = tTransformEnd;
     for (const mesh of meshes) {
       mesh.count = mesh === meshes[2] ? count * 2 : count;
       mesh.instanceMatrix.needsUpdate = true;
@@ -919,6 +972,30 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     }
     if (pools.count) pools.instanceMatrix.needsUpdate = true;
+    const tUploadEnd = syncNowMs();
+
+    const candidateMs = Math.max(0, tCandEnd - tCandStart);
+    const transformMs = Math.max(0, tTransformEnd - tTransformStart);
+    const uploadMs = Math.max(0, tUploadEnd - tUploadStart);
+    const totalMs = Math.max(0, tUploadEnd - tSyncStart);
+
+    syncStats.calls++;
+    syncStats.last.totalMs = totalMs;
+    syncStats.last.candidateMs = candidateMs;
+    syncStats.last.transformMs = transformMs;
+    syncStats.last.uploadMs = uploadMs;
+    syncStats.last.candidateCount = candidates.length;
+    syncStats.last.vehicleCount = count;
+
+    syncStats.totals.totalMs += totalMs;
+    syncStats.totals.candidateMs += candidateMs;
+    syncStats.totals.transformMs += transformMs;
+    syncStats.totals.uploadMs += uploadMs;
+
+    if (totalMs > syncStats.max.totalMs) syncStats.max.totalMs = totalMs;
+    if (candidateMs > syncStats.max.candidateMs) syncStats.max.candidateMs = candidateMs;
+    if (transformMs > syncStats.max.transformMs) syncStats.max.transformMs = transformMs;
+    if (uploadMs > syncStats.max.uploadMs) syncStats.max.uploadMs = uploadMs;
   }
   function dispose() {
     if (disposed) return;
@@ -999,10 +1076,24 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
       }
       if (Number.isFinite(dt)&&dt>0) time+=dt;
     },
+    getSyncStats: () => ({
+      calls: syncStats.calls,
+      last: { ...syncStats.last },
+      totals: { ...syncStats.totals },
+      max: { ...syncStats.max },
+    }),
+    resetSyncStats: () => {
+      syncStats = createEmptySyncStats();
+    },
     evidence: () => ({
       enabled, quality, mode, estimated: true, chunkCount: owners.size, vehicles: vehicleCount,
       drawCalls: batches.filter(m => m.count && m.visible).length, counts: { ...counts }, rejections: { ...rejections },
       nightLightGrade: { ...lightGrade },
+      syncTiming: {
+        calls: syncStats.calls,
+        last: { ...syncStats.last },
+        max: { ...syncStats.max },
+      },
     }),
   };
 }

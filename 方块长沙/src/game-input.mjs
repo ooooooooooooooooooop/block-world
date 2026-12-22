@@ -65,19 +65,32 @@ export function bindGameInput({ canvas, movePad, getContext, getModal, onAction,
   const now = () => win.performance?.now() ?? performance.now();
   let sampledAt = now(), clearedAt = sampledAt;
   let previousContext;
-  let drag = false, travel = 0, lastX = 0, lastY = 0, yaw = 0, pitch = 0;
+  let drag = false, dragButton = null, exitingPointerLockForDrag = false, dragAnchorReady = false;
+  let travel = 0, lastX = 0, lastY = 0, yaw = 0, pitch = 0;
   let orbitWheel = 0;
   function listen(target, type, fn, options) { target.addEventListener(type, fn, options);
     removers.push(() => target.removeEventListener(type, fn, options)); }
   const touch = movePad && bindTouchControls({ canvas, pad: movePad, listen, getContext: inputContext,
     onLook(dx, dy) { yaw += dx; pitch += dy; }, onMove: onManualMove, onStop: onTouchStop });
-  function clear() {
+  function clearMovementOnly() {
     keys.clear(); sampledKeys.clear(); changes.length = 0; presses.clear(); clearedAt = now();
     for (const [code, {button, id}] of ridePointers) {
       ridePointers.delete(code);
       if (button.hasPointerCapture(id)) button.releasePointerCapture(id);
     }
-    touch?.clear(); drag = false; yaw = pitch = orbitWheel = 0; canvas.style.cursor = '';
+    touch?.clear(); orbitWheel = 0;
+  }
+  function endDrag() {
+    drag = false;
+    dragButton = null;
+    exitingPointerLockForDrag = false;
+    dragAnchorReady = false;
+    canvas.style.cursor = '';
+  }
+  function clear() {
+    clearMovementOnly();
+    endDrag();
+    yaw = pitch = 0;
   }
   function changeKey(code, down, timeStamp) {
     if (keys.has(code) === down) return;
@@ -190,34 +203,79 @@ export function bindGameInput({ canvas, movePad, getContext, getModal, onAction,
   listen(win, 'keyup', e => { if (MOVEMENT.has(e.code)) changeKey(e.code, false, e.timeStamp); });
   listen(canvas, 'mousedown', e => {
     if (!getContext().look || ![0,2].includes(e.button)) return;
-    if (e.button === 2 && doc.pointerLockElement) doc.exitPointerLock();
-    drag = true; travel = 0; lastX = e.clientX; lastY = e.clientY;
-    canvas.focus({preventScroll:true}); canvas.style.cursor = 'grabbing';
+    if (e.button === 2) e.preventDefault?.();
+    const hadPointerLock = Boolean(doc.pointerLockElement);
+    drag = true;
+    dragButton = e.button;
+    travel = 0;
+    lastX = Number.isFinite(e.clientX) ? e.clientX : 0;
+    lastY = Number.isFinite(e.clientY) ? e.clientY : 0;
+    dragAnchorReady = !(e.button === 2 && hadPointerLock);
+    exitingPointerLockForDrag = e.button === 2 && hadPointerLock;
+    if (exitingPointerLockForDrag) doc.exitPointerLock?.();
+    canvas.focus({preventScroll:true});
+    canvas.style.cursor = 'grabbing';
   });
   listen(canvas, 'contextmenu', e => e.preventDefault());
+  listen(win, 'contextmenu', e => {
+    if (drag && dragButton === 2) e.preventDefault();
+  });
   listen(canvas, 'wheel', e => {
     if (!getContext().movement || getModal?.() || e.ctrlKey || !Number.isFinite(e.deltaY) || !e.deltaY) return;
     const pixels = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * canvas.clientHeight : e.deltaY;
     orbitWheel += Math.max(-240, Math.min(240, pixels));
     e.preventDefault();
   }, {passive:false});
-  listen(win, 'mouseup', () => { drag = false; canvas.style.cursor = ''; });
+  listen(win, 'mouseup', e => {
+    if (!drag) return;
+    if (dragButton === null || e.button === dragButton || (typeof e.buttons === 'number' && e.buttons === 0)) {
+      endDrag();
+    }
+  });
   listen(win, 'mousemove', e => {
     if (!getContext().look) return;
+    const clientX = Number.isFinite(e.clientX) ? e.clientX : lastX;
+    const clientY = Number.isFinite(e.clientY) ? e.clientY : lastY;
     if (doc.pointerLockElement === canvas) {
       yaw += (Number(e.movementX)||0)*.0026; pitch -= (Number(e.movementY)||0)*.002;
     } else if (drag) {
-      const dx = e.clientX-lastX, dy = e.clientY-lastY; travel += Math.hypot(dx,dy);
+      if (typeof e.buttons === 'number' && e.buttons === 0) {
+        endDrag();
+        lastX = clientX; lastY = clientY;
+        return;
+      }
+      let dx = clientX - lastX;
+      let dy = clientY - lastY;
+      if (!dragAnchorReady) {
+        const mx = Number(e.movementX);
+        const my = Number(e.movementY);
+        if ((Number.isFinite(mx) && mx !== 0) || (Number.isFinite(my) && my !== 0)) {
+          dx = Number.isFinite(mx) ? mx : 0;
+          dy = Number.isFinite(my) ? my : 0;
+        }
+        dragAnchorReady = true;
+      }
+      travel += Math.hypot(dx,dy);
       yaw += dx*.0026; pitch -= dy*.002;
     }
-    lastX = e.clientX; lastY = e.clientY;
+    lastX = clientX; lastY = clientY;
   });
   listen(canvas, 'click', async e => {
     const context = getContext();
     if (e.pointerType === 'touch' || e.sourceCapabilities?.firesTouchEvents || !context.movement || travel > 4 || doc.hidden) return;
     try { await canvas.requestPointerLock?.(); } catch { onLockError?.(); }
   });
-  listen(doc, 'pointerlockchange', () => { if (!doc.pointerLockElement) clear(); });
+  listen(doc, 'pointerlockchange', () => {
+    if (!doc.pointerLockElement) {
+      if (exitingPointerLockForDrag && drag && dragButton === 2) {
+        exitingPointerLockForDrag = false;
+        dragAnchorReady = false;
+        clearMovementOnly();
+        return;
+      }
+      clear();
+    }
+  });
   listen(doc,'focusin',e=>{
     const modal = getModal?.();
     if (modal && !modal.contains(e.target)) focusModal(modal);

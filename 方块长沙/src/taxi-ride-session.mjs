@@ -248,6 +248,8 @@ export function createTaxiRideSession({ scene, createVehicleModel = buildVehicle
       z: position.z - right * Math.sin(yaw) - forward * Math.cos(yaw),
     };
     return { position: eye, yaw, seat, seatView: rideFeel.seatView, suspensionFilter, cabinIsolation,
+      vehicleId: spec.id, vehiclePosition: { ...position }, vehicleDimensions: { ...dimensions },
+      localEye: { x: right, y: dimensions.height * 0.81 + bump, z: -forward },
       target: { x: eye.x - 6 * Math.sin(yaw), y: eye.y, z: eye.z - 6 * Math.cos(yaw) },
       fareYuan, distanceKm: distanceMeters / 1000, tier, comfortScore: rideFeel.passengerComfort };
   }

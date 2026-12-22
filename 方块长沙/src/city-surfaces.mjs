@@ -53,38 +53,82 @@ function clip(subject,triangle,scratch){
 export function computeSmoothGroundNormals(geometry){
   const pos=geometry.attributes.position;
   if(!pos||!pos.count){geometry.computeVertexNormals();return geometry;}
-  const index=geometry.index,triCount=index?index.count:pos.count;
-  const accum=new Map(),keys=new Array(pos.count);
-  for(let i=0;i<pos.count;i++){
-    const key=`${Math.round(pos.getX(i)*1000)},${Math.round(pos.getY(i)*1000)},${Math.round(pos.getZ(i)*1000)}`;
-    keys[i]=key;
-    if(!accum.has(key))accum.set(key,[0,0,0]);
+  const vCount=pos.count;
+  const index=geometry.index,triCount=index?index.count:vCount;
+  const posArr=(!pos.isInterleavedBufferAttribute&&pos.itemSize===3&&pos.array)?pos.array:null;
+  const idxArr=(index&&!index.isInterleavedBufferAttribute&&index.array)?index.array:null;
+  let tableSize=16;
+  while(tableSize<vCount*2)tableSize<<=1;
+  const mask=tableSize-1;
+  const head=new Int32Array(tableSize);
+  head.fill(-1);
+  const next=new Int32Array(vCount);
+  const qxArr=new Int32Array(vCount);
+  const qyArr=new Int32Array(vCount);
+  const qzArr=new Int32Array(vCount);
+  const sumX=new Float64Array(vCount);
+  const sumY=new Float64Array(vCount);
+  const sumZ=new Float64Array(vCount);
+  const vertSlot=new Int32Array(vCount);
+  let uniqueCount=0;
+  for(let i=0;i<vCount;i++){
+    const px=posArr?posArr[i*3]:pos.getX(i);
+    const py=posArr?posArr[i*3+1]:pos.getY(i);
+    const pz=posArr?posArr[i*3+2]:pos.getZ(i);
+    const qx=Math.round(px*1000)|0;
+    const qy=Math.round(py*1000)|0;
+    const qz=Math.round(pz*1000)|0;
+    const bucket=(Math.imul(qx,73856093)^Math.imul(qy,19349663)^Math.imul(qz,83492791))&mask;
+    let slot=head[bucket];
+    while(slot!==-1){
+      if(qxArr[slot]===qx&&qyArr[slot]===qy&&qzArr[slot]===qz)break;
+      slot=next[slot];
+    }
+    if(slot===-1){
+      slot=uniqueCount++;
+      qxArr[slot]=qx;qyArr[slot]=qy;qzArr[slot]=qz;
+      next[slot]=head[bucket];
+      head[bucket]=slot;
+    }
+    vertSlot[i]=slot;
   }
   for(let i=0;i+2<triCount;i+=3){
-    const ia=index?index.getX(i):i,ib=index?index.getX(i+1):i+1,ic=index?index.getX(i+2):i+2;
-    const ax=pos.getX(ia),ay=pos.getY(ia),az=pos.getZ(ia);
-    const abx=pos.getX(ib)-ax,aby=pos.getY(ib)-ay,abz=pos.getZ(ib)-az;
-    const acx=pos.getX(ic)-ax,acy=pos.getY(ic)-ay,acz=pos.getZ(ic)-az;
-    const nx=aby*acz-abz*acy,ny=abz*acx-abx*acz,nz=abx*acy-aby*acx;
-    for(const vi of [ia,ib,ic]){
-      const sum=accum.get(keys[vi]);
-      sum[0]+=nx;sum[1]+=ny;sum[2]+=nz;
-    }
-  }
-  const normals=new Float32Array(pos.count*3);
-  for(let i=0;i<pos.count;i++){
-    const sum=accum.get(keys[i]);
-    const len=Math.hypot(sum[0],sum[1],sum[2]);
-    if(len>1e-12){
-      normals[i*3]=sum[0]/len;normals[i*3+1]=sum[1]/len;normals[i*3+2]=sum[2]/len;
+    const ia=idxArr?idxArr[i]:(index?index.getX(i):i);
+    const ib=idxArr?idxArr[i+1]:(index?index.getX(i+1):i+1);
+    const ic=idxArr?idxArr[i+2]:(index?index.getX(i+2):i+2);
+    let ax,ay,az,abx,aby,abz,acx,acy,acz;
+    if(posArr){
+      const pa=ia*3,pb=ib*3,pc=ic*3;
+      ax=posArr[pa];ay=posArr[pa+1];az=posArr[pa+2];
+      abx=posArr[pb]-ax;aby=posArr[pb+1]-ay;abz=posArr[pb+2]-az;
+      acx=posArr[pc]-ax;acy=posArr[pc+1]-ay;acz=posArr[pc+2]-az;
     }else{
-      normals[i*3]=0;normals[i*3+1]=1;normals[i*3+2]=0;
+      ax=pos.getX(ia);ay=pos.getY(ia);az=pos.getZ(ia);
+      abx=pos.getX(ib)-ax;aby=pos.getY(ib)-ay;abz=pos.getZ(ib)-az;
+      acx=pos.getX(ic)-ax;acy=pos.getY(ic)-ay;acz=pos.getZ(ic)-az;
+    }
+    const nx=aby*acz-abz*acy,ny=abz*acx-abx*acz,nz=abx*acy-aby*acx;
+    const sa=vertSlot[ia],sb=vertSlot[ib],sc=vertSlot[ic];
+    sumX[sa]+=nx;sumY[sa]+=ny;sumZ[sa]+=nz;
+    sumX[sb]+=nx;sumY[sb]+=ny;sumZ[sb]+=nz;
+    sumX[sc]+=nx;sumY[sc]+=ny;sumZ[sc]+=nz;
+  }
+  const normals=new Float32Array(vCount*3);
+  for(let i=0;i<vCount;i++){
+    const slot=vertSlot[i];
+    const sx=sumX[slot],sy=sumY[slot],sz=sumZ[slot];
+    const len=Math.hypot(sx,sy,sz);
+    const base=i*3;
+    if(len>1e-12){
+      normals[base]=sx/len;normals[base+1]=sy/len;normals[base+2]=sz/len;
+    }else{
+      normals[base]=0;normals[base+1]=1;normals[base+2]=0;
     }
   }
   geometry.setAttribute('normal',new THREE.BufferAttribute(normals,3));
   return geometry;
 }
-export function conformGroundGeometry(geometry,entry,sampleGround,offset=.055){
+export function* conformGroundGeometrySteps(geometry,entry,sampleGround,offset=.055,{sliced=true,workPerYield=96}={}){
   const p=geometry.attributes.position,index=geometry.index,step=entry.terrain.size/(entry.terrain.resolution-1),last=entry.terrain.resolution-2;
   const count=index?.count??p.count,clamp=i=>Math.max(0,Math.min(last,Math.floor(i/step)));
   const capacity=Math.max(256,Math.min(16384,count*3));
@@ -93,6 +137,7 @@ export function conformGroundGeometry(geometry,entry,sampleGround,offset=.055){
   const scratch=Array.from({length:3},()=>({polygon:[],crossings:[],distances:[]}));
   const a=[0,0],b=[0,0],c=[0,0],d=[0,0],cells=[[a,b,c],[b,d,c]];
   const triangle=[[0,0],[0,0],[0,0]];
+  let work=0;
   for(let i=0;i<count;i+=3){
     const aIndex=index?index.getX(i):i,bIndex=index?index.getX(i+1):i+1,cIndex=index?index.getX(i+2):i+2;
     const ax=p.getX(aIndex),az=p.getZ(aIndex),bx=p.getX(bIndex),bz=p.getZ(bIndex),cx=p.getX(cIndex),cz=p.getZ(cIndex);
@@ -143,9 +188,12 @@ export function conformGroundGeometry(geometry,entry,sampleGround,offset=.055){
         for(let n=1;n<cut.length-1;n++){
           indices[indexCount++]=start;indices[indexCount++]=start+n+1;indices[indexCount++]=start+n;
         }
+      }
+      if(sliced&&++work>=workPerYield){work=0;yield;}
       }}
-    }
+    if(sliced&&++work>=workPerYield){work=0;yield;}
   }
+  if(sliced&&vertexCount>2048)yield;
   const result=new THREE.BufferGeometry();
   result.setAttribute('position',new THREE.BufferAttribute(positions.slice(0,vertexCount*3),3));
   // 65535 is reserved for primitive restart in Three's index selection.
@@ -153,29 +201,59 @@ export function conformGroundGeometry(geometry,entry,sampleGround,offset=.055){
   result.setIndex(new THREE.BufferAttribute(vertexCount>65535?usedIndices.slice():new Uint16Array(usedIndices),1));
   computeSmoothGroundNormals(result);geometry.dispose();return result;
 }
+export function conformGroundGeometry(geometry,entry,sampleGround,offset=.055){
+  return conformGroundGeometrySteps(geometry,entry,sampleGround,offset,{sliced:false}).next().value;
+}
 // Resolve height on the shared fine terrain triangles before clipping. Cuts
 // then interpolate within those actual 3D faces, preserving the finished edge
 // height rather than subdividing newly cut coarse-overlay triangles.
+export function* finishedGroundGeometrySteps(positions,indices,entry,sampleGround,openings,offset,{sliced=true}={}){
+ let g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));g.setIndex(indices);if(entry.siteGrading?.fields.length)g=yield* conformGroundGeometrySteps(g,entry,sampleGround,offset,{sliced});
+ return yield* cutGroundGeometrySteps(g,entry,openings,{sliced});
+}
 export function finishedGroundGeometry(positions,indices,entry,sampleGround,openings,offset){
- let g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));g.setIndex(indices);if(entry.siteGrading?.fields.length)g=conformGroundGeometry(g,entry,sampleGround,offset);
- return cutGroundGeometry(g,entry,openings);
+ return finishedGroundGeometrySteps(positions,indices,entry,sampleGround,openings,offset,{sliced:false}).next().value;
 }
 // Already conformed public-ground skins use the same bounded 3D cutter.
-export function cutGroundGeometry(g,entry,openings,{rejectFlatFloat32Slivers=false,useOpeningGrid=entry.useOpeningGrid}={}){
+export function* cutGroundGeometrySteps(g,entry,openings,{rejectFlatFloat32Slivers=false,useOpeningGrid=entry.useOpeningGrid,sliced=true,workPerYield=48}={}){
+ // Fast-path: if no ground opening overlaps this mesh's XZ bounds and sliver
+ // rejection is not requested, avoid rebuilding the geometry and recomputing normals.
+ if(!rejectFlatFloat32Slivers&&typeof openings?.overlaps==='function'){
+  if(!g.boundingBox)g.computeBoundingBox();
+  const bb=g.boundingBox;
+  if(bb&&!bb.isEmpty()&&!openings.overlaps({
+   minX:bb.min.x+entry.originX,maxX:bb.max.x+entry.originX,
+   minZ:bb.min.z+entry.originZ,maxZ:bb.max.z+entry.originZ,
+  },'ground')){
+   if(!g.attributes.normal)computeSmoothGroundNormals(g);
+   return g;
+  }
+ }
  // Reuse the bounded compiled cutter. The legacy unbounded cutter splits
  // distant triangles on every opening's infinite planes and fragments a fine
  // ground mesh even where no opening can overlap it.
  const cutter=openings.compileCut({originX:entry.originX,originZ:entry.originZ,layer:'ground',useOpeningGrid}),p=g.attributes.position,index=g.index,out=[],outIndex=[];
- for(let i=0;i<(index?.count??p.count);i+=3){
+ const triVertCount=index?.count??p.count;
+ let work=0;
+ for(let i=0;i<triVertCount;i+=3){
   const tri=[0,1,2].map(k=>{const j=index?index.getX(i+k):i+k;return[p.getX(j),p.getY(j),p.getZ(j)];});
-  for(const poly of cutter.cutPolygon(tri))for(let j=1;j+1<poly.length;j++){
+  const polys=cutter.cutPolygon(tri);
+  for(const poly of polys)for(let j=1;j+1<poly.length;j++){
    const a=poly[0],b=poly[j],c=poly[j+1];
    if(Math.abs((b[0]-a[0])*(c[2]-a[2])-(b[2]-a[2])*(c[0]-a[0]))<=1e-8)continue;
    if(rejectFlatFloat32Slivers&&isFlatFloat32Sliver(a,b,c))continue;
    const n=out.length/3;out.push(...a,...b,...c);outIndex.push(n,n+1,n+2);
   }
+  if(sliced){
+   work+=polys.length>1?polys.length*2:1;
+   if(work>=workPerYield){work=0;yield;}
+  }
  }
+ if(sliced&&out.length>6144)yield;
  g.dispose();g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(out,3));g.setIndex(outIndex);computeSmoothGroundNormals(g);return g;
+}
+export function cutGroundGeometry(g,entry,openings,options={}){
+ return cutGroundGeometrySteps(g,entry,openings,{...options,sliced:false}).next().value;
 }
 
 // Rounding can leave an upward finish between the ownership collector's
@@ -526,6 +604,19 @@ export function createRoadWetness({quality='low', mobile=false}={}){
               ${terrainCover?'vegetation *= 1.0 - smoothstep(3.5, 4.0, coverLayer);':''}
               diffuseColor.rgb *= mix(vec3(1.0), vec3(0.79, 1.27, 1.10), vegetation);
               diffuseColor.rgb += vegetation * vec3(0.005, 0.022, 0.009);
+              // World-space low-frequency tonal variation + distance-faded near grass blades, continuous across chunks.
+              float grassBroad = wetRoadNoise(vWetRoadXZ * vec2(0.085, 0.072)) * 0.65
+                               + wetRoadNoise(vWetRoadXZ * vec2(0.19, 0.23) + vec2(11.3, 4.7)) * 0.35;
+              float grassDetailFade = (1.0 - smoothstep(0.035, 0.22, wetPixel))
+                                    * (1.0 - smoothstep(14.0, 42.0, length(vViewPosition)));
+              float grassMicro = 0.0;
+              if (grassDetailFade > 0.001) {
+                float grassTuft = wetRoadNoise(vWetRoadXZ * 1.65 + vec2(3.1, 7.4));
+                float grassBlade = wetRoadNoise(vWetRoadXZ * vec2(5.8, 4.3) + vec2(grassTuft * 1.2, -grassTuft * 0.9));
+                grassMicro = ((grassTuft - 0.5) * 0.14 + (grassBlade - 0.5) * 0.16) * grassDetailFade;
+              }
+              vec3 grassPatchTint = mix(vec3(0.93, 0.96, 0.90), vec3(1.07, 1.04, 0.95), grassBroad);
+              diffuseColor.rgb *= mix(vec3(1.0), grassPatchTint * (1.0 + grassMicro), vegetation);
             }
             if (uGroundEarth > 0.5) {
               diffuseColor.rgb *= vec3(1.00, 1.07, 1.16);

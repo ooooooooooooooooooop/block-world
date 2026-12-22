@@ -8,7 +8,7 @@ import { conflictsWithLandscapeAir } from './landscape-assembly.mjs';
 import { MEMORIAL_FACADES } from './heritage-sites.mjs';
 import { canopyCellPoint, setCanopyAttributes } from './canopy-foliage.mjs';
 import {voxelTreeLook} from './environment-variants.mjs';
-import {addEyeLevelStreetscape, intersectionSignalPhase, limitStreetInstances} from './eye-level-streetscape.mjs';
+import {addEyeLevelStreetscape, addEyeLevelStreetscapeSteps, intersectionSignalPhase, limitStreetInstances} from './eye-level-streetscape.mjs';
 import {createPlanarIndex} from './planar-index.mjs';
 import {landSurfaceProfile} from './city-surfaces.mjs';
 import {waterHeightAt} from './water-bodies.mjs';
@@ -1130,7 +1130,7 @@ export function createStreetscapeKit(options) {
     accentGlow.value = matHistoric.emissiveIntensity;
   }
 
-  function buildChunkDetails(entry, { heightAt, buildingsAt, waterAt, roadHeight, reserved, ecologyAllowed, ecologyEnabled = true, naturalEcology=false, eyeLevelStreetscape = true, eyeLevelReserved = reserved, greenAreas = entry.landuse ?? [], surfaceAt, memorials, taipingGate, deferAccents = false } = {}) {
+  function* buildChunkDetailsSteps(entry, { heightAt, buildingsAt, waterAt, roadHeight, reserved, ecologyAllowed, ecologyEnabled = true, naturalEcology=false, eyeLevelStreetscape = true, eyeLevelReserved = reserved, greenAreas = entry.landuse ?? [], surfaceAt, memorials, taipingGate, deferAccents = false } = {}, { sliced = true } = {}) {
     const group = new THREE.Group();
     group.name = `streetscape-${entry.key}`;
     group.userData = { decorativeVisual: true, estimated: true, role: 'expressive-streetscape-visual' };
@@ -1226,6 +1226,7 @@ export function createStreetscapeKit(options) {
       }
     }
     for (const road of entry.roads ?? []) {
+      if (sliced) yield;
       if (road.bridge || road.tunnel || road.areaSpine) continue;
       if (!MAJOR_ROAD_KINDS.has(road.kind)) continue;
       const pts = road.points;
@@ -1413,11 +1414,16 @@ export function createStreetscapeKit(options) {
     // Give each eligible road a turn before the first long road can fill the
     // tile budget. Continue scanning after the cap to account for rejections.
     let rows=treeRoads.sort((a,b)=>STREET_TREE_FORMS[b.form].height-STREET_TREE_FORMS[a.form].height).map(plantStreetRow);
-    while(rows.length)rows=rows.filter(row=>!row.next().done);
+    while(rows.length){
+      rows=rows.filter(row=>!row.next().done);
+      if(sliced)yield;
+    }
     group.userData.streetTrees={roads:roadTreeEvidence,rows:streetTreeRows};
 
     const green = greenAreas.filter(a => VERGE_KINDS.has(a.kind) && a.polygon?.length >= 3);
+    let vergeWork = 0;
     for (const candidate of vergeCandidates) {
+      if (sliced && ++vergeWork >= 4) { vergeWork = 0; yield; }
       const { x, z, yaw, side, road } = candidate;
       const sx = .52, sy = .12, sz = 1.6, radius = Math.hypot(sx, sz) / 2;
       if (!Number.isFinite(size) || !inside(x, z, radius) ||
@@ -1434,7 +1440,9 @@ export function createStreetscapeKit(options) {
     }
 
     // 2) Building storefront awnings, glowing Changsha signs & rooftop silhouette boxes
+    let bldgWork = 0;
     for (const b of entry.buildings ?? []) {
+      if (sliced && ++bldgWork >= 4) { bldgWork = 0; yield; }
       if (b.noStreetscape) continue;
       const ring = b.polygon;
       if (!Array.isArray(ring) || ring.length < 3) continue;
@@ -1560,7 +1568,9 @@ export function createStreetscapeKit(options) {
       }
     }
 
+    if (sliced) yield;
     const historic = historicDetails(entry,{heightAt,surfaceAt,memorials,taipingGate});
+    if (sliced) yield;
     const priorGroundProps = [...trunks,...planters,...historic.colliders.map(p=>({x:p.x-ox,z:p.z-oz,sx:p.radius*2,sz:p.radius*2}))];
     const historicMesh = buildInstancedBoxes(historic.items,matHistoric,'historic-street-details');
     if (historicMesh) {
@@ -1677,14 +1687,44 @@ export function createStreetscapeKit(options) {
     // Let physical public furniture claim its existing positions before
     // fitting cosmetic accents. Only one accent buffer is ever allocated.
     details.viewLimits=viewLimits;
-    function finalizeAccents(){
+    function* finalizeAccentsSteps({ sliced: finalizeSliced = true } = {}){
       const baseCount=accents.length;
       if(eyeLevelStreetscape){
-        details.eyeLevel=addEyeLevelStreetscape(entry,{
+        const propCellSize=16;
+        const propGrid=new Map();
+        for(let i=0;i<priorGroundProps.length;i++){
+          const p=priorGroundProps[i];
+          const wx=p.x+ox,wz=p.z+oz,pr=Math.hypot(p.sx,p.sz)*0.5+0.16;
+          const item={wx,wz,pr};
+          const minCx=Math.floor((wx-pr)/propCellSize),maxCx=Math.floor((wx+pr)/propCellSize);
+          const minCz=Math.floor((wz-pr)/propCellSize),maxCz=Math.floor((wz+pr)/propCellSize);
+          for(let cx=minCx;cx<=maxCx;cx++)for(let cz=minCz;cz<=maxCz;cz++){
+            const k=cx+','+cz;
+            let bucket=propGrid.get(k);
+            if(!bucket){bucket=[];propGrid.set(k,bucket);}
+            bucket.push(item);
+          }
+        }
+        const hitsPriorProp=(x,z,r)=>{
+          const minCx=Math.floor((x-r)/propCellSize),maxCx=Math.floor((x+r)/propCellSize);
+          const minCz=Math.floor((z-r)/propCellSize),maxCz=Math.floor((z+r)/propCellSize);
+          for(let cx=minCx;cx<=maxCx;cx++)for(let cz=minCz;cz<=maxCz;cz++){
+            const bucket=propGrid.get(cx+','+cz);
+            if(!bucket)continue;
+            for(let i=0;i<bucket.length;i++){
+              const p=bucket[i];
+              const lim=r+p.pr;
+              const dx=p.wx-x,dz=p.wz-z;
+              if(dx*dx+dz*dz<lim*lim)return true;
+            }
+          }
+          return false;
+        };
+        details.eyeLevel=yield* addEyeLevelStreetscapeSteps(entry,{
           accents,heightAt,surfaceAt,reserved:eyeLevelReserved,openings:entry.groundOpenings,greenAreas,
-          clear:(x,z,r,road,area)=>vergeClear(entry,{x,z,radius:r},road,area) &&
-            !priorGroundProps.some(p=>Math.hypot(p.x+ox-x,p.z+oz-z)<r+Math.hypot(p.sx,p.sz)/2+.16),
-        });
+          clear:(x,z,r,road,area)=>vergeClear(entry,{x,z,radius:r},road,area) && !hitsPriorProp(x,z,r),
+        },{sliced:finalizeSliced});
+        if(finalizeSliced)yield;
         refineStreetlampAccents(accents, details.eyeLevel?.props, ox, oz, baseCount);
       }
       if (details.eyeLevel?.details) {
@@ -1724,9 +1764,13 @@ export function createStreetscapeKit(options) {
       }
       details.counts.accents=accents.length;
       delete details.finalizeAccents;
+      delete details.finalizeAccentsSteps;
     }
-    if(deferAccents)details.finalizeAccents=finalizeAccents;
-    else finalizeAccents();
+    function finalizeAccents(){
+      finalizeAccentsSteps({sliced:false}).next();
+    }
+    if(deferAccents){details.finalizeAccents=finalizeAccents;details.finalizeAccentsSteps=finalizeAccentsSteps;}
+    else yield* finalizeAccentsSteps({sliced});
     return details;
   }
 
@@ -1897,8 +1941,13 @@ export function createStreetscapeKit(options) {
     for (const m of sharedMaterials) m.dispose();
   }
 
+  function buildChunkDetails(entry, options) {
+    return buildChunkDetailsSteps(entry, options, { sliced: false }).next().value;
+  }
+
   return {
     buildChunkDetails,
+    buildChunkDetailsSteps,
     describeMicroDetailBatches: describeKitMicroDetailBatches,
     buildMicroDetailMeshes,
     updateSignals,

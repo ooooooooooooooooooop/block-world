@@ -50,19 +50,25 @@ export function scenicFootprintTouchesRegion(box,region,margin=SCENIC_CLEARANCE)
 
 // Compare against the rendered road/footway bands and junction patches,
 // including tapers. Their actual mesh envelope is indexed by walking metadata.
-export function scenicRoadConflict(root,box,margin=SCENIC_CLEARANCE){
+export function* scenicRoadConflictSteps(root,box,margin=SCENIC_CLEARANCE,{sliced=true}={}){
  let conflict=null;
  const bounds=new Box3(),vertex=new Vector3();
  const r=Math.hypot(box.halfAlong,box.halfAcross)+margin;
+ const roadMeshes=[];
  root.traverse(mesh=>{
   const id=mesh.userData.walkSurface?.id;
-  if(conflict||!id||!/-road-/.test(id))return;
+  if(id&&/-road-/.test(id))roadMeshes.push(mesh);
+ });
+ for(let mi=0;mi<roadMeshes.length;mi++){
+  const mesh=roadMeshes[mi];
+  const id=mesh.userData.walkSurface?.id;
   const {geometry}=mesh;
   if(!geometry.boundingBox)geometry.computeBoundingBox();
   bounds.copy(geometry.boundingBox).applyMatrix4(mesh.matrixWorld);
-  if(box.x+r<bounds.min.x||box.x-r>bounds.max.x||box.z+r<bounds.min.z||box.z-r>bounds.max.z)return;
+  if(box.x+r<bounds.min.x||box.x-r>bounds.max.x||box.z+r<bounds.min.z||box.z-r>bounds.max.z)continue;
   const p=geometry.attributes.position,index=geometry.index;
-  for(let i=0;i+2<(index?.count??p.count);i+=3){
+  const triVertCount=index?.count??p.count;
+  for(let i=0;i+2<triVertCount;i+=3){
    const polygon=[0,1,2].map(j=>{
     vertex.fromBufferAttribute(p,index?index.getX(i+j):i+j).applyMatrix4(mesh.matrixWorld);
     return [vertex.x,vertex.z];
@@ -70,9 +76,16 @@ export function scenicRoadConflict(root,box,margin=SCENIC_CLEARANCE){
    const [a,b,c]=polygon;
    if(Math.abs((b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]))<1e-8)continue;
    if(scenicFootprintTouchesRegion(box,{polygon},margin)){conflict=id;break;}
+   if(sliced&&(i%192)===189)yield;
   }
- });
+  if(conflict)break;
+  if(sliced)yield;
+ }
  return conflict;
+}
+
+export function scenicRoadConflict(root,box,margin=SCENIC_CLEARANCE){
+ return scenicRoadConflictSteps(root,box,margin,{sliced:false}).next().value;
 }
 
 function furnitureFootprint(object,colliders){
@@ -88,12 +101,13 @@ function furnitureFootprint(object,colliders){
  return {x:object.x+s*u-t*v,z:object.z+s*v+t*u,alongX:u,alongZ:v,halfAlong:(b-a)/2,halfAcross:(d-c)/2};
 }
 
-export function validateScenicFurniture(entry,heightAt,occupiedRegions=[]){
+export function* validateScenicFurnitureSteps(entry,heightAt,occupiedRegions=[],{sliced=true}={}){
  const rows=scenicFurnitureRows(entry.key),objects=[],rejected=[],colliders=[...(entry.furniture??[])];
  if(!rows.length)return {objects,rejected};
  entry.group.updateWorldMatrix(true,true);
  const platform=entry.heritageSites?.find(s=>s.id==='wentian-platform')?.platform;
  for(const row of rows){
+  if(sliced)yield;
   const supportAt=row.deck?(x,z)=>platform&&regionClearance(platform.region,x,z)<=0?platform.topY:null:heightAt;
   const y=supportAt(row.x,row.z);
   if(!Number.isFinite(y)){rejected.push({id:row.id,reason:'missing support'});continue;}
@@ -114,7 +128,7 @@ export function validateScenicFurniture(entry,heightAt,occupiedRegions=[]){
    footprintClearance(box,c.x,c.z)<SCENIC_CLEARANCE+(c.radius??0)||
    edges(footprint).some(([a,b])=>boundarySweepInterval(c,a,b,SCENIC_CLEARANCE))));
   const region=[...(entry.buildings??[]),...(entry.water??[]),...(row.flatPocket?occupiedRegions:[])].find(r=>scenicFootprintTouchesRegion(box,r));
-  const road=scenicRoadConflict(entry.group,box);
+  const road=yield* scenicRoadConflictSteps(entry.group,box,SCENIC_CLEARANCE,{sliced});
   if(blocked||region||road){
    rejected.push({id:row.id,reason:blocked?.environmentId??blocked?.spaceId??blocked?.id??
     (blocked?'existing collider':region?.id??(region?'occupied region':road))});
@@ -123,4 +137,8 @@ export function validateScenicFurniture(entry,heightAt,occupiedRegions=[]){
   objects.push(object);colliders.push(...solids);
  }
  return {objects,rejected};
+}
+
+export function validateScenicFurniture(entry,heightAt,occupiedRegions=[]){
+ return validateScenicFurnitureSteps(entry,heightAt,occupiedRegions,{sliced:false}).next().value;
 }

@@ -178,6 +178,7 @@ export const EN = Object.freeze({
   "返回登录": "Back to sign-in",
   "返回": "Back",
   "下一步": "Next",
+  "下一步 · 办市民名片": "Next · Create resident card",
   "去办市民名片 · 2/2": "Create resident card · 2/2",
   "正在准备系统…": "Preparing systems…",
   "正在加载出生区块…": "Loading spawn area…",

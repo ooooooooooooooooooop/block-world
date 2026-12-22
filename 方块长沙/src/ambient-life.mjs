@@ -49,12 +49,13 @@ export function createAmbientLife(scene, sampleSite, motionPreference) {
     return sites.get(key);
   }
 
-  function sync({ x, z, originX = 0, originZ = 0, seconds = 0, revision = 0,
+  function sync({ x, y, z, originX = 0, originZ = 0, seconds = 0, revision = 0,
     time = 'day', weather = 'clear', quality = 'medium', interior = false, reducedMotion = false }) {
     mesh.count = 0;
     mesh.visible = false;
     if (disposed || interior || reducedMotion || motionPreference?.matches ||
         weather !== 'clear' || time === 'night' || ![x, z, originX, originZ, seconds].every(Number.isFinite)) return;
+    const hasCamY = Number.isFinite(y);
     const ix = Math.floor(x / GRID), iz = Math.floor(z / GRID);
     if (revision !== lastRevision || ix !== lastX || iz !== lastZ) {
       sites.clear();
@@ -81,12 +82,19 @@ export function createAmbientLife(scene, sampleSite, motionPreference) {
       const phase = seconds * (.58 + random * .25) + random * TAU;
       const px = anchor.x + 2.9 * Math.sin(phase * .71);
       const pz = anchor.z + 2.2 * Math.cos(phase * .59);
-      const fade = 1 - smoothstep(Math.hypot(px - x, pz - z), 25, 35);
-      if (!fade) continue;
       const leaf = random < (anchor.green ? .72 : .11);
-      const s = (leaf ? .14 + random * .09 : .038 + random * .028) * fade;
       const height = leaf ? 1.9 + 1.1 * Math.sin(phase) : 1.65 + 1.15 * Math.sin(phase);
-      emit(px, anchor.y + height, pz, s, s * (leaf ? .2 : 1), s * (leaf ? .68 : 1),
+      const py = anchor.y + height;
+      const horizDist = Math.hypot(px - x, pz - z);
+      const camDist = hasCamY ? Math.hypot(px - x, py - y, pz - z) : horizDist;
+      const nearFade = smoothstep(camDist, 3.2, 7.5);
+      const farFade = 1 - smoothstep(horizDist, 25, 35);
+      const fade = nearFade * farFade;
+      if (fade <= 1e-4) continue;
+      const rawSize = (leaf ? .095 + random * .055 : .034 + random * .022) * fade;
+      const s = Math.min(rawSize, camDist * .016);
+      if (s <= 1e-4) continue;
+      emit(px, py, pz, s, s * (leaf ? .14 : 1), s * (leaf ? .62 : 1),
         phase, phase * .7, phase * .63, leaf ? colors.leaf : colors.mote);
     }
 
@@ -100,10 +108,14 @@ export function createAmbientLife(scene, sampleSite, motionPreference) {
         const a = seconds * .13 + random * TAU - n * .20;
         const px = anchor.x + 17 * Math.cos(a) + n * 1.7;
         const pz = anchor.z + 13 * Math.sin(a) + n * 1.3;
-        const distance = Math.hypot(px - x, pz - z);
-        const scale = smoothstep(distance, 51, 59) * (1 - smoothstep(distance, 84, 95));
-        if (!scale) continue;
         const py = anchor.y + 20 + random * 13 + 2 * Math.sin(a * 2) + n * .5;
+        const distance = Math.hypot(px - x, pz - z);
+        const camDist = hasCamY ? Math.hypot(px - x, py - y, pz - z) : distance;
+        const nearFade = smoothstep(camDist, 51, 62);
+        const farFade = 1 - smoothstep(distance, 84, 95);
+        const maxAngularScale = camDist > 0 ? Math.min(1, (camDist * .022) / 1.05) : 1;
+        const scale = Math.min(nearFade * farFade, maxAngularScale);
+        if (scale <= 1e-4) continue;
         const yaw = Math.atan2(-17 * Math.sin(a), 13 * Math.cos(a));
         const flap = .19 + .37 * Math.sin(seconds * 5 + n) * (.5 + .5 * Math.sin(a * 2));
         const birdPart = (dx, dy, dz, sx, sy, sz, roll, color) => {

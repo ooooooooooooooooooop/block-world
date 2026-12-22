@@ -24,12 +24,68 @@ function deepFreeze(value) {
   return value;
 }
 
+const TRADITIONAL_TO_SIMPLIFIED_MAP = Object.freeze({
+  條: '条', 孫: '孙', 長: '长', 廣: '广', 場: '场', 東: '东', 國: '国', 館: '馆',
+  園: '园', 橋: '桥', 車: '车', 醫: '医', 銀: '银', 樂: '乐', 華: '华', 門: '门',
+  開: '开', 關: '关', 書: '书', 點: '点', 萬: '万', 區: '区', 樓: '楼', 臺: '台',
+  灣: '湾', 廟: '庙', 嶽: '岳', 濕: '湿', 漢: '汉', 陽: '阳', 陰: '阴', 風: '风',
+  歷: '历', 寶: '宝', 慶: '庆', 興: '兴', 達: '达', 運: '运', 動: '动', 體: '体',
+  學: '学', 術: '术', 藝: '艺', 劇: '剧', 視: '视', 電: '电', 腦: '脑', 網: '网',
+  絡: '络', 訊: '讯', 號: '号', 碼: '码', 頭: '头', 島: '岛', 閣: '阁', 鐵: '铁',
+  線: '线', 環: '环', 邊: '边', 裏: '里', 裡: '里', 麵: '面', 飯: '饭', 飲: '饮',
+  鮮: '鲜', 魚: '鱼', 鳥: '鸟', 龍: '龙', 鳳: '凤', 鶴: '鹤', 馬: '马', 龜: '龟',
+  舊: '旧', 愛: '爱', 親: '亲', 麗: '丽', 實: '实', 業: '业', 貿: '贸', 買: '买',
+  賣: '卖', 價: '价', 錢: '钱', 幣: '币', 庫: '库', 廠: '厂', 廳: '厅', 廚: '厨',
+  衛: '卫', 護: '护', 藥: '药', 養: '养', 專: '专', 營: '营', 總: '总', 會: '会',
+  議: '议', 聯: '联', 團: '团', 隊: '队', 組: '组', 織: '织', 構: '构', 設: '设',
+  計: '计', 劃: '划', 規: '规', 則: '则', 標: '标', 準: '准', 證: '证', 記: '记',
+  錄: '录', 檔: '档', 資: '资', 報: '报', 紙: '纸', 雜: '杂', 誌: '志', 郵: '邮',
+  遞: '递', 貨: '货', 輸: '输', 飛: '飞', 機: '机', 倉: '仓', 儲: '储', 稅: '税',
+  務: '务', 辦: '办', 處: '处', 監: '监', 檢: '检', 驗: '验', 測: '测', 試: '试',
+  評: '评', 審: '审', 發: '发', 佈: '布', 頒: '颁', 獎: '奖', 勵: '励', 懲: '惩',
+  罰: '罚', 項: '项', 類: '类', 別: '别', 種: '种', 樣: '样', 雙: '双', 單: '单',
+  對: '对', 層: '层', 級: '级', 階: '阶', 節: '节', 積: '积', 圓: '圆', 寬: '宽',
+  淺: '浅', 遠: '远', 內: '内', 間: '间', 際: '际', 時: '时', 鐘: '钟', 錶: '表',
+  歲: '岁', 歡: '欢', 悅: '悦', 暢: '畅', 遊: '游', 戲: '戏', 賞: '赏', 觀: '观',
+  覽: '览', 讀: '读', 寫: '写', 畫: '画', 繪: '绘', 鑄: '铸', 鍛: '锻', 煉: '炼',
+  燒: '烧', 燉: '炖', 湯: '汤', 餅: '饼', 鹽: '盐', 醬: '酱', 蔥: '葱', 薑: '姜',
+  鴨: '鸭', 雞: '鸡', 鵝: '鹅', 豬: '猪', 蝦: '虾', 貝: '贝', 蠔: '蚝', 鮑: '鲍',
+  參: '参', 筍: '笋', 蓮: '莲', 棗: '枣', 蘭: '兰', 楓: '枫', 楊: '杨', 櫻: '樱',
+  蘋: '苹', 蘆: '芦', 葦: '苇', 藍: '蓝', 綠: '绿', 紅: '红', 黃: '黄', 銅: '铜',
+  鋼: '钢', 鋁: '铝', 錫: '锡', 鉛: '铅', 鋅: '锌', 鎂: '镁', 鈣: '钙', 鉀: '钾',
+  鈉: '钠', 氫: '氢', 氣: '气', 雲: '云', 霧: '雾', 輝: '辉', 燦: '灿', 爛: '烂',
+  壯: '壮', 偉: '伟', 傑: '杰', 聖: '圣', 賢: '贤', 師: '师', 範: '范', 榮: '荣',
+  譽: '誉', 勳: '勋', 績: '绩', 農: '农', 軍: '军', 壩: '坝', 溝: '沟', 灘: '滩',
+  濱: '滨', 嶼: '屿', 嶺: '岭', 巒: '峦', 峽: '峡', 澗: '涧', 巖: '岩', 壇: '坛',
+  銘: '铭', 詩: '诗', 詞: '词', 賦: '赋', 謠: '谣', 調: '调', 韻: '韵', 聲: '声',
+  響: '响', 鳴: '鸣', 簫: '箫', 箏: '筝', 紀: '纪', 館: '馆',
+});
+
+/**
+ * 将中文地名/关键词中的繁体字统一转换为简体展示，同时不丢弃原字符信息。
+ */
+export function toSimplifiedZh(value) {
+  if (typeof value !== 'string' || !value) return '';
+  let changed = false;
+  let out = '';
+  for (const ch of value) {
+    const mapped = TRADITIONAL_TO_SIMPLIFIED_MAP[ch];
+    if (mapped) {
+      changed = true;
+      out += mapped;
+    } else {
+      out += ch;
+    }
+  }
+  return changed ? out : value;
+}
+
 function normalizeText(value) {
   return typeof value === 'string' ? value.trim() : '';
 }
 
 function normalizeLower(value) {
-  return normalizeText(value).toLowerCase();
+  return toSimplifiedZh(normalizeText(value)).toLowerCase();
 }
 
 function isFiniteCoordPair(a, b) {
@@ -75,7 +131,8 @@ export const CHANGSHA_COMMERCIAL_DISTRICTS = deepFreeze([
     defaultRadiusM: 900,
     anchorMatchKeywords: {
       primary: ['五一广场', '国金中心', 'IFS', '黄兴南路步行街', '王府井', '平和堂', '悦方'],
-      secondary: ['芙蓉广场', '米粉一條街', '米粉一条街', '长沙府城', '中山亭'],
+      secondary: ['芙蓉广场', '米粉一条街', '长沙府城', '中山亭'],
+      searchAliases: ['米粉一條街'],
     },
     coordinateSource: 'unmapped',
   },
@@ -739,15 +796,19 @@ function extractPoiArray(poisInput) {
 
 function normalizePoiRecord(raw, index, worldManifest) {
   if (!raw || typeof raw !== 'object') return null;
-  const name = normalizeText(raw.name);
-  if (!name) return null;
+  const rawName = normalizeText(raw.name);
+  if (!rawName) return null;
+  const name = toSimplifiedZh(rawName);
 
   const id = normalizeText(raw.id) || `poi-${index}`;
   const aliases = Array.isArray(raw.aliases)
     ? raw.aliases.map(normalizeText).filter(Boolean)
     : [];
+  if (rawName !== name && !aliases.includes(rawName)) {
+    aliases.push(rawName);
+  }
   const category = normalizeText(raw.category);
-  const district = normalizeText(raw.district);
+  const district = toSimplifiedZh(normalizeText(raw.district));
 
   const rawWorldX = raw.world ? Number(raw.world.x) : Number(raw.x);
   const rawWorldZ = raw.world ? Number(raw.world.z) : Number(raw.z);
@@ -811,10 +872,11 @@ function scoreKeywordMatch(poi, keyword, tierWeight) {
   return worldBonus + tierWeight + exactBonus - lengthPenalty;
 }
 
-function findAnchorMatch(normalizedPois, primaryKeywords, secondaryKeywords = []) {
+function findAnchorMatch(normalizedPois, primaryKeywords, secondaryKeywords = [], searchAliases = []) {
   let bestMapped = null;
   let bestMappedScore = -Infinity;
   const matchedUnmapped = [];
+  const combinedSecondary = [...secondaryKeywords, ...searchAliases];
 
   for (const poi of normalizedPois) {
     let bestPoiScore = -Infinity;
@@ -828,7 +890,7 @@ function findAnchorMatch(normalizedPois, primaryKeywords, secondaryKeywords = []
       }
     }
     if (!matched) {
-      for (const kw of secondaryKeywords) {
+      for (const kw of combinedSecondary) {
         if (matchesKeyword(poi, kw)) {
           matched = true;
           const score = scoreKeywordMatch(poi, kw, 200);
@@ -1010,6 +1072,7 @@ export function alignRealDistrictAndMallPois(options) {
       normalizedPois,
       district.anchorMatchKeywords.primary,
       district.anchorMatchKeywords.secondary,
+      district.anchorMatchKeywords.searchAliases ?? [],
     );
 
     if (!anchorPoi) {

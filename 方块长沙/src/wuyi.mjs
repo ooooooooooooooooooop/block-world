@@ -3,7 +3,7 @@ import {groundFurniture} from './street-furniture.mjs';
 import {allowsMotorMarkings} from './road-sections.mjs';
 import {COMMERCIAL_LIGHT_COLORS} from './building-facade-look.mjs';
 import { blendPreset } from './time-of-day.mjs';
-import {finishedGroundGeometry} from './city-surfaces.mjs';
+import {finishedGroundGeometry,finishedGroundGeometrySteps} from './city-surfaces.mjs';
 import {createEnvironmentKit,resolveEnvironmentObject,environmentCrownRadius} from './environment-objects.mjs';
 import {furniturePlacementAllowed,FURNITURE_EXCLUSIONS} from './street-furniture-sites.mjs';
 import {createPlantingBed,rectangularPlantingRegion,PLANTING_PROFILES} from './planting-beds.mjs';
@@ -1238,19 +1238,20 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
   const materialInputs=new Map();group.traverse(o=>{if(o.isMesh&&o.material?.userData?.cityMaterial){const m=o.material,c=m.userData.cityMaterial;materialInputs.set(m.uuid,{name:m.name,...c,roughness:m.roughness??null,metalness:m.metalness??null,environmentBound:Boolean(m.envMap)});}});group.userData.materialInputs=[...materialInputs.values()];
   if(!known){group.remove(mesh);return mesh;}return group;
  }
- function decorate(entry,data,sample){
+ function* decorateSteps(entry,data,sample,{sliced=true}={}){
   const b=WUYI.sampleBounds,x0=Math.max(b.minX,entry.originX),x1=Math.min(b.maxX,entry.originX+1024),z0=Math.max(b.minZ,entry.originZ),z1=Math.min(b.maxZ,entry.originZ+1024);if(x0>=x1||z0>=z1)return;
   const group=new THREE.Group();group.name='wuyi-streetscape';siteRoots.push(group);entry.group.add(group);entry.pedestrianPaths??=[];entry.furniture??=[];const environmentRows=[],localLampPositions=[];
   const positions=[],indices=[],step=12;
   for(let z=z0;z<z1;z+=step)for(let x=x0;x<x1;x+=step){const xx=Math.min(x1,x+step),zz=Math.min(z1,z+step),base=positions.length/3;for(const [px,pz]of[[x,z],[xx,z],[x,zz],[xx,zz]]){positions.push(px-entry.originX,(sample(entry,px,pz)??0)+.005,pz-entry.originZ);}indices.push(base,base+2,base+1,base+1,base+2,base+3);}
-  const g=finishedGroundGeometry(positions,indices,entry,sample,entry.groundOpenings??WUYI_SURFACE_OPENINGS,.005);uvWorld(g,8,8);const surface=new THREE.Mesh(g,outdoorPavement??pavement);surface.receiveShadow=true;group.add(surface);
+  const g=yield* finishedGroundGeometrySteps(positions,indices,entry,sample,entry.groundOpenings??WUYI_SURFACE_OPENINGS,.005,{sliced});uvWorld(g,8,8);const surface=new THREE.Mesh(g,outdoorPavement??pavement);surface.receiveShadow=true;group.add(surface);
+  if(sliced)yield;
   function eligible(x,z){return x>=entry.originX&&x<entry.originX+1024&&z>=entry.originZ&&z<entry.originZ+1024;}
   function local(x,z){return[x-entry.originX,z-entry.originZ];}
   function tree(x,z,scale=1,variant='spreading-crown',dimensions={}){if(!eligible(x,z)||isUndergroundOpening(x,z)||Math.hypot(x-wuyiStart.x,z-wuyiStart.z)<12)return;const[lx,lz]=local(x,z),row={id:`wuyi-tree:${x}:${z}`,kind:'tree',profile:'plaza-tree',variant,dimensions,stabilisation:variant==='pruned-round'?'none':'tripod',x,z,y:ground(entry,sample,lx,lz),scale,formSource:{state:'photo-informed-estimate',source:'https://www.hunantoday.cn/news/xhn/201902/14546786.html',explanation:'Completed photographs distinguish spreading crowns, upright ginkgo corridor and clipped standard crowns; individual position and dimensions estimated'},source:{state:'authored-estimate',basis:'existing photographed-border composition; individual position/size estimated',observedAt:null}};if(environmentSource?.suppressesProxy(x,z,environmentCrownRadius(resolveEnvironmentObject(row))))return;environmentRows.push(row);} 
   // Ownership is half-open and density selection uses only immutable owning-chunk
   // candidates. The loaded light budget must never decide the object layout.
   function lamp(x,z){
-   if(!eligible(x,z)||isUndergroundOpening(x,z)||inCentralCourt(x,z,2)||localLampPositions.some(p=>Math.hypot(p[0]-x,p[1]-z)<18))return true;
+   if(!eligible(x,z)||isUndergroundOpening(x,z)||inCentralCourt(x,z,2)||Math.hypot(x-wuyiStart.x,z-wuyiStart.z)<5.5||localLampPositions.some(p=>Math.hypot(p[0]-x,p[1]-z)<18))return true;
    const [lx,lz]=local(x,z);
    const row={id:`wuyi-lamp:${x}:${z}`,kind:'lamp',x,z,y:ground(entry,sample,lx,lz),source:{state:'authored-estimate',basis:'existing streetscape lighting estimate; density selected within owning chunk',observedAt:null}};
    const {y,dimensions:d}=groundFurniture(resolveEnvironmentObject(row),(wx,wz)=>sample(entry,wx,wz));
@@ -1292,14 +1293,16 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
   // before sampling so the visible planting surface follows the actual ground.
   function groundTriangle(a,b,c){if(Math.max(a[0],b[0],c[0])<0||Math.min(a[0],b[0],c[0])>1024||Math.max(a[1],b[1],c[1])<0||Math.min(a[1],b[1],c[1])>1024)return;const vertices=[a,b,c],lengths=[[0,1],[1,2],[2,0]].map(([i,j])=>Math.hypot(vertices[i][0]-vertices[j][0],vertices[i][1]-vertices[j][1])),longest=lengths.indexOf(Math.max(...lengths));if(lengths[longest]>6){const i=longest,j=(longest+1)%3,k=(longest+2)%3,m=[(vertices[i][0]+vertices[j][0])/2,(vertices[i][1]+vertices[j][1])/2];groundTriangle(vertices[i],m,vertices[k]);groundTriangle(m,vertices[j],vertices[k]);return;}const poly=clipTilePolygon([a,b,c]);for(let k=1;k<poly.length-1;k++){const offset=greenPositions.length/3;for(const[x,z]of[poly[0],poly[k],poly[k+1]])greenPositions.push(x,(sample(entry,x+entry.originX,z+entry.originZ)??0)+.015,z);greenIndices.push(offset,offset+1,offset+2);}}
   for(let i=0;i<sourceIndices.length;i+=3)groundTriangle(...[0,1,2].map(k=>[sourcePositions.getX(sourceIndices[i+k]),sourcePositions.getZ(sourceIndices[i+k])]));
-  green.geometry.dispose();green.geometry=finishedGroundGeometry(greenPositions,greenIndices,entry,sample,entry.groundOpenings??WUYI_SURFACE_OPENINGS,.015);uvWorld(green.geometry,8,8);group.add(green);
-  function gardenRibbon(points,width,material,offset=.15,support=null){const borders=points.map((p,i)=>{const a=points[Math.max(0,i-1)],b=points[Math.min(points.length-1,i+1)],dx=b[0]-a[0],dz=b[1]-a[1],len=Math.hypot(dx,dz)||1;return[-1,1].map(side=>[p[0]-dz/len*width/2*side-entry.originX,p[1]+dx/len*width/2*side-entry.originZ]);}),positions=[],indices=[];for(let i=1;i<borders.length;i++){const poly=clipTilePolygon([borders[i-1][0],borders[i-1][1],borders[i][1],borders[i][0]]);for(let k=1;k<poly.length-1;k++){const n=positions.length/3;for(const[x,z]of[poly[0],poly[k],poly[k+1]])positions.push(x,(sample(entry,x+entry.originX,z+entry.originZ)??0)+offset,z);indices.push(n,n+1,n+2);}}const g=finishedGroundGeometry(positions,indices,entry,sample,entry.groundOpenings??WUYI_SURFACE_OPENINGS,offset);uvWorld(g,8,8);const o=new THREE.Mesh(g,material);o.receiveShadow=true;if(support)walkSurface(o,support);group.add(o);}
+  green.geometry.dispose();green.geometry=yield* finishedGroundGeometrySteps(greenPositions,greenIndices,entry,sample,entry.groundOpenings??WUYI_SURFACE_OPENINGS,.015,{sliced});uvWorld(green.geometry,8,8);group.add(green);
+  if(sliced)yield;
+  function* gardenRibbonSteps(points,width,material,offset=.15,support=null){const borders=points.map((p,i)=>{const a=points[Math.max(0,i-1)],b=points[Math.min(points.length-1,i+1)],dx=b[0]-a[0],dz=b[1]-a[1],len=Math.hypot(dx,dz)||1;return[-1,1].map(side=>[p[0]-dz/len*width/2*side-entry.originX,p[1]+dx/len*width/2*side-entry.originZ]);}),positions=[],indices=[];for(let i=1;i<borders.length;i++){const poly=clipTilePolygon([borders[i-1][0],borders[i-1][1],borders[i][1],borders[i][0]]);for(let k=1;k<poly.length-1;k++){const n=positions.length/3;for(const[x,z]of[poly[0],poly[k],poly[k+1]])positions.push(x,(sample(entry,x+entry.originX,z+entry.originZ)??0)+offset,z);indices.push(n,n+1,n+2);}}const g=yield* finishedGroundGeometrySteps(positions,indices,entry,sample,entry.groundOpenings??WUYI_SURFACE_OPENINGS,offset,{sliced});uvWorld(g,8,8);const o=new THREE.Mesh(g,material);o.receiveShadow=true;if(support)walkSurface(o,support);group.add(o);}
   // The inner gathering court is paved in the completed aerial. Keep the
   // continuous visible surface at grade and light poles outside its open centre.
   const centralRing=Array.from({length:65},(_,i)=>{const t=i/64*Math.PI*2;return[CENTRAL_COURT.x+Math.cos(t)*CENTRAL_COURT.rx-entry.originX,CENTRAL_COURT.z+Math.sin(t)*CENTRAL_COURT.rz-entry.originZ];});
   const publicGround={spaceId:'wuyi-public-ground',kind:'public-ground',source:'https://www.hunantoday.cn/news/xhn/201902/14546786.html',dimensionsEstimated:true};
   const centralClip=clipTilePolygon(centralRing);if(centralClip.length){const plazaPad=footprintSurface(centralClip,outdoorPavement??pavement,0),p=plazaPad.geometry.attributes.position;for(let i=0;i<p.count;i++)p.setY(i,(sample(entry,p.getX(i)+entry.originX,p.getZ(i)+entry.originZ)??0)+.027);plazaPad.geometry.computeVertexNormals();plazaPad.userData.placeSurface=CENTRAL_COURT;walkSurface(plazaPad,{...publicGround,id:'wuyi-central-court'});group.add(plazaPad);}
-  for(const path of WUYI_PATHS){gardenRibbon(path.points,path.width,outdoorPavement??pavement,.025,{...publicGround,id:'wuyi-'+path.id});for(const side of[-1,1]){let part=[];for(let i=0;i<path.points.length;i++){const p=path.points[i],a=path.points[Math.max(0,i-1)],b=path.points[Math.min(path.points.length-1,i+1)],dx=b[0]-a[0],dz=b[1]-a[1],l=Math.hypot(dx,dz)||1,x=p[0]-dz/l*(path.width/2+1.1)*side,z=p[1]+dx/l*(path.width/2+1.1)*side;if(garden(x,z))part.push([x,z]);else{if(part.length>1)gardenRibbon(part,1.2,hedge,.45);part=[];}}if(part.length>1)gardenRibbon(part,1.2,hedge,.45);}}
+  for(const path of WUYI_PATHS){if(sliced)yield;yield* gardenRibbonSteps(path.points,path.width,outdoorPavement??pavement,.025,{...publicGround,id:'wuyi-'+path.id});for(const side of[-1,1]){let part=[];for(let i=0;i<path.points.length;i++){const p=path.points[i],a=path.points[Math.max(0,i-1)],b=path.points[Math.min(path.points.length-1,i+1)],dx=b[0]-a[0],dz=b[1]-a[1],l=Math.hypot(dx,dz)||1,x=p[0]-dz/l*(path.width/2+1.1)*side,z=p[1]+dx/l*(path.width/2+1.1)*side;if(garden(x,z))part.push([x,z]);else{if(part.length>1)yield* gardenRibbonSteps(part,1.2,hedge,.45);part=[];}}if(part.length>1)yield* gardenRibbonSteps(part,1.2,hedge,.45);}}
+  if(sliced)yield;
   // Tree spacing follows the observed dense northern/western planted borders.
   for(let z=-88;z<82;z+=11)for(let x=-2828;x<-2700;x+=11){if(eligible(x,z)&&garden(x,z)&&hash(x,z)>.51)tree(x,z,.9+hash(z,x)*.3);}
   for(const path of WUYI_PATHS)for(let i=1;i<path.points.length;i++){
@@ -1327,7 +1330,7 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
   for(const path of WUYI_PATHS){let lengthSoFar=0,nextLight=8;for(let i=1;i<path.points.length;i++){
    const a=path.points[i-1],b=path.points[i],dx=b[0]-a[0],dz=b[1]-a[1],len=Math.hypot(dx,dz);if(!len)continue;
    for(;nextLight<lengthSoFar+len;nextLight+=18){const t=(nextLight-lengthSoFar)/len,off=path.width/2+.8,x=a[0]+dx*t-dz/len*off,z=a[1]+dz*t+dx/len*off;
-    if(!eligible(x,z)||isUndergroundOpening(x,z)||inCentralCourt(x,z,2)||localBuildings.some(b=>inPolygon(x,z,b.polygon)))continue;
+    if(!eligible(x,z)||isUndergroundOpening(x,z)||inCentralCourt(x,z,2)||Math.hypot(x-wuyiStart.x,z-wuyiStart.z)<5.5||localBuildings.some(b=>inPolygon(x,z,b.polygon)))continue;
     const[lx,lz]=local(x,z),y=ground(entry,sample,lx,lz);environmentRows.push({id:`wuyi-path-light:${x}:${z}`,kind:'lamp',profile:'path-light',x,z,y,source:{state:'authored-estimate',basis:'existing path-distance lighting estimate',observedAt:null}});
    }lengthSoFar+=len;
   }}
@@ -1377,9 +1380,14 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
   const allowed=environmentRows.filter(r=>furniturePlacementAllowed(r)),excluded=environmentRows.filter(r=>!furniturePlacementAllowed(r));for(const r of allowed)if(r.kind==='lamp')lampPositions.push([r.x,r.z,entry.key]);
   const environment=environmentKit.build(entry,allowed,{heightAt:(x,z)=>sample(entry,x,z)});entry.wuyiEnvironment={version:2,objects:environment.objects,batches:environment.batches,excluded,exclusionRules:FURNITURE_EXCLUSIONS};if(!clockLighting)setTime(currentEnvironmentTime);
   applyWuyiShadowPolicy(group);
+  if(sliced)yield;
   batchWuyiStaticSubtree(courtGroup,{transparentMaterials:batchableTransparent});
+  if(sliced)yield;
   batchWuyiStaticSubtree(group,{transparentMaterials:batchableTransparent,skipSubtree:node=>node===courtGroup});
   return group;
+ }
+ function decorate(entry,data,sample){
+  return decorateSteps(entry,data,sample,{sliced:false}).next().value;
  }
  function subjectObjects(){return [...objects].filter(([id,roots])=>[...roots][0]?.userData.subjectBinding||WUYI.features[id]&&id!=='268748336').map(([id,roots])=>{const binding=[...roots][0]?.userData.subjectBinding;if(binding)return{...binding,roots};const points=WUYI.features[id].polygon.slice(0,-1),world={x:points.reduce((s,p)=>s+p[0],0)/points.length,z:points.reduce((s,p)=>s+p[1],0)/points.length};return{objectId:'osm:way/'+id,name:({'527545453':'长沙国金中心 T1','527545451':'长沙国金中心 T2'}[id]??WUYI.features[id].name),sourceKeys:['way/'+id],legacySubjectKeys:['osm:'+id],poiIds:[],representatives:[{id:'way/'+id,role:'representative',world,entranceVerified:false,source:{snapshot:'src/wuyi-data.mjs',method:'source polygon representative'}}],sources:[{url:'https://www.openstreetmap.org/way/'+id,snapshot:'src/wuyi-data.mjs',referencePeriod:WUYI.referencePeriod}],roots};});}
  function photoSubjects(camera,root,options){return visibleObjectSubjects(subjectObjects(),camera,root,options);}
@@ -1415,5 +1423,5 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
   glow.emissiveIntensity=THREE.MathUtils.lerp(.15,1.25,sample.glow.lamp);
  }
  function setLabelsVisible(visible){labelsVisible=visible;for(const root of [...[...objects.values()].flatMap(roots=>[...roots]),...siteRoots])root.traverse(o=>{if(o.userData.referenceLabel)o.visible=visible;});}
- return{surfaceOpenings:WUYI_SURFACE_OPENINGS,ensureLoaded:loadWuyiInteriorData,isInteriorLoaded:isWuyiInteriorLoaded,updateIndoorResidency,requestInteriorHydrate,releaseEntry,poolStats:()=>renderPool.stats(),environmentEvidence:()=>({...environmentKit.evidence(),sceneRoots:siteRoots.length,subjectRoots:[...objects.values()].reduce((n,roots)=>n+roots.size,0),sourceSubjects:objects.size,subjectOwners:[...objects].map(([sourceId,roots])=>({sourceId,instances:roots.size,owners:[...new Set([...roots].map(root=>root.userData.ownerKey))]})),lightSlots:lampPositions.length,pointLights:0,dynamicLighting:'world shared emitter pool'}),setLabelsVisible,detailBuilding,decorate,subjectObjects,photoSubjects,setTime,setLightingSample,setScreenBloom:facadeHalos.setScreenBloom,dispose,pavement,asphalt,buildings,WUYI};
+ return{surfaceOpenings:WUYI_SURFACE_OPENINGS,ensureLoaded:loadWuyiInteriorData,isInteriorLoaded:isWuyiInteriorLoaded,updateIndoorResidency,requestInteriorHydrate,releaseEntry,poolStats:()=>renderPool.stats(),environmentEvidence:()=>({...environmentKit.evidence(),sceneRoots:siteRoots.length,subjectRoots:[...objects.values()].reduce((n,roots)=>n+roots.size,0),sourceSubjects:objects.size,subjectOwners:[...objects].map(([sourceId,roots])=>({sourceId,instances:roots.size,owners:[...new Set([...roots].map(root=>root.userData.ownerKey))]})),lightSlots:lampPositions.length,pointLights:0,dynamicLighting:'world shared emitter pool'}),setLabelsVisible,detailBuilding,decorate,decorateSteps,subjectObjects,photoSubjects,setTime,setLightingSample,setScreenBloom:facadeHalos.setScreenBloom,dispose,pavement,asphalt,buildings,WUYI};
 }

@@ -83,15 +83,18 @@ function extractFloatSupports(p,indices,start,end,metadata,m,orientation,horizon
  }
 }
 
-export function createWalkSurfaceIndex(root,{fastWalkExtraction=true,compactWalkContacts=true}={}){
+export function* createWalkSurfaceIndexSteps(root,{fastWalkExtraction=true,compactWalkContacts=true,sliced=true}={}){
  root.updateWorldMatrix(true,true);
  const identity=Symbol('walking support'),surface=supportStore(identity,0),ground=supportStore(identity,1);
  const obstacles=[],contactGroups=new Map(),v=[new THREE.Vector3(),new THREE.Vector3(),new THREE.Vector3()],ab=new THREE.Vector3(),ac=new THREE.Vector3();
  const scratchNormal=new THREE.Vector3();
  const scratchPoints=new Float64Array(9);
  const vertexIds=[0,0,0];
- root.traverse(mesh=>{
-  const metadata=mesh.userData.walkSurface,solid=mesh.userData.walkSolid??(metadata?.solid?metadata:null);if(!metadata&&!solid)return;
+ const walkMeshes=[];
+ root.traverse(mesh=>{if(mesh.userData.walkSurface||mesh.userData.walkSolid)walkMeshes.push(mesh);});
+ for(let mi=0;mi<walkMeshes.length;mi++){
+  const mesh=walkMeshes[mi];
+  const metadata=mesh.userData.walkSurface,solid=mesh.userData.walkSolid??(metadata?.solid?metadata:null);if(!metadata&&!solid)continue;
   const p=mesh.geometry?.attributes.position,indices=mesh.geometry?.index;
   if(!p||mesh.isInstancedMesh)throw new TypeError('Unsupported walking geometry: '+(metadata??solid).id);
   let extrusion=null,bottom=null,bottomIds=null,columnPoints=null,profiled=false;
@@ -124,13 +127,14 @@ export function createWalkSurfaceIndex(root,{fastWalkExtraction=true,compactWalk
     }
    }
   }
-  if(!metadata&&!extrusion)return;
+  if(!metadata&&!extrusion)continue;
   const count=indices?.count??p.count,start=mesh.geometry.drawRange.start,end=Math.min(count,start+mesh.geometry.drawRange.count),orientation=Math.sign(mesh.matrixWorld.determinant());
   const matrix=mesh.matrixWorld.elements,horizontalGain=Math.max(Math.abs(matrix[0])+Math.abs(matrix[4])+Math.abs(matrix[8]),Math.abs(matrix[2])+Math.abs(matrix[6])+Math.abs(matrix[10])),quantized=(p.array??p.data?.array) instanceof Float32Array;
   if(fastWalkExtraction&&!extrusion&&metadata&&p.isBufferAttribute&&p.array instanceof Float32Array&&!p.normalized&&p.itemSize===3&&
    (!indices||indices.isBufferAttribute&&!indices.normalized&&!indices.isFloat16BufferAttribute&&indices.itemSize===1)){
    extractFloatSupports(p,indices,start,end,metadata,matrix,orientation,horizontalGain,metadata.footprintOnly?ground:surface,scratchPoints);
-   return;
+   if(sliced&&((mi&3)===3||(end-start)>768))yield;
+   continue;
   }
   const capRecords=[];
   const contactMetadata=metadata&&extrusion?.walkableCap?{...metadata,stepCap:metadata.public!==false,solidId:solid.id}:metadata;
@@ -188,11 +192,13 @@ export function createWalkSurfaceIndex(root,{fastWalkExtraction=true,compactWalk
    for(const record of capRecords)group.records.push(record);
    contactGroups.set(key,group);
   }
- });
+  if(sliced&&((mi&3)===3||(end-start)>768))yield;
+ }
  // One finished ground section may be authored as several affine meshes.
  // Share contact slopes only at their identical world-space edges/vertices
  // within an explicitly declared group, preserving unrelated floors and rails.
  for(const {records,shared} of contactGroups.values()){
+  if(sliced)yield;
   const contacts=new Map(),keys=points=>points.map(p=>p.map(n=>n.toFixed(7)).join(',')).sort().join('/');
   const vertexIds=new Map();
   const parent=records.map((_,i)=>i),find=i=>parent[i]===i?i:(parent[i]=find(parent[i]));
@@ -262,7 +268,10 @@ export function createWalkSurfaceIndex(root,{fastWalkExtraction=true,compactWalk
  const groundBounds=id=>ground.readBounds(id,true);
  const surfaceIds=new Uint32Array(surface.metadata.length);
  for(let id=0;id<surfaceIds.length;id++)surfaceIds[id]=id;
- let index=createPlanarIndex(surfaceIds,id=>surface.readBounds(id,true),{cellSize:8,packed:true}),groundIndex=createPlanarIndex(coarseGround,groundBounds,{cellSize:64,packed:true}),
+ if(sliced)yield;
+ let index=createPlanarIndex(surfaceIds,id=>surface.readBounds(id,true),{cellSize:8,packed:true});
+ if(sliced)yield;
+ let groundIndex=createPlanarIndex(coarseGround,groundBounds,{cellSize:64,packed:true}),
   fineGroundIndex=createPlanarIndex(fineGround,groundBounds,{cellSize:4,packed:true}),disposed=false;
  const queries=indices=>{
  const footprintPatches=(x,z,radius,referenceHeight,maxStep=.72,acceptSurface=()=>true)=>{
@@ -330,6 +339,10 @@ export function createWalkSurfaceIndex(root,{fastWalkExtraction=true,compactWalk
   evidence:()=>({triangles:surface.metadata.length,surfaces:new Set(surface.metadata.map(m=>m.id)).size,groundTriangles:ground.metadata.length,fineGroundTriangles:fineGround.length,solids:obstacles.length,cells:index?.evidence().cells??0,groundCells:groundIndex?.evidence().cells??0,fineGroundCells:fineGroundIndex?.evidence().cells??0,disposed}),
   dispose(){surface.clear();ground.clear();fineGround.length=0;coarseGround.length=0;obstacles.length=0;index=indices.surface=null;groundIndex=indices.ground=null;fineGroundIndex=indices.fine=null;disposed=true;}
  };
+}
+
+export function createWalkSurfaceIndex(root,options={}){
+ return createWalkSurfaceIndexSteps(root,{...options,sliced:false}).next().value;
 }
 
 // A clipped Float32 mesh may leave sub-millimetre seams between adjacent

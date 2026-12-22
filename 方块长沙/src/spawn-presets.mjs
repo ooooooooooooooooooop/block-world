@@ -61,6 +61,37 @@ export function resolveSpawnOrientation(presetOrId, baseView = null) {
   };
 }
 
+export function selectClearSpawnYaw(baseYaw, probeClearance, {
+  offsets = [0, 0.12, -0.12, 0.24, -0.24, 0.38, -0.38, 0.56, -0.56, 0.78, -0.78, 1.05, -1.05, Math.PI / 2, -Math.PI / 2, Math.PI],
+  minClearanceMeters = 5.0,
+} = {}) {
+  const startYaw = Number.isFinite(baseYaw) ? baseYaw : 0;
+  if (typeof probeClearance !== 'function') {
+    return { yaw: startYaw, rotated: false, offset: 0, centerHitDistance: Infinity, capsuleFirstHitDistance: Infinity, clear: true };
+  }
+  let best = null;
+  for (const offset of offsets) {
+    const yaw = startYaw + offset;
+    const probe = probeClearance(yaw) ?? {};
+    const centerHitDistance = Number.isFinite(probe.centerHitDistance) ? probe.centerHitDistance : Infinity;
+    const capsuleFirstHitDistance = Number.isFinite(probe.capsuleFirstHitDistance) ? probe.capsuleFirstHitDistance : Infinity;
+    const effective = Math.min(centerHitDistance, capsuleFirstHitDistance);
+    const candidate = {
+      yaw,
+      rotated: Math.abs(offset) > 1e-9,
+      offset,
+      centerHitDistance,
+      capsuleFirstHitDistance,
+      clear: effective >= minClearanceMeters,
+    };
+    if (candidate.clear) return candidate;
+    if (!best || effective > Math.min(best.centerHitDistance, best.capsuleFirstHitDistance)) {
+      best = candidate;
+    }
+  }
+  return best ?? { yaw: startYaw, rotated: false, offset: 0, centerHitDistance: 0, capsuleFirstHitDistance: 0, clear: false };
+}
+
 export function formatSpawnLabel(preset, locale = 'zh') {
   const language = /^en(?:-|$)/i.test(locale) ? 'en' : 'zh';
   return [preset.name[language], preset.vibe[language]].filter(Boolean).join(' · ');

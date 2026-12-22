@@ -10,10 +10,10 @@ export const VEHICLE_MODELS = {
 };
 
 export const VEHICLE_CRAFT_PALETTE = Object.freeze({
-  glass: 0x1d2e3d,
-  glassBand: 0x141d26,
+  glass: 0x2c4256,
+  glassBand: 0x222e3a,
   skyReflection: 0x8bb4ca,
-  rubber: 0x171a1f,
+  rubber: 0x282d34,
   trim: 0x262f37,
   chrome: 0xbac5cc,
   rimGunmetal: 0x45505a,

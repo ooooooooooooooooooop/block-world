@@ -184,6 +184,8 @@ const streetPlayControls=(...args)=>_gameHudMod?.streetPlayControls?.(...args)??
 const syncAudioControlElements=(...args)=>_gameHudMod?.syncAudioControlElements?.(...args);
 const taxiRideControls=(...args)=>_gameHudMod?.taxiRideControls?.(...args)??'';
 const updateFishingMeter=(...args)=>_gameHudMod?.updateFishingMeter?.(...args);
+const resolveDeliveryPrimaryInteract=(...args)=>_gameHudMod?.resolveDeliveryPrimaryInteract?.(...args)??null;
+const buildDeliveryTemporaryMapPlaces=(...args)=>_gameHudMod?.buildDeliveryTemporaryMapPlaces?.(...args)??[];
 const computeScaledLayout=(...args)=>_hudMotionA11yMod?.computeScaledLayout?.(...args)??{scale:1,width:0,height:0,hudMaxWidth:1000};
 const createHudMotion=(...args)=>_hudMotionA11yMod?.createHudMotion?.(...args)??{__stub:true,reduced:false,observe:()=>{},dispose:()=>{},trigger:()=>{},animateCounter:()=>{},pushToast:()=>{},dismissToast:()=>{},flush:()=>{}};
 const createLiveAnnouncer=(...args)=>_hudMotionA11yMod?.createLiveAnnouncer?.(...args)??{__stub:true,announce:()=>{},dispose:()=>{}};
@@ -192,6 +194,7 @@ const resolveMotionPreference=(...args)=>_hudMotionA11yMod?.resolveMotionPrefere
 const safeAreaInsets=(...args)=>_hudMotionA11yMod?.safeAreaInsets?.(...args)??{top:0,right:0,bottom:0,left:0};
 const housingSpec=(...args)=>_housingCatalogMod?.housingSpec?.(...args)??null;
 const getDeliveryRoute=(...args)=>_deliveryRoutesMod?.getDeliveryRoute?.(...args)??null;
+const quoteDeliveryRoute=(...args)=>_deliveryRoutesMod?.quoteDeliveryRoute?.(...args)??null;
 const applyNamedNpcChoice=(...args)=>_storyQuestsMod?.applyNamedNpcChoice?.(...args)??null;
 const getNamedNpcDialog=(...args)=>_storyQuestsMod?.getNamedNpcDialog?.(...args)??null;
 const namedNpcStoryKey=(...args)=>_storyQuestsMod?.namedNpcStoryKey?.(...args)??null;
@@ -271,6 +274,7 @@ async function ensureGameplayHud(){
       if(!hud&&_gameHudMod?.createGameHud){
         hud=createGameHud({world,pois,getRoute:()=>route,getTrail:()=>trail,getJourney:()=>journey,experience,onTrack:trackLookout,onPhoto:openPhotoById,onPostcard:openPostcardLightbox,narratives:poiNarratives,narrativesEn:poiNarrativesEn,audioGuides,audioGuidesV2,audioGuidesEn,pack6Art,onGuide:toggleAudioGuide,onVoiceClip:playNpcVoice,getGuideState:()=>audio?.guideState?.()??{id:null,status:'idle'},
           getDeliveryState:deliveryHudState,onDeliveryAction:deliveryAction,getRideChallenge:rideChallengeHudState,onRideChallengeAction:()=>handleAction('ride-leave'),
+          getNavigationFocus:()=>navigationFocus.snapshot(),
         });
         if(poiVisuals)hud.setGuideContent({narratives:poiNarratives,narrativesEn:poiNarrativesEn,audioGuidesV2,audioGuidesEn,poiVisuals});
         try{hudPresenter?.dispose?.();}catch{}
@@ -342,6 +346,139 @@ let restingBenchId=null,panelRevision=0,districtBoundaries=[],announcedDiscoveri
 let streetButtonsKey='',lastStreetHud=-Infinity;
 let economyUi,economyReady,economyDisposed=false;
 let scooterSession,deliveryFeedback,locatedDeliveryRouteId=null;
+const DELIVERY_COMPLETED_BANNER_TTL_MS=4000;
+let deliveryCompletedSeq=0,deliveryCompletedTimer=null;
+function monotonicNowMs(){return globalThis.performance?.now?.()??Date.now();}
+function clearDeliveryCompletedTimer(){
+  if(deliveryCompletedTimer!==null){clearTimeout(deliveryCompletedTimer);deliveryCompletedTimer=null;}
+}
+function recordDeliveryCompletedBanner({runId=null,routeId=null,reward}){
+  clearDeliveryCompletedTimer();
+  const eventId=`delivery-complete-${++deliveryCompletedSeq}`;
+  const createdAtMs=monotonicNowMs();
+  const completed=Object.freeze({
+    eventId,runId,routeId,reward,createdAtMs,
+    expiresAtMs:createdAtMs+DELIVERY_COMPLETED_BANNER_TTL_MS,
+  });
+  deliveryFeedback={completed};
+  deliveryCompletedTimer=setTimeout(()=>{
+    deliveryCompletedTimer=null;
+    expireDeliveryCompletedBanner(eventId);
+  },DELIVERY_COMPLETED_BANNER_TTL_MS);
+  return completed;
+}
+function expireDeliveryCompletedBanner(eventId){
+  const current=deliveryFeedback?.completed;
+  if(!current||current.eventId!==eventId)return false;
+  if(monotonicNowMs()<current.expiresAtMs)return false;
+  deliveryFeedback=undefined;
+  hud?.syncRideHud?.({...world?.getTravelState?.(),photoMode:!explorationVisible()});
+  return true;
+}
+function dismissDeliveryCompletedBanner(){
+  if(!deliveryFeedback?.completed)return false;
+  clearDeliveryCompletedTimer();
+  deliveryFeedback=undefined;
+  return true;
+}
+function syncDeliveryCompletedExpiry(){
+  const current=deliveryFeedback?.completed;
+  if(current&&Number.isFinite(current.expiresAtMs)&&monotonicNowMs()>=current.expiresAtMs){
+    clearDeliveryCompletedTimer();
+    deliveryFeedback=undefined;
+  }
+}
+const navigationFocus=(()=>{
+  let activeSource='none',deliverySuppressed=false,placeTarget=null,deliveryTarget=null,revision=0;
+  const snapshot=()=>{
+    const activeTarget=activeSource==='delivery'?deliveryTarget:activeSource==='place'?placeTarget:null;
+    return Object.freeze({
+      activeSource,deliverySuppressed,activeTarget,
+      backgroundDelivery:activeSource!=='delivery'&&deliveryTarget?deliveryTarget:null,
+      backgroundPlace:activeSource!=='place'&&placeTarget?placeTarget:null,
+      activeTargetCount:activeTarget?1:0,revision,
+    });
+  };
+  return {
+    selectPlace(target){
+      placeTarget=target?Object.freeze({...target,source:'place'}):null;
+      if(placeTarget){activeSource='place';if(deliveryTarget)deliverySuppressed=true;}
+      else if(activeSource==='place')activeSource='none';
+      revision+=1;return snapshot();
+    },
+    selectDelivery(target){
+      deliveryTarget=target?Object.freeze({...target,source:'delivery'}):null;
+      if(deliveryTarget){activeSource='delivery';deliverySuppressed=false;}
+      else{deliverySuppressed=false;if(activeSource==='delivery')activeSource='none';}
+      revision+=1;return snapshot();
+    },
+    clearPlace(){placeTarget=null;if(activeSource==='place')activeSource='none';revision+=1;return snapshot();},
+    clearDelivery(){deliveryTarget=null;deliverySuppressed=false;if(activeSource==='delivery')activeSource='none';revision+=1;return snapshot();},
+    resumeDelivery(){if(!deliveryTarget)return snapshot();activeSource='delivery';deliverySuppressed=false;revision+=1;return snapshot();},
+    snapshot,
+  };
+})();
+function suppressNonDeliveryRouteForDeliveryFocus(){
+  if(route&&!route.requestPoi?.deliveryTargetKind){
+    routePlanRequest++;planningPoi=null;route=null;pendingRoute=null;auto=false;
+    world?.setAutoWalk?.(false);world?.setRoute?.(null);
+    const card=$('route-card');if(card)card.hidden=true;
+    const btn=$('auto-walk');if(btn)btn.disabled=false;
+  }
+}
+let deliveryInteractQueue=null;
+const deliveryInteractLogs=[];
+function recordDeliveryInteractLog(entry){
+  deliveryInteractLogs.push(Object.freeze(entry));
+  if(deliveryInteractLogs.length>40)deliveryInteractLogs.splice(0,deliveryInteractLogs.length-40);
+  if(typeof window!=='undefined')window.__r11DeliveryInteractLog=deliveryInteractLogs;
+}
+function ensureDeliveryInteractQueue(){
+  if(deliveryInteractQueue)return deliveryInteractQueue;
+  if(typeof _gameHudMod?.createDeliveryPrimaryInteractQueue==='function'){
+    deliveryInteractQueue=_gameHudMod.createDeliveryPrimaryInteractQueue({
+      loadModule:()=>loadGameplayModules(),
+      resolveState:()=>({
+        delivery:deliveryHudState(),
+        position:world?.getTravelState?.()??world?.getState?.()??null,
+        locatedRouteId:locatedDeliveryRouteId,
+      }),
+      executeBegin:routeId=>deliveryAction('begin',routeId),
+      executeComplete:runId=>deliveryAction('complete',runId),
+      onFeedback:fb=>{
+        if(!fb?.text)return;
+        deliveryFeedback={notice:fb.text};
+        if(!economyDisposed&&!document.hidden)toast(fb.text);
+        hud?.syncRideHud?.({...world?.getTravelState?.(),photoMode:!explorationVisible()});
+      },
+      now:monotonicNowMs,
+    });
+  }
+  return deliveryInteractQueue;
+}
+function resolvePrimaryDeliveryInteractForCurrentFrame(){
+  const dState=deliveryHudState();
+  if(!dState)return null;
+  const position=world?.getTravelState?.()??world?.getState?.()??null;
+  if(typeof _gameHudMod?.resolveDeliveryPrimaryInteract==='function'){
+    return resolveDeliveryPrimaryInteract({
+      delivery:dState,position,locatedRouteId:locatedDeliveryRouteId,nowMs:monotonicNowMs(),
+    });
+  }
+  if(dState.run?.status==='active'&&dState.canComplete){
+    return {action:'complete',consume:true,loading:Boolean(dState.loading),runId:dState.run.runId,routeId:dState.run.routeId,locatedRouteId:null,distance:null,label:t('交货'),reason:'active-handoff-ready',atMs:monotonicNowMs()};
+  }
+  if(!dState.run&&locatedDeliveryRouteId){
+    const offer=dState.offers?.find(o=>o.routeId===locatedDeliveryRouteId);
+    if(offer?.pickupState==='ready')return {action:'begin',consume:true,loading:false,runId:null,routeId:locatedDeliveryRouteId,locatedRouteId:locatedDeliveryRouteId,distance:offer.pickupDistance??null,label:message`取货接单 · ${t(offer.name)}`,reason:'located-pickup-ready',atMs:monotonicNowMs()};
+    if(dState.loading&&offer&&Number.isFinite(offer.pickupDistance)&&offer.pickupDistance<=(offer.pickup?.radius??4)){
+      return {action:'begin-loading',consume:true,loading:true,runId:null,routeId:locatedDeliveryRouteId,locatedRouteId:locatedDeliveryRouteId,distance:offer.pickupDistance,label:message`正在准备取货 · ${t(offer.name)}`,reason:'located-pickup-loading-in-range',atMs:monotonicNowMs()};
+    }
+    return null;
+  }
+  const ready=!dState.run?dState.offers?.find(o=>o.pickupState==='ready'):null;
+  return ready?{action:'begin',consume:true,loading:false,runId:null,routeId:ready.routeId,locatedRouteId:null,distance:ready.pickupDistance??null,label:message`取货接单 · ${t(ready.name)}`,reason:'unlocated-nearest-ready',atMs:monotonicNowMs()}:null;
+}
 let phoneOS,phoneEconomy,renderPhoneModels,syncPhoneApps;
 let overlays,managedPanel,garageTransition,garageActivePurchase,lastHousingRefresh=0;
 let driverSession,driverOrders=[],driverLoading,driverError,driverSettling,driverRetryAt=0,driverPhoneRefresh;
@@ -1038,7 +1175,8 @@ async function bindEconomy(){
         }
         const reward=result.effects.find(effect=>effect.type==='reward-settled'&&effect.runId);
         if(reward){
-          deliveryFeedback={completed:{reward:reward.amount}};
+          recordDeliveryCompletedBanner({runId:reward.runId,routeId:reward.routeId??null,reward:reward.amount});
+          navigationFocus.clearDelivery();
           if(!document.hidden)toast('+'+formatCoins(reward.amount));
         }
       }else economyUi.render(undefined,{available:false,errorCode:result.code});
@@ -1748,6 +1886,7 @@ function bindSmartphone(listen){
   });
   listen(shell,'close',()=>{
     if(shell.open)return;
+    dismissDeliveryCompletedBanner();
     overlays?.close(shell.id);
     syncModalOverlay();
     phoneOS.collapse();
@@ -1788,6 +1927,7 @@ function bindSmartphone(listen){
   });
   listen($('phone-home-button'),'click',()=>{
     clearSharedRideMeterTimer();
+    dismissDeliveryCompletedBanner();
     phoneOS.goHome();
     phoneOS.setUnfolded(false);
     shell.removeAttribute('data-phone-split');
@@ -1806,6 +1946,7 @@ function bindSmartphone(listen){
   listen(shell,'phone-app-open',event=>{
     const {appId,content,closePhone}=event.detail;
     if(!Object.hasOwn(PHONE_APPS,appId))return;
+    dismissDeliveryCompletedBanner();
     const phoneStateBefore=phoneOS.getState();
     const inSplitView=Boolean(resolveSplitViewState(phoneStateBefore.phoneId,phoneStateBefore).splitView);
     if(appId==='map'&&!inSplitView){
@@ -2434,6 +2575,19 @@ function resetRealtimeClock() {
   hideTimeEasterEgg();
   syncClockControls();
 }
+function formatTimeDetailSummary(clock){
+  const hour=Number.isFinite(clock?.hour)?clock.hour:12;
+  const hhmm=formatClockHour(hour);
+  const phase=clock?.phase||({day:'白天',sunset:'黄昏',night:'夜晚'}[clock?.time]||'白天');
+  const weatherLabel={clear:'晴朗',cloudy:'多云',rain:'小雨'}[clock?.weather||currentWeather||'clear']||'晴朗';
+  const modeLabel=clock?.kind==='realtime'
+    ?localizedText({zh:'实时昼夜同步',en:'Realtime cycle'})
+    :localizedText({zh:'预设时刻',en:'Preset time'});
+  return localizedText({
+    zh:`当前时段：${hhmm} · ${phase} · ${weatherLabel}（${modeLabel}）`,
+    en:`Current period: ${hhmm} · ${t(phase)} · ${t(weatherLabel)} (${modeLabel})`,
+  });
+}
 function bindTimeEasterEgg() {
   const clockButton = $('world-time'), panel = $('time-easter-egg');
   let clicks = [];
@@ -2442,9 +2596,16 @@ function bindTimeEasterEgg() {
     const now = performance.now();
     clicks = clicks.filter(at => now - at <= 3000);
     clicks.push(now);
-    if (clicks.length < 5) return;
+    const clock = world.getClockState();
+    const detailText = formatTimeDetailSummary(clock);
+    if (clockButton.dataset) clockButton.dataset.timeDetail = detailText;
+    clockButton.title = detailText;
+    if (clicks.length < 5) {
+      toast(detailText);
+      return;
+    }
     clicks = [];
-    const {hour, time:mode} = world.getClockState();
+    const {hour, time:mode} = clock;
     panel.hidden = false;
     clockButton.setAttribute('aria-expanded','true');
     toast(TIME_EASTER_EGG_NOTICE);
@@ -3355,7 +3516,19 @@ let photoLookupRequest=0;
 
 
 
-function trackLookout(id){if(id&&!experience.get(id))return;journey.track(id);saveProgress();hud.update(world.getState());}
+function trackLookout(id){
+  if(id&&!experience.get(id))return;
+  journey.track(id);
+  if(id){
+    const place=experience.get(id);
+    navigationFocus.selectPlace({id,name:place?.name??id});
+  }else{
+    navigationFocus.clearPlace();
+  }
+  saveProgress();
+  hud.update(world.getState());
+  hud?.syncRideHud?.({...world?.getTravelState?.(),photoMode:!explorationVisible()});
+}
 let voiceUnsupportedNotified=false;
 function playNpcVoice(audioPath){
   if(!audio||!audioPath)return Promise.resolve(false);
@@ -3719,8 +3892,10 @@ let mapNearestOnly=false,mapNearestIds=null,mapCategoryFilter='all',lastMapRoute
 const streetLifeMapPlaces=Object.freeze(streetLifePlacesForMap(streetLifeCatalog,{fishMarketSpotId}));
 function getUnifiedMapPlaces(){
  const base=world?.getMapPlaces?.()??pois;
+ const deliveryTemp=buildDeliveryTemporaryMapPlaces(deliveryHudState());
+ if(typeof window!=='undefined')window.__blockChangshaDeliveryTargets=deliveryTemp;
  const out=[],seen=new Set();
- for(const p of [...base,...streetLifeMapPlaces]){
+ for(const p of [...deliveryTemp,...base,...streetLifeMapPlaces]){
   if(!p?.id||seen.has(p.id))continue;
   seen.add(p.id);
   out.push(p);
@@ -4418,8 +4593,10 @@ function hasItineraryRoute(){
 }
 function cancelRoute({renderSelection=true}={}){
   const hadItinerary=hasItineraryRoute();
+  const wasDeliveryRoute=Boolean(route?.requestPoi?.deliveryTargetKind);
   routePlanRequest++;planningPoi=null;route=null;pendingRoute=null;auto=false;
   world.setAutoWalk(false);world.setRoute(null);$('route-card').hidden=true;$('auto-walk').disabled=false;
+  if(!wasDeliveryRoute)navigationFocus.clearPlace();
   if(hadItinerary){journey.exploration.pause();updatePassport();}
   hud.update(world.getState());
   if(renderSelection&&selectedPoi&&visible('map-panel'))selectPoi(selectedPoi);
@@ -4556,6 +4733,11 @@ async function planRoute(p,{track=true,closePanel=true,walk=false,streetAnchor=f
     toast(reasonText);return result;
   }
     pendingRoute=null;route={...result,poiId:p.id,name:p.name,requestPoi:p,...(p.itineraryStopKey?{itineraryStopKey:p.itineraryStopKey}:{})};auto=false;world.setRoute(route);
+    if(p?.deliveryTargetKind){
+      navigationFocus.selectDelivery({kind:p.deliveryTargetKind,routeId:p.routeId??null,name:p.name});
+    }else{
+      navigationFocus.selectPlace({id:p.id,name:p.name});
+    }
     syncMapRouteBanner('');
     $('route-phase').textContent=t('步行前往');$('route-name').textContent=t(p.name);
     syncRouteLocale();
@@ -6244,6 +6426,22 @@ function updateInteractionHint(){
   if(!explorationVisible()){clearRest();hint.hidden=true;return;}
   const street=world.getStreetPlayState?.();
   if(street?.spot||street?.candidate||street?.seat||world.getVenueInteraction?.()){hint.hidden=true;return;}
+  const primaryDelivery=resolvePrimaryDeliveryInteractForCurrentFrame();
+  if(primaryDelivery?.consume&&primaryDelivery.label){
+    const message=primaryDelivery.label;
+    if(hint.dataset.message!==message||hint.dataset.touch!==String(isMobileDevice)){
+      hint.dataset.message=message;
+      hint.dataset.touch=String(isMobileDevice);
+      if(isMobileDevice){
+        hint.replaceChildren(`${t('点击互动')} ${message}`);
+      }else{
+        const key=document.createElement('kbd');key.textContent='E';
+        hint.replaceChildren(key,` ${message}`);
+      }
+    }
+    hint.hidden=false;
+    return;
+  }
   const npc=world.getInteractionCandidate(),candidate=npc?null:world.getPlaceInteractionCandidate();
   if(restingBenchId&&candidate?.place.id!==restingBenchId)clearRest();
   const action=npc?t('聊聊长沙'):{metro:t('查看出入口'),foyer:t('查看出入口'),guidepost:t('查看路牌'),bench:t('小憩'),memorial:t('阅读纪念铭牌'),'landmark-guide':candidate?.place.name}[candidate?.place.kind];
@@ -6316,7 +6514,10 @@ async function dealerPickup(){
 }
 
 function afterRideToggle(result){
-  if(result?.accepted){input?.clear();trail?.breakSegment();lastWalkPosition=null;}
+  if(result?.accepted){
+    dismissDeliveryCompletedBanner();
+    input?.clear();trail?.breakSegment();lastWalkPosition=null;
+  }
   syncBikeControls(world.getState().mobility);
   syncMotionActivity();
   if(result?.reason==='vehicle-unavailable')toast(t('请先在车库选用这辆车'));
@@ -6369,26 +6570,47 @@ function toggleRide(){
 
 function deliveryHudState(){
   if(!scooterSession||!explorationVisible()||graphicsPaused||appSuspended)return null;
+  syncDeliveryCompletedExpiry();
   const {run,available,canComplete,advancePending}=scooterSession.view();
   const position=world.getTravelState?.()??world.getState();
   const loading=Boolean(available&&!_deliveryMod);
   if(loading)loadGameplayModules();
   if(run?.status==='active')locatedDeliveryRouteId=null;
+  const pricingContext=economyPricingContext();
   const offers=available?DELIVERY_ROUTES.map(item=>{
     const pickupDistance=Number.isFinite(position?.x)&&Number.isFinite(position?.z)
       ?Math.hypot(position.x-item.pickup.x,position.z-item.pickup.z):null;
     const canPickup=_deliveryMod?Boolean(_deliveryMod.qualifyDeliveryPickup(item,position,'pickup-check')):false;
     const pickupState=loading?'loading':canPickup?'ready':'far';
-    return {...item,pickupDistance,canPickup,pickupState};
+    const quotedReward=quoteDeliveryRoute(item,{cargoTier:'single',pricingContext})?.reward??item.reward;
+    return {...item,quotedReward,pickupDistance,canPickup,pickupState};
   }).sort((a,b)=>(a.pickupDistance??Infinity)-(b.pickupDistance??Infinity)):[];
-  return {run,offers,loading,locatedRouteId:run?.status==='active'?null:locatedDeliveryRouteId,canComplete,advancePending,...deliveryFeedback};
+  const navSnap=navigationFocus.snapshot();
+  return {
+    run,offers,loading,
+    locatedRouteId:run?.status==='active'?null:locatedDeliveryRouteId,
+    canComplete,advancePending,
+    navigationSuppressed:navSnap.deliverySuppressed,
+    activeNavSource:navSnap.activeSource,
+    ...deliveryFeedback,
+  };
 }
 
 async function deliveryAction(action,value){
+  if(action==='resume-nav'){
+    navigationFocus.resumeDelivery();
+    suppressNonDeliveryRouteForDeliveryFocus();
+    hud?.update?.(world.getState());
+    hud?.syncRideHud?.({...world?.getTravelState?.(),photoMode:!explorationVisible()});
+    return {ok:true,action:'resume-nav'};
+  }
   if(action==='locate'){
     const route=getDeliveryRoute(value);
     if(!route)return economyResult(economyCodes.UNKNOWN_DELIVERY_ROUTE);
+    dismissDeliveryCompletedBanner();
     locatedDeliveryRouteId=route.routeId;
+    navigationFocus.selectDelivery({kind:'pickup',routeId:route.routeId,name:route.name});
+    suppressNonDeliveryRouteForDeliveryFocus();
     const position=world.getTravelState?.()??world.getState();
     const dist=Number.isFinite(position?.x)&&Number.isFinite(position?.z)
       ?Math.round(Math.hypot(position.x-route.pickup.x,position.z-route.pickup.z)):null;
@@ -6397,26 +6619,58 @@ async function deliveryAction(action,value){
       :message`已定位${t(route.name)}取货点，抵达后可接单。`;
     deliveryFeedback={notice};
     if(!economyDisposed&&!document.hidden)toast(notice);
+    hud?.update?.(world.getState());
     hud?.syncRideHud?.({...position,photoMode:!explorationVisible()});
+    if(route.pickup&&Number.isFinite(route.pickup.x)&&Number.isFinite(route.pickup.z)){
+      void planRoute({
+        id:'delivery-pickup:'+route.routeId,
+        name:route.name+'取货点',
+        world:{x:route.pickup.x,z:route.pickup.z},
+        interactionRadius:Math.max(4,Number(route.pickup.radius)||4),
+        streetAnchor:true,
+        deliveryTargetKind:'pickup',
+        routeId:route.routeId,
+      },{track:false,closePanel:false,streetAnchor:true});
+    }
     return {ok:true,action:'locate',routeId:route.routeId};
   }
   if(action==='clear-locate'){
     locatedDeliveryRouteId=null;
+    deliveryInteractQueue?.cancelPending?.();
+    if(scooterSession?.view()?.run?.status!=='active')navigationFocus.clearDelivery();
     deliveryFeedback=undefined;
+    hud?.update?.(world.getState());
     hud?.syncRideHud?.({...world?.getTravelState?.(),photoMode:!explorationVisible()});
     return {ok:true,action:'clear-locate'};
   }
+  if(action==='begin'||action==='cancel')dismissDeliveryCompletedBanner();
   const command=action==='complete'?'delivery-action':`delivery-${action}`;
   const result=await handleAction(command,value);
   if(result?.ok){
     if(action==='begin'){
       locatedDeliveryRouteId=null;
       const route=getDeliveryRoute(value);
+      navigationFocus.selectDelivery({kind:'active',routeId:value,name:route?.name??value});
+      suppressNonDeliveryRouteForDeliveryFocus();
       const notice=route?message`已接单：${t(route.name)}，按指引前往配送。`:t('已接单，按指引前往配送。');
       deliveryFeedback={notice};
       if(!economyDisposed&&!document.hidden)toast(notice);
+      const handoff=route?.checkpoints?.[route.checkpoints.length-1];
+      if(handoff&&Number.isFinite(handoff.x)&&Number.isFinite(handoff.z)){
+        void planRoute({
+          id:'delivery-handoff:'+route.routeId,
+          name:route.name+'送达点',
+          world:{x:handoff.x,z:handoff.z},
+          interactionRadius:Math.max(4,Number(handoff.radius)||4),
+          streetAnchor:true,
+          deliveryTargetKind:'active',
+          routeId:route.routeId,
+        },{track:false,closePanel:false,streetAnchor:true});
+      }
     }else if(action==='cancel'){
       locatedDeliveryRouteId=null;
+      deliveryInteractQueue?.cancelPending?.();
+      navigationFocus.clearDelivery();
       deliveryFeedback={notice:t('已取消当前配送单。')};
     }else if(action!=='complete'&&result.effects?.every(effect=>effect.type!=='reward-settled')){
       deliveryFeedback=undefined;
@@ -6429,6 +6683,7 @@ async function deliveryAction(action,value){
     deliveryFeedback={notice};
     if(!economyDisposed&&!document.hidden)toast(notice);
   }
+  hud?.update?.(world.getState());
   hud?.syncRideHud?.({...world?.getTravelState?.(),photoMode:!explorationVisible()});
   return result;
 }
@@ -6484,19 +6739,50 @@ function triggerNearbyRecovery({closeOrigin=null,statusEl=null}={}){
 }
 
 function tryPrimaryDeliveryInteract(){
-  const dState=deliveryHudState();
-  if(!dState)return false;
-  if(dState.run?.status==='active'&&dState.canComplete){
-    void deliveryAction('complete',dState.run.runId);
+  const queue=ensureDeliveryInteractQueue();
+  if(queue){
+    const res=queue.trigger();
+    const latest=queue.getLogs().at(-1);
+    if(latest)recordDeliveryInteractLog(latest);
+    return Boolean(res?.consumed);
+  }
+  const resolved=resolvePrimaryDeliveryInteractForCurrentFrame();
+  if(!resolved?.consume){
+    recordDeliveryInteractLog({
+      loading:Boolean(!_deliveryMod),runId:scooterSession?.view?.()?.run?.runId??null,
+      routeId:null,locatedRouteId:locatedDeliveryRouteId,distance:null,
+      action:'pass-through',reason:'no-eligible-delivery-interact',atMs:monotonicNowMs(),
+    });
+    return false;
+  }
+  recordDeliveryInteractLog(resolved);
+  if(resolved.action==='complete'){
+    void deliveryAction('complete',resolved.runId);
     return true;
   }
-  if(!dState.run&&Array.isArray(dState.offers)&&dState.offers.length){
-    const ready=dState.offers.find(o=>o.pickupState==='ready'&&o.routeId===locatedDeliveryRouteId)
-      ??dState.offers.find(o=>o.pickupState==='ready');
-    if(ready){
-      void deliveryAction('begin',ready.routeId);
-      return true;
-    }
+  if(resolved.action==='begin'){
+    void deliveryAction('begin',resolved.routeId);
+    return true;
+  }
+  if(resolved.action==='begin-loading'){
+    const targetRouteId=resolved.routeId;
+    const notice=t('配送模块加载中，就绪后自动确认取货…');
+    deliveryFeedback={notice};
+    if(!economyDisposed&&!document.hidden)toast(notice);
+    void loadGameplayModules().then(()=>{
+      const recheck=resolvePrimaryDeliveryInteractForCurrentFrame();
+      if(recheck?.action==='begin'&&recheck.routeId===targetRouteId){
+        recordDeliveryInteractLog({...recheck,reason:'post-load-reverified-begin'});
+        void deliveryAction('begin',targetRouteId);
+      }else{
+        recordDeliveryInteractLog({
+          loading:Boolean(!_deliveryMod),runId:scooterSession?.view?.()?.run?.runId??null,
+          routeId:targetRouteId,locatedRouteId:locatedDeliveryRouteId,distance:recheck?.distance??null,
+          action:'begin-aborted',reason:'post-load-out-of-range-or-unready',atMs:monotonicNowMs(),
+        });
+      }
+    });
+    return true;
   }
   return false;
 }
@@ -6505,6 +6791,7 @@ function handleAction(action,value){
   if(action==='back'){
     if(visible('confirm-dialog')){settleConfirmDialog(false);return;}
     if(visible('postcard-lightbox')){closePostcardLightbox();return;}
+    if($('smartphone-shell')?.open){$('smartphone-shell').close();return;}
     if(session.panel){dismissPanel();return;}
     if($('tools-menu')?.open){closeToolsMenu();$('tools-menu-toggle').focus();return;}
     if(currentCompletion){dismissCompletion();return;}
@@ -6554,7 +6841,10 @@ function handleAction(action,value){
     if(tryPrimaryDeliveryInteract())return;
     if(world.getVenueInteraction?.()&&streetAction('interact'))return;
     const status=taxiSession?.snapshot().status;
-    if(status==='boarding'&&activityAllowed('board',false)&&taxiAction('taxi-board'))return;
+    if(status==='boarding'&&activityAllowed('board',false)&&taxiAction('taxi-board')){
+      dismissDeliveryCompletedBanner();
+      return;
+    }
     if(taxiPassenger&&taxiAction('taxi-exit'))return;
   }
   if(taxiPassenger)return;

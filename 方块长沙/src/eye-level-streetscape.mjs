@@ -743,7 +743,7 @@ function furniture(kind, box) {
   }
 }
 
-export function addEyeLevelStreetscape(entry, {accents, heightAt, surfaceAt, reserved, clear, openings, greenAreas=[]}) {
+export function* addEyeLevelStreetscapeSteps(entry, {accents, heightAt, surfaceAt, reserved, clear, openings, greenAreas=[]}, {sliced = true} = {}) {
   const props = [], signals = [];
   if (!heightAt || !entry.terrain) return {props, signals};
   const roads = (entry.roads ?? []).filter(r => r.points.length >= 2);
@@ -869,7 +869,9 @@ export function addEyeLevelStreetscape(entry, {accents, heightAt, surfaceAt, res
           return height!=null?{id:f.id,polygon:r.polygon,height,baseY:f.y,maxY}:null;
         }).filter(Boolean));
     });
+  let bldgWork = 0;
   for (const building of historic.length ? [...heritageBuildings,...entry.buildings ?? []] : []) {
+    if (sliced && ++bldgWork >= 4) { bldgWork = 0; yield; }
     if (building.noStreetscape || !(building.height >= 4.3) || building.polygon.length < 3) continue;
     for (const wall of sourceFacadeWalls([building.polygon])) {
       const {a,b,tx,tz,nx,nz,length} = wall;
@@ -932,6 +934,7 @@ export function addEyeLevelStreetscape(entry, {accents, heightAt, surfaceAt, res
   }
   const seenJunctions = [];
   for (const road of major) {
+    if (sliced) yield;
     road.nativeNodeIds?.forEach((id,i) => {
       const junction = junctions.get(id), p=road.points[i];
       if (signals.length>=24 || !junction || !p || !inside(p.x,p.z,.05) ||
@@ -1001,14 +1004,17 @@ export function addEyeLevelStreetscape(entry, {accents, heightAt, surfaceAt, res
   const localKinds=[streetKinds[1],streetKinds[5],streetKinds[2],streetKinds[4],['streetlamp',.32,.78]];
   const cellCounts=new Map();
   for (const road of [...major,...neighborhood]) {
+    if (sliced) yield;
     const isMajor=arterial.test(road.kind), isWalk=pedestrian.test(road.kind);
     const bands=(road.crossSection?.bands ?? []).filter(b=>b.role==='sidewalk');
     const municipalLamp=road.kind==='trunk'||road.kind==='primary'?'streetlamp-primary':'streetlamp-secondary';
     const kinds=isMajor?streetKinds:isWalk?walkKinds:localKinds;
     const spacing=isMajor?17:28;
     let roadCount=0;
+    let segWork=0;
     for (const s of partsOf(road)) {
       if(roadCount>=18)break;
+      if(sliced && ++segWork >= 4){segWork=0;yield;}
       const first=6+Math.max(0,Math.ceil((s.station-6)/spacing))*spacing-s.station;
       const start=s.length>=5 && s.length<spacing && first>=s.length-2?s.length/2:Math.max(2.5,first);
       for (let t=start;t<s.length-2&&roadCount<18;t+=spacing) {
@@ -1056,6 +1062,7 @@ export function addEyeLevelStreetscape(entry, {accents, heightAt, surfaceAt, res
   const green=greenAreas.filter(a=>usableGreen.test(a.kind));
   let plazaCount=0;
   for(const area of publicAreas){
+    if(sliced)yield;
     if(!area.polygon || plazaCount>=12)continue;
     for(const {a,tx,tz,nx,nz,length} of sourceFacadeWalls([area.polygon])){
       for(let t=3;t<length-2&&plazaCount<12;t+=23){
@@ -1081,9 +1088,11 @@ export function addEyeLevelStreetscape(entry, {accents, heightAt, surfaceAt, res
       .reduce((sum,b,i)=>sum+Math.hypot(b[0]-line[i][0],b[1]-line[i][1]),0)})) : []);
   const shoreSpacing=Math.max(3.4,shores.reduce((sum,s)=>sum+s.length,0)/190);
   for(const {water,line} of shores){
+      if(sliced)yield;
       let station=0, next=1.6;
       const spacing=shoreSpacing;
       for(let i=1;i<line.length;i++){
+        if(sliced&&(i&7)===7)yield;
         const a=line[i-1], b=line[i], length=Math.hypot(b[0]-a[0],b[1]-a[1]);
         if(length<.01)continue;
         const tx=(b[0]-a[0])/length,tz=(b[1]-a[1])/length;
@@ -1119,17 +1128,20 @@ export function addEyeLevelStreetscape(entry, {accents, heightAt, surfaceAt, res
         station+=length;
       }
   }
+  if (sliced) yield;
   const microOptions = { heightAt, surfaceAt, reserved, clear, openings, existing: props };
   const bollards = computeHistoricBollardSites(entry, { ...microOptions, maxCount: 24 });
   for (const b of bollards) {
     furniture(b.kind, boxFrame(b.x, b.y, b.z, b.tx, b.tz, b.nx, b.nz));
     props.push({ ...b, ground: true });
   }
+  if (sliced) yield;
   const drainageGrates = computeDrainageGrateSites(entry, { ...microOptions, existing: props, maxCount: 28 });
   for (const g of drainageGrates) {
     furniture(g.kind, boxFrame(g.x, g.y, g.z, g.tx, g.tz, g.nx, g.nz));
     props.push({ ...g, ground: true });
   }
+  if (sliced) yield;
   const shelters = props.filter(p => p.kind === 'shelter');
   const busBayCurbMarks = computeBusBayCurbMarks(entry, { ...microOptions, shelters, existing: props, maxCount: 32 });
   for (const m of busBayCurbMarks) {
@@ -1140,4 +1152,8 @@ export function addEyeLevelStreetscape(entry, {accents, heightAt, surfaceAt, res
 
   accents.push(...batches);
   return { props, signals, details: { bollards, drainageGrates, busBayCurbMarks } };
+}
+
+export function addEyeLevelStreetscape(entry, options) {
+  return addEyeLevelStreetscapeSteps(entry, options, { sliced: false }).next().value;
 }

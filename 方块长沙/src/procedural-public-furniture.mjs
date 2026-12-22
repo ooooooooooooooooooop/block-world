@@ -321,8 +321,8 @@ const models={
  lamp:[prototype('lamp')]
 };
 
-export function generatePublicFurniture(entry,{landuse=[],decorations=[],curated=[],heightAt,roadHeightAt,
- reserved=()=>false,buildingBlocked=()=>false,sweepBlocked=()=>false}){
+export function* generatePublicFurnitureSteps(entry,{landuse=[],decorations=[],curated=[],heightAt,roadHeightAt,
+ reserved=()=>false,buildingBlocked=()=>false,sweepBlocked=()=>false},{sliced=true}={}){
  const began=performance.now(),objects=[],rejected={},counts={bench:0,railing:0,lamp:0};
  const diagnostics={rule:RULE,roads:0,stations:0,qualified:0,counts,rejected};
  const reject=reason=>{rejected[reason]=(rejected[reason]??0)+1;};
@@ -390,7 +390,10 @@ export function generatePublicFurniture(entry,{landuse=[],decorations=[],curated
   }
  }
  for(const road of contextualRoads){
+  if(sliced)yield;
+  let stationWork=0;
   for(const station of furnitureStations(road)){
+   if(sliced&&++stationWork>=4){stationWork=0;yield;}
    diagnostics.stations++;
    if(!interior(station.x,station.z,SETBACK-4))continue;
    if(KINDS.every(k=>counts[k]===CAPS[k]))return finish();
@@ -504,14 +507,23 @@ export function generatePublicFurniture(entry,{landuse=[],decorations=[],curated
  return finish();
 }
 
-export function buildPublicFurniture(entry,kit,curated,options){
- const {objects,diagnostics}=generatePublicFurniture(entry,{...options,curated});
+export function generatePublicFurniture(entry,options){
+ return generatePublicFurnitureSteps(entry,options,{sliced:false}).next().value;
+}
+
+export function* buildPublicFurnitureSteps(entry,kit,curated,options,{sliced=true}={}){
+ const {objects,diagnostics}=yield* generatePublicFurnitureSteps(entry,{...options,curated},{sliced});
  if(!curated.length&&!objects.length)return {objects:[],batches:[],interactiveAuthored:[],diagnostics};
+ if(sliced)yield;
  const built=kit.build(entry,[...curated,...objects],{castShadow:false});
  const rendered=new Set(built.root.children.flatMap(m=>m.userData.instanceOwners??[]));
  const colliders=new Set(entry.furniture.map(c=>c.environmentId));
  const interactiveAuthored=built.objects.filter(o=>o.interactiveAuthored===true&&rendered.has(o.id)&&colliders.has(o.id));
  return {...built,interactiveAuthored,diagnostics};
+}
+
+export function buildPublicFurniture(entry,kit,curated,options){
+ return buildPublicFurnitureSteps(entry,kit,curated,options,{sliced:false}).next().value;
 }
 
 function objectFootprintBox(object){

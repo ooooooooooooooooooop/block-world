@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import {conformGroundGeometry,horizontalSurfaceUV} from './city-surfaces.mjs';
+import {conformGroundGeometry,conformGroundGeometrySteps,horizontalSurfaceUV} from './city-surfaces.mjs';
 import {ROAD_SECTION_DEFAULTS} from './road-sections.mjs';
 import {walkSurface} from './walk-spaces.mjs';
 import {regionContains,regionShape} from './surface-openings.mjs';
@@ -30,6 +30,16 @@ export const publicAreaContains=(areas,x,z)=>areas.some(area=>regionContains(are
 export function publicAreaStandingHeight(areaSurface,roadSurface,referenceHeight){
  if(areaSurface?.kind==='native-public-area'&&roadSurface?.elevationMode==='elevated'&&Number.isFinite(referenceHeight)&&Number.isFinite(roadSurface.y)&&Math.abs(roadSurface.y-referenceHeight)<Math.abs(areaSurface.y-referenceHeight))return roadSurface.y;
  return areaSurface?.y??null;
+}
+
+export function* createPublicAreaMeshSteps(area,entry,material,sampleGround,carveSteps,{sliced=true}={}){
+ let geometry=new THREE.ShapeGeometry(regionShape(area,entry));geometry.rotateX(-Math.PI/2);
+ geometry=yield* conformGroundGeometrySteps(geometry,entry,sampleGround,ROAD_SECTION_DEFAULTS.surfaceY,{sliced});
+ geometry=yield* carveSteps(geometry,entry);
+ geometry=horizontalSurfaceUV(geometry,entry,material.map?.userData.repeatMetres??2);
+ const mesh=new THREE.Mesh(geometry,material);mesh.receiveShadow=true;
+ walkSurface(mesh,{id:entry.key+'-public-area-'+area.id,priority:3,defaultPriority:3,kind:'native-public-area',public:true,sourceKey:area.sourceKey});
+ return mesh;
 }
 
 export function createPublicAreaMesh(area,entry,material,sampleGround,carve){

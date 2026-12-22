@@ -529,16 +529,21 @@ export function createCityLighting(scene, sun, { renderer, materials, cascades, 
         // Compensate zero-sunlight dawn/dusk transitions (e.g. 05:00-05:30) so road/clothing stay readable.
         const twilightLowKey = continuous && keyScale < 0.35 ? (1 - keyScale / 0.35) : 0;
         const twilightHemiBoost = twilightLowKey * 0.22;
+        // Modest daytime hemisphere/fill lift keeps shaded characters and dark outfits readable without blowing out white highlights.
+        const dayHemiLift = 0.12;
+        const dayFillLift = 0.04;
         hemi.color.lerp(routeBScratchColorA.setHex(dayCfg.skyLight), dayW * 0.55);
-        hemi.groundColor.lerp(routeBScratchColorB.setHex(dayCfg.groundLight), dayW * 0.65);
+        routeBScratchColorB.setHex(dayCfg.groundLight).lerp(routeBScratchColorC.setHex(0x9eb2c4), 0.22);
+        hemi.groundColor.lerp(routeBScratchColorB, dayW * 0.75);
         if (twilightLowKey > 0.001) {
           hemi.groundColor.lerp(routeBScratchColorB.setHex(0x535b6e), dayW * twilightLowKey * 0.32);
         }
-        hemi.intensity = THREE.MathUtils.lerp(hemi.intensity, (dayCfg.hemi + twilightHemiBoost) * rainScale, dayW);
+        hemi.intensity = THREE.MathUtils.lerp(hemi.intensity, (dayCfg.hemi + dayHemiLift + twilightHemiBoost) * rainScale, dayW);
         fill.color.lerp(routeBScratchColorC.setHex(0xd6e8ff), dayW * 0.7);
-        fill.intensity = THREE.MathUtils.lerp(fill.intensity, (dayCfg.fill + twilightLowKey * 0.04) * rainScale, dayW);
-        sun.intensity = THREE.MathUtils.lerp(sun.intensity, weather === 'rain' ? p.key : dayCfg.key * (weather === 'mist' ? 0.82 : 1.0) * (continuous ? keyScale : 1), dayW * 0.65);
-        renderer.toneMappingExposure = THREE.MathUtils.lerp(renderer.toneMappingExposure, dayCfg.exposure, dayW);
+        fill.intensity = THREE.MathUtils.lerp(fill.intensity, (dayCfg.fill + dayFillLift + twilightLowKey * 0.04) * rainScale, dayW);
+        const dayKeyTarget = weather === 'rain' ? p.key : dayCfg.key * 0.96 * (weather === 'mist' ? 0.82 : 1.0) * (continuous ? keyScale : 1);
+        sun.intensity = THREE.MathUtils.lerp(sun.intensity, dayKeyTarget, dayW * 0.65);
+        renderer.toneMappingExposure = THREE.MathUtils.lerp(renderer.toneMappingExposure, dayCfg.exposure * 0.985, dayW);
       }
       if (nightW > 0.001) {
         const tier = activeArtProfile.qualityTier === 'ultra' ? 'high' : (activeArtProfile.qualityTier || 'high');

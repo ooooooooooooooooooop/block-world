@@ -62,6 +62,25 @@ export function presetFacadeGlow(mode) {
   return points.find(([hour]) => hour === PRESET_HOURS[mode]).at(-1);
 }
 
+/**
+ * Independent time-of-day display phase label, decoupled from lighting
+ * interpolation control points so late-morning hours (e.g. 11:59) never
+ * display "清晨" while preserving identical sky/sun interpolation.
+ */
+export function resolveTimeOfDayPhase(value) {
+  const hour = wrapHour(value);
+  if (hour < 5) return '深夜';
+  if (hour < 6.5) return '黎明';
+  if (hour < 9) return '清晨';
+  if (hour < 12) return '上午';
+  if (hour < 14) return '正午';
+  if (hour < 17.5) return '下午';
+  if (hour < 19) return '黄昏';
+  if (hour < 20.5) return '蓝调时分';
+  if (hour < 22.5) return '夜晚';
+  return '深夜';
+}
+
 const blend = THREE.MathUtils.lerp;
 const pmremMode = palette => palette === 'morning' ? 'day' : palette;
 const color = (a, b, weight) => new THREE.Color(a).lerp(new THREE.Color(b), weight);
@@ -75,9 +94,9 @@ export function sampleTimeOfDay(value, weather, resolveLighting) {
   const hour = wrapHour(value);
   const ringHour = hour < points[0][0] ? hour + 24 : hour;
   const end = points.findIndex(point => point[0] > ringHour);
-  const [from, rawPhase, a, azA, elA, keyA, glowA] = points[end - 1];
+  const [from, , a, azA, elA, keyA, glowA] = points[end - 1];
   const [to, , b, azB, elB, keyB, glowB] = points[end];
-  const phase = hour >= 14 && hour < 17.5 ? '下午' : rawPhase;
+  const phase = resolveTimeOfDayPhase(hour);
   const s = smooth((ringHour - from) / (to - from));
   const x = resolveLighting(a, weather), y = resolveLighting(b, weather);
   const palette = {};

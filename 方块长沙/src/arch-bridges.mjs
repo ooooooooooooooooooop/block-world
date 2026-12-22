@@ -51,7 +51,7 @@ function ribbon(rows,entry,depth){
 }
 // Every member is a vertical profiled solid, sharing its exact visible mesh
 // with the existing physical index, as in the Han bridge assembly.
-export function createArchBridgeParts(road,entry,c,{groundAt}){
+export function* createArchBridgePartsSteps(road,entry,c,{groundAt},{sliced=true}={}){
  if(typeof groundAt!=='function'||!road?.bridge||String(road.id)!==c.hostRoad||road.points?.length!==road.stations?.length||road.frames?.length!==road.points?.length||!road.stations?.every((s,i)=>Number.isFinite(s)&&(!i||s>=road.stations[i-1])))throw new RangeError('Invalid arch source binding');
  const layout=archBridgeLayout(road.sourceLength,c),parts=[],reflectionSegments=[];
  const deckDepth=roadBridgeSection(road,{role:'carriageway'})?.depth;
@@ -89,11 +89,13 @@ export function createArchBridgeParts(road,entry,c,{groundAt}){
   flush();
  };
  for(const span of layout.spans){
+   if(sliced)yield;
    const length=span.end-span.start,n=Math.ceil(length/c.sampleMetres),ss=Array.from({length:n+1},(_,i)=>i===n?span.end:span.start+length*i/n);
    if(taper)for(const s of [taperStart,taperStart+taper.length])if(s>span.start&&s<span.end&&!ss.some(n=>Math.abs(n-s)<1e-6))ss.splice(ss.findIndex(n=>n>s),0,s);
   const leftRise=layout.springDrops[span.index],rightRise=layout.springDrops[span.index+1];
    const ribY=s=>{const p=sourceBridgeStation(road,s),t=(s-span.start)/length;return p?p.y+ROAD_SECTION_DEFAULTS.surfaceY-deckDepth-c.crownDrop-(leftRise+(rightRise-leftRise)*t)*(1-catenaryOrdinate(t,c.coefficient)):NaN;};
   for(const [r,offset] of c.ribOffsets.entries()){
+   if(sliced)yield;
    strip('span-'+span.index+':rib-'+r,'arch-rib',ss,offset,c.ribWidth,c.ribDepth,ribY,{span:span.index,rib:r});
    // Open spandrels: small secondary arches follow the lower arch envelope;
    // their springings share columns with it, leaving real visible openings.
@@ -114,6 +116,7 @@ export function createArchBridgeParts(road,entry,c,{groundAt}){
   // Shallow transverse vaults between longitudinal ribs give the concrete
   // body its second curvature. Vault rise/thickness are labelled estimates.
   for(let r=1;r<c.ribOffsets.length;r++)for(let k=0;k<6;k++){
+   if(sliced&&k===0)yield;
    const a=c.ribOffsets[r-1],b=c.ribOffsets[r],u=k/6,v=(k+1)/6,offset=a+(b-a)*(u+v)/2;
    let rows=[],run=0;const flush=()=>{if(rows.length>1)add('span-'+span.index+':vault-'+r+'-'+k+'-'+run++,'arch-vault',rows,.16,{span:span.index});rows=[];};
    for(let j=1;j<ss.length;j++){
@@ -147,6 +150,9 @@ export function createArchBridgeParts(road,entry,c,{groundAt}){
   }
  }
  return{parts,layout,reflectionSegments};
+}
+export function createArchBridgeParts(road,entry,c,options){
+ return createArchBridgePartsSteps(road,entry,c,options,{sliced:false}).next().value;
 }
 export const ARCH_RIB_GLOW=Object.freeze({day:0,sunset:.18,night:.55});
 
@@ -224,7 +230,7 @@ export function resolveArchBridgeNightProgram(c){
  return resolveBridgeNightProgram(c);
 }
 
-export function assembleArchBridges(entry,configurations,{groundAt,material,archRibMaterial=material,deckRailMaterial=null,hour,weather}={}){
+export function* assembleArchBridgesSteps(entry,configurations,{groundAt,material,archRibMaterial=material,deckRailMaterial=null,hour,weather}={}, {sliced=true}={}){
  const evidence=[];
  let resolvedDeckRailMaterial=deckRailMaterial&&deckRailMaterial!==material?deckRailMaterial:null;
  if(!resolvedDeckRailMaterial&&hour!==undefined&&archRibMaterial!==material&&typeof material?.clone==='function'){
@@ -236,7 +242,8 @@ export function assembleArchBridges(entry,configurations,{groundAt,material,arch
  const nightAccent=hour===undefined?null:applyArchBridgeNightAccent({archRibMaterial:archRibMaterial!==material?archRibMaterial:null,deckRailMaterial:resolvedDeckRailMaterial},{hour,weather});
  for(const c of configurations){
   const road=entry.roads.find(r=>String(r.id)===c.hostRoad&&r.bridge);if(!road)continue;
-  const {parts,layout,reflectionSegments}=createArchBridgeParts(road,entry,c,{groundAt});
+  const {parts,layout,reflectionSegments}=yield* createArchBridgePartsSteps(road,entry,c,{groundAt},{sliced});
+  if(sliced)yield;
   if(archRibMaterial!==material)(entry.archReflectionSegments??=[]).push(...reflectionSegments);
   const ribs=parts.filter(p=>p.kind==='arch-rib');
   const loadedSpans=[...new Set(ribs.map(p=>p.span))];
@@ -250,4 +257,8 @@ export function assembleArchBridges(entry,configurations,{groundAt,material,arch
  if(resolvedDeckRailMaterial)entry.archBridgeDeckRailMaterial=resolvedDeckRailMaterial;
  if(nightAccent&&archRibMaterial!==material)entry.archBridgeNightAccent=nightAccent;
  entry.surfaceEvidence??=[];entry.surfaceEvidence.push(...evidence);return evidence;
+}
+
+export function assembleArchBridges(entry,configurations,options={}){
+ return assembleArchBridgesSteps(entry,configurations,options,{sliced:false}).next().value;
 }
