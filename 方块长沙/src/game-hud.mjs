@@ -288,6 +288,39 @@ export function taxiRideControls(ride){
     buttons:ride.pullingOver?[]:[button('taxi-exit','路边下车',true)]};
 }
 
+export function resolveCounterRelativeDirection(counterDirection, headingYaw = NaN) {
+  if (typeof counterDirection === 'string') {
+    const trimmed = counterDirection.trim();
+    if (!trimmed || /\[object\s+[^\]]+\]/i.test(trimmed)) return '';
+    return t(trimmed);
+  }
+  if (!counterDirection || typeof counterDirection !== 'object') return '';
+  let dx = NaN;
+  let dz = NaN;
+  if (Number.isFinite(counterDirection.x) && Number.isFinite(counterDirection.z)
+      && Math.hypot(counterDirection.x, counterDirection.z) > 1e-5) {
+    dx = counterDirection.x;
+    dz = counterDirection.z;
+  } else if (Number.isFinite(counterDirection.yaw)) {
+    dx = Math.sin(counterDirection.yaw);
+    dz = -Math.cos(counterDirection.yaw);
+  } else {
+    return '';
+  }
+  if (!Number.isFinite(headingYaw)) return '';
+  const fx = Math.sin(headingYaw);
+  const fz = -Math.cos(headingYaw);
+  const rx = Math.cos(headingYaw);
+  const rz = Math.sin(headingYaw);
+  const forward = dx * fx + dz * fz;
+  const right = dx * rx + dz * rz;
+  const angle = Math.atan2(right, forward);
+  if (Math.abs(angle) <= Math.PI / 4) return t('前方');
+  if (angle > Math.PI / 4 && angle < (3 * Math.PI) / 4) return t('右侧');
+  if (angle < -Math.PI / 4 && angle > -(3 * Math.PI) / 4) return t('左侧');
+  return t('后方');
+}
+
 export function streetPlayControls(state){
   const buttons=[];
   const add=(action,label,options={})=>buttons.push({action,label,...options});
@@ -307,10 +340,10 @@ export function streetPlayControls(state){
           : isLobbyStation
             ? localizedPack('前台指引','Lobby Directory')
             : (isTeaCounterVenue?localizedPack('点单','Order'):t('柜台服务'));
-        add('venue-service',serviceLabel,{key:true,value:station.id});
+        add('venue-service',serviceLabel,{key:false,value:station.id});
       }
       if(atExit||allowIndependentExit===true){
-        add('venue-exit',t('出门'),{key:Boolean(atExit&&!station),value:venue?.portalId});
+        add('venue-exit',t('出门'),{key:true,value:venue?.portalId});
       }
       if(Array.isArray(conflictActions)){
         for(const alt of conflictActions){
@@ -318,14 +351,26 @@ export function streetPlayControls(state){
           add(alt.action,t(alt.label||alt.action),{key:false,value:alt.value});
         }
       }
-      if(!station&&(counterHint===true||Number.isFinite(counterDistance))){
-        const dirPrefix=counterDirection?`${t(counterDirection)}`:t('前方');
-        const distPart=Number.isFinite(counterDistance)&&counterDistance>0
-          ? ` · ${localizedPack(`约 ${Math.max(1,Math.round(counterDistance))} 米`,`~${Math.max(1,Math.round(counterDistance))} m`)}`
+      const resolvedDist=Number.isFinite(counterDistance)
+        ? counterDistance
+        : (Number.isFinite(counterDirection?.distance)?counterDirection.distance:NaN);
+      if(!station&&(counterHint===true||Number.isFinite(resolvedDist))){
+        const headingYaw=Number.isFinite(state?.yaw)
+          ? state.yaw
+          : (Number.isFinite(state.venue?.yaw)?state.venue.yaw:(Number.isFinite(state.venue?.position?.yaw)?state.venue.position.yaw:NaN));
+        const dirPrefix=resolveCounterRelativeDirection(counterDirection,headingYaw);
+        const distPart=Number.isFinite(resolvedDist)&&resolvedDist>0
+          ? ` · ${localizedPack(`约 ${Math.max(1,Math.round(resolvedDist))} 米`,`~${Math.max(1,Math.round(resolvedDist))} m`)}`
           : '';
-        line=isTeaCounterVenue
-          ? `${dirPrefix}${localizedPack('茶饮柜台',' tea counter')}${distPart} · ${localizedPack('靠近点单','Walk closer to order')}`
-          : `${dirPrefix}${localizedPack('服务柜台',' service counter')}${distPart} · ${localizedPack('靠近办理','Walk closer')}`;
+        if(getLocale()==='en'){
+          line=isTeaCounterVenue
+            ? `${dirPrefix?`${dirPrefix} tea counter`:'Tea counter'}${distPart} · Walk closer to order`
+            : `${dirPrefix?`${dirPrefix} service counter`:'Service counter'}${distPart} · Walk closer`;
+        }else{
+          line=isTeaCounterVenue
+            ? `${dirPrefix}茶饮柜台${distPart} · 靠近点单`
+            : `${dirPrefix}服务柜台${distPart} · 靠近办理`;
+        }
       }else if(!station&&!atExit){
         line='';
       }
@@ -858,15 +903,19 @@ export function createDeliveryRunCleaner() {
     hasSettled(runId) {
       return Boolean(runId && settledRunIds.has(String(runId)));
     },
-    cleanupRun(runId, { clearRoute, clearBlocked, clearFeedback, resetTaxiDefault, activeRouteRunId = null, taxiDefaultRunId = null } = {}) {
+    cleanupRun(runId, { ok = true, clearRoute, clearBlocked, clearFeedback, resetTaxiDefault, activeRouteRunId = null, taxiDefaultRunId = null } = {}) {
       const key = runId ? String(runId) : null;
       const cleaned = {
         runId: key,
+        ok: ok !== false,
         routeCleared: false,
         blockedCleared: false,
         feedbackCleared: false,
         taxiDefaultReset: false,
       };
+      if (ok === false) {
+        return Object.freeze(cleaned);
+      }
       if (!key || !activeRouteRunId || String(activeRouteRunId) === key) {
         clearRoute?.();
         cleaned.routeCleared = true;
@@ -1610,17 +1659,36 @@ function resolveDeliveryRouteRemainingMeters(travel, { routeId, runId = null, po
 
 export function deliveryHudTarget(state, run, route, options = {}) {
   if (run?.status !== 'active' || route?.routeId !== run.routeId) return null;
-  const point = route.checkpoints[run.nextCheckpoint] ?? route.checkpoints.at(-1);
+  const rawSnapshot = options?.stageSnapshot ?? options?.targetSnapshot ?? null;
+  const snapshotMatches = Boolean(
+    rawSnapshot &&
+    (!rawSnapshot.runId || String(rawSnapshot.runId) === String(run.runId)) &&
+    (!rawSnapshot.routeId || rawSnapshot.routeId === route.routeId) &&
+    rawSnapshot.point &&
+    Number.isFinite(rawSnapshot.point.x) &&
+    Number.isFinite(rawSnapshot.point.z)
+  );
+  const point = snapshotMatches
+    ? rawSnapshot.point
+    : (route.checkpoints[run.nextCheckpoint] ?? route.checkpoints.at(-1));
   if (!point || !Number.isFinite(state?.x) || !Number.isFinite(state?.z)) return null;
   const {label, distance: straightDistance} = bearingTo(state, point);
   const destination = route.checkpoints.at(-1);
-  const isDropoff = point === destination;
+  const isDropoff = snapshotMatches
+    ? Boolean(
+      rawSnapshot.isDropoff === true
+      || rawSnapshot.kind === 'dropoff'
+      || rawSnapshot.phase === 'dropoff'
+      || rawSnapshot.stage === 'dropoff'
+      || (point === destination)
+    )
+    : (point === destination);
   const routeRemainingMeters = resolveDeliveryRouteRemainingMeters(options?.travel, {
     routeId: route.routeId,
     runId: run.runId,
     pointId: point.id,
     kind: isDropoff ? 'dropoff' : 'waypoint',
-    remainingMeters: options?.remainingMeters,
+    remainingMeters: Number.isFinite(rawSnapshot?.remainingMeters) ? rawSnapshot.remainingMeters : options?.remainingMeters,
   });
   const hasRouteRemaining = Number.isFinite(routeRemainingMeters);
   const distance = hasRouteRemaining ? routeRemainingMeters : straightDistance;
@@ -1646,6 +1714,10 @@ export function deliveryHudTarget(state, run, route, options = {}) {
     : [stageTag, relativeText, t(label), distDisplay].filter(Boolean).join(' · ');
   const secondaryLine = name;
   return {
+    runId: run.runId,
+    routeId: route.routeId,
+    stage: snapshotMatches ? (rawSnapshot.stage ?? rawSnapshot.phase ?? (isDropoff ? 'dropoff' : 'waypoint')) : (isDropoff ? 'dropoff' : 'waypoint'),
+    revision: snapshotMatches && Number.isFinite(rawSnapshot.revision) ? rawSnapshot.revision : null,
     point,
     destination,
     distance,
@@ -2613,14 +2685,16 @@ export function createRideHud({
     if (!deliveryAction || !runId || submittingAction || action?.disabled) return;
     const activeAction = deliveryAction;
     const activeRunId = runId;
+    const currentDelivery = getDeliveryState();
+    const activeRouteId = currentDelivery?.run?.routeId ?? null;
     let task;
     try {
-      task = onDeliveryAction(activeAction, activeRunId);
+      task = onDeliveryAction(activeAction, activeRunId, { runId: activeRunId, routeId: activeRouteId });
     } catch {
       retryCompleteFailed = activeAction === 'complete';
       localDeliveryFeedback = {
         state: 'error',
-        routeId: null,
+        routeId: activeRouteId,
         runId: activeRunId,
         text: activeAction === 'retry'
           ? pickupLocaleText('途经点重试失败，请再试一次。', 'Checkpoint retry failed. Please try again.')
@@ -2629,33 +2703,36 @@ export function createRideHud({
       update(lastState);
       return;
     }
+    const applyActionOutcome = (result) => {
+      if (result && typeof result === 'object' && result.ok === false) {
+        retryCompleteFailed = activeAction === 'complete';
+        localDeliveryFeedback = {
+          state: 'error',
+          routeId: result.routeId ?? activeRouteId,
+          runId: result.runId ?? activeRunId,
+          text: result.code
+            ? formatEconomyError(result.code)
+            : pickupLocaleText('交货结算失败，请重试。', 'Delivery settlement failed. Please retry.'),
+        };
+      } else if (result && typeof result === 'object' && result.ok === true) {
+        retryCompleteFailed = false;
+        if (localDeliveryFeedback?.state === 'error' || activeAction === 'complete') localDeliveryFeedback = null;
+      }
+    };
     if (task && typeof task.then === 'function') {
       submittingAction = activeAction;
       retryCompleteFailed = false;
       update(lastState);
       void task.then(result => {
         if (submittingAction === activeAction) submittingAction = null;
-        if (result && typeof result === 'object' && result.ok === false) {
-          retryCompleteFailed = activeAction === 'complete';
-          localDeliveryFeedback = {
-            state: 'error',
-            routeId: null,
-            runId: activeRunId,
-            text: result.code
-              ? formatEconomyError(result.code)
-              : pickupLocaleText('交货结算失败，请重试。', 'Delivery settlement failed. Please retry.'),
-          };
-        } else if (result && typeof result === 'object' && result.ok === true) {
-          retryCompleteFailed = false;
-          if (localDeliveryFeedback?.state === 'error') localDeliveryFeedback = null;
-        }
+        applyActionOutcome(result);
         update(lastState);
       }, () => {
         if (submittingAction === activeAction) submittingAction = null;
         retryCompleteFailed = activeAction === 'complete';
         localDeliveryFeedback = {
           state: 'error',
-          routeId: null,
+          routeId: activeRouteId,
           runId: activeRunId,
           text: activeAction === 'retry'
             ? pickupLocaleText('途经点重试失败，请再试一次。', 'Checkpoint retry failed. Please try again.')
@@ -2663,6 +2740,9 @@ export function createRideHud({
         };
         update(lastState);
       });
+    } else if (task && typeof task === 'object' && Object.hasOwn(task, 'ok')) {
+      applyActionOutcome(task);
+      update(lastState);
     }
   });
   listen(offers, event => {
@@ -2707,11 +2787,11 @@ export function createRideHud({
         : '';
       const text = getLocale() === 'en'
         ? (pickupInfo
-          ? `Located ${t(route.name)} pickup (${pickupInfo.primaryLine}). Walk there to accept.${pickupInfo.levelHint ? ` ${pickupInfo.levelHint}.` : ''}`
-          : route ? `Located ${t(route.name)} pickup. Walk there to accept.` : 'Pickup located. Walk there to accept.')
+          ? `Navigating to ${t(route.name)} pickup (${pickupInfo.primaryLine}). Accept on arrival.${pickupInfo.levelHint ? ` ${pickupInfo.levelHint}.` : ''}`
+          : route ? `Navigating to ${t(route.name)} pickup. Accept on arrival.` : 'Navigating to pickup. Accept on arrival.')
         : (pickupInfo
-          ? message`已定位${t(route.name)}取货点（${dirSummary}），抵达后可接单。${pickupInfo.levelHint ? ` ${pickupInfo.levelHint}。` : ''}`
-          : route ? message`已定位${t(route.name)}取货点，抵达后可接单。` : t('已定位取货点，抵达后可接单。'));
+          ? message`已导航到${t(route.name)}取货点（${dirSummary}），到达后接单。${pickupInfo.levelHint ? ` ${pickupInfo.levelHint}。` : ''}`
+          : route ? message`已导航到${t(route.name)}取货点，到达后接单。` : t('已导航到取货点，到达后接单。'));
       localDeliveryFeedback = { state: 'located', routeId, runId: null, text };
       update(lastState);
       try {
@@ -2873,7 +2953,8 @@ export function createRideHud({
     attribute(toggle, 'aria-expanded', String(insidePhone || expanded || handoffPanelVisible));
     const playerLocation = locatedRoute && !active && state ? getPlayerLocation(state) : null;
     const travel = getTravelState(state);
-    const activeTarget = active ? deliveryHudTarget(state, run, route, { travel }) : null;
+    const stageSnapshot = delivery?.stageSnapshot ?? delivery?.targetSnapshot ?? null;
+    const activeTarget = active ? deliveryHudTarget(state, run, route, { travel, stageSnapshot }) : null;
     const target = navigationSuppressed
       ? null
       : (active && !directionHidden
@@ -2989,8 +3070,8 @@ export function createRideHud({
         : (quoteDeliveryRoute(offer, { cargoTier: offer.cargoTier ?? 'single' })?.reward ?? offer.reward);
       const actionLabel = isPending ? t('接单中…')
         : isLoading ? t('加载中…')
-        : isFar ? t('定位取货')
-        : t('接单');
+        : isFar ? t('导航到取货点，到达后接单')
+        : t('立即接单');
       const pickupAttr = isLoading ? ' data-delivery-pickup="loading"'
         : isFar ? ' data-delivery-pickup="far"'
         : offer.canPickup === true ? ' data-delivery-pickup="ready"'
@@ -3921,11 +4002,18 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
     }));
     write($('district-name'),!state.place&&nearest?.district?message`长沙 · ${t(playerDistrict(nearest.district))}`:t('长沙市'));
     const worldTimeEl=$('world-time');
+    const gameTimeLabel = localizedPack('游戏时间', 'Game time');
     const mapTime = Number.isFinite(state.clock?.hour)
-      ? `${formatClockHour(state.clock.hour)} · ${weatherName(state.weather ?? state.clock.weather)}`
-      : formatWorldTimeText(state);
+      ? `${gameTimeLabel} ${formatClockHour(state.clock.hour)} · ${weatherName(state.weather ?? state.clock.weather)}`
+      : `${gameTimeLabel} ${formatWorldTimeText(state)}`;
     write(worldTimeEl,mapTime);
-    if(worldTimeEl.dataset)worldTimeEl.dataset.weather=state.weather||state.clock?.weather||'clear';
+    if(worldTimeEl?.dataset){
+      worldTimeEl.dataset.weather=state.weather||state.clock?.weather||'clear';
+      worldTimeEl.dataset.timeKind='game-time';
+    }
+    if(typeof worldTimeEl?.setAttribute==='function'){
+      worldTimeEl.setAttribute('title', localizedPack('城内模拟时间（与零钱账本的现实北京时间独立）', 'In-game simulated time (separate from Beijing real time in the wallet ledger)'));
+    }
     write($('compass-direction'),[t('北'),t('东北'),t('东'),t('东南'),t('南'),t('西南'),t('西'),t('西北')][((Math.round(state.yaw/(Math.PI/4))%8)+8)%8]);
     const nearby=experience.nearby(state,data),tracked=experience.tracked(data,state);
     const trackedRow=tracked&&tracked.type!=='photo'?{...tracked,...bearingTo(state,tracked.world)}:null;

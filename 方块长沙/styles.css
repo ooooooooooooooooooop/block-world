@@ -6950,3 +6950,240 @@ body:has(:is(#inventory-panel, #shop-panel):not([hidden])) :is(
   pointer-events: none;
   clip-path: none;
 }
+
+/* === R14 WP-D: HUD Mutual-Exclusion Zones, Dark Taxi Input, Decal Bottom-Row Clearance, Help Recovery & Mobile Map Polish === */
+
+/* 1. Desktop HUD mutual-exclusion zones: #r13-keys, #npc-hint & #street-life-bar keep >= 8px vertical separation */
+#r13-keys {
+  bottom: 88px;
+  max-width: min(620px, calc(100vw - 32px));
+  padding: 5px 12px;
+  font-size: 11.5px;
+  line-height: 1.35;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+body:has(#r13-keys:not([hidden]):not(:empty)) #walk-hint {
+  display: none !important;
+}
+body:has(#r13-keys:not([hidden]):not(:empty)) #npc-hint,
+body:has(#r13-keys:not([hidden]):not(:empty)) #street-life-bar {
+  bottom: 136px;
+}
+body:has(#r13-keys:not([hidden]):not(:empty)) #toast {
+  bottom: calc(max(224px, var(--hud-action-clearance, 224px)) + env(safe-area-inset-bottom, 0px));
+}
+@media (max-width: 1020px) {
+  #r13-keys {
+    white-space: normal;
+    max-width: calc(100vw - 32px);
+  }
+  body:has(#r13-keys:not([hidden]):not(:empty)) #npc-hint,
+  body:has(#r13-keys:not([hidden]):not(:empty)) #street-life-bar {
+    bottom: 156px;
+  }
+}
+
+/* 2. Mobile 390x844 route card: dock compactly below topbar so screen center stays unobstructed */
+@media (max-width: 700px) {
+  #route-card,
+  [data-touch] #route-card,
+  [data-touch]:has(#street-life-bar:not([hidden])) #route-card {
+    top: calc(max(12px, env(safe-area-inset-top, 0px)) + 138px);
+    bottom: auto;
+    left: max(10px, env(safe-area-inset-left, 0px));
+    right: max(10px, env(safe-area-inset-right, 0px));
+    width: auto;
+    max-width: calc(100vw - 20px);
+    max-height: 112px;
+    padding: 6px 10px;
+    gap: 4px;
+    transform: none;
+  }
+  #route-card .route-card-actions > button {
+    min-height: 36px;
+    padding: 4px 8px;
+    font-size: 12px;
+  }
+  [data-touch] #route-card .route-card-actions > button {
+    min-height: 40px;
+  }
+}
+
+/* 3. Taxi destination dark glassmorphism input & Home-bar safe bottom clearance */
+#phone-app-content input[data-taxi-search],
+#phone-app-content input:not([type="checkbox"]):not([type="radio"]):not([type="range"]) {
+  width: 100%;
+  min-width: 0;
+  min-height: 38px;
+  box-sizing: border-box;
+  padding: 7px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(138, 178, 208, 0.36);
+  background: rgba(18, 32, 48, 0.78);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: #f1f6fb;
+  font-size: 13px;
+  caret-color: #f2cb73;
+  color-scheme: dark;
+}
+#phone-app-content input[data-taxi-search]::placeholder,
+#phone-app-content input:not([type="checkbox"]):not([type="radio"]):not([type="range"])::placeholder {
+  color: rgba(196, 214, 232, 0.62);
+}
+#phone-app-content input[data-taxi-search]:focus-visible,
+#phone-app-content input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):focus-visible {
+  outline: 2px solid #f2cb73;
+  outline-offset: 1px;
+  border-color: rgba(242, 203, 115, 0.72);
+  background: rgba(22, 39, 58, 0.92);
+}
+[data-touch] #phone-app-content input[data-taxi-search] {
+  min-height: 44px;
+}
+#smartphone-shell:not([data-phone-split]) #phone-app-content > section:not([hidden]) {
+  gap: 8px;
+  padding-bottom: calc(40px + env(safe-area-inset-bottom, 0px));
+}
+#smartphone-shell #phone-app-content {
+  padding-bottom: calc(64px + env(safe-area-inset-bottom, 0px));
+  scroll-padding-bottom: calc(72px + env(safe-area-inset-bottom, 0px));
+}
+#phone-app-content [data-taxi-sheet] {
+  padding: 10px 12px;
+  gap: 6px;
+}
+#phone-app-content [data-taxi-extra] {
+  padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+}
+#phone-app-content [data-taxi-map] {
+  margin-bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+}
+#smartphone-shell .phone-navigation {
+  flex: 0 0 auto;
+  position: relative;
+  z-index: 3;
+  background: #0d1725;
+  padding-bottom: max(4px, env(safe-area-inset-bottom, 0px));
+}
+
+/* 4. Character creator 16x16 decal board: full 16th row fits clearly above Next action bar */
+#character-options {
+  padding-bottom: 36px;
+  scroll-padding-bottom: 36px;
+}
+#character-panel-decal .workshop-pixel-settings {
+  margin: 4px 0 6px;
+}
+#character-panel-decal .workshop-art {
+  margin-bottom: 16px;
+}
+#character-panel-decal .workshop-board {
+  width: clamp(208px, min(68%, calc(100dvh - 420px)), 272px);
+  max-width: 100%;
+  aspect-ratio: 1 / 1;
+}
+#character-panel-decal .workshop-board-scroll.is-zoomed {
+  max-height: min(290px, calc(100dvh - 380px));
+}
+#character-panel-decal .workshop-board-scroll.is-zoomed .workshop-board {
+  width: 512px;
+  max-width: none;
+}
+@media (max-width: 719px) {
+  #character-panel-decal .workshop-board {
+    width: clamp(176px, min(72vw, calc(46dvh - 190px)), 224px);
+  }
+}
+
+/* 5. Help panel: recovery CTA always visible on first screen above key table */
+#help-panel .help-recovery {
+  margin: 10px 0 12px;
+  padding: 8px;
+  border-radius: 10px;
+  border: 1px solid rgba(239, 197, 113, 0.36);
+  background: rgba(24, 42, 36, 0.72);
+}
+#help-panel .help-keys {
+  gap: 10px 14px;
+  margin: 12px 0 14px;
+}
+
+/* 6. Map search icon (unclipped single-border) & mobile legend/favorite chip polish */
+#map-panel .map-sidebar-body > .search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  min-height: 40px;
+  border-radius: 10px;
+  border: 1px solid rgba(154, 182, 160, 0.45);
+  background: rgba(22, 38, 33, 0.92);
+  box-sizing: border-box;
+}
+#map-panel .map-sidebar-body > .search > .map-search-icon {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  color: #b7ccb6;
+  overflow: visible;
+  line-height: 1;
+}
+#map-panel .map-sidebar-body > .search > input#poi-search {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  border-radius: 0;
+  padding: 8px 0;
+  color: #eef5e6;
+  font-size: 13px;
+}
+@media (max-width: 700px) {
+  #map-panel .map-navigation-legend {
+    top: 8px;
+    left: 8px;
+    max-width: calc(100% - 76px);
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    white-space: nowrap;
+    padding: 3px 7px;
+    gap: 6px;
+    font-size: 10px;
+    line-height: 1.25;
+  }
+  #map-panel .map-navigation-legend::-webkit-scrollbar {
+    display: none;
+  }
+  #map-panel .map-navigation-legend > span {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+  }
+  #map-panel .map-navigation-legend .map-cat-dot {
+    width: 7px;
+    height: 7px;
+  }
+  #map-panel #map-category-filters {
+    gap: 5px;
+    padding: 2px 20px 4px 2px;
+    scroll-padding-inline: 4px 24px;
+  }
+  #map-panel #map-category-filters .map-cat-chip {
+    padding: 5px 9px;
+    font-size: 12px;
+  }
+  #map-panel #map-category-filters .map-cat-chip[data-map-cat="favorite"] {
+    margin-inline-end: 8px;
+  }
+}

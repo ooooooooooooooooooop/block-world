@@ -79,7 +79,7 @@ export function createWorldDebug(context){
     getPlaceInteractionCandidate:context.getPlaceInteractionCandidate,
     getSurfaceEvidence:()=>[...context.entries.values()].flatMap(e=>e.surfaceEvidence),
     getState: () => {
-    if (!Number.isFinite(context.player.x) || !Number.isFinite(context.player.groundY)) return { x: Number.isFinite(context.player.x) ? context.player.x : (Number(context.start.x) || 0), y: 0, z: Number.isFinite(context.player.z) ? context.player.z : (Number(context.start.z) || 0), yaw: Number.isFinite(context.player.yaw) ? context.player.yaw : 0, pitch: Number.isFinite(context.player.pitch) ? context.player.pitch : -0.12, distanceWalked: 0,
+    if (!Number.isFinite(context.player.x) || !Number.isFinite(context.player.groundY)) return { x: Number.isFinite(context.player.x) ? context.player.x : (Number(context.start.x) || 0), y: 0, z: Number.isFinite(context.player.z) ? context.player.z : (Number(context.start.z) || 0), groundHit: false, groundY: null, yaw: Number.isFinite(context.player.yaw) ? context.player.yaw : 0, pitch: Number.isFinite(context.player.pitch) ? context.player.pitch : -0.12, distanceWalked: 0,
       mobility:context.mobilityState(),weather:context.weather, activeChunks: context.entries.size, npcCount: context.npcs.length, nearestPoi: null, loading: context.inflight.size > 0, blocked: context.blocked ? { ...context.blocked } : null };
     const poi = context.nearestPoi(),surface=context.authoredSurface(context.player.x,context.player.z,context.player.groundY),place=context.currentPlace(surface);
     if(context.visitConnectionRevision!==context.spatialRevision){context.visitConnections=context.fittedConnections({entrancesOnly:true});context.visitConnectionRevision=context.spatialRevision;}
@@ -100,7 +100,7 @@ export function createWorldDebug(context){
     }
     const visitTargets=context.placeBindings.publicDestinations(visitPosition,{records:context.visitConnections});
     for(const area of context.SCENIC_DATA.areas){const target=context.scenicDestination({id:area.poiId},visitPosition,context.placeBindings);if(target)visitTargets[area.poiId]={world:target.world,pointRole:target.role,objectId:area.objectId,connectionId:target.connectionId,public:target.public};}
-    return { ...context.getTravelState(), pitch: context.player.pitch, distanceWalked: context.player.distanceWalked,bodyYaw:context.playerMade.root.rotation.y,velocity:{...context.moveVelocity},
+    return { ...context.getTravelState(), groundHit: context.player.groundSampledHit === true, groundY: context.player.groundY, pitch: context.player.pitch, distanceWalked: context.player.distanceWalked,bodyYaw:context.playerMade.root.rotation.y,velocity:{...context.moveVelocity},
       activeChunks: context.entries.size, npcCount: context.npcs.length,
       place,arrivals,visitTargets,questPassageSpaceId:context.questPassageSpaceId(surface),
       nearestPoi: poi ? { id: poi.id ?? null, name: poi.name ?? '',objectId:context.poiObjectId(poi),pointRole:'representative',eligibleVisit:!place?.objectId||place.objectId===context.poiObjectId(poi),distance: Math.hypot(Number(poi.world.x) - context.player.x, Number(poi.world.z) - context.player.z) } : null,

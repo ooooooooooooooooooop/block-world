@@ -349,13 +349,13 @@ test('delivery HUD locates far offers without sending begin, sorts nearest first
   hud.update({ x: -3100, y: 45, z: -700, yaw: 0 });
   const html = get('delivery-offers').innerHTML;
   assert.ok(html.indexOf(routeNear.routeId) < html.indexOf(routeFar.routeId), 'nearest offer must appear first');
-  assert.match(html, /定位取货/);
+  assert.match(html, /导航到取货点，到达后接单/);
   assert.match(html, /data-delivery-pickup="far"/);
 
   get('delivery-offers').click({ closest: () => ({ dataset: { deliveryRoute: routeNear.routeId, deliveryPickup: 'far' }, disabled: false }) });
   assert.deepEqual(actions, [['locate', routeNear.routeId]]);
   assert.equal(get('delivery-feedback').getAttribute('data-delivery-feedback-state'), 'located');
-  assert.match(get('delivery-feedback').textContent, /已定位福庆街取货点/);
+  assert.match(get('delivery-feedback').textContent, /已(?:定位|导航到)福庆街取货点/);
   assert.match(get('delivery-status').textContent, /福庆街取货点.*直线/);
 
   // 3) Repeat locate click still never dispatches 'begin'

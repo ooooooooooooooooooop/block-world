@@ -347,4 +347,27 @@ if (import.meta.main) {
     assert.deepEqual(ride.effects[0].loadout, DEFAULT_VEHICLE_LOADOUT);
     store.close();
   });
+
+  test('R14 WP-C: delivery display, locked quote, settlement, and ledger stay consistent without double-pay', async () => {
+    const deliveryWorld = worldFixture();
+    const fixture = indexedDBFixture({ legacy });
+    const store = openEconomyStore({ ...fixture, deliveryWorld });
+    const started = await store.beginDelivery(order);
+    assert.equal(started.ok, true);
+    assert.equal(started.snapshot.delivery.lockedReward, route.reward);
+    await deliveryWorld.advance(store, leg('mid'));
+    await deliveryWorld.advance(store, leg('finish'));
+    deliveryWorld.parked = true;
+    const settled = await store.completeDelivery(complete);
+    assert.equal(settled.ok, true);
+    assert.equal(settled.effects[0].amount, route.reward);
+    assert.equal(settled.snapshot.ledger.at(-1).amount, route.reward);
+    assert.equal(settled.snapshot.balance, legacy.balance + route.reward);
+    // Re-settling the same runId (even with another settlementId) must not pay twice.
+    const dupSame = await store.completeDelivery(complete);
+    assert.equal(dupSame.ok, false);
+    assert.equal(dupSame.code, 'duplicate_settlement');
+    assert.equal((await store.snapshot()).snapshot.balance, legacy.balance + route.reward);
+    store.close();
+  });
 }

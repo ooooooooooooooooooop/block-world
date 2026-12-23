@@ -249,3 +249,132 @@ test('preview updates chest artwork in its current rig and handles context loss 
   assert.equal(cleanups,1);
   assert.equal(listeners.size,0);
 });
+
+test('R14 WP-D: hair-8 twin braids extend bilaterally to shoulders, revert cleanly to short hair, and persist across reopen', () => {
+  let root;
+  const makeCanvas = () => ({
+    clientWidth: 320,
+    clientHeight: 420,
+    ownerDocument: {
+      defaultView: {
+        devicePixelRatio: 1,
+        requestAnimationFrame: () => 1,
+        cancelAnimationFrame: () => {},
+      },
+    },
+  });
+  const measureHairCap = personRoot => {
+    personRoot.updateMatrixWorld(true);
+    const cap = personRoot.getObjectByName('hair-cap');
+    assert.ok(cap, 'hair-cap mesh must exist');
+    cap.geometry.computeBoundingBox();
+    const box = cap.geometry.boundingBox.clone().applyMatrix4(cap.matrixWorld);
+    return box;
+  };
+  const preview = createCharacterIdentityPreview({
+    canvas: makeCanvas(),
+    appearance: {hairStyle: 8},
+    view: 'full',
+    angle: 0,
+    rendererFactory: () => ({
+      setPixelRatio() {},
+      setSize() {},
+      dispose() {},
+      render(scene) { root = scene.getObjectByName('block-person-player'); },
+    }),
+  });
+  const twinBox = measureHairCap(root);
+  assert.ok(twinBox.min.x <= -0.24, `left braid should extend clearly past head (-X), got ${twinBox.min.x}`);
+  assert.ok(twinBox.max.x >= 0.24, `right braid should extend clearly past head (+X), got ${twinBox.max.x}`);
+  assert.ok(Math.abs(twinBox.min.x + twinBox.max.x) < 0.015, 'twin braids should be symmetric');
+  assert.ok(twinBox.min.y <= 1.42, `twin braids should extend down to shoulder level (<=1.42m), got ${twinBox.min.y}`);
+
+  // Switch back to short hair (hairStyle: 0)
+  preview.setAppearance({hairStyle: 0});
+  const shortBox = measureHairCap(root);
+  assert.ok(shortBox.min.x > twinBox.min.x + 0.08 && shortBox.max.x < twinBox.max.x - 0.08,
+    `short hair cap should revert width, got [${shortBox.min.x}, ${shortBox.max.x}] vs twin [${twinBox.min.x}, ${twinBox.max.x}]`);
+  assert.ok(shortBox.min.y > 1.48, `short hair cap should not keep shoulder-length braids, got min.y=${shortBox.min.y}`);
+  preview.dispose();
+
+  // Reopen with hairStyle: 8 and verify identical bilateral silhouette
+  const reopened = createCharacterIdentityPreview({
+    canvas: makeCanvas(),
+    appearance: {hairStyle: 8},
+    view: 'full',
+    angle: 0,
+    rendererFactory: () => ({
+      setPixelRatio() {},
+      setSize() {},
+      dispose() {},
+      render(scene) { root = scene.getObjectByName('block-person-player'); },
+    }),
+  });
+  const reopenedBox = measureHairCap(root);
+  assert.ok(reopenedBox.min.x <= -0.24 && reopenedBox.max.x >= 0.24);
+  assert.ok(reopenedBox.min.y <= 1.42);
+  reopened.dispose();
+});
+
+test('R14 WP-D: preview stop halts render loop immediately and deferred dispose releases exclusive resources across frames without disposing shared materials', () => {
+  const rafQueue = [];
+  let nextId = 1, renders = 0, rendererDisposes = 0, renderedScene = null;
+  const canvas = {
+    clientWidth: 320,
+    clientHeight: 420,
+    ownerDocument: {
+      defaultView: {
+        devicePixelRatio: 1,
+        requestAnimationFrame: cb => {
+          const id = nextId++;
+          rafQueue.push({id, cb});
+          return id;
+        },
+        cancelAnimationFrame: id => {
+          const idx = rafQueue.findIndex(item => item.id === id);
+          if (idx >= 0) rafQueue.splice(idx, 1);
+        },
+      },
+    },
+  };
+  const preview = createCharacterIdentityPreview({
+    canvas,
+    appearance: {hairStyle: 8},
+    view: 'full',
+    angle: 0,
+    rendererFactory: () => ({
+      setPixelRatio() {},
+      setSize() {},
+      render(scene) { renderedScene = scene; renders++; },
+      dispose() { rendererDisposes++; },
+    }),
+  });
+  preview.setAction('wave');
+  assert.ok(rafQueue.length >= 1, 'wave action should schedule RAF');
+  const root = renderedScene.getObjectByName('block-person-player');
+  const headMesh = root.getObjectByName('head');
+  let sharedDisposed = 0;
+  headMesh.material.userData.shared = true;
+  const origDispose = headMesh.material.dispose.bind(headMesh.material);
+  headMesh.material.dispose = () => { sharedDisposed++; origDispose(); };
+
+  const rendersBeforeStop = renders;
+  preview.stop();
+  preview.setAngle(90);
+  preview.resize();
+  assert.equal(renders, rendersBeforeStop, 'no renders should occur after stop()');
+
+  preview.dispose({deferred: true});
+  assert.equal(rendererDisposes, 0, 'deferred dispose must not synchronously dispose renderer on click frame');
+  assert.equal(renderedScene.getObjectByName('block-person-player'), undefined, 'person root detaches immediately');
+
+  let framesRun = 0;
+  while (rafQueue.length > 0 && framesRun < 10) {
+    const task = rafQueue.shift();
+    task.cb(performance.now());
+    framesRun++;
+  }
+  assert.ok(framesRun >= 3, `expected staged disposal across multiple frames, ran ${framesRun}`);
+  assert.equal(rendererDisposes, 1, 'renderer should be disposed once after staged frames');
+  assert.equal(sharedDisposed, 0, 'shared materials must never be disposed by preview teardown');
+});

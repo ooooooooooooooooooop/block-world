@@ -1,6 +1,7 @@
 import {
   ACTIVITIES, CURRENCY, DEFAULT_FISHING_LOADOUT, FISHING_BAITS, FISHING_RODS, FISHING_ROD_RENTAL_SKU, PRODUCTS,
-  quoteProduct, quoteVehicleRental, SCOOTER_SKU, SCOOTER_RENTAL_SKU, SHARED_MOBILITY_RATES, VEHICLE_PRODUCTS,
+  quoteProduct, quoteSharedRideFee, quoteVehicleRental, resolvePricingTimeBand,
+  SCOOTER_SKU, SCOOTER_RENTAL_SKU, SHARED_MOBILITY_RATES, VEHICLE_PRODUCTS,
 } from './economy-catalog.mjs';
 import { resolveVehicleEntitlement, SCOOTER_PERFORMANCE_PARTS } from './scooter-contract.mjs';
 import { ECONOMY_CODES, economyResult } from './economy-core.mjs';
@@ -232,6 +233,51 @@ export const ECONOMY_ERROR_MESSAGES = Object.freeze({
   [C.STORE_CLOSED]: '本地账本已关闭，请重新打开页面后再试。',
 });
 
+const SHOP_MARKUP_LABELS = Object.freeze({
+  'wuyi-shop': Object.freeze({ zh: '五一门店 +6%', en: 'Wuyi shop +6%' }),
+  'taiping-stall': Object.freeze({ zh: '太平街摊位 -6%', en: 'Taiping stall -6%' }),
+  'riverside-kiosk': Object.freeze({ zh: '江边亭 +3%', en: 'Riverside kiosk +3%' }),
+  'vehicle-dealer': Object.freeze({ zh: '车行门店 +4%', en: 'Dealership +4%' }),
+});
+
+const TIME_MARKUP_LABELS = Object.freeze({
+  morning: Object.freeze({ zh: '早间 -3%', en: 'Morning -3%' }),
+  evening: Object.freeze({ zh: '晚间 +3%', en: 'Evening +3%' }),
+  'late-night': Object.freeze({ zh: '夜间 +5%', en: 'Late-night +5%' }),
+});
+
+function formatSharedBikeRateSummary() {
+  const rate = SHARED_MOBILITY_RATES['shared-bike'];
+  const startFare = quoteSharedRideFee('shared-bike', 1) ?? rate?.intervalFee ?? 2;
+  const intervalMin = rate ? Math.round(rate.intervalMs / 60_000) : 30;
+  return localizedText({
+    zh: `${formatCoins(startFare)}/${intervalMin} 分钟`,
+    en: `${formatCoins(startFare)}/${intervalMin} min`,
+  });
+}
+
+export function describeVehiclePriceDelta(basePrice, quotedPrice, context = {}) {
+  if (!Number.isFinite(basePrice) || !Number.isFinite(quotedPrice) || basePrice === quotedPrice) return '';
+  const factors = [];
+  if (context?.shopId && Object.hasOwn(SHOP_MARKUP_LABELS, context.shopId)) {
+    factors.push(localizedText(SHOP_MARKUP_LABELS[context.shopId]));
+  }
+  const timeBand = resolvePricingTimeBand(context ?? {});
+  if (timeBand && Object.hasOwn(TIME_MARKUP_LABELS, timeBand)) {
+    factors.push(localizedText(TIME_MARKUP_LABELS[timeBand]));
+  }
+  if (context?.weather === 'rain') {
+    factors.push(localizedText({ zh: '雨天 -3%', en: 'Rain -3%' }));
+  }
+  const reason = factors.length
+    ? factors.join(localizedText({ zh: '、', en: ', ' }))
+    : localizedText({ zh: '门店/时段浮动', en: 'shop/time adjustment' });
+  return localizedText({
+    zh: `车行基准价 ${formatCoins(basePrice)} → 门店实价 ${formatCoins(quotedPrice)}（${reason}）`,
+    en: `Dealer base ${formatCoins(basePrice)} → Shop live ${formatCoins(quotedPrice)} (${reason})`,
+  });
+}
+
 export function formatCoins(amount) {
   const safe = Number.isFinite(amount) ? amount : 0;
   return message`${safe} ${CURRENCY.name}`;
@@ -265,11 +311,18 @@ export function mountVehicleComparison(container, { onLocate, selection, onChang
     const dayRentYuan = info?.dayRentYuan ?? car.dayRentalPrice ?? 0;
     const shopId = info?.shopId ?? null;
     const isSharedBase = car.id === 'bike';
+    const sharedBikeRateText = isSharedBase ? formatSharedBikeRateSummary() : '';
+    const priceBasisTag = !isSharedBase
+      ? (car.fixedPrice
+        ? `<span class="phone-dealer-price-basis" data-price-basis="fixed">${escape(localizedText({ zh: '全城一口价', en: 'Fixed price' }))}</span>`
+        : `<span class="phone-dealer-price-basis" data-price-basis="dynamic-channel">${escape(localizedText({ zh: '门店按时段/天气浮动 ±15%', en: 'Shop adjusts ±15% by time/weather' }))}</span>`)
+      : '';
     const pricesMarkup = isSharedBase
-      ? `<div class="phone-dealer-card-prices phone-dealer-card-prices--shared"><span>${escape(t('街边扫码按小时计费'))}</span></div>`
+      ? `<div class="phone-dealer-card-prices phone-dealer-card-prices--shared"><span>${escape(localizedText({ zh: `街边扫码 · ${sharedBikeRateText}`, en: `Street scan · ${sharedBikeRateText}` }))}</span></div>`
       : `<div class="phone-dealer-card-prices">
           <div class="phone-dealer-price-item"><span class="phone-dealer-price-label">${escape(t('购车'))}</span><strong class="phone-dealer-price-value">${priceYuan > 0 ? display(priceYuan, '¥') : escape(t('不可购买'))}</strong></div>
           <div class="phone-dealer-price-item"><span class="phone-dealer-price-label">${escape(t('日租'))}</span><strong class="phone-dealer-price-value">${dayRentYuan > 0 ? `${display(dayRentYuan, '¥')}/${escape(t('天'))}` : escape(t('仅售'))}</strong></div>
+          ${priceBasisTag}
         </div>`;
     const shopBtn = shopId
       ? `<button type="button" class="phone-dealer-shop-btn" data-compare-shop="${shopId}">${escape(t('前往门店'))}</button>`
@@ -282,7 +335,10 @@ export function mountVehicleComparison(container, { onLocate, selection, onChang
   }).join('');
   container.innerHTML = `<section class="phone-vehicle-compare">
     <h3>${escape(t('在售车型浏览'))}</h3>
-    <p class="phone-compare-note">${escape(t('以下为 1:1 长沙真实参考价；购车、租车和试驾均在对应门店办理。'))}</p>
+    <p class="phone-compare-note">${escape(localizedText({
+      zh: '以下为 1:1 长沙车行基准指导价；汽车为全城一口价，单车/电驴/三轮在门店按门店位置、时段与天气浮动（±15%），以门店实付报价为准。',
+      en: '1:1 Changsha dealer base prices; cars are fixed citywide, while bikes/e-bikes/trikes adjust up to ±15% by shop, time, and weather at checkout.',
+    }))}</p>
     <div class="phone-dealer-catalog" data-dealer-catalog>${catalogCards}</div>
     <details class="phone-compare-details">
       <summary>${escape(t('双车参数对比'))}</summary>
@@ -779,7 +835,10 @@ export function createEconomyUi({
       let cards = Object.values(VEHICLE_CATALOG).filter(model => model.category === category).map(model => {
         const { id: sku, name } = model;
         if (sku === 'bike') {
-          const bikeNote = `<span class="economy-stock">${escape(t(selected === sku ? '已选用 · 需扫码计费或靠近单车骑行' : '需扫码计费 · 按小时结算'))}</span>`;
+          const sharedRateSummary = formatSharedBikeRateSummary();
+          const bikeNote = `<span class="economy-stock">${escape(selected === sku
+            ? localizedText({ zh: `已选用 · 扫码起步 ${sharedRateSummary}`, en: `Selected · Scan start ${sharedRateSummary}` })
+            : localizedText({ zh: `需扫码计费 · ${sharedRateSummary}`, en: `Scan to ride · ${sharedRateSummary}` }))}</span>`;
           return card(sku, model, bikeNote, choose(sku, name));
         }
         const access = resolveUniversalVehicleEntitlement(snapshot, sku, nowMs);
@@ -807,9 +866,13 @@ export function createEconomyUi({
         }
         const accessLabel = selectable && !owned ? VEHICLE_ACTION_LABELS[access.mode] : null;
         const detail = accessLabel ? `<span class="economy-stock">${escape(t(accessLabel))}</span>` : stock(owned);
+        const priceDeltaText = inShop ? describeVehiclePriceDelta(model.price, price, pricingContext) : '';
+        const priceDeltaNote = priceDeltaText
+          ? `<p class="economy-card-desc economy-price-delta" data-price-basis="dynamic-channel">${escape(priceDeltaText)}</p>`
+          : '';
         const shopNote = inShop && requiresRentalShop(sku)
           ? `<p class="economy-card-desc">${escape(t(ECONOMY_ERROR_MESSAGES.RENTAL_SHOP_REQUIRED))}</p>` : '';
-        return card(sku, { name, price }, detail + shopNote, actions.join(''));
+        return card(sku, { name, price }, detail + priceDeltaNote + shopNote, actions.join(''));
       }).join('');
       if (category === VEHICLE_CATALOG.scooter.category && (inShop || legacyPass)) {
         const sku = SCOOTER_RENTAL_SKU;
@@ -933,7 +996,12 @@ export function createEconomyUi({
     const ledger = snapshot?.ledger;
     const entries = Array.isArray(ledger) ? ledger.slice(-20).reverse() : [];
     const title = t('逐笔收支账单');
-    const formatter = new Intl.DateTimeFormat(getLocale(), { dateStyle: 'medium', timeStyle: 'short' });
+    const timeLabel = localizedText({ zh: '现实时间·北京时间', en: 'Real time · Beijing Time' });
+    const formatter = new Intl.DateTimeFormat(getLocale(), {
+      dateStyle: 'medium',
+      timeStyle: 'short',
+      timeZone: 'Asia/Shanghai',
+    });
     const rows = entries.map(({ at, kind, label, amount, balanceAfter, meta }) => {
       const date = new Date(at);
       const action = kind === 'rent-vehicle' ? VEHICLE_ACTION_LABELS[meta?.mode]
@@ -946,10 +1014,11 @@ export function createEconomyUi({
         <td>${escape(formatCoins(balanceAfter))}</td>
       </tr>`;
     }).join('');
-    return `<section class="economy-section" aria-labelledby="${titleId}">
+    return `<section class="economy-section" aria-labelledby="${titleId}" data-ledger-timezone="Asia/Shanghai">
       <h3 id="${titleId}" class="economy-section-title">${escape(title)}</h3>
+      <p class="economy-ledger-time-note" data-ledger-time-label="real-beijing">${escape(timeLabel)}</p>
       ${rows ? `<table aria-labelledby="${titleId}">
-        <thead><tr>${['时间', '项目', '收支额', '结余'].map(label => `<th scope="col">${escape(t(label))}</th>`).join('')}</tr></thead>
+        <thead><tr>${[timeLabel, t('项目'), t('收支额'), t('结余')].map(label => `<th scope="col">${escape(label)}</th>`).join('')}</tr></thead>
         <tbody>${rows}</tbody>
       </table>` : `<p class="empty-note">${escape(t('暂无收支记录。'))}</p>`}
     </section>`;

@@ -4,7 +4,9 @@ import { readFileSync } from 'node:fs';
 import {
   buildSharedRideSheet,
   buildTaxiSheet,
+  classifySharedDistanceTier,
   describeBilling,
+  describeSharedRateRule,
 } from '../src/mobility-sheet-ui.mjs';
 import { quoteTaxiFare } from '../src/taxi-service.mjs';
 
@@ -344,4 +346,84 @@ test('buildSharedRideSheet distinguishes unloaded, empty, out-of-range with rate
   const btn = lowBalance.queryAll(n => n.dataset?.mobilityAction === 'ride')[0];
   assert.equal(btn.disabled, true);
   assert.match(btn.textContent, /余额不足/);
+});
+
+test('R14 WP-C: unrounded distance tiers (3/3.01/50/50.01/59/195m/unknown), onTrackNearest payload, and shared-bike start fare', () => {
+  assert.equal(classifySharedDistanceTier(3), 'scannable');
+  assert.equal(classifySharedDistanceTier(3.01), 'nearby');
+  assert.equal(classifySharedDistanceTier(50), 'nearby');
+  assert.equal(classifySharedDistanceTier(50.01), 'far');
+  assert.equal(classifySharedDistanceTier(59), 'far');
+  assert.equal(classifySharedDistanceTier(195), 'far');
+  assert.equal(classifySharedDistanceTier(null), 'unknown');
+  assert.equal(classifySharedDistanceTier(NaN), 'unknown');
+
+  const doc = createMockDocument();
+  // Exact 3m is scannable
+  const at3 = buildSharedRideSheet(doc, {
+    candidate: { vehicleKind: 'bike', label: '丑团单车', distance: 3, shared: true },
+    balance: 10,
+    onRide: () => {},
+    t: s => s,
+  });
+  assert.equal(at3.dataset.mode, 'ready');
+  assert.equal(at3.dataset.distanceTier, 'scannable');
+
+  // Exact 50m is nearby
+  const at50 = buildSharedRideSheet(doc, {
+    candidate: { nearestVehicle: { id: 'dock-50', x: 10, z: 20, label: '五一单车停放点', distance: 50, vehicleKind: 'bike' } },
+    onRefresh: () => {},
+    t: s => s,
+  });
+  assert.equal(at50.dataset.distanceTier, 'nearby');
+  assert.match(at50.queryAll(n => n.tagName === 'H3')[0].textContent, /附近/);
+
+  // 50.01m, 59m, 195m must NOT say 附近有车 / 附近有停放点, only exact distance
+  for (const dist of [50.01, 59, 195]) {
+    let tracked = null;
+    const sheet = buildSharedRideSheet(doc, {
+      candidate: {
+        nearestVehicle: {
+          id: `dock-${dist}`,
+          x: -2800,
+          z: 120,
+          label: '拜拜电单车停放点',
+          interactionRadius: 3.5,
+          distance: dist,
+          vehicleKind: 'scooter',
+          source: 'catalog',
+        },
+      },
+      onRefresh: () => {},
+      onTrackNearest: payload => { tracked = payload; },
+      t: s => s,
+    });
+    assert.equal(sheet.dataset.distanceTier, 'far');
+    const title = sheet.queryAll(n => n.tagName === 'H3')[0].textContent;
+    assert.doesNotMatch(title, /附近/);
+    assert.match(title, new RegExp(`${Math.round(dist)} 米`));
+    const trackBtn = sheet.queryAll(n => n.dataset?.mobilityAction === 'track-nearest')[0];
+    assert.ok(trackBtn);
+    trackBtn.onclick();
+    assert.equal(tracked.id, `dock-${dist}`);
+    assert.equal(tracked.x, -2800);
+    assert.equal(tracked.z, 120);
+    assert.equal(tracked.label, '拜拜电单车停放点');
+    assert.equal(tracked.interactionRadius, 3.5);
+  }
+
+  // Unknown distance must NOT report nearby
+  const unknownDist = buildSharedRideSheet(doc, {
+    candidate: { nearestVehicle: { id: 'dock-u', label: '未知距离车' } },
+    onRefresh: () => {},
+    t: s => s,
+  });
+  assert.equal(unknownDist.dataset.distanceTier, 'unknown');
+  assert.doesNotMatch(unknownDist.queryAll(n => n.tagName === 'H3')[0].textContent, /附近/);
+
+  // Shared bike start fare matches actual settlement (2 coins / 30 min, no 1.5 conflict)
+  const bikeRule = describeSharedRateRule('shared-bike', { t: s => s });
+  assert.match(bikeRule, /2 长沙币/);
+  assert.match(bikeRule, /30 分钟/);
+  assert.doesNotMatch(bikeRule, /1\.5/);
 });

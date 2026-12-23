@@ -605,12 +605,26 @@ export function createChunkPipeline({
   }
 
   // source is a payload, a promise, or a loader accepting (AbortSignal, identity).
-  function requestChunk(key, source, { priority = 'visible', explicit = false, replace = false } = {}) {
+  const diagnostics = [];
+  function recordPipelineDiag(entry, { cancelReason = null, ready = false, groundHit = null } = {}) {
+    if (diagnostics.length >= 128) diagnostics.shift();
+    diagnostics.push(Object.freeze({
+      key: entry.key,
+      generation: entry.requestGen,
+      consumers: Object.freeze([...(entry.consumers ?? [])]),
+      cancelReason,
+      ready: Boolean(ready),
+      groundHit,
+    }));
+  }
+
+  function requestChunk(key, source, { priority = 'visible', explicit = false, replace = false, consumer = 'default' } = {}) {
     if (closed || resetting) return Promise.reject(abortError('Chunk pipeline is closing or resetting'));
     if (explicit && priority !== 'underfoot') priority = 'explicit';
     if (!chunkPriorities.includes(priority)) throw new TypeError('Invalid chunk priority');
     const existing = pending.get(key);
     if (existing) {
+      existing.consumers.add(consumer);
       if (chunkPriorities.indexOf(priority) < chunkPriorities.indexOf(existing.priority)) {
         existing.priority = priority;
         existing.starveCount = 0;
@@ -635,18 +649,32 @@ export function createChunkPipeline({
     const identity = { key, worldGen: worldGeneration, requestGen: ++nextRequestGeneration };
     const entry = {
       ...identity, identity, meta: { ...identity, owner: Symbol(key) },
+      consumers: new Set([consumer]),
       state: 'queued', source, priority, starveCount: 0, staged: {}, resources: [], uploads: [],
       stageIndex: 0, uploadIndex: 0, controller: new AbortController(), ...Promise.withResolvers(),
     };
+    entry.promise.then(
+      val => recordPipelineDiag(entry, { ready: true, groundHit: Boolean(val) }),
+      () => {},
+    );
     pending.set(key, entry);
     if (useSlicedPipeline) enqueue(entry);
     else pumpImmediately();
     return entry.promise;
   }
 
-  function cancelChunk(key, reason = abortError('Chunk request cancelled'), { interruptDecode = false } = {}) {
+  function cancelChunk(key, reason = abortError('Chunk request cancelled'), { interruptDecode = false, consumer = null, force = false } = {}) {
     const entry = pending.get(key);
     if (!entry) return false;
+    if (consumer && !force) {
+      entry.consumers.delete(consumer);
+      if (entry.consumers.size > 0) return false;
+    }
+    recordPipelineDiag(entry, {
+      cancelReason: typeof reason === 'string' ? reason : (reason?.message ?? 'cancelled'),
+      ready: false,
+      groundHit: false,
+    });
     if (interruptDecode && workerJob === entry) closeWorker();
     fail(entry, reason);
     return true;
@@ -743,6 +771,7 @@ export function createChunkPipeline({
       return ok;
     },
     getPendingPriority: key => pending.get(key)?.priority ?? null,
+    getDiagnostics: () => diagnostics.slice(),
     getState: key => pending.get(key)?.state ?? ready.get(key)?.state ??
       ([...retiring].some(job => job.entry.key === key) ? 'retiring' : 'disposed'),
     get worldGeneration() { return worldGeneration; },

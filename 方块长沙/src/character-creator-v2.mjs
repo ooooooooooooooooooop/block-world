@@ -39,7 +39,14 @@ const EXTRA_MOUTHS = [[1,.8], [1.22,.43], [.49,1.36]];
 const HAIR_CUTS = [
   [[.079,.046,.045,-.049,.088,-.077],[.079,.046,.045,.049,.088,-.077]], // 中分
   [[.072,.087,.10,.016,.132,.107],[.058,.151,.058,.017,.037,.159]], // 高马尾
-  [[.038,.185,.05,-.082,-.004,.07],[.038,.185,.05,.082,-.004,.07]], // 双辫
+  [
+    // 双辫：后脑发量 + 眉上分界刘海 + 左右延伸至肩部的双侧分段辫子（正/侧/后三面均可辨识）
+    [.180,.145,.044,0,.028,.084],
+    [.072,.040,.030,-.052,.088,-.084],[.072,.040,.030,.052,.088,-.084],
+    [.046,.090,.068,-.106,.056,.018],[.046,.090,.068,.106,.056,.018],
+    [.050,.140,.056,-.122,-.052,.022],[.050,.140,.056,.122,-.052,.022],
+    [.046,.125,.050,-.130,-.175,.014],[.046,.125,.050,.130,-.175,.014],
+  ], // 双辫
   [[.192,.074,.204,0,.088,.001],[.17,.036,.031,0,.062,-.091]], // 蘑菇头
   [[.083,.066,.10,-.061,.145,.02],[.082,.064,.10,.061,.144,-.026],[.06,.072,.053,.012,.154,-.064]], // 层叠卷发
   [[.035,.085,.063,-.055,.149,0],[.036,.109,.068,0,.165,-.017],[.034,.073,.064,.054,.143,.015]], // 刺猬头
@@ -127,6 +134,11 @@ export function applyCharacterV2Decorations(root, look) {
   const dye=look.customColors??{};
   for(const [slot,mat] of Object.entries({skin:head.material,hair,shirt:cloth,trim})){
     if(dye[slot])setColor(mat,dye[slot]);
+  }
+  if(look.hairStyle===8){
+    for(const side of [-1,1]){
+      piece(frame,trim,.054,.018,.058,side*.126,1.61-.115,.018,'braid-tie');
+    }
   }
   if(look.hairStyle===10){
     for(const [w,h,d,x,y,z] of [
@@ -435,7 +447,7 @@ export function createCharacterIdentityPreview({canvas, appearance, view = 'face
   camera.updateMatrixWorld();
   cameraSpace.copy(camera.matrixWorldInverse);
   let person, look, decorations, action='idle', frame, pixelRatio, width, height, observer;
-  let elapsed=0, lastTime, needsFrame=true, disposed=false;
+  let elapsed=0, lastTime, needsFrame=true, disposed=false, stopped=false, disposeFrame;
 
   function trialPose(phase) {
     const run=action==='run';
@@ -473,7 +485,7 @@ export function createCharacterIdentityPreview({canvas, appearance, view = 'face
   }
 
   function resize() {
-    if(disposed||!person||!(canvas.clientWidth>0&&canvas.clientHeight>0))return;
+    if(disposed||stopped||!person||!(canvas.clientWidth>0&&canvas.clientHeight>0))return;
     const ratio=Math.min(2,previewWindow.devicePixelRatio||1);
     if(canvas.clientWidth!==width||canvas.clientHeight!==height||ratio!==pixelRatio){
       width=canvas.clientWidth;
@@ -499,7 +511,7 @@ export function createCharacterIdentityPreview({canvas, appearance, view = 'face
 
   function animate(time) {
     frame=undefined;
-    if(action==='idle'||reducedMotion()||disposed)return;
+    if(action==='idle'||reducedMotion()||disposed||stopped)return;
     const dt=lastTime===undefined?0:Math.min(.05,(time-lastTime)/1000);
     lastTime=time;
     elapsed+=action==='run'?person.advanceGait(dt*RUN_SPEED,RUN_SPEED,true):
@@ -547,57 +559,109 @@ export function createCharacterIdentityPreview({canvas, appearance, view = 'face
     }
   }
 
-  function dispose() {
+  function stop() {
+    stopped=true;
+    if(frame!==undefined){
+      previewWindow.cancelAnimationFrame(frame);
+      frame=undefined;
+    }
+    lastTime=undefined;
+    observer?.disconnect();
+    observer=undefined;
+  }
+
+  function dispose({deferred=false}={}) {
     if(disposed)return;
     disposed=true;
-    if(frame!==undefined)previewWindow.cancelAnimationFrame(frame);
-    observer?.disconnect();
-    canvas.removeEventListener?.('webglcontextlost',dispose);
-    decorations?.dispose();
-    if(person){
-      person.root.userData.characterBody.decal.dispose();
-      const materials=new Set();
-      person.root.traverse(mesh=>{
-        if(!mesh.isMesh)return;
-        mesh.geometry.dispose();
-        materials.add(mesh.material);
-      });
-      for(const material of materials)material.dispose();
-      person.root.removeFromParent();
+    stop();
+    if(disposeFrame!==undefined){
+      previewWindow.cancelAnimationFrame(disposeFrame);
+      disposeFrame=undefined;
     }
-    shadow.geometry.dispose();
-    shadow.material.map.dispose();
-    shadow.material.dispose();
-    surfaces.dispose();
-    renderer.dispose();
+    canvas.removeEventListener?.('webglcontextlost',onContextLost);
+    const activeDecorations=decorations;
+    const activePerson=person;
+    decorations=undefined;
+    person=undefined;
+    const exclusiveGeometries=[];
+    const exclusiveMaterials=new Set();
+    const stages=[
+      () => {
+        activeDecorations?.dispose();
+        if(activePerson){
+          activePerson.root.userData.characterBody?.decal?.dispose();
+          activePerson.root.traverse(mesh=>{
+            if(!mesh.isMesh)return;
+            if(mesh.geometry)exclusiveGeometries.push(mesh.geometry);
+            const mats=Array.isArray(mesh.material)?mesh.material:[mesh.material];
+            for(const mat of mats){
+              if(mat&&!mat.userData?.shared)exclusiveMaterials.add(mat);
+            }
+          });
+          activePerson.root.removeFromParent();
+        }
+      },
+      () => {
+        for(const geometry of exclusiveGeometries)geometry.dispose();
+        exclusiveGeometries.length=0;
+        shadow.geometry.dispose();
+      },
+      () => {
+        for(const mat of exclusiveMaterials)mat.dispose();
+        exclusiveMaterials.clear();
+        shadow.material.map?.dispose();
+        if(!shadow.material.userData?.shared)shadow.material.dispose();
+        surfaces.dispose();
+      },
+      () => {
+        renderer.dispose();
+      },
+    ];
+    if(deferred&&typeof previewWindow?.requestAnimationFrame==='function'){
+      // Detach scene graph immediately; gently release GPU resources across frames.
+      activePerson?.root?.removeFromParent();
+      let stepIndex=0;
+      const runNextStage=()=>{
+        disposeFrame=undefined;
+        const stage=stages[stepIndex++];
+        if(stage)stage();
+        if(stepIndex<stages.length){
+          disposeFrame=previewWindow.requestAnimationFrame(runNextStage);
+        }
+      };
+      disposeFrame=previewWindow.requestAnimationFrame(runNextStage);
+      return;
+    }
+    for(const stage of stages)stage();
   }
+  const onContextLost=()=>dispose();
   try {
     setAppearance(appearance);
     if(previewWindow.ResizeObserver){
       observer=new previewWindow.ResizeObserver(resize);
       observer.observe(canvas);
     }
-    canvas.addEventListener?.('webglcontextlost',dispose);
+    canvas.addEventListener?.('webglcontextlost',onContextLost);
   }catch(error){
     dispose();
     throw error;
   }
   return {
-    setAppearance, resize, dispose, updateDecal,
+    setAppearance, resize, stop, dispose, updateDecal,
     setView(value) {
-      if(!['face','full','chest'].includes(value))return;
+      if(disposed||stopped||!['face','full','chest'].includes(value))return;
       view=value;
       needsFrame=true;
       resize();
     },
     setAngle(value) {
-      if(!Number.isFinite(value))return;
+      if(disposed||stopped||!Number.isFinite(value))return;
       angle=value;
       needsFrame=true;
       resize();
     },
     setAction(value) {
-      if(disposed||!CHARACTER_PREVIEW_ACTIONS.includes(value))return;
+      if(disposed||stopped||!CHARACTER_PREVIEW_ACTIONS.includes(value))return;
       action=value;
       if (frame !== undefined) previewWindow.cancelAnimationFrame(frame);
       frame=lastTime=undefined;

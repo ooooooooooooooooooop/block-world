@@ -32,7 +32,7 @@ test('delivery routes expose bounded rewards and ledger IDs with source anchors'
     if (route.walkable) {
       assert.ok(route.reward >= 5 && route.reward <= 12, route.routeId);
     } else {
-      assert.ok(route.reward >= 45 && route.reward <= 80, route.routeId);
+      assert.ok(route.reward >= 8 && route.reward <= 15, `${route.routeId}: ${route.reward}`);
     }
     assert.deepEqual(route.sourceNodeIds, [route.pickup, ...route.checkpoints].map(zone => zone.sourceNodeId));
     assert.equal(new Set(route.checkpoints.map(zone => zone.id)).size, route.checkpoints.length);
@@ -230,4 +230,24 @@ test('wuyi and pozi spawns have nearby walkable starter deliveries with full wal
   const dup = completeDelivery(paid.snapshot, complete, ledger);
   assert.equal(dup.ok, false);
   assert.equal(paid.snapshot.balance, wuyiStarter.reward);
+});
+
+test('R14 WP-C: vehicle delivery routes remove ungrounded 61-80 fixed tiers and keep wuyi-walk-starter stable', () => {
+  const wuyi = getDeliveryRoute('wuyi-walk-starter');
+  assert.equal(wuyi.length, 104.3);
+  assert.equal(wuyi.reward, 8);
+
+  const fuqing = getDeliveryRoute('fuqing-street');
+  const yichang = getDeliveryRoute('yichang-street');
+  const xuetangpo = getDeliveryRoute('xuetangpo-road');
+  assert.equal(fuqing.reward, 10);
+  assert.equal(yichang.reward, 12);
+  assert.equal(xuetangpo.reward, 12);
+  for (const r of [fuqing, yichang, xuetangpo]) {
+    assert.ok(r.reward < 61, `${r.routeId} should not use legacy 61-80 tier`);
+    assert.equal(r.pricingMeta.pricingStatus, 'pending-tariff-review');
+    assert.equal(r.pricingMeta.pricingEvidence.claimsOneToOne, false);
+    assert.equal(r.pricingMeta.pricingEvidence.excludesConsumerFreightRate, true);
+    assert.equal(r.pricingMeta.pricingEvidence.feeBreakdown.legacyInflatedTierRemoved, true);
+  }
 });

@@ -7,7 +7,7 @@ import {
   validateAdvanceDeliveryInput, validateCancelDeliveryInput,
   validateCompleteDeliveryInput, validateEquipVehiclePartInput,
 } from './delivery-contract.mjs';
-import { canCarryDelivery, quoteDeliveryRoute } from './delivery-routes.mjs';
+import { canCarryDelivery, quoteDeliveryRoute, resolveDeliverySettlementReward } from './delivery-routes.mjs';
 import { normalizeDeliveryOrder, validateDeliveryOrderInput } from './delivery.mjs';
 import { STARTER_PHONE_ID } from './phone-catalog.mjs';
 import { FISH_SALE_ACTIVITY_ID, FISH_SALE_PREFIX, quoteCatch, quoteFishMarketV2, quoteFishSale } from './fish-market.mjs';
@@ -951,7 +951,10 @@ export function completeDelivery(state, input, world) {
   if (!action) return economyResult(C.INVALID_DELIVERY_INPUT, state);
   const { runId, settlementId } = action;
   const key = JSON.stringify([DELIVERY_ACTIVITY_ID, settlementId]);
-  if (Object.hasOwn(state.settlements, key)) return economyResult(C.DUPLICATE_SETTLEMENT, state);
+  if (Object.hasOwn(state.settlements, key) ||
+      Object.values(state.settlements).some(item => item?.activityId === DELIVERY_ACTIVITY_ID && item?.runId === runId)) {
+    return economyResult(C.DUPLICATE_SETTLEMENT, state);
+  }
   if (!checkActiveDelivery(state, runId)) return economyResult(C.NO_ACTIVE_DELIVERY, state);
   const run = state.delivery;
   const route = deliveryRoute(world, run.routeId);
@@ -959,7 +962,8 @@ export function completeDelivery(state, input, world) {
   if (run.nextCheckpoint !== route.checkpoints.length || run.activeRideMs < route.minRideMs ||
     run.riddenDistance < route.minRideDistance) return economyResult(C.DELIVERY_INCOMPLETE, state);
   if (world.canComplete?.({ ...run }) !== true) return economyResult(C.INVALID_DELIVERY_ENDPOINT, state);
-  const amount = run.lockedReward ?? route.reward;
+  const resolved = resolveDeliverySettlementReward(route, run);
+  const amount = resolved?.reward ?? run.lockedReward ?? route.reward;
   const balance = state.balance + amount;
   if (!Number.isSafeInteger(balance)) return economyResult(C.AMOUNT_OVERFLOW, state);
   const receipt = { activityId: DELIVERY_ACTIVITY_ID, settlementId, runId, routeId: run.routeId,

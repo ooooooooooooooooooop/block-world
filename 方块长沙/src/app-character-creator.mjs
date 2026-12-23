@@ -738,11 +738,15 @@ export function bindCharacterCreator({document, getAppearance, onConfirm, isNewS
     }
   }
 
-  function releasePreview() {
+  function releasePreview({defer = false} = {}) {
     observer?.disconnect();
     observer = null;
-    preview?.dispose();
+    const activePreview = preview;
     preview = null;
+    if (!activePreview) return;
+    activePreview.stop?.();
+    if (defer) activePreview.dispose({deferred: true});
+    else activePreview.dispose();
   }
 
   function previewUnavailable() {
@@ -801,12 +805,12 @@ export function bindCharacterCreator({document, getAppearance, onConfirm, isNewS
     panelMap.get('body').tab.focus();
   }
 
-  function close({restoreFocus = true} = {}) {
+  function close({restoreFocus = true, deferPreviewDispose = false} = {}) {
     if (!session) return;
     pixel.cancel();
     stopRotation();
     session = editing = activeTab = returnView = nameView = afterConfirm = undefined;
-    releasePreview();
+    releasePreview({defer: deferPreviewDispose});
     editor.hidden = true;
     resident.hidden = true;
     drawer.inert = false;
@@ -862,7 +866,7 @@ export function bindCharacterCreator({document, getAppearance, onConfirm, isNewS
     const resume = afterConfirm;
     creationConfirmed = true;
     const spawnId = pickSpawnPreset(choices, placeSelect.value).id;
-    close();
+    close({deferPreviewDispose: true});
     onConfirm(identity, includeSpawn ? {enter: enterOnConfirm, spawnId} : {enter: enterOnConfirm});
     resume?.();
   }

@@ -2165,4 +2165,12 @@ export const EN = Object.freeze({
   "写字楼首层大堂导览": "Office Lobby Directory",
   "周边真实营业门店": "Nearby Real Shops",
   "步行前往": "Walk There",
+  "导航到取货点，到达后接单": "Navigate to pickup, accept on arrival",
+  "立即接单": "Accept Now",
+  "已导航到取货点，到达后接单。": "Navigating to pickup. Accept on arrival.",
+  "现实时间·北京时间": "Real time · Beijing Time",
+  "游戏时间": "Game time",
+  "服务柜台": "Service counter",
+  "茶饮柜台": "Tea counter",
+  "暂无可用车辆": "No available vehicle",
 });

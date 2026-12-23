@@ -29,6 +29,7 @@ const palettes = {
   residential: [0x3b3836, 0xe7dfd2, 0xa87449],
   convenience: [0x2d3f4d, 0xe8e6df, 0xd46a34],
   office: [0x2b333d, 0xe4dac9, 0x8f7755],
+  hospital: [0x2a4554, 0xedf3f6, 0x2f8799],
 };
 
 const FLOOR_FINISH_COLORS = Object.freeze({
@@ -204,8 +205,11 @@ export function createVenueInstance(THREE, {
   const venue = venueOverride ?? venueSpec ?? getVenue(venueId);
   if (!venue) throw new RangeError(`Unknown venue: ${venueId}`);
   const resolvedVenueId = venue.id ?? venueId;
+  const venueIdentityText = `${venue.id ?? ''} ${venue.name ?? ''} ${venue.buildingName ?? ''} ${venue.communityName ?? ''} ${venue.kind ?? ''}`;
+  const isHospitalVenue = venue.kind === 'hospital'
+    || /医院|门诊|急诊|卫生院|诊所|保健院|医疗|hospital|clinic|medical/i.test(venueIdentityText);
   const { width, depth, height, counterZ, entrance } = venue.interior;
-  const [dark, light, accent] = palettes[venue.kind] ?? palettes.residential;
+  const [dark, light, accent] = (isHospitalVenue ? palettes.hospital : palettes[venue.kind]) ?? palettes.residential;
   const scene = new THREE.Scene();
   scene.name = venue.name;
   scene.background = new THREE.Color(dark);
@@ -285,8 +289,73 @@ export function createVenueInstance(THREE, {
     polish.registerLight(hemiLight, 2.15);
   }
 
+  function buildHospitalSignboard({ x, y, z, signWidth, signHeight, title }) {
+    piece('hospital-department-board-frame', x, y, z - 0.025, signWidth + 0.14, signHeight + 0.14, 0.04, 0x244352, { surface: 'metal' });
+    piece('hospital-cross-h', x - signWidth / 2 + 0.28, y + signHeight / 2 + 0.2, z, 0.32, 0.09, 0.03, 0x2a9d8f, { glow: true });
+    piece('hospital-cross-v', x - signWidth / 2 + 0.28, y + signHeight / 2 + 0.2, z, 0.09, 0.32, 0.03, 0x2a9d8f, { glow: true });
+    const signageTex = createInteriorSignageTexture(THREE, {
+      title: `${title} · 门诊导诊与科室指引`,
+      subtitle: '请按指引前往对应楼层候诊 · 急诊优先',
+      items: [
+        { name: '导诊分诊台 / 挂号缴费', price: '1F 大厅' },
+        { name: '急诊科 / 门诊药房', price: '1F 东侧' },
+        { name: '内科 / 外科门诊', price: '2F' },
+        { name: '检验科 / 影像中心', price: '3F' },
+      ],
+    });
+    if (signageTex && typeof THREE.PlaneGeometry === 'function' && typeof THREE.MeshBasicMaterial === 'function') {
+      const signGeom = new THREE.PlaneGeometry(signWidth, signHeight);
+      const signMat = new THREE.MeshBasicMaterial({ map: signageTex });
+      ownedDisposables.add(signGeom);
+      ownedDisposables.add(signMat);
+      ownedDisposables.add(signageTex);
+      const signMesh = new THREE.Mesh(signGeom, signMat);
+      signMesh.name = 'hospital-department-sign';
+      signMesh.userData.isHospital = true;
+      signMesh.userData.buildingName = title;
+      signMesh.position.set(x, y, z);
+      root.add(signMesh);
+    }
+  }
+
+  function buildHospitalWaitingBench(name, x, z, benchWidth, benchDepth, { yaw = 0, solid = true } = {}) {
+    const seatY = 0.44;
+    piece(`${name}-base`, x, 0.2, z, benchWidth * 0.9, 0.4, benchDepth * 0.72, 0x7c8f99, { solid, yaw, surface: 'metal' });
+    piece(`${name}-seat`, x, seatY, z, benchWidth, 0.08, benchDepth, 0x3b8ea5, { yaw, surface: 'fabric' });
+    const backOffset = Math.max(0.18, benchDepth * 0.38);
+    const bx = x + Math.sin(yaw) * backOffset;
+    const bz = z - Math.cos(yaw) * backOffset;
+    piece(`${name}-back`, bx, seatY + 0.26, bz, benchWidth * 0.96, 0.44, 0.1, 0x2f758a, { yaw, surface: 'fabric' });
+    polish.addContactShadow(`${name}-shadow`, x, z, benchWidth + 0.18, benchDepth + 0.18, { yaw, opacity: 0.18 });
+  }
+
   function buildFixtures() {
     const { kind } = venue;
+    if (isHospitalVenue) {
+      const title = venue.buildingName || venue.name || '社区医院门诊大厅';
+      // 落地导诊台台面设备与标识（复用 buildRoom 的落地主柜台，保持 0 PointLight）
+      piece('hospital-triage-screen', -0.45, 1.24, counterZ - 0.04, 0.56, 0.34, 0.08, 0x1e2c36, { surface: 'glass' });
+      piece('hospital-triage-stand', 0.85, 1.18, counterZ + 0.12, 0.46, 0.24, 0.12, 0x2f8799, { surface: 'metal' });
+      buildHospitalSignboard({
+        x: 0,
+        y: Math.min(height - 0.65, 2.38),
+        z: -depth / 2 + 0.2,
+        signWidth: Math.min(2.6, Math.max(1.6, width * 0.48)),
+        signHeight: 1.0,
+        title,
+      });
+      // 沿左右侧墙放置候诊排椅，严格保留中央主通道（>=1.6m）及门口/柜台碰撞净空
+      const sideClearX = width / 2 - 0.65;
+      const benchZList = depth >= 6.4 ? [0.1, 1.5] : [0.55];
+      if (sideClearX >= 1.75) {
+        benchZList.forEach((bz, idx) => {
+          if (Math.hypot(sideClearX - entrance.x, bz - entrance.z) > 1.55) {
+            buildHospitalWaitingBench(`hospital-waiting-bench-r-${idx}`, sideClearX, bz, 0.56, 1.15, { yaw: -Math.PI / 2, solid: true });
+          }
+        });
+      }
+      return;
+    }
     if (kind === 'dealership') {
       for (const [index, vehicleId] of venue.displayKinds.entries()) {
         const model = createVehicleModel(vehicleId);
@@ -854,8 +923,8 @@ export function createVenueInstance(THREE, {
           }
         }
       }
-    } else if (venue.archetypeId === OFFICE_LOBBY_DIRECTORY_SPEC.archetypeId || venue.kind === 'office') {
-      const buildingLabel = venue.buildingName || venue.name || '写字楼首层大堂';
+    } else if (isHospitalVenue || venue.archetypeId === OFFICE_LOBBY_DIRECTORY_SPEC.archetypeId || venue.kind === 'office') {
+      const buildingLabel = venue.buildingName || venue.name || (isHospitalVenue ? '门诊大厅' : '写字楼首层大堂');
       lobbyDirectory = resolveOfficeLobbyDirectory({
         buildingName: buildingLabel,
         buildingPos: venue.door ?? venue.world ?? null,
@@ -871,6 +940,15 @@ export function createVenueInstance(THREE, {
       const roomNorthWallZ = toLocalZ(receptionRoom.bounds.z);
       const clerkZ = Math.max(roomNorthWallZ + 0.36, cz + OFFICE_LOBBY_DIRECTORY_SPEC.concierge.offsetFromCounterM.z);
 
+      if (isHospitalVenue && !conciergeFixture) {
+        piece('hospital-triage-desk', cx, 0.48, cz, Math.min(2.6, receptionRoom.bounds.width * 0.48), 0.96, counterD, accent, { solid: true, surface: 'wood' });
+        piece('hospital-triage-desk-top', cx, 1.0, cz, Math.min(2.68, receptionRoom.bounds.width * 0.48 + 0.08), 0.08, counterD + 0.06, light, { surface: 'stone' });
+      }
+      if (isHospitalVenue) {
+        piece('hospital-triage-screen', cx - 0.38, 1.24, cz, 0.52, 0.32, 0.08, 0x1e2c36, { surface: 'glass' });
+        piece('hospital-triage-stand', cx + 0.48, 1.18, cz + 0.14, 0.44, 0.22, 0.12, 0x2f8799, { surface: 'metal' });
+      }
+
       const receptionistMesh = buildClerkNpcMesh(THREE, materialPool, {
         x: cx,
         y: 0,
@@ -878,7 +956,7 @@ export function createVenueInstance(THREE, {
         yaw: 0,
       });
       if (receptionistMesh) {
-        receptionistMesh.name = 'lobby-concierge-npc';
+        receptionistMesh.name = isHospitalVenue ? 'hospital-triage-npc' : 'lobby-concierge-npc';
         for (const geom of receptionistMesh.userData?.ownedGeometries ?? []) ownedDisposables.add(geom);
         root.add(receptionistMesh);
       }
@@ -887,37 +965,70 @@ export function createVenueInstance(THREE, {
       const signHeight = 1.05;
       const signY = Math.min(receptionRoom.floorHeightM - signHeight / 2 - 0.15, 2.55);
       const signZ = roomNorthWallZ + 0.22;
-      const directoryItems = lobbyDirectory.nearbyShops.map(shop => ({
-        name: shop.directionZh ? `${shop.name}（${shop.directionZh}）` : shop.name,
-        price: Number.isFinite(shop.distanceMeters) ? `约${shop.distanceMeters}米` : '周边门店',
-      }));
-      const signageTex = createInteriorSignageTexture(THREE, {
-        title: `${buildingLabel} · 首层大堂`,
-        subtitle: OFFICE_LOBBY_DIRECTORY_SPEC.signboard.subtitleZh,
-        items: directoryItems.length > 0 ? directoryItems : [{ name: '物业前台与访客登记', price: '1F' }],
+      if (isHospitalVenue) {
+        buildHospitalSignboard({
+          x: cx,
+          y: signY,
+          z: signZ,
+          signWidth,
+          signHeight,
+          title: buildingLabel,
+        });
+      } else {
+        const directoryItems = lobbyDirectory.nearbyShops.map(shop => ({
+          name: shop.directionZh ? `${shop.name}（${shop.directionZh}）` : shop.name,
+          price: Number.isFinite(shop.distanceMeters) ? `约${shop.distanceMeters}米` : '周边门店',
+        }));
+        const signageTex = createInteriorSignageTexture(THREE, {
+          title: `${buildingLabel} · 首层大堂`,
+          subtitle: OFFICE_LOBBY_DIRECTORY_SPEC.signboard.subtitleZh,
+          items: directoryItems.length > 0 ? directoryItems : [{ name: '物业前台与访客登记', price: '1F' }],
+        });
+        piece('interior-lobby-directory-frame', cx, signY, signZ - 0.025, signWidth + 0.14, signHeight + 0.14, 0.04, 0x3a322b, { surface: 'wood' });
+        if (signageTex && typeof THREE.PlaneGeometry === 'function' && typeof THREE.MeshBasicMaterial === 'function') {
+          const signGeom = new THREE.PlaneGeometry(signWidth, signHeight);
+          const signMat = new THREE.MeshBasicMaterial({ map: signageTex });
+          ownedDisposables.add(signGeom);
+          ownedDisposables.add(signMat);
+          ownedDisposables.add(signageTex);
+          const signMesh = new THREE.Mesh(signGeom, signMat);
+          signMesh.name = 'interior-lobby-directory-sign';
+          signMesh.userData.isRetail = false;
+          signMesh.userData.buildingName = buildingLabel;
+          signMesh.position.set(cx, signY, signZ);
+          root.add(signMesh);
+        }
+      }
+
+      const isSolidBlocked = (x, z, padX = 0.28, padZ = 0.28) => colliders.some(box => {
+        const dx = x - box.x, dz = z - box.z;
+        const lx = dx * box.cos - dz * box.sin;
+        const lz = dx * box.sin + dz * box.cos;
+        return Math.abs(lx) < box.halfX + padX && Math.abs(lz) < box.halfZ + padZ;
       });
-      piece('interior-lobby-directory-frame', cx, signY, signZ - 0.025, signWidth + 0.14, signHeight + 0.14, 0.04, 0x3a322b, { surface: 'wood' });
-      if (signageTex && typeof THREE.PlaneGeometry === 'function' && typeof THREE.MeshBasicMaterial === 'function') {
-        const signGeom = new THREE.PlaneGeometry(signWidth, signHeight);
-        const signMat = new THREE.MeshBasicMaterial({ map: signageTex });
-        ownedDisposables.add(signGeom);
-        ownedDisposables.add(signMat);
-        ownedDisposables.add(signageTex);
-        const signMesh = new THREE.Mesh(signGeom, signMat);
-        signMesh.name = 'interior-lobby-directory-sign';
-        signMesh.userData.isRetail = false;
-        signMesh.userData.buildingName = buildingLabel;
-        signMesh.position.set(cx, signY, signZ);
-        root.add(signMesh);
+
+      if (isHospitalVenue) {
+        // 在大堂或接待厅靠墙净空位放置落地候诊椅，保留门口、通道与柜台碰撞净空
+        const waitingRoom = layout.rooms.find(r => r.role === 'atrium' || r.role === 'waiting' || r.role === 'lobby') ?? receptionRoom;
+        const rb = waitingRoom.bounds;
+        const candidates = [
+          { x: toLocalX(rb.x + rb.width - 0.72), z: toLocalZ(rb.z + rb.depth * 0.45), yaw: -Math.PI / 2 },
+          { x: toLocalX(rb.x + rb.width - 0.72), z: toLocalZ(rb.z + rb.depth * 0.72), yaw: -Math.PI / 2 },
+          { x: toLocalX(rb.x + 0.72), z: toLocalZ(rb.z + rb.depth * 0.62), yaw: Math.PI / 2 },
+        ];
+        let placedBenches = 0;
+        for (const [idx, cand] of candidates.entries()) {
+          if (placedBenches >= 2) break;
+          const clearsDoorways = !keepClearPoints.some(pt => Math.hypot(pt.x - cand.x, pt.z - cand.z) < 1.35);
+          const clearsCounter = Math.hypot(cand.x - cx, cand.z - cz) > 1.55;
+          if (clearsDoorways && clearsCounter && !isSolidBlocked(cand.x, cand.z, 0.34, 0.64)) {
+            buildHospitalWaitingBench(`hospital-waiting-bench-${idx}`, cand.x, cand.z, 0.54, 1.16, { yaw: cand.yaw, solid: true });
+            placedBenches++;
+          }
+        }
       }
 
       if (resolvedStations.length === 0) {
-        const isSolidBlocked = (x, z) => colliders.some(box => {
-          const dx = x - box.x, dz = z - box.z;
-          const lx = dx * box.cos - dz * box.sin;
-          const lz = dx * box.sin + dz * box.cos;
-          return Math.abs(lx) < box.halfX + 0.28 && Math.abs(lz) < box.halfZ + 0.28;
-        });
         let stationZ = cz + counterD / 2 + 0.55;
         for (const offset of [0, 0.25, 0.5, -0.15]) {
           const testZ = cz + counterD / 2 + 0.55 + offset;
@@ -1148,6 +1259,13 @@ export function createVenueTransitionController({
     pending = null;
     instance = next;
     position = { ...next.entrance };
+    if (hasXZ(original) && venue?.portalId) {
+      const history = verifiedReturns.get(venue.portalId) ?? [];
+      verifiedReturns.set(venue.portalId, [
+        Object.freeze({ ...original }),
+        ...history.filter(p => distance(p, original) > 0.01),
+      ].slice(0, 8));
+    }
     cooldownUntil = now() + doorCooldownMs;
     state = 'inside';
     return { ...position };
@@ -1178,16 +1296,16 @@ export function createVenueTransitionController({
     if (state === 'inside') instance.update(dt, position, { serving: validateServiceToken(token) && token });
   }
 
-  function exit({ active = false } = {}) {
-    if (state !== 'inside' || active !== true || now() < cooldownUntil
-      || distance(position, instance.entrance) > 1.4) return null;
+  function exit({ active = false, explicit = false } = {}) {
+    if (state !== 'inside' || active !== true) return null;
+    if (!explicit && (now() < cooldownUntil || distance(position, instance.entrance) > 1.4)) return null;
     state = 'returning';
     token = null;
     const history = verifiedReturns.get(venue.portalId) ?? [];
     const candidates = [
-      original, ...venue.outdoorReturnPoints,
+      original, ...(venue.outdoorReturnPoints ?? []),
       ...[...history].sort((a, b) => distance(a, venue.door) - distance(b, venue.door)),
-    ];
+    ].filter(hasXZ);
     const seen = new Set();
     let landing = null;
     try {

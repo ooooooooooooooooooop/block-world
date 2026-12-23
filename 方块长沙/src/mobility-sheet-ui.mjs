@@ -189,7 +189,7 @@ function applyMeterText(durationEl, feeEl, meter, { t, formatCoins }) {
   feeEl.textContent = `${tr('预计费用', 'Est. fare', t)} ${formatCoins(meter.fee)}`;
 }
 
-function describeSharedRateRule(kind, { t, formatCoins = defaultFormatCoins } = {}) {
+export function describeSharedRateRule(kind, { t, formatCoins = defaultFormatCoins } = {}) {
   if (typeof kind !== 'string' || !Object.hasOwn(SHARED_MOBILITY_RATES, kind)) return '';
   const rate = SHARED_MOBILITY_RATES[kind];
   const intervalMin = Math.round(rate.intervalMs / 60_000);
@@ -208,6 +208,13 @@ function describeSharedRateRule(kind, { t, formatCoins = defaultFormatCoins } = 
     parts.push(`${tr('里程费', 'Mileage', t)} ${formatCoins(rate.perKm)}/km`);
   }
   return parts.join(' · ');
+}
+
+export function classifySharedDistanceTier(distance) {
+  if (!Number.isFinite(distance) || distance < 0) return 'unknown';
+  if (distance <= 3) return 'scannable';
+  if (distance <= 50) return 'nearby';
+  return 'far';
 }
 
 /**
@@ -490,15 +497,24 @@ export function buildSharedRideSheet(doc, {
   }
 
   const isResourceUnready = loaded === false || status === 'unloaded' || status === 'loading' || candidate?.unloaded === true;
+  const rawCandidateDistance = Number.isFinite(candidate?.distance) && candidate.distance >= 0 ? candidate.distance : null;
   const isBeyondScanLimit = Boolean(
     candidate?.vehicleKind &&
     candidate?.shared !== false &&
-    Number.isFinite(candidate?.distance) &&
-    candidate.distance > 3
+    rawCandidateDistance !== null &&
+    rawCandidateDistance > 3
   );
   const hasVehicle = !isResourceUnready && Boolean(candidate?.vehicleKind) && !isBeyondScanLimit;
   const nearest = candidate?.nearestVehicle ?? (isBeyondScanLimit ? candidate : null);
-  const hasNearest = Boolean(!hasVehicle && nearest && Number.isFinite(nearest.distance));
+  const nearestDistance = Number.isFinite(nearest?.distance) && nearest.distance >= 0 ? nearest.distance : null;
+  const hasNearest = Boolean(!hasVehicle && nearest && nearestDistance !== null);
+  const distanceTier = hasVehicle
+    ? 'scannable'
+    : hasNearest
+      ? classifySharedDistanceTier(nearestDistance)
+      : 'unknown';
+  const isNearbyDistance = distanceTier === 'nearby';
+  const isFarDistance = distanceTier === 'far';
   const isCatalogNearest = hasNearest && nearest.source === 'catalog';
   const isUnloaded = !hasVehicle && isResourceUnready;
   const sharedRateKind = hasVehicle ? resolveSharedRateKind(candidate) : null;
@@ -515,6 +531,7 @@ export function buildSharedRideSheet(doc, {
 
   const card = createEl(doc, 'section', 'v7-mobility-card v7-mobility-shared');
   card.dataset.sheet = 'shared-ride';
+  card.dataset.distanceTier = distanceTier;
   if (isCatalogNearest) {
     card.dataset.dockSource = 'catalog';
   }
@@ -536,15 +553,24 @@ export function buildSharedRideSheet(doc, {
 
   const head = createEl(doc, 'header', 'v7-mobility-head');
   const icon = createVehicleIcon(doc, hasVehicle ? candidate.vehicleKind : (hasNearest ? (nearest.vehicleKind || 'none') : 'none'));
+  const nearestMetersLabel = hasNearest ? Math.round(nearestDistance) : null;
   const titleText = isUnloaded
     ? tr('附近街区加载中', 'Loading nearby area', t)
     : hasVehicle
       ? translateExisting(candidate.label ?? candidate.name ?? '停放的车辆', t)
-      : isCatalogNearest
-        ? tr('附近有停放点', 'Dock nearby', t)
-        : hasNearest
-          ? tr('附近有车（超出 3 米扫码范围）', 'Vehicle nearby (beyond 3 m scan range)', t)
-          : tr('附近暂无可用车辆', 'No nearby vehicle', t);
+      : hasNearest
+        ? (isFarDistance
+          ? (isCatalogNearest
+            ? tr(`最近停放点约 ${nearestMetersLabel} 米`, `Nearest dock ~${nearestMetersLabel} m`, t)
+            : tr(`最近车辆约 ${nearestMetersLabel} 米`, `Nearest vehicle ~${nearestMetersLabel} m`, t))
+          : isNearbyDistance
+            ? (isCatalogNearest
+              ? tr('附近有停放点', 'Dock nearby', t)
+              : tr('附近有车（超出 3 米扫码范围）', 'Vehicle nearby (beyond 3 m scan range)', t))
+            : (isCatalogNearest
+              ? tr('停放点在 3 米内', 'Dock within 3 m', t)
+              : tr('车辆在 3 米内', 'Vehicle within 3 m', t)))
+        : tr('暂无可用车辆', 'No available vehicle', t);
   const title = createEl(doc, 'h3', 'v7-mobility-title', titleText);
   const statusPill = createEl(
     doc,
@@ -573,6 +599,39 @@ export function buildSharedRideSheet(doc, {
           : 'empty';
   head.append(icon, title, statusPill);
   card.append(head);
+
+  if (!isUnloaded) {
+    const modeSwitch = createEl(doc, 'div', 'v7-mobility-mode-switch');
+    modeSwitch.setAttribute('role', 'group');
+    modeSwitch.setAttribute('aria-label', tr('选择共享车型', 'Choose shared vehicle', t));
+    const currentMode = selected === 'ebike' || selected === 'shared-ebike' ? 'ebike' : 'bike';
+    if (!card.dataset.selectedVehicle) {
+      card.dataset.selectedVehicle = currentMode;
+    }
+    const modeButtons = [];
+    for (const [modeId, zhLabel, enLabel] of [
+      ['bike', '共享单车', 'Shared Bike'],
+      ['ebike', '共享电单车', 'Shared E-Bike'],
+    ]) {
+      const btn = createEl(doc, 'button', 'v7-mobility-mode-btn', tr(zhLabel, enLabel, t));
+      btn.type = 'button';
+      btn.dataset.mobilitySelect = modeId;
+      const isSelected = currentMode === modeId;
+      btn.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
+      if (isSelected) btn.classList.add('is-active');
+      btn.onclick = () => {
+        card.dataset.selectedVehicle = modeId;
+        for (const other of modeButtons) {
+          const active = other.dataset.mobilitySelect === modeId;
+          other.setAttribute('aria-pressed', active ? 'true' : 'false');
+          other.classList.toggle('is-active', active);
+        }
+      };
+      modeButtons.push(btn);
+      modeSwitch.append(btn);
+    }
+    card.append(modeSwitch);
+  }
 
   const meta = createEl(doc, 'div', 'v7-mobility-meta');
   if (isUnloaded) {
@@ -901,6 +960,13 @@ export function buildSharedRideSheet(doc, {
       if (busy) return;
       onTrackNearest({
         ...nearest,
+        id: nearest.id ?? nearest.dockId ?? nearest.vehicleId ?? null,
+        x: nearest.x ?? nearest.position?.x ?? nearest.world?.x,
+        z: nearest.z ?? nearest.position?.z ?? nearest.world?.z,
+        label: nearest.label ?? nearest.name ?? '',
+        interactionRadius: Number.isFinite(nearest.interactionRadius)
+          ? nearest.interactionRadius
+          : (Number.isFinite(nearest.radius) ? nearest.radius : 3),
         source: isCatalogNearest ? 'catalog' : (nearest.source || 'active'),
         requiresArrivalCheck: true,
       });

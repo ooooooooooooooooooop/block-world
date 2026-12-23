@@ -225,18 +225,22 @@ function* routeSearch(graph, startPosition, targetPosition,{maxStartVertical=.9,
   // can never beat walking to the destination, while a small 1-3m snap difference still
   // beats a massive 300m+ detour when comparing total path + approach cost.
   const TARGET_SNAP_WEIGHT = 3.0;
+  const effectiveTargetGap = (t) => (Number.isFinite(t?.reachedGap) ? t.reachedGap : t.horizontalDistance);
+  const effectiveFinalLeg = (t) => (Number.isFinite(t?.finalLegLength) ? t.finalLegLength : 0);
   const isBetterCandidate = (target, route, curTarget, curRoute) => {
     if (!curRoute) return true;
+    const candGap = effectiveTargetGap(target);
+    const curGap = effectiveTargetGap(curTarget);
     if (compareByTotalDistance) {
-      const candTotal = route.distance + TARGET_SNAP_WEIGHT * target.horizontalDistance;
-      const curTotal = curRoute.distance + TARGET_SNAP_WEIGHT * curTarget.horizontalDistance;
+      const candTotal = route.distance + effectiveFinalLeg(target) + TARGET_SNAP_WEIGHT * candGap;
+      const curTotal = curRoute.distance + effectiveFinalLeg(curTarget) + TARGET_SNAP_WEIGHT * curGap;
       if (candTotal < curTotal - 1e-7) return true;
       if (candTotal > curTotal + 1e-7) return false;
     }
-    const snapDelta = target.horizontalDistance - curTarget.horizontalDistance;
+    const snapDelta = candGap - curGap;
     return snapDelta < -1e-7 || (Math.abs(snapDelta) <= 1e-7 && (
-      route.distance < curRoute.distance - 1e-7 ||
-      (Math.abs(route.distance - curRoute.distance) <= 1e-7 && (
+      (route.distance + effectiveFinalLeg(target)) < (curRoute.distance + effectiveFinalLeg(curTarget)) - 1e-7 ||
+      (Math.abs((route.distance + effectiveFinalLeg(target)) - (curRoute.distance + effectiveFinalLeg(curTarget))) <= 1e-7 && (
         target.verticalDistance < curTarget.verticalDistance ||
         (target.verticalDistance === curTarget.verticalDistance && target.edge.id < curTarget.edge.id)
       ))
@@ -303,7 +307,10 @@ function* routeSearch(graph, startPosition, targetPosition,{maxStartVertical=.9,
           ? finalLeg.last
           : endPoint;
         const reachedGap = horizontalDistance(reachedPoint, targetPosition);
-        if (!finalLeg?.allowed || (Number.isFinite(effectiveInteractionLimit) && reachedGap > effectiveInteractionLimit)) {
+        const withinInteraction = Number.isFinite(effectiveInteractionLimit) && reachedGap <= effectiveInteractionLimit;
+        const acceptedFinalLeg = Boolean(finalLeg?.allowed && (!Number.isFinite(effectiveInteractionLimit) || withinInteraction))
+          || (withinInteraction && Boolean(finalLeg?.last) && Number.isFinite(finalLeg.last.x) && Number.isFinite(finalLeg.last.z));
+        if (!acceptedFinalLeg) {
           rejectedEndTraceCount++;
           if (isBetterCandidate(target, route, bestFallbackTarget, bestFallbackRoute)) {
             bestFallbackRoute = route;
@@ -314,6 +321,16 @@ function* routeSearch(graph, startPosition, targetPosition,{maxStartVertical=.9,
           }
           return;
         }
+        const evaluatedTarget = {
+          ...target,
+          reachedPoint: pointOf(reachedPoint),
+          reachedGap,
+          finalLegLength: horizontalDistance(endPoint, reachedPoint),
+        };
+        if (isBetterCandidate(evaluatedTarget, route, bestTarget, bestRoute)) {
+          bestRoute = route; bestTarget = evaluatedTarget;
+        }
+        return;
       } else if (!endTraceCache && Number.isFinite(effectiveInteractionLimit) && endGap > effectiveInteractionLimit) {
         rejectedEndGapCount++;
         if (isBetterCandidate(target, route, bestFallbackTarget, bestFallbackRoute)) {
@@ -328,7 +345,7 @@ function* routeSearch(graph, startPosition, targetPosition,{maxStartVertical=.9,
 
     for (const target of targets) {
       if (++processed % 128 === 0) yield;
-      if (bestTarget) {
+      if (bestTarget && !endTraceCache) {
         if (compareByTotalDistance) {
           if (TARGET_SNAP_WEIGHT * target.horizontalDistance > bestRoute.distance + TARGET_SNAP_WEIGHT * bestTarget.horizontalDistance + 1e-7) break;
         } else if (target.horizontalDistance > bestTarget.horizontalDistance + 1e-7) {
@@ -354,7 +371,7 @@ function* routeSearch(graph, startPosition, targetPosition,{maxStartVertical=.9,
         const routeCost = distances.get(option.id);
         if (!Number.isFinite(routeCost)) continue;
         const total = routeCost + option.cost;
-        if (bestTarget) {
+        if (bestTarget && !endTraceCache) {
           if (compareByTotalDistance) {
             if (total + TARGET_SNAP_WEIGHT * target.horizontalDistance >= bestRoute.distance + TARGET_SNAP_WEIGHT * bestTarget.horizontalDistance - 1e-7) continue;
           } else {

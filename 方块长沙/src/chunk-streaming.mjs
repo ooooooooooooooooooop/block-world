@@ -238,11 +238,25 @@ export function createSpawnPrefetchController({
   const cacheCap = Math.max(1, Math.floor(Number.isFinite(maxCachedEntries) ? maxCachedEntries : 4));
   const completedCache = new Map();
   let active = null;
+  let generation = 0;
   let hits = 0;
   let misses = 0;
   let cancelled = 0;
   let totalNetworkMs = 0;
   let lastNetworkMs = 0;
+  const diagnostics = [];
+
+  function recordDiag(entry) {
+    if (diagnostics.length >= 128) diagnostics.shift();
+    diagnostics.push(Object.freeze({
+      key: entry.key ?? null,
+      generation: entry.generation ?? generation,
+      consumers: Object.freeze([...(entry.consumers ?? [])]),
+      cancelReason: entry.cancelReason ?? null,
+      ready: Boolean(entry.ready),
+      groundHit: entry.groundHit ?? null,
+    }));
+  }
 
   function touchCache(source, value) {
     if (completedCache.has(source)) completedCache.delete(source);
@@ -253,14 +267,26 @@ export function createSpawnPrefetchController({
     }
   }
 
-  function cancelActive() {
+  function cancelActive(reason = 'Superseded by newer spawn target', consumer = 'prefetch') {
     if (!active) return false;
     const current = active;
+    if (consumer) current.consumers.delete(consumer);
+    // Keep shared in-flight request alive until the last consumer releases it.
+    if (current.consumers.size > 0) {
+      return false;
+    }
     active = null;
     if (!current.settled) {
       cancelled += 1;
+      recordDiag({
+        key: current.key,
+        generation: current.generation,
+        consumers: current.consumers,
+        cancelReason: reason,
+        ready: false,
+      });
       try {
-        current.controller.abort(new DOMException('Superseded by newer spawn target', 'AbortError'));
+        current.controller.abort(new DOMException(reason, 'AbortError'));
       } catch {
         // ignore abort errors
       }
@@ -293,13 +319,15 @@ export function createSpawnPrefetchController({
     }
     if (active && active.source === source && !active.settled) {
       hits += 1;
+      active.consumers.add('prefetch');
       return active.promise;
     }
-    cancelActive();
+    cancelActive('Superseded by newer spawn target', 'prefetch');
     misses += 1;
     const controller = new AbortController();
     const startedAt = now();
-    const record = { key, source, controller, settled: false, promise: null };
+    const reqGen = ++generation;
+    const record = { key, source, generation: reqGen, consumers: new Set(['prefetch']), controller, settled: false, promise: null };
     let fetchPromise;
     try {
       fetchPromise = Promise.resolve(fetchChunk(source, controller.signal, 'high'));
@@ -313,6 +341,7 @@ export function createSpawnPrefetchController({
         lastNetworkMs = elapsed;
         totalNetworkMs += elapsed;
         touchCache(source, data);
+        recordDiag({ key, generation: reqGen, consumers: record.consumers, cancelReason: null, ready: true });
         if (active === record) active = null;
         return { key, source, data, reused: false };
       })
@@ -326,7 +355,7 @@ export function createSpawnPrefetchController({
     return record.promise;
   }
 
-  async function reuseOrFetch(source, signal, priority = 'auto') {
+  async function reuseOrFetch(source, signal, priority = 'auto', { consumer = 'stream' } = {}) {
     if (typeof source !== 'string') return source;
     if (completedCache.has(source)) {
       hits += 1;
@@ -336,8 +365,14 @@ export function createSpawnPrefetchController({
     }
     if (active && active.source === source && !active.settled) {
       hits += 1;
-      const result = await active.promise;
-      if (result && result.data !== undefined) return result.data;
+      const shared = active;
+      shared.consumers.add(consumer);
+      try {
+        const result = await shared.promise;
+        if (result && result.data !== undefined) return result.data;
+      } finally {
+        shared.consumers.delete(consumer);
+      }
     }
     misses += 1;
     const startedAt = now();
@@ -350,7 +385,8 @@ export function createSpawnPrefetchController({
   }
 
   function clear() {
-    cancelActive();
+    if (active) active.consumers.clear();
+    cancelActive('Prefetch cache cleared', null);
     completedCache.clear();
   }
 
@@ -364,6 +400,7 @@ export function createSpawnPrefetchController({
       cancelled,
       lastNetworkMs,
       totalNetworkMs,
+      diagnostics: diagnostics.slice(),
     });
   }
 
@@ -373,6 +410,7 @@ export function createSpawnPrefetchController({
     cancelActive,
     clear,
     getState,
+    getDiagnostics: () => diagnostics.slice(),
   });
 }
 
@@ -396,6 +434,19 @@ export function createBudgetedChunkStreaming({
   let cancelledStale = 0;
   let lastNetworkMs = 0;
   let totalNetworkMs = 0;
+  let nextTaskGeneration = 0;
+  const diagnostics = [];
+  const recordDiag = ({ key, generation, consumers, cancelReason = null, ready = false, groundHit = null }) => {
+    if (diagnostics.length >= 128) diagnostics.shift();
+    diagnostics.push(Object.freeze({
+      key,
+      generation,
+      consumers: Object.freeze([...(consumers ?? [])]),
+      cancelReason,
+      ready: Boolean(ready),
+      groundHit,
+    }));
+  };
   const critical = rank => rank === 'explicit' || rank === 'underfoot';
   function syncStartFrame() {
     const fid = scheduler?.frameId ?? null;
@@ -437,15 +488,26 @@ export function createBudgetedChunkStreaming({
     task.priority = next;
     pipeline.reprioritize(key, next);
   }
-  function cancel(key, task) {
+  function cancel(key, task, reason = 'stale-out-of-keep', { force = false } = {}) {
+    if (!force && task.consumers && task.consumers.size > 1) return false;
     task.cancelled = true;
+    task.cancelReason = reason;
     cancelledStale++;
-    if (!pipeline.cancelChunk(key, undefined, { interruptDecode: true })) return;
+    recordDiag({
+      key,
+      generation: task.generation,
+      consumers: task.consumers,
+      cancelReason: reason,
+      ready: false,
+      groundHit: task.groundHit,
+    });
+    if (!pipeline.cancelChunk(key, new DOMException(reason, 'AbortError'), { interruptDecode: true, force: true })) return false;
     tasks.delete(key);
     active.delete(task);
+    return true;
   }
   return {
-    request(key, explicit = false, { replace = false } = {}) {
+    request(key, explicit = false, { replace = false, consumer = explicit ? 'explicit' : 'neighborhood', keepAliveMs = 2500 } = {}) {
       const source = sources[key];
       if (!source) return Promise.resolve(null);
       const rank = rankFor(key, explicit);
@@ -453,14 +515,30 @@ export function createBudgetedChunkStreaming({
       const existing = tasks.get(key);
       if (existing) {
         if (existing.welcomeLite && !welcomeLite) {
-          cancel(key, existing);
+          cancel(key, existing, 'welcome-lite-upgrade', { force: true });
         } else {
           existing.explicit ||= explicit;
+          existing.consumers.add(consumer);
+          existing.keepAliveUntil = Math.max(existing.keepAliveUntil, nowMs() + Math.max(0, keepAliveMs));
           refresh(key, existing);
           return existing.promise;
         }
       }
-      const task = { explicit, welcomeLite, priority: rank, phase: 'fetching', cancelled: false };
+      const generation = ++nextTaskGeneration;
+      const task = {
+        key,
+        generation,
+        explicit,
+        welcomeLite,
+        priority: rank,
+        phase: 'fetching',
+        cancelled: false,
+        cancelReason: null,
+        ready: false,
+        groundHit: null,
+        consumers: new Set([consumer]),
+        keepAliveUntil: nowMs() + Math.max(0, keepAliveMs),
+      };
       task.promise = pipeline.requestChunk(key, async signal => {
         if (task.cancelled || signal?.aborted) {
           staleDrops++;
@@ -477,7 +555,7 @@ export function createBudgetedChunkStreaming({
         const netStart = nowMs();
         const data = typeof source === 'string'
           ? (prefetchController?.reuseOrFetch
-            ? prefetchController.reuseOrFetch(source, signal, highPriority ? 'high' : 'auto')
+            ? prefetchController.reuseOrFetch(source, signal, highPriority ? 'high' : 'auto', { consumer })
             : fetchChunk(source, signal, highPriority ? 'high' : 'auto'))
           : source;
         const [payload] = await Promise.all([data, dependency]);
@@ -492,7 +570,19 @@ export function createBudgetedChunkStreaming({
         }
         task.phase = 'building';
         return payload;
-      }, { priority: rank, replace }).catch(error => {
+      }, { priority: rank, replace, consumer }).then(value => {
+        task.ready = Boolean(value);
+        task.groundHit = Boolean(value?.ground || value?.terrain || value?.heightfield || value);
+        recordDiag({
+          key,
+          generation: task.generation,
+          consumers: task.consumers,
+          cancelReason: null,
+          ready: task.ready,
+          groundHit: task.groundHit,
+        });
+        return value;
+      }).catch(error => {
         if (error.name !== 'AbortError' && !task.cancelled) onError?.(key, error, task.phase);
         return null;
       }).finally(() => {
@@ -504,19 +594,33 @@ export function createBudgetedChunkStreaming({
       onChange?.();
       return task.promise;
     },
+    releaseConsumer(key, consumer) {
+      const task = tasks.get(key);
+      if (!task) return false;
+      task.consumers.delete(consumer);
+      if (task.consumers.size === 0 && !task.explicit && !keep(key) && task.phase !== 'building') {
+        return cancel(key, task, 'last-consumer-released', { force: true });
+      }
+      return false;
+    },
     cancelWelcomeLite() {
       for (const [key, task] of [...tasks]) {
-        if (task.welcomeLite) cancel(key, task);
+        if (task.welcomeLite) cancel(key, task, 'welcome-lite-cancelled', { force: true });
       }
     },
-    cancelStale() {
-      for (const [key, task] of tasks) {
-        if (task.explicit || keep(key)) refresh(key, task);
-        else cancel(key, task);
+    cancelStale({ ignoreLookahead = false } = {}) {
+      const currentNow = nowMs();
+      for (const [key, task] of [...tasks]) {
+        const kept = task.explicit || keep(key);
+        const protectedByLookahead = !ignoreLookahead && task.phase === 'fetching' && currentNow < task.keepAliveUntil;
+        if (kept || task.consumers.size > 1 || protectedByLookahead) {
+          refresh(key, task);
+        } else {
+          cancel(key, task, 'stale-out-of-keep', { force: true });
+        }
       }
-      // A turn can leave every speculative slot occupied by former front
-      // neighbors. Reclaim outstanding lower-priority fetches (prefetch first,
-      // then visible) for waiting forward/urgent edges without array churn.
+      // Only reclaim truly non-kept, expired-lookahead, single-consumer prefetch fetches
+      // so active neighbor/lookahead chunks never thrash with repeated ERR_ABORTED.
       let waitingNeeded = 0;
       let hasWaitingUrgent = false;
       for (const task of tasks.values()) {
@@ -527,17 +631,24 @@ export function createBudgetedChunkStreaming({
         }
       }
       if (waitingNeeded > 0 && !canStart(undefined, hasWaitingUrgent ? 'explicit' : 'near')) {
-        for (const victimPriority of ['prefetch', 'visible']) {
+        for (const [key, task] of [...tasks]) {
           if (waitingNeeded <= 0) break;
-          for (const [key, task] of tasks) {
-            if (waitingNeeded <= 0) break;
-            if (active.has(task) && task.phase === 'fetching' && task.priority === victimPriority) {
-              cancel(key, task);
-              waitingNeeded--;
-            }
+          if (
+            active.has(task)
+            && task.phase === 'fetching'
+            && task.priority === 'prefetch'
+            && !task.explicit
+            && !keep(key)
+            && task.consumers.size <= 1
+            && currentNow >= task.keepAliveUntil
+          ) {
+            if (cancel(key, task, 'reclaimed-for-urgent', { force: true })) waitingNeeded--;
           }
         }
       }
+    },
+    getDiagnostics() {
+      return diagnostics.slice();
     },
     getProgress() {
       syncStartFrame();
