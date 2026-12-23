@@ -114,7 +114,7 @@
     </header>
     <div id="welcome-actions" class="home-hero">
       <h1 id="home-title">方块世界</h1>
-      <div class="home-buttons"><button id="start-button" type="button">进入世界</button></div>
+      <div class="home-buttons"><button id="start-button" type="button" disabled>正在准备…</button></div>
       <p id="welcome-boot-status" role="status" aria-live="polite"></p>
       <div id="welcome-boot-progress" class="welcome-boot-progress" role="progressbar" aria-label="加载进度" aria-busy="true" hidden><span></span></div>
       <button id="welcome-boot-retry" class="welcome-boot-retry" type="button" hidden>重试</button>
@@ -178,6 +178,7 @@
         <div class="phone-status-icons">
           <span id="phone-signal" role="img" aria-label="移动信号"><i></i><i></i><i></i><i></i></span>
           <span id="phone-battery" role="img" aria-label="电量"><i></i></span>
+          <button id="phone-close-button" type="button" aria-label="返回游戏">返回游戏</button>
         </div>
       </div>
       <div id="phone-home" class="phone-home">

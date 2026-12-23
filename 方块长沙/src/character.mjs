@@ -726,15 +726,17 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
 
   const bag=appearance?.bag??(!isNpc||style===1?1:0);
   if (bag===1) {
-    box(torso,'travel-bag',.264,.371,.118,0,1.19,.167,bagTint);
-    box(torso,'bag-pocket',.231,.085,.033,0,1.309,.231,shirt);
+    box(torso,'travel-bag',.264,.371,.118,0,1.19,.167,bagTint).receiveShadow = false;
+    box(torso,'bag-pocket',.231,.085,.033,0,1.309,.231,shirt).receiveShadow = false;
   }
   if(bag===2){
-    box(torso,'crossbody-bag',.164,.174,.064,.145,1.013,-.141,bagTint);
-    box(torso,'crossbody-strap',.022,.385,.013,.033,1.212,-.133,shirt).rotation.z=.57;
+    box(torso,'crossbody-bag',.164,.174,.064,.145,1.013,-.141,bagTint).receiveShadow = false;
+    const strap = box(torso,'crossbody-strap',.022,.385,.013,.033,1.212,-.133,shirt);
+    strap.rotation.z=.57;
+    strap.receiveShadow = false;
   }else if(bag===3){
-    box(palms[0],'tote-bag',.129,.243,.187,0,-.204,.012,bagTint);
-    box(palms[0],'tote-handle',.044,.106,.083,0,-.051,.002,shirt);
+    box(palms[0],'tote-bag',.129,.243,.187,0,-.204,.012,bagTint).receiveShadow = false;
+    box(palms[0],'tote-handle',.044,.106,.083,0,-.051,.002,shirt).receiveShadow = false;
   }
   if(isNpc){
     // The base kit plus two reserved canopy pieces, including when folded.
@@ -742,7 +744,9 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
     box(torso,'shirt-hem',shirtWidth+.004,recipe.hem,.238,0,.883+recipe.hem/2,0,trim);
     if(bag===1&&clothUsed+2<=CHARACTER_SURFACE_PART_LIMITS.cloth){
       for(const side of [-1,1]){
-        box(torso,'backpack-strap',.027,.295,.015,side*.115,1.255,-.123,trim).rotation.z=side*.09;
+        const strap = box(torso,'backpack-strap',.027,.295,.015,side*.115,1.255,-.123,trim);
+        strap.rotation.z=side*.09;
+        strap.receiveShadow = false;
       }
       clothUsed+=2;
     }

@@ -280,6 +280,10 @@ export function createBootOrchestrator({ now = defaultNow, navigationStartMs = n
         confirmToSpawnChunkMs: spanBetween("confirm", "spawnChunk"),
         confirmToCollisionReadyMs: spanBetween("confirm", "collisionReady"),
         confirmToFirstInputMs: spanBetween("confirm", "firstInput"),
+        enterSettleMs: spanBetween("enter-settle:start", "enter-settle:end"),
+        enterAssetsMs: spanBetween("enter-assets:start", "enter-assets:end"),
+        enterRestoreMs: spanBetween("enter-restore:start", "enter-restore:end"),
+        confirmToFirstInteractiveFrameMs: spanBetween("confirm", "firstInteractiveFrame"),
         firstRainSwitchMs,
       }),
       timings: Object.freeze({

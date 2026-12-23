@@ -340,10 +340,10 @@ export function streetPlayControls(state){
           : isLobbyStation
             ? localizedPack('前台指引','Lobby Directory')
             : (isTeaCounterVenue?localizedPack('点单','Order'):t('柜台服务'));
-        add('venue-service',serviceLabel,{key:false,value:station.id});
+        add('venue-service',serviceLabel,{key:true,value:station.id});
       }
       if(atExit||allowIndependentExit===true){
-        add('venue-exit',t('出门'),{key:true,value:venue?.portalId});
+        add('venue-exit',t('出门'),{key:!station,value:venue?.portalId});
       }
       if(Array.isArray(conflictActions)){
         for(const alt of conflictActions){
@@ -442,7 +442,8 @@ export function streetPlayControls(state){
     if(candidate){
       const label={'food-stinky-tofu':'炸臭豆腐','food-noodles':'嗦碗粉',
         'river-fishing':'湘江垂钓','river-bench':'坐下'}[candidate.interactionKind]??'湘韵茶铺';
-      add('interact',t(label),{key:true});
+      const isTeaCandidate=label==='湘韵茶铺'||candidate.interactionKind==='tea'||candidate.id==='wuyi-tea'||candidate.kind==='tea';
+      add(isTeaCandidate?'tea-menu':'interact',t(label),isTeaCandidate?{key:true,value:candidate.id||'wuyi-tea'}:{key:true});
       if(candidate.interactionKind?.startsWith('food-')&&(!order||order.phase==='idle')){
         add('accept-order',t('接单'));
       }
@@ -1024,9 +1025,71 @@ function bindPhone(listeners, refreshDelivery) {
     phoneActive = false;
   }
   let phoneActive = false;
-  function closePhone() {
-    if (shell.open) shell.close();
-    if (phoneActive) resetPhone();
+  let phoneHistoryToken = null;
+  let phoneHistoryPopping = false;
+  let phoneCloseQueued = false;
+  function hasOwnHistoryMarker() {
+    if (typeof window === 'undefined' || !window.history || !phoneHistoryToken) return false;
+    const st = window.history.state;
+    return Boolean(st && typeof st === 'object' && st.__blockworldPhone === true && st.__blockworldPhoneToken === phoneHistoryToken);
+  }
+  function pushPhoneHistory() {
+    if (typeof window === 'undefined' || typeof window.history?.pushState !== 'function') return;
+    if (phoneHistoryToken || phoneHistoryPopping) return;
+    const token = `phone-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const prev = (window.history.state && typeof window.history.state === 'object') ? window.history.state : {};
+    const url = window.location?.href ?? '';
+    window.history.pushState({ ...prev, __blockworldPhone: true, __blockworldPhoneToken: token }, '', url);
+    phoneHistoryToken = token;
+  }
+  function popPhoneHistoryIfTop() {
+    if (!hasOwnHistoryMarker() || phoneHistoryPopping) {
+      phoneHistoryToken = null;
+      return;
+    }
+    phoneHistoryPopping = true;
+    try { window.__blockworldPhoneHistoryPopping = true; } catch {}
+    phoneHistoryToken = null;
+    try {
+      window.history.back();
+    } catch {
+      phoneHistoryPopping = false;
+      try { window.__blockworldPhoneHistoryPopping = false; } catch {}
+    }
+  }
+  function closePhone({ fromPopState = false } = {}) {
+    if (phoneCloseQueued) return;
+    phoneCloseQueued = true;
+    try {
+      if (shell.open) shell.close();
+      if (phoneActive) resetPhone();
+      if (fromPopState) {
+        phoneHistoryToken = null;
+      } else {
+        popPhoneHistoryIfTop();
+      }
+    } finally {
+      phoneCloseQueued = false;
+    }
+  }
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('popstate', event => {
+      if (phoneHistoryPopping) {
+        phoneHistoryPopping = false;
+        try { window.__blockworldPhoneHistoryPopping = false; } catch {}
+        try { event.__blockworldPhoneHandled = true; } catch {}
+        event.stopImmediatePropagation?.();
+        event.stopPropagation?.();
+        event.preventDefault?.();
+        return;
+      }
+      if (!phoneActive && !shell.open) return;
+      try { event.__blockworldPhoneHandled = true; } catch {}
+      event.stopImmediatePropagation?.();
+      event.stopPropagation?.();
+      event.preventDefault?.();
+      closePhone({ fromPopState: true });
+    }, { ...options, capture: true });
   }
   toggle.addEventListener('click', event => {
     if (shell.open) return;
@@ -1037,9 +1100,20 @@ function bindPhone(listeners, refreshDelivery) {
     if (document.pointerLockElement) document.exitPointerLock();
     shell.showModal();
     toggle.setAttribute('aria-expanded', 'true');
+    pushPhoneHistory();
   }, options);
   shell.addEventListener('close', () => {
-    if (!shell.open && phoneActive) resetPhone();
+    if (!shell.open && phoneActive) {
+      resetPhone();
+      popPhoneHistoryIfTop();
+    }
+  }, options);
+  shell.addEventListener('cancel', event => {
+    event.preventDefault?.();
+    closePhone();
+  }, options);
+  $('phone-close-button')?.addEventListener('click', () => {
+    closePhone();
   }, options);
   shell.addEventListener('click', event => {
     if (event.target === shell) closePhone();
@@ -2947,6 +3021,13 @@ export function createRideHud({
     const stageState = resolveDeliveryStageState(delivery, route);
     board?.toggleAttribute?.('data-delivery-idle', !active && !completed && !delivery?.errorCode && !locatedRoute);
     attribute(board, 'data-delivery-stage', stageState.stage);
+    attribute(board, 'data-delivery-run-id', active && run?.runId ? String(run.runId) : '');
+    attribute(board, 'data-delivery-route-id', active && route?.routeId ? String(route.routeId) : (locatedRoute?.routeId ? String(locatedRoute.routeId) : ''));
+    const boardTargetNode = active && route
+      ? (route.checkpoints?.[run.nextCheckpoint] ?? route.checkpoints?.at(-1) ?? null)
+      : (locatedRoute?.pickup ?? null);
+    const boardTargetId = boardTargetNode?.sourceNodeId ?? boardTargetNode?.nodeId ?? '';
+    attribute(board, 'data-target-id', boardTargetId !== '' ? String(boardTargetId) : '');
     visible(board, Boolean(insidePhone || active || availableOffers.length || delivery?.errorCode || completed || delivery?.notice || localDeliveryFeedback?.text || locatedRoute));
     const handoffPanelVisible = Boolean(active && (stageState.autoRevealDetails || submittingAction || retryCompleteFailed));
     visible(el('delivery-details'), insidePhone || expanded || handoffPanelVisible);

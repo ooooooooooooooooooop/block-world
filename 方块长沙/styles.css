@@ -6357,9 +6357,17 @@ button[data-v7-demoted="secondary"]:focus-visible {
 #route-card .route-card-actions {
   flex: 0 0 auto;
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   gap: 6px;
   margin-top: 2px;
+}
+#route-card .route-card-actions > button {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+#route-card #route-name,
+#route-card #route-phase {
+  text-wrap: balance;
 }
 #route-card .route-card-actions > button[hidden] {
   display: none !important;
@@ -6477,6 +6485,18 @@ body:has(#map-panel:not([hidden])) #route-card {
     min-height: 0;
     height: auto;
     max-height: none;
+  }
+  #map-panel .map-layout:has(.map-sidebar[data-sheet-collapsed="true"]) .map-view {
+    flex: 1 1 auto;
+    min-height: 160px;
+  }
+  #map-panel .map-layout:has(.map-sidebar[data-sheet-collapsed="true"]) .map-sidebar {
+    flex: 0 0 auto;
+    max-height: 58px;
+  }
+  #map-panel .map-navigation-legend {
+    right: 68px;
+    max-width: calc(100% - 80px);
   }
 }
 
@@ -6673,6 +6693,37 @@ body.photo-mode #r13-keys {
 #r13-work-orders[hidden],
 #r13-work-orders:empty {
   display: none !important;
+}
+#r13-work-orders .r13-work-order-row,
+#r13-work-orders > div {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+#r13-work-orders .r13-work-order-btn {
+  align-self: flex-start;
+  white-space: nowrap;
+}
+#phone-close-button {
+  margin-left: 8px;
+  min-height: 32px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(18, 28, 36, 0.72);
+  color: #f4f7fa;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+#settings-panel {
+  padding-bottom: max(20px, env(safe-area-inset-bottom, 0px));
+}
+#delivery-details {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
 /* 2. Map sidebar: search, category chips & district select never shrink vertically; list owns remaining height */

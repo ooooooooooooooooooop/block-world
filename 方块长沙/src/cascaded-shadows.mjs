@@ -87,19 +87,19 @@ export function computeCascadeShadowBias(extent, mapSize, sunElevation, isNear =
   const level = isNear ? 0 : Math.max(1, Number.isFinite(cascadeIndex) ? Math.floor(cascadeIndex) : 1);
   if (level === 0) {
     return {
-      normalBias: THREE.MathUtils.clamp(texel * (1.65 + 1.25 * grazing), 0.135, 0.40),
-      bias: -THREE.MathUtils.clamp(texelDepth * (4.2 + 4.8 * grazing) + 0.00012 * grazing, 0.00045, 0.0018),
+      normalBias: THREE.MathUtils.clamp(texel * (1.75 + 1.55 * grazing), 0.14, 0.44),
+      bias: -THREE.MathUtils.clamp(texelDepth * (4.4 + 5.6 * grazing) + 0.00018 * grazing, 0.00048, 0.0020),
     };
   }
   if (level === 1) {
     return {
-      normalBias: THREE.MathUtils.clamp(texel * (1.45 + 0.85 * grazing), 0.22, 0.78),
-      bias: -THREE.MathUtils.clamp(texelDepth * (3.6 + 3.8 * grazing) + 0.00016 * grazing, 0.00068, 0.0026),
+      normalBias: THREE.MathUtils.clamp(texel * (1.52 + 1.05 * grazing), 0.24, 0.84),
+      bias: -THREE.MathUtils.clamp(texelDepth * (3.8 + 4.4 * grazing) + 0.00022 * grazing, 0.00072, 0.0029),
     };
   }
   return {
-    normalBias: THREE.MathUtils.clamp(texel * (1.28 + 0.65 * grazing), 0.34, 1.35),
-    bias: -THREE.MathUtils.clamp(texelDepth * (3.2 + 3.4 * grazing) + 0.00020 * grazing, 0.00090, 0.0036),
+    normalBias: THREE.MathUtils.clamp(texel * (1.32 + 0.75 * grazing), 0.36, 1.42),
+    bias: -THREE.MathUtils.clamp(texelDepth * (3.4 + 3.8 * grazing) + 0.00024 * grazing, 0.00094, 0.0039),
   };
 }
 

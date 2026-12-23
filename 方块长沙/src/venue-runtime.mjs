@@ -14,6 +14,7 @@ import {
   resolveOfficeLobbyDirectory,
   YUEFANG_MILKTEA_DISPLAY_SPEC,
 } from './changsha-building-interiors.mjs';
+import { selectNearestServiceStation, SERVICE_COUNTER_MAX_DIST } from './walk-safety.mjs';
 
 const domain = 'mutable-slot';
 const skin = 0.0001;
@@ -1091,10 +1092,11 @@ export function createVenueInstance(THREE, {
 
   function findStation(position) {
     if (disposed || !hasXZ(position)) return null;
-    return resolvedStations.find(station =>
-      distance(station.position, position) <= station.radius
-      && !isBlockedByWall(position, station.position),
-    ) ?? null;
+    const { station } = selectNearestServiceStation(position, resolvedStations, {
+      maxDistance: SERVICE_COUNTER_MAX_DIST,
+      isBlockedByWall,
+    });
+    return station;
   }
 
   function update(dt, playerPosition, { serving = false } = {}) {

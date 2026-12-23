@@ -117,7 +117,7 @@ export function createOverlayManager({
   }
 
   function back(event) {
-    if (event.defaultPrevented || !top()) return;
+    if (event?.defaultPrevented || event?.__blockworldPhoneHandled || !top()) return;
     event.preventDefault();
     event.stopImmediatePropagation();
     if (!event.repeat) closeTop();
@@ -131,9 +131,14 @@ export function createOverlayManager({
     if (doc.hidden || doc.visibilityState === 'hidden') resetAllInputs('hidden');
   }
 
+  function onPopState(event) {
+    if (event?.defaultPrevented || event?.__blockworldPhoneHandled || win?.__blockworldPhoneHistoryPopping) return;
+    closeTop();
+  }
+
   const listeners = [
     [win, 'keydown', keydown, true],
-    [win, 'popstate', closeTop],
+    [win, 'popstate', onPopState],
     [win, 'blur', () => resetAllInputs('blur')],
     [win, 'orientationchange', () => resetAllInputs('orientationchange')],
     [doc, 'visibilitychange', visibilitychange],

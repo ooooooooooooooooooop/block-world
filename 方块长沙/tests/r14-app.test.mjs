@@ -181,9 +181,14 @@ test('R14 WP-A: unified indoor exit (E / button / touch / recovery), double-clic
   assert.equal(api.streetAction('exit'), false);
   assert.equal(inside, true);
 
-  // 5) E ('interact') away from door and near counter exits with { explicit: true }, closes panel & restores focus
+  // 5) E ('interact') near counter serves the counter instead of kicking the player outside;
+  //    explicit 'venue-exit' button leaves with { explicit: true }, closes panel & restores focus
   guardAllowed = true;
   assert.equal(api.streetAction('interact'), true);
+  assert.equal(inside, true, 'E near counter must prioritize service and never kick player out');
+  assert.equal(openedShop, 2);
+
+  assert.equal(api.streetAction('venue-exit'), true);
   assert.equal(inside, false);
   assert.equal(exitCalls.at(-1)?.explicit, true);
   assert.equal(closedPanels, 1);

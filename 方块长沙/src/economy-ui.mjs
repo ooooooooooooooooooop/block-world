@@ -47,6 +47,7 @@ export const ECONOMY_KIND_LABELS = Object.freeze({
   vehicle: '车辆',
   'vehicle-rental': '租用券',
   'vehicle-part': '改装件',
+  phone: '手机',
 });
 
 export const ECONOMY_SLOT_LABELS = Object.freeze({
@@ -478,6 +479,8 @@ export function createEconomyUi({
   let pricingContext;
   let serviceShopId = null;
   let foodTab = null;
+  let teaShopMode = false;
+  let teaAnchorId = null;
   const teaOrder = { shopId: MILK_TEA_BRANDS[0].id, drinkId: 'orchid-latte', size: 'medium',
     sweetness: 'full', ice: 'normal', toppings: [] };
   const noodleOrder = { shopId: NOODLE_SHOPS[0].id, main: 'shredded-pork', noodle: 'flat',
@@ -1108,6 +1111,23 @@ export function createEconomyUi({
 
     const vehicleSections = renderVehicleSections(true, usable);
     const vehicleTemplate = doc?.getElementById?.('vehicle-ui-template')?.content;
+    if (teaShopMode) {
+      shopPanel.innerHTML = `<header class="panel-header">
+      <div class="economy-header-meta">
+        <div>
+          <p class="eyebrow">${escape(t('湘韵茶铺 · 现制饮品'))}</p>
+          <h2 id="shop-title">${escape(t('湘韵茶铺'))}</h2>
+        </div>
+        <span class="economy-balance-pill" data-economy-balance>${escape(usable ? formatCoins(balance) : t('余额暂不可用'))}</span>
+      </div>
+      <button type="button" class="close" data-close="shop-panel" aria-label="${escape(t('关闭茶铺'))}">×</button>
+    </header>
+    <div class="economy-body" data-tea-anchor="${escape(teaAnchorId ?? 'wuyi-tea')}">
+      <p class="economy-status" role="status" aria-live="polite" data-tone="${escape(status.tone)}">${escape(status.text)}</p>
+      ${renderFoodCounter(usable)}
+    </div>`;
+      return;
+    }
     shopPanel.innerHTML = `<header class="panel-header">
       <div class="economy-header-meta">
         <div>
@@ -1210,6 +1230,9 @@ export function createEconomyUi({
       }).join('')
       : `<p class="empty-note">${escape(t('背包还是空的，去街头小店逛逛吧。'))}</p>`;
 
+    const hasOwnedVehicles = Boolean(snapshot?.ownedVehicles?.length || Object.values(snapshot?.vehicles ?? {}).some(Boolean));
+    const hasOwnedHousing = Boolean(snapshot?.housing?.lease || snapshot?.leases?.length);
+    const hasAnyInventoryAsset = ownedStreetEntries.length > 0 || fishingLoadoutCards.length > 0 || basketEntries.length > 0 || hasOwnedVehicles || hasOwnedHousing;
     inventoryPanel.innerHTML = `<header class="panel-header">
       <div class="economy-header-meta">
         <div>
@@ -1223,21 +1246,21 @@ export function createEconomyUi({
     <div class="economy-body">
       <p class="economy-status" role="status" aria-live="polite" data-tone="${escape(status.tone)}">${escape(status.text)}</p>
       ${renderLedger()}
-      ${renderLocations()}
-      ${vehicleSectionsMarkup(renderVehicleSections(false, usable))}
-      ${renderHousing(false, usable)}
-      <section class="economy-section" aria-label="${escape(t('钓具搭配'))}">
+      ${hasAnyInventoryAsset ? '' : `<p class="empty-note" data-inventory-empty="true">${escape(t('背包目前空空如也，去街头小店、茶铺或车行逛逛吧。'))}</p>`}
+      ${hasOwnedVehicles ? vehicleSectionsMarkup(renderVehicleSections(false, usable)) : ''}
+      ${hasOwnedHousing ? renderHousing(false, usable) : ''}
+      ${fishingLoadoutCards ? `<section class="economy-section" aria-label="${escape(t('钓具搭配'))}">
         <h3 class="economy-section-title">${escape(t('钓具搭配'))}</h3>
         <div class="economy-grid">${fishingLoadoutCards}</div>
-      </section>
-      <section id="fish-basket" class="economy-section" aria-label="${escape(t('我的鱼篓'))}">
+      </section>` : ''}
+      ${basketEntries.length ? `<section id="fish-basket" class="economy-section" aria-label="${escape(t('我的鱼篓'))}">
         <h3 class="economy-section-title">${escape(t('我的鱼篓'))}</h3>
         ${basketMarkup}
-      </section>
-      <section class="economy-section" aria-label="${escape(t('随身玩具与街头装扮'))}">
+      </section>` : ''}
+      ${ownedStreetEntries.length ? `<section class="economy-section" aria-label="${escape(t('随身玩具与街头装扮'))}">
         <h3 class="economy-section-title">${escape(t('随身玩具与街头装扮'))}</h3>
         <div class="economy-grid">${cards}</div>
-      </section>
+      </section>` : ''}
     </div>`;
   }
 
@@ -1644,12 +1667,33 @@ export function createEconomyUi({
 
   function open(name, trigger = null) {
     if (name !== 'shop' && name !== 'inventory') return false;
+    if (name === 'shop') {
+      teaShopMode = false;
+      teaAnchorId = null;
+    }
     lastTrigger = trigger ?? doc?.activeElement ?? lastTrigger;
     openPanel = name;
     if (shopPanel) shopPanel.hidden = name !== 'shop';
     if (inventoryPanel) inventoryPanel.hidden = name !== 'inventory';
     render();
     const targetPanel = panelElement(name);
+    const focusables = focusableElements(targetPanel);
+    if (focusables.length) focusables[0].focus?.();
+    else targetPanel?.focus?.();
+    return true;
+  }
+
+  function openTeaMenu(anchorId = 'wuyi-tea', trigger = null) {
+    serviceShopId = null;
+    teaShopMode = true;
+    teaAnchorId = anchorId || 'wuyi-tea';
+    foodTab = 'milk-tea';
+    lastTrigger = trigger ?? doc?.activeElement ?? lastTrigger;
+    openPanel = 'shop';
+    if (shopPanel) shopPanel.hidden = false;
+    if (inventoryPanel) inventoryPanel.hidden = true;
+    render();
+    const targetPanel = panelElement('shop');
     const focusables = focusableElements(targetPanel);
     if (focusables.length) focusables[0].focus?.();
     else targetPanel?.focus?.();
@@ -1692,6 +1736,7 @@ export function createEconomyUi({
       target.innerHTML = `<p class="phone-wallet-balance">${escape(balance)}</p>${renderLedger('phone-wallet-ledger-title')}`;
     },
     open,
+    openTeaMenu,
     close,
     handleAction,
     setError,

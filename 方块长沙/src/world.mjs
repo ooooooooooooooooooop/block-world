@@ -1,4 +1,5 @@
 import {createWorldClock} from './world-clock.mjs';
+import {SERVICE_COUNTER_MAX_DIST,selectNearestServiceStation,isReplanWithinLimit,evaluateThresholdExit,evaluateRideCandidateClearance,selectClearRidePose,verifyRidePrepToken,verifyCommittedLandingPose} from './walk-safety.mjs';
 import {createFrameContext} from './frame-context.mjs';
 import {createSpatialGrid} from './spatial-grid.mjs';
 import {createBuildingDirectory} from './world/building-directory.mjs';
@@ -3289,10 +3290,10 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   const mobility={...createDefaultVehicleMotion('bike'),version:1,mode:'walk',vehicleKind:'bike',
     distanceRidden:0,stopReason:null,phase:0,pitch:0};
   const mobilityState=()=>({version:1,mode:mobility.mode,vehicleKind:mobility.vehicleKind,heading:mobility.heading,speed:mobility.speed,
-    distanceRidden:mobility.distanceRidden,stopReason:mobility.stopReason});
+    distanceRidden:mobility.distanceRidden,stopReason:mobility.stopReason,frameId:riding()?mountedFrameId:null});
   const riding=()=>mobility.mode!=='walk';
   const activeVehicle=()=>universalVehicle??(mobility.vehicleKind==='scooter'?scooter:bike);
-  let universalVehicle=null,parkedUniversal=null,sharedScooter=false;
+  let universalVehicle=null,parkedUniversal=null,sharedScooter=false,mountedFrameId=null;
   function releaseUniversalVehicle(){
     universalVehicle?.dispose();
     universalVehicle=null;
@@ -3482,7 +3483,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   venueFront.traverse(node=>{node.userData.renderDomain='mutable-slot';});
   scene.add(venueFront);
   let shownVenue=null,activeVenueSpec=null;
-  let venueYaw=0,venuePitch=0;
+  let venueYaw=0,venuePitch=0,venueThresholdState={armed:false};
   const venues=createVenueTransitionController({checkOutdoorSafe:checkVenueLanding,canUsePortal:canUseVenuePortal});
   const streetFx=new THREE.Group();
   const fishingVisuals={
@@ -6397,7 +6398,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     findEntry,withinBounds,bounds,chunkBoundary,keyAt,
     sweepActors,entries,segmentHitsFurniture,buildingAt,traceWalk,walkStep,ACTOR_HEIGHT,ACTOR_BODY,bodyHeading,
   };
-  const {bikeSite,resetBike:resetVehicle,mountBike,requestBikeDismount:dismountBike,stopMovement:stopVehicle,ringBikeBell,updateBikeAhead,updateBike}=createWorldBike({
+  const {bikeSite,bikeProbe,bikeLanding,resetBike:resetVehicle,mountBike,requestBikeDismount:dismountBike,stopMovement:stopVehicle,ringBikeBell,updateBikeAhead,updateBike}=createWorldBike({
     ...bikeGeometry,bodyFootprintFits,mobility,stepRide:stepLegacyRide,
     emitNotice:(message,details)=>emitNotice(details.code==='bike-mount'&&mobility.vehicleKind==='scooter'?
       '滴，电驴已启动':message,details),
@@ -6417,6 +6418,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     resetVehicle();
     releaseUniversalVehicle();
     sharedScooter=false;
+    mountedFrameId=null;
     mobility.vehicleKind='bike';
     clearRideTiming();
   }
@@ -6722,12 +6724,12 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       return {
         station: orderStation,
         position: orderStation.position,
-        radius: Number.isFinite(orderStation.radius) ? orderStation.radius : 2.6,
+        radius: SERVICE_COUNTER_MAX_DIST,
       };
     }
     const counter = instance?.counterShowcase?.counter;
     if (counter && Number.isFinite(counter.x) && Number.isFinite(counter.z)) {
-      return { station: null, position: { x: counter.x, z: counter.z }, radius: 2.6 };
+      return { station: null, position: { x: counter.x, z: counter.z }, radius: SERVICE_COUNTER_MAX_DIST };
     }
     return null;
   }
@@ -6736,10 +6738,19 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     if(disposed)return null;
     const {instance,position}=venues;
     if(instance){
-      const venue=getVenue(instance.venueId)??activeVenueSpec,rawStation=instance.findStation(position);
-      const exitDist=Math.hypot(position.x-instance.entrance.x,position.z-instance.entrance.z);
+      const venue=getVenue(instance.venueId)??activeVenueSpec;
       const primaryCounter=findPrimaryVenueCounter(venue,instance);
-      const counterPos=rawStation?.position??primaryCounter?.position??null;
+      const rawStations=instance.stations??venue?.stations??[];
+      const allStations=rawStations.length>0
+        ?rawStations
+        :(primaryCounter?.position?[{id:'concierge',label:'服务前台',position:primaryCounter.position}]:[]);
+      const picked=selectNearestServiceStation(position,allStations,{
+        maxDistance:SERVICE_COUNTER_MAX_DIST,
+        isBlockedByWall:(fromPos,toPos)=>isIndoorPathBlockedByWall(venue,fromPos,toPos),
+      });
+      const fallbackRaw=picked.station??instance.findStation(position);
+      const exitDist=Math.hypot(position.x-instance.entrance.x,position.z-instance.entrance.z);
+      const counterPos=fallbackRaw?.position??primaryCounter?.position??null;
       const counterDist=counterPos?Math.hypot(counterPos.x-position.x,counterPos.z-position.z):Infinity;
       const counterDirection=counterPos&&Number.isFinite(counterDist)?{
         x:counterDist>1e-5?(counterPos.x-position.x)/counterDist:0,
@@ -6748,13 +6759,13 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         distance:Number(counterDist.toFixed(3)),
         position:{x:counterPos.x,z:counterPos.z},
       }:null;
-      const serviceBlockedByWall=Boolean(rawStation?.position&&isIndoorPathBlockedByWall(venue,position,rawStation.position));
-      const station=serviceBlockedByWall?null:rawStation;
-      const stationDist=station?.position?Math.hypot(position.x-station.position.x,position.z-station.position.z):Infinity;
-      const stationRadius=Number.isFinite(station?.radius)?station.radius:(primaryCounter?.radius??2.6);
+      const serviceBlockedByWall=Boolean(fallbackRaw?.position&&isIndoorPathBlockedByWall(venue,position,fallbackRaw.position));
+      const station=picked.station??(serviceBlockedByWall?null:fallbackRaw);
+      const rawDist=station?.position?Math.hypot(position.x-station.position.x,position.z-station.position.z):Infinity;
+      const stationDist=Number.isFinite(rawDist)?Number(rawDist.toFixed(3)):null;
       const exitOverlap=exitDist<=1.4&&Boolean(station);
-      // Prefer valid non-wall-occluded counter service over exit overlap when inside counter reach.
-      const atStation=Boolean(station)&&!serviceBlockedByWall&&(stationDist<=stationRadius||stationDist<=exitDist);
+      // Prefer valid non-wall-occluded counter service (<= 3.5m) over exit overlap.
+      const atStation=Boolean(station)&&!serviceBlockedByWall&&rawDist<=SERVICE_COUNTER_MAX_DIST;
       const isYuefangTea=isYuefangTeaVenue(venue);
       const hasDiscoverableCounter=Boolean(primaryCounter)||(isYuefangTea&&Boolean(instance.counterShowcase?.counter));
       const counterHint=Boolean(hasDiscoverableCounter&&!atStation);
@@ -7031,6 +7042,9 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       exitOverlap:spawnExitDist<=1.4,
       stanceAdjusted,
     };
+    venueThresholdState=entrance
+      ?{armed:Boolean(evaluateThresholdExit({armed:false},entrance,venues.position).armed)}
+      :{armed:false};
     if(deliveryPickupMarker)deliveryPickupMarker.visible=false;
     syncVenueCamera();
     return true;
@@ -7064,6 +7078,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     }
     const exitingVenue=activeVenueSpec;
     activeVenueSpec=null;
+    venueThresholdState={armed:false};
     pendingVenueLease=null;
     osmVenueCache=null;
     venueSessionChain=venueSessionChain.then(async()=>{
@@ -8477,6 +8492,193 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     ridePose();
     streetToyContext();
     return null;
+  }
+
+  let activeRidePrep=null;
+  let ridePrepTokenSeq=0;
+  function resolveRidePhysicsKind(kind,mode){
+    if(kind==='ebike'||kind==='scooter')return 'scooter';
+    if(kind==='bike')return 'bike';
+    if(kind&&vehicleSpec(kind))return kind;
+    return mode==='shared-bike'?'bike':'scooter';
+  }
+  function createRideClearanceChecks(physicsKind){
+    const actors=refreshActorBodies().filter(a=>a.id!=='parked-bike');
+    const profile=vehicleProfile(physicsKind);
+    let lastAnchor=null;
+    let lastPoint=null;
+    const probe=(sample,d,heading,_kind,origin)=>{
+      if(lastAnchor!==origin){
+        lastAnchor=origin;
+        const startSite=bikeSite(origin,heading,{kind:physicsKind,full:true,moving:false});
+        if(startSite.reason)return {allowed:false,reason:startSite.reason};
+        lastPoint={x:origin.x,y:startSite.y,z:origin.z};
+      }
+      const from=lastPoint??origin;
+      const to={x:sample.x,y:from.y,z:sample.z};
+      const res=bikeProbe(from,to,heading,heading,actors,profile,{full:true});
+      if(res.reason)return {allowed:false,reason:res.reason};
+      lastPoint={x:to.x,y:res.y??to.y,z:to.z};
+      return {allowed:true,y:lastPoint.y};
+    };
+    const dismountCheck=(origin,heading)=>{
+      const startSite=bikeSite(origin,heading,{kind:physicsKind,full:true,moving:false});
+      if(startSite.reason)return false;
+      const grounded={x:origin.x,y:startSite.y,z:origin.z};
+      return Boolean(standingSupport(grounded,{maxVertical:.16})&&bikeLanding(grounded,heading,physicsKind));
+    };
+    return {probe,dismountCheck};
+  }
+  function rideCandidateDepartureSites(target,fallbackOrigin,fallbackHeading){
+    const frameId=target?.id??null;
+    const baseSites=[];
+    if(target?.interactionKind==='scooter-dock'){
+      const {x,y,z,yaw,width,depth}=target;
+      const end=(width??2)/2+1.15,side=(depth??1)/2+.85;
+      const offsets=[[0,side],[0,-side],[0,2.2],[0,-2.2],
+        [end,0],[-end,0],[end,side],[-end,side],[end,-side],[-end,-side]];
+      const baseHeading=Math.PI/2-(yaw??0);
+      const sorted=offsets.map(([along,across])=>({
+        x:x+Math.cos(yaw??0)*along+Math.sin(yaw??0)*across,
+        y:Number.isFinite(y)?y:player.groundY,
+        z:z-Math.sin(yaw??0)*along+Math.cos(yaw??0)*across,
+      })).sort((a,b)=>Math.hypot(a.x-player.x,a.z-player.z)-Math.hypot(b.x-player.x,b.z-player.z));
+      for(const pt of sorted){
+        for(const h of [baseHeading,baseHeading+Math.PI,baseHeading+Math.PI/2,baseHeading-Math.PI/2,player.yaw]){
+          baseSites.push({...pt,heading:h,frameId});
+        }
+      }
+      return baseSites;
+    }
+    if(target?.interactionKind==='parked-vehicle'){
+      const baseH=finite(target.heading)?target.heading:(finite(target.yaw)?target.yaw:fallbackHeading);
+      for(const h of [baseH,baseH+Math.PI,baseH+Math.PI/2,baseH-Math.PI/2]){
+        baseSites.push({x:target.x,y:Number.isFinite(target.y)?target.y:player.groundY,z:target.z,heading:h,frameId});
+      }
+      return baseSites;
+    }
+    for(const h of [fallbackHeading,fallbackHeading+Math.PI,fallbackHeading+Math.PI/2,fallbackHeading-Math.PI/2,player.yaw]){
+      baseSites.push({x:fallbackOrigin.x,y:fallbackOrigin.y,z:fallbackOrigin.z,heading:h,frameId});
+    }
+    return baseSites;
+  }
+  function prepareRide(candidate,{mode='shared-ebike',ttlMs=15_000}={}){
+    if(blocksVehicleOrTravel()){
+      return {ok:false,reason:'activity_busy',message:'当前无法上车，请先结束手头操作。'};
+    }
+    const target=candidate??vehicleCandidate();
+    const origin=target?.position??(finite(target?.x)&&finite(target?.z)
+      ?{x:target.x,y:finite(target.y)?target.y:player.groundY,z:target.z}
+      :{x:player.x,y:player.groundY,z:player.z});
+    const fallbackHeading=finite(target?.heading)?target.heading:(finite(target?.yaw)?target.yaw:player.yaw);
+    const physicsKind=resolveRidePhysicsKind(target?.vehicleKind,mode);
+    const {probe,dismountCheck}=createRideClearanceChecks(physicsKind);
+    const candidates=rideCandidateDepartureSites(target,origin,fallbackHeading);
+    const selection=selectClearRidePose(candidates,{
+      vehicleKind:physicsKind,
+      frameId:target?.id??null,
+      shared:Boolean(target?.shared),
+      lookaheadM:5.0,
+      nowMs:Date.now(),
+      ttlMs,
+      probe,
+      dismountCheck,
+      canApproach:(site)=>{
+        if(!target)return {allowed:true,y:site.y};
+        const walk=bodyWalk({x:player.x,y:player.groundY,z:player.z},site,{countProbes:false});
+        return walk.allowed?{allowed:true,y:walk.last.y}:{allowed:false,reason:'approach-blocked'};
+      },
+    });
+    if(!selection.ok){
+      activeRidePrep=null;
+      return {
+        ok:false,
+        reason:selection.reason||'ride-blocked',
+        clearDistance:selection.clearDistance,
+        message:'当前车辆周围空间不足，暂时无法上车。',
+      };
+    }
+    activeRidePrep=Object.freeze({...selection.token,tokenId:++ridePrepTokenSeq});
+    return {
+      ok:true,
+      token:activeRidePrep,
+      frameId:activeRidePrep.frameId,
+      clearDistance:selection.clearDistance,
+      vehicleKind:physicsKind,
+      heading:activeRidePrep.heading,
+      x:activeRidePrep.x,
+      z:activeRidePrep.z,
+      expiresAt:activeRidePrep.expiresAt,
+    };
+  }
+
+  function commitRide(token){
+    if(blocksVehicleOrTravel()){
+      activeRidePrep=null;
+      return {accepted:false,mode:mobility.mode,reason:'activity_busy'};
+    }
+    const expectedPrep=activeRidePrep;
+    if(!expectedPrep){
+      emitNotice('当前车辆周围空间不足，暂时无法上车。',{code:'bike-mount-denied'});
+      return {accepted:false,mode:mobility.mode,reason:'token-consumed'};
+    }
+    if(token===undefined||token===null){
+      emitNotice('当前车辆周围空间不足，暂时无法上车。',{code:'bike-mount-denied'});
+      return {accepted:false,mode:mobility.mode,reason:'missing-token'};
+    }
+    const physicsKind=resolveRidePhysicsKind(expectedPrep.vehicleKind,'shared-ebike');
+    const {probe,dismountCheck}=createRideClearanceChecks(physicsKind);
+    const verified=verifyRidePrepToken(token,{
+      expectedToken:expectedPrep,
+      nowMs:Date.now(),
+      lookaheadM:5.0,
+      probe,
+      dismountCheck,
+    });
+    if(!verified.ok){
+      if(verified.reason!=='token-mismatch')activeRidePrep=null;
+      emitNotice('当前车辆周围空间不足，暂时无法上车。',{code:'bike-mount-denied'});
+      return {accepted:false,mode:mobility.mode,reason:verified.reason||'ride-blocked'};
+    }
+    const restriction=vehicleMountRestriction(physicsKind,vehicleLoadout,Boolean(expectedPrep.shared));
+    if(restriction){
+      activeRidePrep=null;
+      return {accepted:false,mode:mobility.mode,reason:restriction};
+    }
+    const previous={x:player.x,y:player.y,z:player.z,groundY:player.groundY};
+    const previousKind=mobility.vehicleKind;
+    const approach=bodyWalk({x:previous.x,y:previous.groundY,z:previous.z},{x:expectedPrep.x,y:expectedPrep.y,z:expectedPrep.z},{countProbes:false});
+    if(!approach.allowed){
+      activeRidePrep=null;
+      return {accepted:false,mode:mobility.mode,reason:'approach-blocked'};
+    }
+    const landingPose=approach.last??{x:expectedPrep.x,y:expectedPrep.y,z:expectedPrep.z};
+    const landingCheck=verifyCommittedLandingPose(expectedPrep,landingPose,{maxHorizontalDrift:0.05,maxVerticalDrift:0.05});
+    if(!landingCheck.ok){
+      activeRidePrep=null;
+      emitNotice('当前车辆周围空间不足，暂时无法上车。',{code:'bike-mount-denied'});
+      return {accepted:false,mode:mobility.mode,reason:landingCheck.reason||'landing-height-drift'};
+    }
+    activeRidePrep=null;
+    Object.assign(player,{x:expectedPrep.x,y:expectedPrep.y,z:expectedPrep.z,groundY:expectedPrep.y});
+    const mountFailure=mountVehicleAt(physicsKind,expectedPrep.heading);
+    if(mountFailure){
+      Object.assign(player,previous);
+      mobility.vehicleKind=previousKind;
+      return {accepted:false,mode:mobility.mode,reason:mountFailure};
+    }
+    sharedScooter=Boolean(expectedPrep.shared);
+    mountedFrameId=expectedPrep.frameId??expectedPrep.candidateId??null;
+    vehiclePositionReset();
+    return {
+      accepted:true,
+      mode:mobility.mode,
+      reason:null,
+      frameId:mountedFrameId,
+      heading:expectedPrep.heading,
+      x:expectedPrep.x,
+      z:expectedPrep.z,
+    };
   }
 
   function requestBikeToggle(){
@@ -10463,9 +10665,13 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       replanInFlight=false;
       if(disposed||goalGen!==routeGoalGeneration||!autoWalk)return;
       const curRem=getJourney().remainingMeters;
+      const frozenRem=Number.isFinite(meta.frozenRemainingMeters)?meta.frozenRemainingMeters:curRem;
+      if(!Number.isFinite(meta.frozenRemainingMeters)&&Number.isFinite(curRem)&&curRem>0){
+        meta.frozenRemainingMeters=curRem;
+      }
       const absurdDetour=Boolean(
         newRoute?.pendingChunks?.length
-        ||(Number.isFinite(curRem)&&curRem>0&&Number.isFinite(newRoute?.distance)&&newRoute.distance>Math.max(curRem*2.2+40,120))
+        ||(Number.isFinite(frozenRem)&&frozenRem>0&&Number.isFinite(newRoute?.distance)&&!isReplanWithinLimit(newRoute.distance,frozenRem))
       );
       if(newRoute?.reachable&&newRoute.points?.length>=2&&!absurdDetour){
         applyReplannedRoute(newRoute,goalGen);
@@ -10940,9 +11146,14 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       const forward=Number(input.forward)||0,right=Number(input.right)||0;
       const step=dt*2.6/Math.max(1,Math.hypot(forward,right));
       const sin=Math.sin(venueYaw),cos=Math.cos(venueYaw);
-      if(forward||right)venues.moveIndoor({x:(forward*sin+right*cos)*step,z:(right*sin-forward*cos)*step},
-        ACTOR_BODY.radius);
+      const moveDelta=(forward||right)?{x:(forward*sin+right*cos)*step,z:(right*sin-forward*cos)*step}:null;
+      if(moveDelta)venues.moveIndoor(moveDelta,ACTOR_BODY.radius);
       venues.update(dt);
+      if(venues.instance?.entrance){
+        const nextExitState=evaluateThresholdExit(venueThresholdState,venues.instance.entrance,venues.position,moveDelta);
+        venueThresholdState={armed:nextExitState.armed};
+        if(nextExitState.shouldExit&&exitVenue({explicit:true}))return;
+      }
       syncVenueCamera();
       return;
     }
@@ -13425,7 +13636,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   }
 
   function controls(){
-    const api={ update, render, resize, pumpStreaming:pumpStreaming, retryStreaming, setWelcomePreview, hasBuiltNeighborhood:()=>neighborhood.size>0 && [...neighborhood].every(key=>entries.has(key)), quickTravelTo, setClockHour, resetRealtimeClock, setClockPlaying:setTimeFlow, setTimeMode:setTime, planWuyiReturnToSurface, getWuyiLocationAt, setDeliveryPickupMarker, requestBikeToggle, ringBikeBell, requestBikeDismount, planWalkingRoute, planPlaceRoute, stopMovement, setCameraFov, setPhotoAspect, setTime, setTimeFlow, setTimeOfDay, restoreClock:restoreClockState, setClockSuspended(value){clockSuspended=Boolean(value);}, setWeather, setQuality, setCameraMode, setPhotoMode, setPhotoView, setPlayerAppearance, endInteraction, capture, setRoute, setAutoWalk, restore, interact, dispose };
+    const api={ update, render, resize, pumpStreaming:pumpStreaming, retryStreaming, setWelcomePreview, hasBuiltNeighborhood:()=>neighborhood.size>0 && [...neighborhood].every(key=>entries.has(key)), quickTravelTo, setClockHour, resetRealtimeClock, setClockPlaying:setTimeFlow, setTimeMode:setTime, planWuyiReturnToSurface, getWuyiLocationAt, setDeliveryPickupMarker, prepareRide, commitRide, requestBikeToggle, ringBikeBell, requestBikeDismount, planWalkingRoute, planPlaceRoute, stopMovement, setCameraFov, setPhotoAspect, setTime, setTimeFlow, setTimeOfDay, restoreClock:restoreClockState, setClockSuspended(value){clockSuspended=Boolean(value);}, setWeather, setQuality, setCameraMode, setPhotoMode, setPhotoView, setPlayerAppearance, endInteraction, capture, setRoute, setAutoWalk, restore, interact, dispose };
     Object.defineProperty(api,'getExpansionBridges',{
       value:()=>expansionBridges,
       enumerable:false,

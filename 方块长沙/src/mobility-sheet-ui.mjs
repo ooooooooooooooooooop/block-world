@@ -395,6 +395,7 @@ export function buildSharedRideSheet(doc, {
   onPark,
   onRefresh,
   onTrackNearest,
+  onOpenDelivery,
 } = {}) {
   const docRefreshState = getDocRefreshState(doc);
   const isRiding = Boolean(
@@ -940,6 +941,20 @@ export function buildSharedRideSheet(doc, {
     primaryBtn.disabled = true;
   }
   actions.append(primaryBtn);
+
+  if (isInsufficientBalance && typeof onOpenDelivery === 'function') {
+    const earnBtn = createEl(doc, 'button', 'v7-mobility-secondary', tr('去顺路跑腿挣钱', 'Earn via Nearby Delivery', t));
+    earnBtn.type = 'button';
+    earnBtn.dataset.mobilityAction = 'open-delivery';
+    earnBtn.onclick = () => {
+      if (busy) return;
+      const deficit = Number.isFinite(minStartFare) && Number.isFinite(balance)
+        ? Math.max(0, minStartFare - balance)
+        : null;
+      onOpenDelivery({ deficit, requiredFare: minStartFare, balance });
+    };
+    actions.append(earnBtn);
+  }
 
   if (!hasVehicle && hasNearest && !isUnloaded && typeof onTrackNearest === 'function') {
     const trackBtn = createEl(

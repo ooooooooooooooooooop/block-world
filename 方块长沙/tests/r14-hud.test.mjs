@@ -102,7 +102,7 @@ test('WP-C: counterDirection vector object, missing, and malformed values never 
   }
 });
 
-test('WP-C: indoor exit button always keeps unique [E] key while counter service stays independently clickable', () => {
+test('WP-C: indoor counter service owns unique [E] key while exit stays independently clickable, and far-from-counter gives [E] to exit', () => {
   const teaShop = { id: 'tea-1', name: '湘韵茶铺', kind: 'tea', archetypeId: 'shop-milktea-bar', portalId: 'p-tea' };
   const controls = streetPlayControls({
     venue: {
@@ -117,12 +117,12 @@ test('WP-C: indoor exit button always keeps unique [E] key while counter service
   const exitBtn = controls.buttons.find(b => b.action === 'venue-exit');
   assert.ok(serviceBtn, 'counter service button must be rendered');
   assert.ok(exitBtn, 'exit button must be rendered');
-  assert.equal(exitBtn.key, true, 'venue-exit must own the unique [E] badge');
-  assert.equal(serviceBtn.key, false, 'venue-service must be independently clickable without stealing [E]');
+  assert.equal(serviceBtn.key, true, 'venue-service must own the unique [E] badge near counter');
+  assert.equal(exitBtn.key, false, 'venue-exit must remain independently clickable without stealing [E]');
   assert.equal(controls.buttons.filter(b => b.key === true).length, 1);
 
-  // Away from door with allowIndependentExit: true still gives venue-exit [E]
-  const farFromDoor = streetPlayControls({
+  // Away from door with station present still gives venue-service [E]
+  const nearCounterOnly = streetPlayControls({
     venue: {
       venue: teaShop,
       inside: true,
@@ -131,8 +131,21 @@ test('WP-C: indoor exit button always keeps unique [E] key while counter service
       allowIndependentExit: true,
     },
   });
-  assert.equal(farFromDoor.buttons.find(b => b.action === 'venue-exit')?.key, true);
-  assert.equal(farFromDoor.buttons.find(b => b.action === 'venue-service')?.key, false);
+  assert.equal(nearCounterOnly.buttons.find(b => b.action === 'venue-service')?.key, true);
+  assert.equal(nearCounterOnly.buttons.find(b => b.action === 'venue-exit')?.key, false);
+
+  // Away from counter (no station) gives venue-exit [E]
+  const noStation = streetPlayControls({
+    venue: {
+      venue: teaShop,
+      inside: true,
+      station: null,
+      atExit: false,
+      allowIndependentExit: true,
+    },
+  });
+  assert.equal(noStation.buttons.find(b => b.action === 'venue-exit')?.key, true);
+  assert.equal(noStation.buttons.filter(b => b.key === true).length, 1);
 });
 
 test('WP-C: deliveryHudTarget consumes WP-A stageSnapshot and createDeliveryRunCleaner preserves failed/unrelated runs', () => {

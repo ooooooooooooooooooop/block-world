@@ -178,13 +178,13 @@ export function createWorldBike({
     mobility.stopReason=reason;
   }
 
-  function bikeLanding(from={x:player.x,y:player.groundY,z:player.z}){
+  function bikeLanding(from={x:player.x,y:player.groundY,z:player.z},heading=mobility.heading,kind=mobility.vehicleKind){
     const actors=refreshActorBodies().filter(a=>a.id!=='parked-bike');
-    const body=bikeBodyPoints(from,mobility.heading,mobility.vehicleKind);
-    const clearance=vehicleProfile(mobility.vehicleKind).collision.radius+ACTOR_BODY.radius+ACTOR_BODY.gap;
+    const body=bikeBodyPoints(from,heading,kind);
+    const clearance=vehicleProfile(kind).collision.radius+ACTOR_BODY.radius+ACTOR_BODY.gap;
     const side=Math.max(1,clearance+.05);
     for(const offset of [side,-side,side+.25,-side-.25]){
-      const target={x:from.x+Math.cos(mobility.heading)*offset,z:from.z+Math.sin(mobility.heading)*offset};
+      const target={x:from.x+Math.cos(heading)*offset,z:from.z+Math.sin(heading)*offset};
       const trace=traceWalk(from,target,{probeStep:(a,b)=>{
         const step=walkStep(a,b);
         return step.blocked||Math.abs(step.y-from.y)>.12||!standingSupport({...b,y:step.y},{resolvedY:step.y})?
@@ -419,5 +419,5 @@ export function createWorldBike({
       if(mobility.speed<=.35)finishBikeDismount();
     }else if(reason||mobility.stopReason!=='no-dismount')bikeNotice(reason);
   }
-  return {bikeSite,resetBike,mountBike,requestBikeDismount,requestBikeToggle,stopMovement,ringBikeBell,updateBikeAhead,updateBike,roadWetness:currentRoadWetness};
+  return {bikeSite,bikeProbe,bikeLanding,resetBike,mountBike,requestBikeDismount,requestBikeToggle,stopMovement,ringBikeBell,updateBikeAhead,updateBike,roadWetness:currentRoadWetness};
 }

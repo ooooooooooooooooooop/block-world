@@ -43,6 +43,7 @@ import {prefetchSpawnChunk} from './chunk-streaming.mjs';
 import {createAdaptiveStartupBudget,createStartupStages,driveStartupFrames} from './startup-scheduler.mjs';
 import {createSpawnHydrationCoordinator} from './spawn-hydration-coordinator.mjs';
 import {BOOT_PHASES,createBootPrefetchStateMachine} from './world/welcome-director.mjs';
+import {createWelcomeEntry,createWelcomeRevealGate,WELCOME_QUEUED_MESSAGE} from './app/welcome-entry.mjs';
 import {createFrameBudgetScheduler,DEFAULT_FRAME_BUDGET_MS,DEFAULT_STAGE_QUOTAS_MS} from './frame-budget.mjs';
 import {createFrameMetrics} from './frame-metrics.mjs';
 import {bindStaticLocale,getLocale,html,localizedText,LOCALE_KEY,message,PROGRESS_KEY,TIME_EASTER_EGG_NOTICE,readLocale,registerPlaceNames,setLocale,setLocaleAsync,t} from './i18n.mjs';
@@ -58,6 +59,8 @@ import {applyHudEntryMap} from './hud-entry-map.mjs';
 import {placeBasisCopy,renderBasisDisclosure} from './place-basis-copy.mjs';
 import {buildEmoteWheel} from './emote-wheel-ui.mjs';
 import {buildPisTicker} from './transit-pis-hud.mjs';
+import {createRouteLifecycle,normalizeReachableFallback,formatDestinationHint} from './app/route-lifecycle.mjs';
+import {mergePlaceEntries,rankPlacesByQuery,evaluateCrossCategoryHint} from './app/place-search.mjs';
 import {expandRuntimePois} from './pois-slim.mjs';
 import {createChunkedBuildingExteriorResolver} from './building-exteriors.mjs';
 // lazy-loaded via dynamic import(): social-emotes.mjs
@@ -3339,6 +3342,8 @@ function driveEntryStep(ready){
 function hydrateSpawnChunkCoalesced(){
   return driveWithStartupFrames(spawnHydrationCoordinator.hydrateCoalesced(),{targetKey:'spawn'});
 }
+let welcomeEntryController=null;
+let welcomeRevealGate=null;
 function bindWelcomeStarts(requireAccount){
   function enterSinglePlayer(){
     startup?.mark('entry-click');
@@ -3348,12 +3353,31 @@ function bindWelcomeStarts(requireAccount){
     void openCharacterCreator({enter:true});
   }
   const button=$('start-button');
+  button.disabled=false;
+  welcomeEntryController=createWelcomeEntry({
+    start:()=>enterSinglePlayer(),
+    onState:state=>{
+      if(state.phase==='queued'){
+        button.disabled=false;
+        button.textContent=state.message||WELCOME_QUEUED_MESSAGE;
+        setWelcomeBootStatus(state.message||WELCOME_QUEUED_MESSAGE);
+      }else if(state.phase==='ready'){
+        button.removeAttribute('aria-busy');
+        button.disabled=false;
+        button.textContent=savedCharacter?t('继续游玩'):t('进入世界');
+      }else if(state.phase==='failed'){
+        button.removeAttribute('aria-busy');
+        button.disabled=false;
+        if(state.message)setWelcomeBootStatus(state.message);
+      }
+    },
+  });
   button.onclick=()=>{
     if(requireAccount?.(button,()=>{
       closePanels();
-      void enterSinglePlayer();
+      void welcomeEntryController.request();
     }))return;
-    return enterSinglePlayer();
+    return welcomeEntryController.request();
   };
 }
 function setWelcomeEntryDisabled(disabled){
@@ -4941,10 +4965,45 @@ function renderPoiList(){
   const queryText=$('poi-search')?.value??'';
   const suggestion=_gameHudMod?.suggestCategoryForBrandQuery?.(queryText)??null;
   const msg=document.createElement('p');
-  msg.textContent=suggestion
+  const crossHint=!suggestion&&queryText.trim()
+    ?evaluateCrossCategoryHint({
+      allMatchesCount:filterPlacesForVisit(getUnifiedMapPlaces(),queryText,'',world?.getMapPose(),p=>getLocale()==='en'?[poiNarrativesEn?.byId?.[p.id]?.englishName,t(p.name)].filter(Boolean):[]).length,
+      activeCategory:mapCategoryFilter,
+      query:queryText,
+      hasDistrictFilter:Boolean($('district-filter')?.value),
+      nearbyOnly:Boolean(mapNearestOnly),
+      favoritesOnly:Boolean(mapCategoryFilter==='favorite'),
+    })
+    :null;
+  msg.textContent=crossHint
+    ? crossHint.message
+    : suggestion
     ? localizedText({zh:`未找到品牌「${queryText.trim()}」，可按品类浏览「${suggestion.label}」。`,en:`No exact match for "${queryText.trim()}". Try browsing ${suggestion.label}.`})
     : t('未找到匹配的地点，可尝试搜索“钓鱼”“鱼竿”“收购”“茶饮”“米粉”“地铁”或清空筛选。');
   empty.append(msg);
+  if(crossHint){
+   const resetScopeBtn=document.createElement('button');
+   resetScopeBtn.type='button';
+   resetScopeBtn.className='primary';
+   resetScopeBtn.textContent=crossHint.buttonLabel;
+   resetScopeBtn.onclick=()=>{
+    if(crossHint.kind==='cross-category'){
+     mapCategoryFilter='all';
+     for(const chip of document.querySelectorAll('#map-category-filters [data-map-cat]')){
+      const active=chip.dataset.mapCat==='all';
+      chip.classList.toggle('active',active);
+      chip.setAttribute('aria-pressed',String(active));
+     }
+    }else{
+     if($('district-filter'))$('district-filter').value='';
+     mapNearestOnly=false;
+     if(mapCategoryFilter==='favorite')mapCategoryFilter='all';
+    }
+    renderPoiList();
+    drawMap();
+   };
+   empty.append(resetScopeBtn);
+  }
   if(suggestion){
    const suggestBtn=document.createElement('button');
    suggestBtn.type='button';
@@ -4974,6 +5033,7 @@ function renderPoiList(){
   const row=document.createElement('button');
   row.type='button';
   row.className='poi-row'+(selectedPoi?.id===p.id?' selected':'');
+  row.dataset.poiId=String(p.streetAnchorId??p.anchorId??(String(p.id??'').startsWith('street:')?String(p.id).slice(7):p.id??''));
   row.innerHTML=`<span class="poi-symbol map-cat-badge map-cat-${cat}">${meta.glyph}</span><span><strong>${favMark}${escapeHtml(t(p.name))}</strong><small>${escapeHtml(districtLabel(p))} · ${escapeHtml(t(meta.label))}${dist?' · '+escapeHtml(dist):''}</small></span><span class="loc-state">${hasMapPosition(p)?'↗':placeComponents(p,pois).length?t('查看分区'):t('仅资料')}</span>`;
   row.onclick=()=>{clearMapClusterPicker();selectPoi(p);};
   $('poi-list').append(row);
@@ -5494,11 +5554,13 @@ function syncRouteLocale(){
       }
       return routeProgressText(travel);
     })();
-    const destination=route.targetKind==='surface-return'?t('沿现有通道与楼梯返回地面。'):
+    const destination=typeof formatDestinationHint==='function'
+      ?formatDestinationHint(route,{t,localizedText,alreadyWalking:Boolean(auto||travel?.autoWalk)})
+      :(route.targetKind==='surface-return'?t('沿现有通道与楼梯返回地面。'):
       route.targetKind==='scenic-observation'?localizedText({zh:'终点位于该地点的公共步道上。',en:'The route ends on the public path at this location.'}):
       route.destination?.role==='entrance'?t('终点位于已建公共入口前。'):
-      route.targetSnapDistance>4?message`终点距来源地图点约 ${Math.round(route.targetSnapDistance)} 米，请寻找实际入口。`:
-      t('终点位于来源位置附近道路。');
+      route.targetSnapDistance>4?t('沿步道走到附近，最后一段请步行。'):
+      t('终点位于来源位置附近道路。'));
     const reflection=itineraryChapter(route.itineraryStopKey?.split(':')[0],route.itineraryStopKey).reflection;
     const blockedLine=canRecover?t('路线受阻，可点击“安全脱困”移至附近安全地面或手动绕行。'):'';
     const detail=[progressLine,blockedLine,destination,...(reflection?[reflection]:[])].filter(Boolean).join('\n');
@@ -6401,6 +6463,7 @@ function bind(){
       sheetToggle.setAttribute('aria-expanded',String(!collapsed));
       const label=$('map-sheet-toggle-label');
       if(label)label.textContent=collapsed?t('展开附近地点'):t('收起附近地点');
+      mapController?.resize?.();
       drawMap();
     };
   }
@@ -7065,7 +7128,15 @@ function streetAction(action,value){
       }
       if(action==='interact'){
         if(!venueEntryGuard.canAcceptInteract())return true;
-        exitCurrentVenue({explicit:true,source:'interact'});
+        // 自由度与真实感优先：室内按 E 优先服务柜台，绝不在逛店途中僵硬踢出门。
+        // 出门可通过物理走过门洞门槛或点击独立「出门」按钮（venue-exit）触发。
+        if(portal.station){
+          return streetAction('venue-service',portal.station.id);
+        }
+        if(portal.atExit){
+          exitCurrentVenue({explicit:true,source:'interact'});
+          return true;
+        }
         return true;
       }
       if(action==='venue-service'&&portal.station){
@@ -7127,6 +7198,14 @@ function streetAction(action,value){
     syncStreetPlay();
     return true;
   }
+  if(action==='tea-menu'){
+    if(typeof economyUi?.openTeaMenu==='function')economyUi.openTeaMenu(value);
+    else{
+      showPanel('shop-panel');
+      void economyUi.handleAction('open-food','milk-tea');
+    }
+    return true;
+  }
   if(action==='service-shop')return openAppearanceShop(value);
   if(action==='food-counter'){
     showPanel('shop-panel');
@@ -7147,7 +7226,7 @@ function streetAction(action,value){
       }
       if(!fishing&&state){
         const primary=pickPrimaryStreetAction(streetControls(state).buttons);
-        if(primary?.action==='bite'||primary?.action==='night-eat'||primary?.action==='service-shop'){
+        if(primary?.action==='bite'||primary?.action==='night-eat'||primary?.action==='service-shop'||primary?.action==='tea-menu'){
           return streetAction(primary.action,primary.value);
         }
       }
@@ -7274,6 +7353,7 @@ async function dealerPickup(){
 
 function afterRideToggle(result){
   if(result?.accepted){
+    if(typeof cancelRoute==='function')cancelRoute({renderSelection:false});
     dismissDeliveryCompletedBanner();
     input?.clear();trail?.breakSegment();lastWalkPosition=null;
   }
@@ -7314,13 +7394,28 @@ function toggleRide(){
       const settled=await settleSharedScooter(outstanding,sharedEndAt??Date.now());
       if(!settled.ok){toast(formatEconomyError(settled.code));return settled;}
     }
+    const ridePrep=typeof world.prepareRide==='function'
+      ?world.prepareRide(candidate,{mode:'shared-ebike'})
+      :null;
+    if(ridePrep&&ridePrep.ok===false){
+      toast(t(ridePrep.message||'当前车辆周围空间不足，暂时无法上车。'),{safety:true});
+      return {accepted:false,reason:ridePrep.reason||'ride-blocked'};
+    }
     const start=await scooterSession.commit(store=>store.startSharedRide({
       kind:'shared-ebike',operationId:newEconomyOperationId(),
     }));
     if(!start.ok){toast(formatEconomyError(start.code));return start;}
     const ride=start.snapshot.sharedRide;
-    const result=explorationVisible()&&activityAllowed('board',false)&&world.getStreetPlayState().candidate?.id===candidate.id
-      ?afterRideToggle(world.requestBikeToggle()):null;
+    const canMount=explorationVisible()&&activityAllowed('board',false)&&world.getStreetPlayState().candidate?.id===candidate.id;
+    let rawMount=null;
+    if(canMount){
+      if(ridePrep&&typeof world.commitRide==='function'){
+        rawMount=world.commitRide(ridePrep.token??ridePrep);
+      }else{
+        rawMount=world.requestBikeToggle();
+      }
+    }
+    const result=rawMount?afterRideToggle(rawMount):null;
     if(!result?.accepted)await settleSharedScooter(ride,ride.startedAt);
     return result;
   })().finally(()=>{sharedTransition=undefined;});
@@ -8820,11 +8915,10 @@ async function boot(){try{
  bindWelcomeStarts(onlinePanels.requireAccount);
  const hasLocalSave=Boolean(readProgress());
  savedCharacter=hasLocalSave;
+ setWelcomeEntryDisabled(false);
  if(hasLocalSave){
-   setWelcomeEntryDisabled(true);
    $('start-button').setAttribute('aria-busy','true');
  }else{
-   setWelcomeEntryDisabled(false);
    $('start-button').removeAttribute('aria-busy');
  }
  $('welcome').dataset.bootState='loading';
@@ -8877,6 +8971,65 @@ async function boot(){try{
    ?Object.assign(opts=>createChunkedBuildingExteriorResolver({index:exteriorCatalog.index,loadChunkExteriors:exteriorCatalog.loadChunkExteriors},opts),{index:exteriorCatalog.index})
    :null;
   const resolvedExteriorCatalog=buildingExteriorResolver?null:exteriorCatalog;
+  welcomeRevealGate=createWelcomeRevealGate({requiredPresentedFrames:2});
+  let welcomeMaskReleased=false;
+  const tryReleaseWelcomeMask=()=>{
+    if(welcomeMaskReleased)return;
+    if(!welcomeRevealGate?.getState().canReveal)return;
+    welcomeMaskReleased=true;
+    if(typeof window!=='undefined'&&window.__r15WelcomeMaskReleasedAtMs===undefined){
+      window.__r15WelcomeMaskReleasedAtMs=performance.now();
+    }
+    $('loading').hidden=true;
+    if(!isCharacterCreatorOpen()){
+      $('welcome').hidden=false;
+      world?.setWelcomePreview?.(true);
+    }
+  };
+  let firstRevealFrameLatched=false;
+  const latchFirstRevealFrameOnce=renderer=>{
+    if(firstRevealFrameLatched||typeof window==='undefined')return;
+    if(!welcomeRevealGate?.getState().canReveal)return;
+    if(typeof renderer?.getRenderTarget==='function'&&renderer.getRenderTarget()!==null)return;
+    const welcomeEl=$('welcome');
+    const loadingEl=$('loading');
+    const coverVisible=Boolean(welcomeEl&&!welcomeEl.hidden&&getComputedStyle(welcomeEl).display!=='none'&&getComputedStyle(welcomeEl).visibility!=='hidden');
+    const loadingVisible=Boolean(loadingEl&&!loadingEl.hidden&&getComputedStyle(loadingEl).display!=='none');
+    if(coverVisible||loadingVisible||isCharacterCreatorOpen())return;
+    const gl=renderer?.getContext?.();
+    const w=Number(gl?.drawingBufferWidth||0);
+    const h=Number(gl?.drawingBufferHeight||0);
+    if(!gl||w<=0||h<=0)return;
+    const grid=16;
+    const pixel=new Uint8Array(4);
+    const seen=new Set();
+    let sum=0,sumSq=0,count=0;
+    for(let gy=0;gy<grid;gy++){
+      const py=Math.min(h-1,Math.max(0,Math.floor(((gy+0.5)/grid)*h)));
+      for(let gx=0;gx<grid;gx++){
+        const px=Math.min(w-1,Math.max(0,Math.floor(((gx+0.5)/grid)*w)));
+        gl.readPixels(px,py,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel);
+        const r=pixel[0],g=pixel[1],b=pixel[2];
+        seen.add(((r>>3)<<10)|((g>>3)<<5)|(b>>3));
+        const luma=0.2126*r+0.7152*g+0.0722*b;
+        sum+=luma;sumSq+=luma*luma;count+=1;
+      }
+    }
+    firstRevealFrameLatched=true;
+    const mean=count>0?sum/count:0;
+    const variance=count>0?Math.max(0,sumSq/count-mean*mean):0;
+    const snapshot=Object.freeze({
+      raf_offset:0,
+      cover_visible:false,
+      width:w,
+      height:h,
+      unique_colors:seen.size,
+      luma_std:Number(Math.sqrt(variance).toFixed(3)),
+      sample_grid:grid,
+      latched_at_ms:Number(performance.now().toFixed(2)),
+    });
+    Object.defineProperty(window,'__r15FirstRevealFrame',{value:snapshot,writable:false,configurable:false,enumerable:true});
+  };
   const worldReady=createWorld({canvas:$('world'),manifest,pois,playerAppearance,environmentObjects,waterBodies,streetLifeCatalog,spawnPrefetch,publicAreas:publicAreaCatalog,buildingHeightEvidence:resolvedHeightEvidence,buildingHeightEvidenceResolver,buildingSourceSha256:buildingAssets.sourceSha256,buildingExteriorCatalog:resolvedExteriorCatalog,buildingExteriorResolver,facadeLookOptions:{districtContext},visualDetails:{streamingRenderDetails:true},budgetNpcCorridorWidths:perfOptions.get('npcCorridorBudget')!=='0',welcomePreview:true,onStreetFind:(kind,id)=>{if(journey?.recordStreetFind(kind,id))saveProgress();},onFootstep:step=>audio?.footstep(step),
   rendererFactory:options=>{
     const renderer=new WebGLRenderer(options),render=renderer.render.bind(renderer);
@@ -8891,9 +9044,19 @@ async function boot(){try{
           try{performance.measure('v3-first-3d-render','v3-first-3d-render-start','v3-first-3d-render-end');}catch{}
         }
         startup.mark('first-3d-frame');
+        const canvasEl=options?.canvas||$('world');
+        welcomeRevealGate?.update({shadersReady:true,width:canvasEl?.width||1,height:canvasEl?.height||1});
+        welcomeRevealGate?.recordPresentedFrame();
+        tryReleaseWelcomeMask();
+        latchFirstRevealFrameOnce(renderer);
         return;
       }
       refreshSignTextures(scene);render(scene,camera);startup.mark('first-3d-frame');
+      const canvasEl=options?.canvas||$('world');
+      welcomeRevealGate?.update({shadersReady:true,width:canvasEl?.width||1,height:canvasEl?.height||1});
+      welcomeRevealGate?.recordPresentedFrame();
+      tryReleaseWelcomeMask();
+      latchFirstRevealFrameOnce(renderer);
     };
     return renderer;
   },
@@ -8913,7 +9076,7 @@ async function boot(){try{
   requestFrame:run=>requestAnimationFrame(run),cancelFrame:id=>cancelAnimationFrame(id),
  });
  if(world.getState().blocked)throw new Error(world.getState().blocked.message||world.getState().blocked.code||'world-blocked');
- bind();syncLocale();syncWelcomeSave(readProgress());$('start-button').removeAttribute('aria-busy');$('welcome').dataset.bootState='ready';setWelcomeBootStatus('');$('loading').hidden=true;if(!isCharacterCreatorOpen()){$('welcome').hidden=false;world.setWelcomePreview?.(true);}scheduleTick();
+ bind();syncLocale();syncWelcomeSave(readProgress());$('start-button').removeAttribute('aria-busy');$('welcome').dataset.bootState='ready';setWelcomeBootStatus('');const canvasEl=$('world');welcomeRevealGate?.update({spawnChunksReady:true,landmarkReady:true,shadersReady:true,width:canvasEl?.width||1,height:canvasEl?.height||1});tryReleaseWelcomeMask();if(!welcomeMaskReleased){$('loading').hidden=true;if(!isCharacterCreatorOpen()){$('welcome').hidden=false;world.setWelcomePreview?.(true);}}welcomeEntryController?.ready();scheduleTick();
  bootOrchestrator=createBootOrchestrator({navigationStartMs:0});
  bootOrchestrator.markMilestone('navigation',{timestamp:0});
  bootOrchestrator.markMilestone('firstImage',{mainThreadMs:performance.now()});
@@ -9007,7 +9170,7 @@ async function boot(){try{
  syncEntryButton();
  let debug=new URLSearchParams(location.search).get('debug')==='1';
  try{debug ||= ['1','true'].includes(localStorage.getItem('debug'));}catch{}
- if(debug)window.__game={world,get audio(){return audio;},get bootSnapshot(){return bootOrchestrator?.getSnapshot?.()??null;},get hudPresenterSnapshot(){return hudPresenter?.getSnapshot?.()??null;},manifest,pois,get frameMetrics(){return frameMetrics.snapshot();},setTestTime,resetRealtimeClock,get narratives(){return poiNarratives;},get narrativesEn(){return poiNarrativesEn;},get dialogues(){return npcDialogues;},get dialoguesV2(){return npcDialoguesV2;},audioGuides,get audioGuidesV2(){return audioGuidesV2;},get audioGuidesEn(){return audioGuidesEn;},get poiVisuals(){return poiVisuals;},get pack6Art(){return pack6Art;},get walkStories(){return walkStories;},get walkStoriesEn(){return walkStoriesEn;},get poiChronicles(){return poiChronicles;},setManualSimulation(enabled){manualSimulation=Boolean(enabled);world.setClockSuspended(manualSimulation);},get graph(){return graph;},ensureGraph,planRoute,start,get route(){return route;},get pendingRoute(){return pendingRoute?{poiId:pendingRoute.poi.id,name:pendingRoute.poi.name,roadStart:{...pendingRoute.roadStart}}:null;},takePhoto,get photo(){return previewBlob;},get report(){return report;}};
+ if(debug)window.__game={world,get audio(){return audio;},get bootSnapshot(){return bootOrchestrator?.getSnapshot?.()??null;},get hudPresenterSnapshot(){return hudPresenter?.getSnapshot?.()??null;},getActiveRental(){const s=world?.getState?.()||{};const mode=s.mobility?.mode||'walk';const ride=phoneEconomy?.sharedRide||null;const nv=world?.getNearestVehicle?.()||null;return {active:Boolean(ride)||mode!=='walk',mounted:mode!=='walk',frameId:s.mobility?.frameId||nv?.id||'',rentalId:ride?.rideId||'',vehicleType:ride?.kind||(mode!=='walk'?mode:''),mobilityMode:mode,balance:Number(phoneEconomy?.balance??0)};},manifest,pois,get frameMetrics(){return frameMetrics.snapshot();},setTestTime,resetRealtimeClock,get narratives(){return poiNarratives;},get narrativesEn(){return poiNarrativesEn;},get dialogues(){return npcDialogues;},get dialoguesV2(){return npcDialoguesV2;},audioGuides,get audioGuidesV2(){return audioGuidesV2;},get audioGuidesEn(){return audioGuidesEn;},get poiVisuals(){return poiVisuals;},get pack6Art(){return pack6Art;},get walkStories(){return walkStories;},get walkStoriesEn(){return walkStoriesEn;},get poiChronicles(){return poiChronicles;},setManualSimulation(enabled){manualSimulation=Boolean(enabled);world.setClockSuspended(manualSimulation);},get graph(){return graph;},ensureGraph,planRoute,start,get route(){return route;},get pendingRoute(){return pendingRoute?{poiId:pendingRoute.poi.id,name:pendingRoute.poi.name,roadStart:{...pendingRoute.roadStart}}:null;},takePhoto,get photo(){return previewBlob;},get report(){return report;}};
  const runAfterWelcomeReady=(fn)=>{
   const welcomeEl=$('welcome');
   if(!welcomeEl||welcomeEl.hidden||welcomeEl.dataset.sceneReady==='true'||session.started){fn();return;}
