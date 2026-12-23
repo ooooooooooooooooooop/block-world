@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {createColorGrading,TONE_MAPPINGS} from './color-grading.mjs';
+import {isPassAllowedForTier,isSunOnlyPassAtNight} from './quality-governor.mjs';
 
 export const BLOOM_MIPS = 6;
 export const BLOOM_MIPS_MEDIUM = 4;
@@ -48,6 +49,8 @@ function useBloom(options={}) {
 function isPassActive(pass,name,options={}) {
   if (typeof pass!=='function') return false;
   if (pass.enabled===false) return false;
+  if (!options?.allowOverBudgetPasses && !isPassAllowedForTier(options?.quality,name)) return false;
+  if (!options?.forceSunPassesAtNight && isSunOnlyPassAtNight(name,options)) return false;
   if (typeof pass.isEnabled==='function' && !pass.isEnabled(options)) return false;
   if (typeof pass.isActive==='function' && !pass.isActive(options)) return false;
   if (Number.isFinite(pass.intensity) && pass.intensity<=PASS_INTENSITY_EPS) return false;
@@ -283,7 +286,7 @@ function gpuTimers() {
 const emptyStats = reason=>({reason,extraDrawCalls:0,redrawTriangles:0,batches:0});
 
 export function createRenderPipeline(renderer) {
-  const size=new THREE.Vector2(), grading=createColorGrading(renderer), timers=gpuTimers();
+  const size=new THREE.Vector2(), passResolution=new THREE.Vector2(), grading=createColorGrading(renderer), timers=gpuTimers();
   const passes=new Map(stages.map(stage=>[stage,new Map()]));
   const nextPassId=new Map(stages.map(stage=>[stage,0]));
   const viewProjection=new THREE.Matrix4(), prevViewProjection=new THREE.Matrix4();
@@ -291,6 +294,7 @@ export function createRenderPipeline(renderer) {
   let stats=emptyStats('idle'), names=[], skippedNames=[], toneMapping='aces';
   let externalTaaActive=false, lastTaaActive=false, hasPrevViewProjection=false, lastJitter=null;
   let g4MemoryProviders={}, lastG4AllocatedSnapshot=null;
+  let rtAllocations=0;
 
   const G4_MEMORY_KEYS=['gi','volumetric','taa','cloudShadows','contactShadows','waterMicro','cityLife'];
 
@@ -392,16 +396,31 @@ export function createRenderPipeline(renderer) {
     };
     if (!main) {
       main=target(width,height,samples,true);
+      rtAllocations++;
       check(main);
     }
     if (bloomMipCount<=0) {
       if (mips.length) releaseBloomTargets();
     } else if (mips.length!==bloomMipCount) {
-      if (mips.length) releaseBloomTargets();
-      let w=width,h=height;
-      for (let level=0;level<bloomMipCount;level++) {
+      // Reuse existing prefix mips whose dimensions already match this drawing buffer.
+      let w=width, h=height;
+      let reusable=0;
+      for (let level=0;level<Math.min(mips.length,bloomMipCount);level++) {
+        w=Math.max(1,Math.ceil(w/2)); h=Math.max(1,Math.ceil(h/2));
+        if (mips[level].width===w && mips[level].height===h) reusable=level+1;
+        else break;
+      }
+      if (reusable<mips.length) {
+        for (let level=reusable;level<mips.length;level++) mips[level].dispose();
+        mips.length=reusable;
+        if (reusable===0 && screen) screen.output.uniforms.bloom.value=null;
+      }
+      w=reusable>0 ? mips[reusable-1].width : width;
+      h=reusable>0 ? mips[reusable-1].height : height;
+      for (let level=reusable;level<bloomMipCount;level++) {
         w=Math.max(1,Math.ceil(w/2)); h=Math.max(1,Math.ceil(h/2));
         const mip=target(w,h,0,false);
+        rtAllocations++;
         mips.push(mip);
         check(mip);
       }
@@ -508,6 +527,9 @@ export function createRenderPipeline(renderer) {
         mainTarget:main,bloomTexture:null,taaActive,jitter:lastJitter,
         viewProjection:hasMatrices ? viewProjection : null,
         prevViewProjection:hasPrevViewProjection ? prevViewProjection : null,
+        resolution:passResolution,
+        colorTexture:source.texture,
+        colorTarget:source,
       };
       const run=stage=>{
         const stagePasses=passes.get(stage);
@@ -517,9 +539,10 @@ export function createRenderPipeline(renderer) {
             skippedNames.push(`${stage}:${name}`);
             continue;
           }
-          const replacement=measure(`${stage}:${name}`,()=>pass({
-            ...context,resolution:size.clone(),colorTexture:source.texture,colorTarget:source,
-          }));
+          passResolution.copy(size);
+          context.colorTexture=source.texture;
+          context.colorTarget=source;
+          const replacement=measure(`${stage}:${name}`,()=>pass(context));
           // Replacement targets remain owned by the pass, with dimensions and
           // linear HDR encoding supplied by that pass.
           if (replacement?.isWebGLRenderTarget) source=replacement;
@@ -756,6 +779,7 @@ export function createRenderPipeline(renderer) {
     evidence() {
       const g4AllocatedBytes=computeG4AllocatedBytes();
       return {...stats,targets:Number(Boolean(main))+mips.length,bytes:this.bytes,
+        rtAllocations,
         g4AllocatedBytes,includesG4Bytes:false,
         passes:[...names],skippedPasses:[...skippedNames],msaa:main?.samples??0,msaaFallback:msaaFailed,
         fxaa:Boolean(main&&!main.samples&&!lastTaaActive),taa:Boolean(main&&lastTaaActive),

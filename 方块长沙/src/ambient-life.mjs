@@ -22,12 +22,14 @@ export function createAmbientLife(scene, sampleSite, motionPreference) {
   const normal = geometry.attributes.normal;
   const shades = new Float32Array(position.count * 3);
   for (let i = 0; i < position.count; i++) {
-    shades.fill(normal.getY(i) > 0 ? 1 : normal.getY(i) < 0 ? .58 : .82, i * 3, i * 3 + 3);
+    shades.fill(normal.getY(i) > 0 ? 1 : normal.getY(i) < 0 ? .74 : .86, i * 3, i * 3 + 3);
   }
   geometry.setAttribute('color', new THREE.BufferAttribute(shades, 3));
-  const material = new THREE.MeshBasicMaterial({ vertexColors: true });
+  const material = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: true });
   const mesh = new THREE.InstancedMesh(geometry, material, CAPACITY);
   mesh.name = 'ambient-life-particles';
+  mesh.castShadow = false;
+  mesh.receiveShadow = false;
   mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   mesh.frustumCulled = false;
   mesh.count = 0;
@@ -87,12 +89,12 @@ export function createAmbientLife(scene, sampleSite, motionPreference) {
       const py = anchor.y + height;
       const horizDist = Math.hypot(px - x, pz - z);
       const camDist = hasCamY ? Math.hypot(px - x, py - y, pz - z) : horizDist;
-      const nearFade = smoothstep(camDist, 3.2, 7.5);
+      const nearFade = smoothstep(camDist, 4.0, 8.5);
       const farFade = 1 - smoothstep(horizDist, 25, 35);
       const fade = nearFade * farFade;
       if (fade <= 1e-4) continue;
       const rawSize = (leaf ? .095 + random * .055 : .034 + random * .022) * fade;
-      const s = Math.min(rawSize, camDist * .016);
+      const s = Math.min(rawSize, camDist * .011);
       if (s <= 1e-4) continue;
       emit(px, py, pz, s, s * (leaf ? .14 : 1), s * (leaf ? .62 : 1),
         phase, phase * .7, phase * .63, leaf ? colors.leaf : colors.mote);
@@ -113,7 +115,7 @@ export function createAmbientLife(scene, sampleSite, motionPreference) {
         const camDist = hasCamY ? Math.hypot(px - x, py - y, pz - z) : distance;
         const nearFade = smoothstep(camDist, 51, 62);
         const farFade = 1 - smoothstep(distance, 84, 95);
-        const maxAngularScale = camDist > 0 ? Math.min(1, (camDist * .022) / 1.05) : 1;
+        const maxAngularScale = camDist > 0 ? Math.min(1, (camDist * .020) / 1.05) : 1;
         const scale = Math.min(nearFade * farFade, maxAngularScale);
         if (scale <= 1e-4) continue;
         const yaw = Math.atan2(-17 * Math.sin(a), 13 * Math.cos(a));

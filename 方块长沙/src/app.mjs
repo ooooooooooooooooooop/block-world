@@ -25,7 +25,7 @@ import {createActivityCoordinator} from './activity-coordinator.mjs';
 // lazy-loaded via gameplay-runtime-loader.mjs: noodle-shop.mjs
 import {MOVE_SPEED,RUN_SPEED} from './motion.mjs';
 // lazy-loaded via gameplay-runtime-loader.mjs: economy-core.mjs
-import {DEFAULT_FISHING_LOADOUT,PRODUCTS} from './economy-catalog.mjs';
+import {DEFAULT_FISHING_LOADOUT,PRODUCTS,SHARED_MOBILITY_RATES} from './economy-catalog.mjs';
 // lazy-loaded via gameplay-runtime-loader.mjs: scooter-session.mjs
 import {PHONE_CATALOG,STARTER_PHONE_ID,getPhoneModel} from './phone-catalog.mjs';
 import {createSmartphoneOS,PHONE_APPS} from './smartphone-os.mjs';
@@ -441,6 +441,56 @@ const navigationFocus=(()=>{
     snapshot,
   };
 })();
+let deliveryAutoAdvance=null;
+function clearDeliveryAutoAdvance(){deliveryAutoAdvance=null;}
+function formatDeliverySettlementNotice(rewardAmount,balance){
+  const safeReward=Math.max(0,Number(rewardAmount)||0);
+  const safeBalance=Math.max(0,Number(balance)||0);
+  const affordable=[];
+  const bikeRate=SHARED_MOBILITY_RATES?.['shared-bike']?.unlockFee??SHARED_MOBILITY_RATES?.['shared-bike']?.baseFee??1.5;
+  if(Number.isFinite(bikeRate)&&bikeRate>0&&safeBalance>=bikeRate){
+    affordable.push(`共享单车（¥${bikeRate}起）`);
+  }
+  const catalogItems=Object.values(PRODUCTS??{})
+    .filter(item=>item&&typeof item.price==='number'&&item.price>0&&item.price<=safeBalance&&item.kind!=='phone'&&item.kind!=='vehicle-rental')
+    .sort((a,b)=>a.price-b.price);
+  for(const item of catalogItems){
+    if(affordable.length>=2)break;
+    if(item.name)affordable.push(`${item.name}（¥${item.price}）`);
+  }
+  const base=localizedText({
+    zh:`已到账 +¥${safeReward}，当前余额 ¥${safeBalance}`,
+    en:`Received +¥${safeReward}, balance ¥${safeBalance}`,
+  });
+  return affordable.length
+    ? localizedText({
+      zh:`${base} · 可消费：${affordable.join('、')}`,
+      en:`${base} · Affordable: ${affordable.join(', ')}`,
+    })
+    : base;
+}
+function stepDeliveryAutoAdvance(){
+  if(!deliveryAutoAdvance||deliveryAutoAdvance.triggered||!explorationVisible())return;
+  const dState=deliveryHudState();
+  if(!dState)return;
+  if(deliveryAutoAdvance.kind==='pickup'){
+    if(dState.run?.status==='active'){clearDeliveryAutoAdvance();return;}
+    if(locatedDeliveryRouteId!==deliveryAutoAdvance.routeId)return;
+    const resolved=resolvePrimaryDeliveryInteractForCurrentFrame();
+    if(resolved?.action==='begin'&&resolved.routeId===deliveryAutoAdvance.routeId){
+      deliveryAutoAdvance.triggered=true;
+      void deliveryAction('begin',deliveryAutoAdvance.routeId);
+    }
+    return;
+  }
+  if(deliveryAutoAdvance.kind==='active'){
+    if(dState.run?.status!=='active'){clearDeliveryAutoAdvance();return;}
+    if(dState.canComplete&&dState.run.runId){
+      deliveryAutoAdvance.triggered=true;
+      void deliveryAction('complete',dState.run.runId);
+    }
+  }
+}
 function suppressNonDeliveryRouteForDeliveryFocus(){
   if(route&&!route.requestPoi?.deliveryTargetKind){
     routePlanRequest++;planningPoi=null;route=null;pendingRoute=null;auto=false;
@@ -887,8 +937,46 @@ function syncWalletMotion(nextBalance,{initial=false}={}){
     liveAnnouncer.announce(notice,{politeness:'polite'});
   }
 }
+const TOAST_MAX_TTL_MS=4400;
+let toastText='',toastExpiresAt=0;
+let keyHintTimer=null,keyHintCleanup=null;
+function hideDesktopKeyHint(){
+  clearTimeout(keyHintTimer);
+  keyHintTimer=null;
+  if(typeof keyHintCleanup==='function'){try{keyHintCleanup();}catch{}keyHintCleanup=null;}
+  const el=$('r13-keys');
+  if(el){el.hidden=true;el.textContent='';}
+}
+function showDesktopKeyHint(){
+  if(isMobileDevice)return;
+  const el=$('r13-keys');
+  if(!el)return;
+  hideDesktopKeyHint();
+  el.textContent=localizedText({
+    zh:'WASD 移动 · Shift 快走 · 空格 跳跃 · 点击转视角 · E 互动 · U 手机 · Esc 帮助',
+    en:'WASD Move · Shift Run · Space Jump · Click Look · E Interact · U Phone · Esc Help',
+  });
+  el.hidden=false;
+  const dismiss=()=>hideDesktopKeyHint();
+  if(typeof window!=='undefined'){
+    window.addEventListener('keydown',dismiss,{capture:true,once:true});
+    window.addEventListener('pointerdown',dismiss,{capture:true,once:true});
+    keyHintCleanup=()=>{
+      window.removeEventListener('keydown',dismiss,{capture:true});
+      window.removeEventListener('pointerdown',dismiss,{capture:true});
+    };
+  }
+  keyHintTimer=setTimeout(hideDesktopKeyHint,6000);
+}
+function expireToastIfDue(now=monotonicNowMs()){
+  if(toastExpiresAt>0&&now>=toastExpiresAt)clearToast();
+}
 function toast(message,options={}){
   const text=t(message);
+  if(!text){clearToast();return;}
+  const now=monotonicNowMs();
+  if(toastExpiresAt>0&&now>=toastExpiresAt)clearToast();
+  if(text===toastText&&toastExpiresAt>now)return;
   const toastEl=$('toast');
   clearTimeout(toastTimer);
   toastTimer=null;
@@ -896,13 +984,20 @@ function toast(message,options={}){
     hudMotion.dismissToast(activeHudToastId);
     activeHudToastId=null;
   }
+  if(hudMotion?.getToasts&&hudMotion?.dismissToast){
+    for(const item of hudMotion.getToasts()){
+      if(item?.id)hudMotion.dismissToast(item.id);
+    }
+  }
+  const requestedMs=Number(options?.durationMs);
+  const ttl=Math.min(TOAST_MAX_TTL_MS,Math.max(800,Number.isFinite(requestedMs)&&requestedMs>0?requestedMs:TOAST_MAX_TTL_MS));
+  toastText=text;
+  toastExpiresAt=now+ttl;
   if(toastEl){
     toastEl.textContent=text;
-    if(text)toastEl.classList?.add?.('show');
-    else toastEl.classList?.remove?.('show');
+    toastEl.classList?.add?.('show');
   }
-  if(!text)return;
-  toastTimer=setTimeout(clearToast,4400);
+  toastTimer=setTimeout(()=>expireToastIfDue(),ttl);
   ensureHudMotionAndA11y();
   const isSafety=options?.safety===true||options?.category==='safety';
   if(liveAnnouncer?.announce){
@@ -920,6 +1015,8 @@ function toast(message,options={}){
 function clearToast(){
   clearTimeout(toastTimer);
   toastTimer=null;
+  toastText='';
+  toastExpiresAt=0;
   const toastEl=$('toast');
   if(toastEl){
     toastEl.textContent='';
@@ -928,6 +1025,11 @@ function clearToast(){
   if(activeHudToastId&&hudMotion?.dismissToast){
     hudMotion.dismissToast(activeHudToastId);
     activeHudToastId=null;
+  }
+  if(hudMotion?.getToasts&&hudMotion?.dismissToast){
+    for(const item of hudMotion.getToasts()){
+      if(item?.id)hudMotion.dismissToast(item.id);
+    }
   }
 }
 function economyGiftTarget(){
@@ -1215,7 +1317,8 @@ async function bindEconomy(){
             });
             recordDeliveryCompletedBanner({runId:reward.runId,routeId:reward.routeId??null,reward:reward.amount});
             navigationFocus.clearDelivery();
-            if(!document.hidden)toast('+'+formatCoins(reward.amount));
+            clearDeliveryAutoAdvance();
+            if(!document.hidden)toast(formatDeliverySettlementNotice(reward.amount,result.snapshot?.balance??reward.amount));
           }
         }
       }else economyUi.render(undefined,{available:false,errorCode:result.code});
@@ -1447,12 +1550,13 @@ async function runNoodleShift(action,shopId,preparation){
   return paid;
 }
 
-function syncPhoneStatus(clockOverride=null){
+function syncPhoneStatus(){
+  const clockOverride=arguments[0]??null;
   const shell=$('smartphone-shell');
   if(!shell||!phoneOS)return;
   const clock=clockOverride??world?.getClockState?.();
   const weather=isWeatherMode(clock?.weather)?clock.weather:'clear';
-  const sub=getClockMinuteSub();
+  const sub=typeof getClockMinuteSub==='function'?getClockMinuteSub():null;
   const published=sub?sub.publish({...clock,weather}).snapshot:null;
   phoneOS.updateStatus({nowMs:Date.now(),weather});
   const {phone,statusBar}=phoneOS.getState();
@@ -2562,6 +2666,7 @@ function closeToolsMenu(trigger=document.activeElement){
   return menu.contains(trigger)?$('tools-menu-toggle'):trigger;
 }
 function closePanels(nextPanel=null){
+  clearToast();
   if((session.panel??welcomePanel)==='server-panel'&&nextPanel!=='server-panel')cancelPendingServerEntry?.();
   quickTravelRequest?.abort();quickTravelRequest=null;
   const wasOpen=Boolean(session.panel??welcomePanel);
@@ -2625,6 +2730,7 @@ function showPanel(id,trigger=document.activeElement){
   else focusModal(panelEl);
 }
 function dismissPanel(){
+  clearToast();
   if((session.panel??welcomePanel)==='server-panel')cancelPendingServerEntry?.();
   if(!parentModal){
     closePanels();
@@ -3147,23 +3253,68 @@ async function prepareEnterWorldSpawn(onRetry){
   }
   return true;
 }
+function markEnterPhase(phase,elapsedMs){
+  if(typeof performance?.mark==='function'){
+    try{performance.mark(`r13-${phase}`);}catch{}
+  }
+  bootOrchestrator?.markPhase?.(phase,{mainThreadMs:elapsedMs});
+  if(activeEntryTiming?.stages&&Number.isFinite(elapsedMs)){
+    activeEntryTiming.stages[phase]=Math.max(0,elapsedMs);
+  }
+}
+function yieldNextRenderSlice(){
+  return new Promise(resolve=>{
+    if(typeof requestAnimationFrame==='function'){
+      requestAnimationFrame(()=>setTimeout(resolve,0));
+    }else{
+      setTimeout(resolve,0);
+    }
+  });
+}
+function scheduleDeferredEnterWork(tasks){
+  let idx=0;
+  const runNext=()=>{
+    if(idx>=tasks.length||appSuspended)return;
+    const task=tasks[idx++];
+    Promise.resolve().then(()=>task()).catch(error=>console.warn('[r13-defer] deferred enter task failed:',error)).finally(()=>{
+      if(idx<tasks.length){
+        if(typeof requestAnimationFrame==='function')requestAnimationFrame(()=>setTimeout(runNext,0));
+        else setTimeout(runNext,0);
+      }
+    });
+  };
+  if(typeof requestAnimationFrame==='function')requestAnimationFrame(()=>setTimeout(runNext,0));
+  else setTimeout(runNext,0);
+}
 async function enterWorld(){
   if(enteringWorld)return false;
   const onRetry=pendingEnterRetry||enterWorld;pendingEnterRetry=null;
   const t0=entryNow();enteringWorld=true;setWelcomeEntryDisabled(true);
   try{
+    const settleStart=entryNow();
     setTargetStage('加载出生街景…','loading…');resetEnterWorldState();
     if(typeof world.isSpawnChunkHydrated==='function'&&!world.isSpawnChunkHydrated()){
       world.setWelcomePreview?.(false,{skipSpawnHydrate:true});
       if(!await prepareEnterWorldSpawn(onRetry))return false;
     }
+    markEnterPhase('enter-settle',entryNow()-settleStart);
+    await yieldNextRenderSlice();
+    const assetsStart=entryNow();
     session.start();syncAudioActivity();setTargetStage('准备系统…','systems…');
     await ensureGameplayRuntime();if(!hud)await ensureGameplayHud();
-    loadGameplayModules();mountV7Overlays();last=performance.now();scheduleTick();
+    markEnterPhase('enter-assets',entryNow()-assetsStart);
+    await yieldNextRenderSlice();
+    const restoreStart=entryNow();
+    last=performance.now();scheduleTick();
     setTargetStage('准备首帧…','frame…');await waitFirstWorldFrame();
+    markEnterPhase('enter-restore',entryNow()-restoreStart);
     bootOrchestrator?.markMilestone?.('spawnChunk');
     bootOrchestrator?.markMilestone?.('collisionReady',{mainThreadMs:Math.max(0,entryNow()-t0)});
-    $('loading').hidden=true;$('welcome').hidden=true;
+    const collisionReady=typeof world.isSpawnChunkHydrated==='function'?world.isSpawnChunkHydrated():true;
+    const inputReady=Boolean(input||session.started);
+    if(collisionReady&&inputReady){
+      $('loading').hidden=true;$('welcome').hidden=true;
+    }
     recordEnterFrameTiming(t0,last);
     for(const id of hudIds)$(id).hidden=false;
     if(typeof document!=='undefined'&&document.activeElement&&document.activeElement!==$('world')){
@@ -3171,11 +3322,19 @@ async function enterWorld(){
     }
     try{$('world')?.focus?.({preventScroll:true});}catch{}
     hud?.update(world.getState());
-    if(!economyUi){
-      await bindEconomy();
-      await releaseStaleGarageVehicles();
-      taxiReceipt=readPendingTaxiReceipt();
-    }
+    showDesktopKeyHint();
+    markEnterPhase('enter-first-responsive-frame',entryNow()-t0);
+    scheduleDeferredEnterWork([
+      ()=>loadGameplayModules(),
+      ()=>mountV7Overlays(),
+      async()=>{
+        if(!economyUi){
+          await bindEconomy();
+          await releaseStaleGarageVehicles();
+          taxiReceipt=readPendingTaxiReceipt();
+        }
+      },
+    ]);
     finishEntryTiming(activeEntryTiming,'ok');
     return true;
   }catch(error){
@@ -4426,7 +4585,84 @@ function clearMapSearchFilters(){
  renderPoiList();
  drawMap();
 }
+function renderMapWorkOrders(){
+ const host=$('r13-work-orders');
+ if(!host)return;
+ if(mapCategoryFilter!=='work'){
+  host.hidden=true;
+  host.replaceChildren();
+  return;
+ }
+ host.hidden=false;
+ host.replaceChildren();
+ const dState=deliveryHudState();
+ const pose=world?.getTravelState?.()??world?.getState?.()??null;
+ const pricingContext=economyPricingContext();
+ const offers=Array.isArray(dState?.offers)&&dState.offers.length
+  ? dState.offers
+  : (Array.isArray(DELIVERY_ROUTES)?DELIVERY_ROUTES:[]).map(item=>{
+     const pickupDistance=Number.isFinite(pose?.x)&&Number.isFinite(pose?.z)
+      ? Math.hypot(pose.x-item.pickup.x,pose.z-item.pickup.z)
+      : null;
+     const canPickup=_deliveryMod?Boolean(_deliveryMod.qualifyDeliveryPickup(item,pose,'pickup-check')):false;
+     const quotedReward=typeof quoteDeliveryRoute==='function'
+      ? (quoteDeliveryRoute(item,{cargoTier:'single',pricingContext})?.reward??item.reward)
+      : item.reward;
+     return {...item,quotedReward,pickupDistance,canPickup,pickupState:canPickup?'ready':'far'};
+    }).sort((a,b)=>(a.pickupDistance??Infinity)-(b.pickupDistance??Infinity));
+ const heading=document.createElement('div');
+ heading.className='r13-work-orders-head';
+ heading.textContent=localizedText({zh:'实时跑腿订单（零门槛步行/骑行）',en:'Live delivery orders'});
+ host.append(heading);
+ if(dState?.run?.status==='active'){
+  const activeRoute=getDeliveryRoute(dState.run.routeId);
+  const activeRow=document.createElement('div');
+  activeRow.className='r13-work-order-row is-active';
+  const info=document.createElement('span');
+  info.textContent=localizedText({
+   zh:`进行中：${activeRoute?.name??dState.run.routeId} · ¥${dState.run.lockedReward??activeRoute?.reward??8}`,
+   en:`Active: ${activeRoute?.name??dState.run.routeId} · ¥${dState.run.lockedReward??activeRoute?.reward??8}`,
+  });
+  const btn=document.createElement('button');
+  btn.type='button';
+  btn.className='primary';
+  btn.textContent=dState.canComplete?t('交货结算'):t('继续指引');
+  btn.onclick=()=>{
+   closePanels();
+   if(dState.canComplete)void deliveryAction('complete',dState.run.runId);
+   else void deliveryAction('resume-nav');
+  };
+  activeRow.append(info,btn);
+  host.append(activeRow);
+  return;
+ }
+ for(const offer of offers.slice(0,4)){
+  const row=document.createElement('div');
+  row.className='r13-work-order-row';
+  row.dataset.routeId=offer.routeId;
+  const distText=Number.isFinite(offer.pickupDistance)
+   ? `${Math.round(offer.pickupDistance)}m`
+   : '—';
+  const reward=offer.quotedReward??offer.reward;
+  const meta=document.createElement('span');
+  meta.className='r13-work-order-meta';
+  meta.innerHTML=`<strong>${escapeHtml(t(offer.name))}</strong><small>${escapeHtml(localizedText({zh:`取货 ${distText} · ¥${reward}${offer.walkable?' · 徒步可接':''}`,en:`Pickup ${distText} · ¥${reward}`}))}</small>`;
+  const btn=document.createElement('button');
+  btn.type='button';
+  btn.className='primary r13-work-order-btn';
+  btn.dataset.deliveryOrderRoute=offer.routeId;
+  btn.textContent=offer.canPickup||offer.pickupState==='ready'?t('立即接单'):t('定位取货');
+  btn.onclick=()=>{
+   closePanels();
+   if(offer.canPickup||offer.pickupState==='ready')void deliveryAction('begin',offer.routeId);
+   else void deliveryAction('locate',offer.routeId);
+  };
+  row.append(meta,btn);
+  host.append(row);
+ }
+}
 function renderPoiList(){
+ renderMapWorkOrders();
  const list=filteredPois();
  const pose=world?.getMapPose?.();
  $('poi-count').textContent=mapCount(list);
@@ -4743,6 +4979,7 @@ function cancelRoute({renderSelection=true}={}){
   const hadItinerary=hasItineraryRoute();
   const wasDeliveryRoute=Boolean(route?.requestPoi?.deliveryTargetKind);
   routePlanRequest++;planningPoi=null;route=null;pendingRoute=null;auto=false;
+  if(wasDeliveryRoute)clearDeliveryAutoAdvance();
   world.setAutoWalk(false);world.setRoute(null);$('route-card').hidden=true;$('auto-walk').disabled=false;
   if(!wasDeliveryRoute)navigationFocus.clearPlace();
   if(hadItinerary){journey.exploration.pause();updatePassport();}
@@ -4946,6 +5183,23 @@ function syncRouteLocale(){
     const recoverBtn=$('route-recover');
     const canRecover=Boolean(travel?.phase==='blocked'||travel?.stopReason?.recoveryActions?.includes?.('recover-nearby')||travel?.blocked?.recoverable);
     if(recoverBtn)recoverBtn.hidden=!canRecover;
+    const liveSpeed=Number.isFinite(travel?.mobility?.speed)&&travel.mobility.speed>0.5?travel.mobility.speed:MOVE_SPEED;
+    const dynamicEtaSec=Number.isFinite(travel?.remainingMeters)&&travel.remainingMeters>=0
+      ? travel.remainingMeters/liveSpeed
+      : travel?.estimatedSeconds;
+    const progressLine=(()=>{
+      if(travel?.phase==='arrived'||travel?.canComplete)return routeProgressText(travel);
+      if(Number.isFinite(travel?.remainingMeters)&&Number.isFinite(dynamicEtaSec)){
+        const distStr=travel.remainingMeters<1000?`${Math.round(travel.remainingMeters)} 米`:`${(travel.remainingMeters/1000).toFixed(2)} 公里`;
+        const etaStr=dynamicEtaSec<60
+          ? localizedText({zh:`约 ${Math.max(1,Math.round(dynamicEtaSec))} 秒步行`,en:`~${Math.max(1,Math.round(dynamicEtaSec))}s walk`})
+          : localizedText({zh:`约 ${Math.max(1,Math.ceil(dynamicEtaSec/60))} 分钟步行`,en:`~${Math.max(1,Math.ceil(dynamicEtaSec/60))} min walk`});
+        const base=`${localizedText({zh:'剩余',en:'Left'})} ${distStr} · ${etaStr}`;
+        const stopMsg=travel?.stopReason?.message||travel?.blocked?.message||'';
+        return stopMsg?`${base}\n${t(stopMsg)}`:base;
+      }
+      return routeProgressText(travel);
+    })();
     const destination=route.targetKind==='surface-return'?t('沿现有通道与楼梯返回地面。'):
       route.targetKind==='scenic-observation'?localizedText({zh:'终点位于该地点的公共步道上。',en:'The route ends on the public path at this location.'}):
       route.destination?.role==='entrance'?t('终点位于已建公共入口前。'):
@@ -4953,7 +5207,7 @@ function syncRouteLocale(){
       t('终点位于来源位置附近道路。');
     const reflection=itineraryChapter(route.itineraryStopKey?.split(':')[0],route.itineraryStopKey).reflection;
     const blockedLine=canRecover?t('路线受阻，可点击“安全脱困”移至附近安全地面或手动绕行。'):'';
-    const detail=[routeProgressText(travel),blockedLine,destination,...(reflection?[reflection]:[])].filter(Boolean).join('\n');
+    const detail=[progressLine,blockedLine,destination,...(reflection?[reflection]:[])].filter(Boolean).join('\n');
     if($('route-distance').textContent!==detail)$('route-distance').textContent=detail;
   }
 }
@@ -5794,7 +6048,7 @@ function bind(){
   $('auto-walk').onclick=()=>{
     if(pendingRoute){const {poi,walk}=pendingRoute;void planRoute(poi,{track:!poi.itineraryStopKey,walk});return;}
     if(!auto)startRouteWalk();
-    else{world.setAutoWalk(false);auto=false;syncRouteLocale();}
+    else{clearDeliveryAutoAdvance();world.setAutoWalk(false);auto=false;syncRouteLocale();}
   };$('cancel-route').onclick=()=>cancelRoute();
   [...districts,UNKNOWN_DISTRICT].forEach(name=>$('district-filter').add(new Option(t(playerDistrict(name)),name)));
   const clearUnfilteredSelectedPoi=()=>{
@@ -5908,7 +6162,7 @@ function bind(){
   },getModal:activeModal,onAction:handleAction,
     onInputBlocked:()=>{scooterSession?.resetMotion();world.stopMovement();},
     onTouchStop:()=>world.stopMovement({preserveDismount:true}),
-    onManualMove:meta=>{clearRest();if(meta?.isSprintOnly||meta?.directionTakeover===false)return;if(auto){auto=false;world.setAutoWalk(false);$('auto-walk').textContent=t('沿路线前行');}},
+    onManualMove:meta=>{clearRest();if(meta?.isSprintOnly||meta?.directionTakeover===false)return;clearDeliveryAutoAdvance();if(auto){auto=false;world.setAutoWalk(false);$('auto-walk').textContent=t('沿路线前行');}},
     onLockError:()=>toast(t('可以按住鼠标左键或右键拖动视角。'))});
   $('bike-button').onclick=()=>handleAction('bike');
   $('bell-button').onclick=()=>handleAction('bell');
@@ -6777,6 +7031,7 @@ async function deliveryAction(action,value){
     hud?.update?.(world.getState());
     hud?.syncRideHud?.({...position,photoMode:!explorationVisible()});
     if(route.pickup&&Number.isFinite(route.pickup.x)&&Number.isFinite(route.pickup.z)){
+      deliveryAutoAdvance={kind:'pickup',routeId:route.routeId,runId:null,triggered:false};
       void planRoute({
         id:'delivery-pickup:'+route.routeId,
         name:route.name+'取货点',
@@ -6785,12 +7040,13 @@ async function deliveryAction(action,value){
         streetAnchor:true,
         deliveryTargetKind:'pickup',
         routeId:route.routeId,
-      },{track:false,closePanel:false,streetAnchor:true});
+      },{track:false,closePanel:false,walk:true,streetAnchor:true});
     }
     return {ok:true,action:'locate',routeId:route.routeId};
   }
   if(action==='clear-locate'){
     locatedDeliveryRouteId=null;
+    clearDeliveryAutoAdvance();
     deliveryInteractQueue?.cancelPending?.();
     if(scooterSession?.view()?.run?.status!=='active')navigationFocus.clearDelivery();
     deliveryFeedback=undefined;
@@ -6813,6 +7069,7 @@ async function deliveryAction(action,value){
       if(!economyDisposed&&!document.hidden)toast(notice);
       const handoff=route?.checkpoints?.[route.checkpoints.length-1];
       if(handoff&&Number.isFinite(handoff.x)&&Number.isFinite(handoff.z)){
+        deliveryAutoAdvance={kind:'active',routeId:route.routeId,runId:taxiDefaultDeliveryRunId,triggered:false};
         void planRoute({
           id:'delivery-handoff:'+route.routeId,
           name:route.name+'送达点',
@@ -6821,10 +7078,11 @@ async function deliveryAction(action,value){
           streetAnchor:true,
           deliveryTargetKind:'active',
           routeId:route.routeId,
-        },{track:false,closePanel:false,streetAnchor:true});
+        },{track:false,closePanel:false,walk:true,streetAnchor:true});
       }
     }else if(action==='cancel'){
       locatedDeliveryRouteId=null;
+      clearDeliveryAutoAdvance();
       deliveryInteractQueue?.cancelPending?.();
       navigationFocus.clearDelivery();
       getDeliveryRunCleaner()?.cleanupRun(value,{
@@ -6953,14 +7211,20 @@ function tryPrimaryDeliveryInteract(){
 
 function handleAction(action,value){
   if(action==='back'){
+    if(typeof document!=='undefined'&&document.pointerLockElement){
+      try{document.exitPointerLock();}catch{}
+      return;
+    }
     if(visible('confirm-dialog')){settleConfirmDialog(false);return;}
     if(visible('postcard-lightbox')){closePostcardLightbox();return;}
-    if($('smartphone-shell')?.open){$('smartphone-shell').close();return;}
+    if($('smartphone-shell')?.open){$('smartphone-shell').close();clearToast();return;}
     if(session.panel){dismissPanel();return;}
     if($('tools-menu')?.open){closeToolsMenu();$('tools-menu-toggle').focus();return;}
     if(currentCompletion){dismissCompletion();return;}
     if(streetAction('exit'))return;
-    release();if(session.photography)exitPhoto();
+    if(session.photography){release();exitPhoto();return;}
+    if(session.started&&explorationVisible()){showPanel('help-panel');return;}
+    release();
     return;
   }
   if(!session.started)return;
@@ -6984,6 +7248,7 @@ function handleAction(action,value){
     return;
   }
   if(action==='phone'){
+    clearToast();
     const shell=$('smartphone-shell');
     if(!shell)return;
     if(shell.open){shell.close();return;}
@@ -7076,10 +7341,20 @@ function handleAction(action,value){
     if(street&&!street.spot&&!street.seat&&!street.candidate&&openAppearanceShop())return;
     if(streetAction('interact'))return;
     const result=world.interact({touch:isMobileDevice});
-    if(result.found){clearRest();openNpc(result);return;}
-    const candidate=result.placeCandidate??world.getPlaceInteractionCandidate();
-    if(candidate)openPlace(candidate);
-    else if(result.message)toast(isMobileDevice?String(result.message).replace(/再按\s*E\s*/g,'点击互动').replace(/按\s*E\s*/g,'点击互动'):result.message);
+    if(result?.found){clearRest();openNpc(result);return;}
+    const candidate=result?.placeCandidate??world.getPlaceInteractionCandidate();
+    if(candidate){openPlace(candidate);return;}
+    const rawMsg=result?.message
+      ? (isMobileDevice?String(result.message).replace(/再按\s*E\s*/g,'点击互动').replace(/按\s*E\s*/g,'点击互动'):String(result.message))
+      : (typeof describeNearestInteractableHint==='function'
+        ? describeNearestInteractableHint({
+          player:world.getTravelState?.()??world.getState?.(),
+          npcs:world.getNpcStates?.()??[],
+          places:pois,
+          touch:isMobileDevice,
+        })
+        : '');
+    toast(rawMsg||t('附近暂无可互动对象。'),{durationMs:2600});
   }
 }
 function syncBikeControls(mobility){
@@ -7768,7 +8043,8 @@ function tick(rafTimestamp){
       if(auto&&!state.autoWalk){auto=false;$('auto-walk').textContent=t('沿路线前行');}
       if(state.blocked&&auto&&!['chunk-loading','chunk-unavailable','actor-collision','vehicle-collision'].includes(state.blocked.code)){auto=false;world.setAutoWalk(false);$('auto-walk').textContent=t('继续前行');if(state.blocked.message)toast(state.blocked.message,{safety:true});}
       hud.setArrivalBanner(arrivalBanner.update({now,district:foreground?districtAt(state,districtBoundaries):null,newDiscoveries,visible:foreground}));
-      updateInteractionHint();hud.update(hudState(state));syncPhoneStatus();syncRouteLocale();updatePassport();
+      expireToastIfDue();
+      updateInteractionHint();stepDeliveryAutoAdvance();hud.update(hudState(state));syncPhoneStatus();syncRouteLocale();updatePassport();
       if(visible('map-panel'))drawMap();
       if(foreground){
         const clockHour=world.getClockState?.({roaming:true})?.hour;

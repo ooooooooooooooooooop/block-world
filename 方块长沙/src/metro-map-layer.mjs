@@ -1,4 +1,5 @@
 const overlaps=(a,b)=>a.x<b.x+b.width&&b.x<a.x+a.width&&a.y<b.y+b.height&&b.y<a.y+a.height;
+const overlapsWithGap=(a,b,gap=0)=>a.x<b.x+b.width+gap&&b.x<a.x+a.width+gap&&a.y<b.y+b.height+gap&&b.y<a.y+a.height+gap;
 
 function segmentIntersects(rect,[a,b]) {
   let low=0,high=1;
@@ -15,7 +16,14 @@ function segmentIntersects(rect,[a,b]) {
   return true;
 }
 
-const offsets=[[0,0],[0,-20],[20,0],[0,20],[-20,0],[20,-20],[20,20],[-20,20],[-20,-20],[0,-36],[36,0],[0,36],[-36,0]];
+const offsets=[
+  [0,0],[0,-20],[20,0],[0,20],[-20,0],
+  [20,-20],[20,20],[-20,20],[-20,-20],
+  [0,-36],[36,0],[0,36],[-36,0],
+  [36,-20],[36,20],[-36,20],[-36,-20],
+  [20,-36],[20,36],[-20,36],[-20,-36],
+  [48,0],[-48,0],[0,48],[0,-48],
+];
 
 export function formatMetroClusterLabel(count, locale = 'zh', { totalExits = null } = {}) {
   if (Number.isFinite(totalExits) && totalExits > count) {
@@ -90,14 +98,40 @@ export function buildMetroSearchEntries(exits = []) {
   return entries;
 }
 
-function measureMetroBadgeWidth(label, isCluster) {
-  if (!isCluster) return Math.max(24, label.length * 7 + 10);
-  const cjkCount = (label.match(/[\u4e00-\u9fff]/g) ?? []).length;
-  const asciiCount = label.length - cjkCount;
-  return Math.max(54, Math.ceil(cjkCount * 10 + asciiCount * 6.5 + 12));
+function measureMetroBadgeWidth(label, isCluster, measureText = null) {
+  const text = String(label ?? '');
+  if (typeof measureText === 'function') {
+    const measured = Number(measureText(text));
+    if (Number.isFinite(measured) && measured > 0) {
+      return Math.max(isCluster ? 56 : 24, Math.ceil(measured) + 12);
+    }
+  }
+  const cjkCount = (text.match(/[\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]/g) ?? []).length;
+  const spaceCount = (text.match(/\s/g) ?? []).length;
+  const asciiCount = Math.max(0, text.length - cjkCount - spaceCount);
+  const estimated = Math.ceil(cjkCount * 11 + asciiCount * 7 + spaceCount * 4 + 12);
+  return Math.max(isCluster ? 56 : 24, estimated);
 }
 
-export function layoutMetroMarkers(exits,{project,width,height,protectedRects=[],protectedSegments=[],locale='zh',formatClusterLabel=null}) {
+function groupAnchor(group) {
+  return [
+    group.reduce((sum, p) => sum + p.anchor[0], 0) / group.length,
+    group.reduce((sum, p) => sum + p.anchor[1], 0) / group.length,
+  ];
+}
+
+function groupDistance(a, b) {
+  let min = Infinity;
+  for (const pa of a) {
+    for (const pb of b) {
+      const d = Math.hypot(pa.anchor[0] - pb.anchor[0], pa.anchor[1] - pb.anchor[1]);
+      if (d < min) min = d;
+    }
+  }
+  return min;
+}
+
+export function layoutMetroMarkers(exits,{project,width,height,protectedRects=[],protectedSegments=[],locale='zh',formatClusterLabel=null,measureText=null,badgeGap=2}) {
   const clusterText = typeof formatClusterLabel === 'function'
     ? formatClusterLabel
     : count => formatMetroClusterLabel(count, locale);
@@ -114,36 +148,114 @@ export function layoutMetroMarkers(exits,{project,width,height,protectedRects=[]
     }
     groups.push(group);
   }
-  function place(groups) {
+  const gap = Math.max(0, Number.isFinite(badgeGap) ? badgeGap : 2);
+  const maxBadgeWidth = Math.max(0, width - 2);
+  const fits = (rect, placed) => (
+    rect.x >= 1 &&
+    rect.y >= 1 &&
+    rect.x + rect.width <= width - 1 &&
+    rect.y + rect.height <= height - 1 &&
+    !protectedRects.some(r => overlaps(rect, r)) &&
+    !placed.some(m => overlapsWithGap(rect, m.rect, gap)) &&
+    !protectedSegments.some(s => segmentIntersects(rect, s))
+  );
+  function candidatesFor(anchor, badgeWidth, badgeHeight) {
+    const list = [];
+    const seen = new Set();
+    const push = (rect) => {
+      const key = `${Math.round(rect.x * 2)},${Math.round(rect.y * 2)}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      list.push(rect);
+    };
+    for (const [dx, dy] of offsets) {
+      push(centeredMapRect(anchor[0] + dx, anchor[1] + dy, badgeWidth, badgeHeight));
+    }
+    if (badgeWidth <= maxBadgeWidth && badgeHeight <= height - 2) {
+      const clampedX = Math.max(1, Math.min(width - 1 - badgeWidth, anchor[0] - badgeWidth / 2));
+      const clampedY = Math.max(1, Math.min(height - 1 - badgeHeight, anchor[1] - badgeHeight / 2));
+      const stepY = badgeHeight + gap + 2;
+      const stepX = Math.min(badgeWidth + gap + 2, Math.max(16, maxBadgeWidth - badgeWidth));
+      for (const [dx, dy] of [
+        [0, 0], [0, stepY], [0, -stepY], [stepX, 0], [-stepX, 0],
+        [stepX, stepY], [stepX, -stepY], [-stepX, stepY], [-stepX, -stepY],
+        [0, stepY * 2], [0, -stepY * 2],
+      ]) {
+        push({
+          x: Math.max(1, Math.min(width - 1 - badgeWidth, clampedX + dx)),
+          y: Math.max(1, Math.min(height - 1 - badgeHeight, clampedY + dy)),
+          width: badgeWidth,
+          height: badgeHeight,
+        });
+      }
+    }
+    return list;
+  }
+  function place(currentGroups) {
     const markers=[];
-    for (const group of groups) {
+    const ordered = [...currentGroups].sort((a, b) => {
+      if (b.length !== a.length) return b.length - a.length;
+      const [ax, ay] = groupAnchor(a);
+      const [bx, by] = groupAnchor(b);
+      return ay !== by ? ay - by : ax - bx;
+    });
+    for (const group of ordered) {
       const exitIds=group.map(p=>p.id).sort();
-      const anchor=[0,1].map(axis=>group.reduce((sum,p)=>sum+p.anchor[axis],0)/group.length);
+      const anchor=groupAnchor(group);
       const isCluster=group.length>1;
       const label=isCluster?clusterText(group.length):`M${exitIds[0]}`;
-      const badgeWidth=measureMetroBadgeWidth(label,isCluster);
+      const badgeWidth=measureMetroBadgeWidth(label,isCluster,measureText);
       const badgeHeight=isCluster?18:16;
-      for (const [dx,dy] of offsets) {
-        const rect=centeredMapRect(anchor[0]+dx,anchor[1]+dy,badgeWidth,badgeHeight);
-        if (rect.x<1||rect.y<1||rect.x+rect.width>width-1||rect.y+rect.height>height-1||
-            protectedRects.some(r=>overlaps(rect,r))||markers.some(m=>overlaps(rect,m.rect))||
-            protectedSegments.some(s=>segmentIntersects(rect,s))) continue;
+      if (badgeWidth > maxBadgeWidth || badgeHeight > height - 2) continue;
+      for (const rect of candidatesFor(anchor, badgeWidth, badgeHeight)) {
+        if (!fits(rect, markers)) continue;
         markers.push({exitIds,anchor,rect,label});
         break;
       }
     }
     return markers;
   }
-  const markers=place(groups);
-  if (markers.length===groups.length||groups.length<2) return markers;
-  // Merge only neighbors that can share a useful anchor in a crowded view.
-  const missing=groups.find(group=>!markers.some(m=>m.exitIds.includes(group[0].id)));
-  const [x,y]=missing[0].anchor;
-  const neighbor=groups.find(g=>g!==missing&&g.some(({anchor:[a,b]})=>Math.hypot(x-a,y-b)<55));
-  if (!neighbor) return markers;
-  const merged=place(groups.filter(g=>g!==missing).map(g=>g===neighbor?[...g,...missing]:g));
-  const count=list=>list.reduce((sum,m)=>sum+m.exitIds.length,0);
-  return count(merged)>count(markers)?merged:markers;
+  const countExits = list => list.reduce((sum, m) => sum + m.exitIds.length, 0);
+  let currentGroups = groups;
+  let bestMarkers = place(currentGroups);
+  // Iteratively merge crowded/colliding groups when badges cannot all fit cleanly without overlap.
+  while (bestMarkers.length < currentGroups.length && currentGroups.length >= 2) {
+    const placedIds = new Set(bestMarkers.flatMap(m => m.exitIds));
+    const missing = currentGroups.find(group => !group.some(p => placedIds.has(p.id)));
+    if (!missing) break;
+    let nearest = null;
+    let nearestDist = Infinity;
+    for (const candidate of currentGroups) {
+      if (candidate === missing) continue;
+      const dist = groupDistance(missing, candidate);
+      if (dist < nearestDist) {
+        nearestDist = dist;
+        nearest = candidate;
+      }
+    }
+    if (!nearest) break;
+    const nextGroups = currentGroups
+      .filter(g => g !== missing)
+      .map(g => (g === nearest ? [...g, ...missing] : g));
+    const nextMarkers = place(nextGroups);
+    if (countExits(nextMarkers) > countExits(bestMarkers)) {
+      currentGroups = nextGroups;
+      bestMarkers = nextMarkers;
+    } else if (nextMarkers.length === nextGroups.length && countExits(nextMarkers) === countExits(bestMarkers)) {
+      currentGroups = nextGroups;
+      bestMarkers = nextMarkers;
+    } else {
+      // Try one further merge if still unplaced groups exist and more than 2 groups remain
+      if (nextGroups.length < currentGroups.length && nextGroups.length >= 2) {
+        currentGroups = nextGroups;
+        const cascaded = place(currentGroups);
+        if (countExits(cascaded) > countExits(bestMarkers)) bestMarkers = cascaded;
+      } else {
+        break;
+      }
+    }
+  }
+  return bestMarkers;
 }
 
 export function centeredMapRect(x,y,width,height) {

@@ -140,6 +140,7 @@ import {COURT_TRANSIT} from './wuyi-transit.mjs';
 import {inPolygon} from './wuyi-site.mjs';
 import {clampCameraPitch,createThirdPersonRig,createPassageCameraClearance,snapshotCameraOccluders,snapshotCameraOccludersSteps,compactDetachedCameraOccluders,nearCameraOccluders,portraitFraming,resolvePortraitInitialPitch,createWalkingStride,evaluateCameraLivingFeel,STREET_ORBIT_METRES,PHOTO_ORBIT_METRES} from './camera-rig.mjs';
 import {MOVE_SPEED,RUN_SPEED,analogMoveSpeed,dampAngle,dampVelocity,arriveVelocity,bodyHeading} from './motion.mjs';
+const AUTO_WALK_SPEED = 4.2;
 import { chunkKey } from './geo.mjs';
 import { createBudgetedChunkStreaming, createChunkStreamingScheduler, fetchChunkBytes, neighborPriority, shouldShortCircuitOfflineChunkLoad } from './chunk-streaming.mjs';
 import { createWelcomeDirector, WELCOME_DIRECTOR_DEFAULTS } from './world/welcome-director.mjs';
@@ -1218,6 +1219,282 @@ export async function planTaxiRoadTrip(chunks, start, destination, {tier,checkpo
     if(approach.length>1)return {pickupRoute:approach.reverse(),rideRoute:trip,roadClass:edge.roadClass,pickup};
   }
   return null;
+}
+
+const WALL_SLIDE_ALLOWED_CODES = new Set(['building-collision', 'street-furniture', 'actor-collision']);
+const WALL_SLIDE_HEAD_ON_RATIO = 0.08;
+
+export function isMandatoryRouteWaypoint(knot) {
+  if (!knot || typeof knot !== 'object') return false;
+  return Boolean(
+    knot.mandatory
+    || knot.mustVisit
+    || knot.waypoint
+    || knot.kind === 'waypoint'
+    || knot.kind === 'pickup'
+    || knot.kind === 'handoff'
+    || (knot.anchorId != null && knot.anchorId !== '')
+  );
+}
+
+/**
+ * Resolve tangential wall-sliding for manual movement.
+ * - Rejects water, high steps, ledges, and missing-data collisions.
+ * - Prevents head-on drift (zero tangential component stops cleanly).
+ * - Checks every candidate with the same collision predicate (`moveIssue`).
+ */
+export function resolveWallSlideStep({
+  x, z, nx, nz, moveDt = 1 / 60, issueCode, clearance = null, moveIssue,
+} = {}) {
+  if (!WALL_SLIDE_ALLOWED_CODES.has(issueCode) || typeof moveIssue !== 'function') {
+    return { slid: false, x, z, vx: 0, vz: 0, reason: 'disallowed-issue' };
+  }
+  const mdx = nx - x;
+  const mdz = nz - z;
+  const mLen = Math.hypot(mdx, mdz);
+  if (!(mLen > 1e-6) || !(moveDt > 0)) {
+    return { slid: false, x, z, vx: 0, vz: 0, reason: 'zero-step' };
+  }
+  let headOn = false;
+  let tangentialSign = 0;
+  if (typeof clearance === 'function') {
+    const h = 0.001;
+    const gx = clearance(nx + h, nz) - clearance(nx - h, nz);
+    const gz = clearance(nx, nz + h) - clearance(nx, nz - h);
+    const tx = gz;
+    const tz = -gx;
+    const normSq = tx * tx + tz * tz;
+    if (normSq > 1e-12) {
+      const invLen = 1 / Math.sqrt(normSq);
+      const tUnitX = tx * invLen;
+      const tUnitZ = tz * invLen;
+      const nOutX = gx * invLen;
+      const nOutZ = gz * invLen;
+      const along = mdx * tUnitX + mdz * tUnitZ;
+      const tangentialRatio = Math.abs(along) / mLen;
+      if (tangentialRatio <= WALL_SLIDE_HEAD_ON_RATIO) {
+        headOn = true;
+      } else {
+        tangentialSign = Math.sign(along);
+        for (const [scale, push] of [[1, 0], [1, 0.004], [0.75, 0.004], [0.5, 0.004]]) {
+          const cx = x + tUnitX * along * scale + nOutX * push;
+          const cz = z + tUnitZ * along * scale + nOutZ * push;
+          if (Math.hypot(cx - x, cz - z) > 1e-6 && !moveIssue(cx, cz)) {
+            return {
+              slid: true,
+              x: cx,
+              z: cz,
+              vx: (cx - x) / moveDt,
+              vz: (cz - z) / moveDt,
+              reason: 'tangent-projection',
+            };
+          }
+        }
+      }
+    }
+  }
+  if (headOn) {
+    return { slid: false, x, z, vx: 0, vz: 0, reason: 'head-on' };
+  }
+  // Fallback for corners/multi-segment railings only when tangential intent exists:
+  // probe strictly along the tangential side (or symmetric when no gradient was available,
+  // rejecting near-90deg drift if both sides are equally clear to avoid head-on drift).
+  if (tangentialSign !== 0) {
+    const baseAngles = [0.32, 0.62, 0.92, 1.18];
+    for (const mag of baseAngles) {
+      const angle = mag * tangentialSign;
+      const c = Math.cos(angle);
+      const s = Math.sin(angle);
+      const scale = Math.max(0.25, c);
+      const cx = x + (mdx * c - mdz * s) * scale;
+      const cz = z + (mdx * s + mdz * c) * scale;
+      if (Math.hypot(cx - x, cz - z) > 1e-5 && !moveIssue(cx, cz)) {
+        return {
+          slid: true,
+          x: cx,
+          z: cz,
+          vx: (cx - x) / moveDt,
+          vz: (cz - z) / moveDt,
+          reason: 'corner-deflection',
+        };
+      }
+    }
+  }
+  return { slid: false, x, z, vx: 0, vz: 0, reason: 'blocked' };
+}
+
+/**
+ * Third-person anti-occlusion camera avoidance:
+ * - Pulls in fast on static wall occlusion, smooth-recovers when clear.
+ * - When occluded by a vehicle or pulled too close (backpack close-up), tries
+ *   safe lateral sidestep or elevation lift first so head and feet stay visible.
+ */
+export function resolveThirdPersonCameraAvoidance({
+  anchorX, anchorY, anchorZ,
+  shoulderY,
+  camX, camY, camZ,
+  desiredArm,
+  minSafeArm = 1.65,
+  staticHitDist = Infinity,
+  vehicleHitDist = Infinity,
+  probeCandidate = null,
+  prevState = null,
+  dt = 0,
+} = {}) {
+  const dx = camX - anchorX;
+  const dy = camY - shoulderY;
+  const dz = camZ - anchorZ;
+  const currentArm = Math.hypot(dx, dy, dz);
+  const effectiveDesired = Number.isFinite(desiredArm) && desiredArm > 0.25 ? desiredArm : currentArm;
+  const vehicleOccluded = Number.isFinite(vehicleHitDist) && vehicleHitDist < effectiveDesired - 0.05;
+  const staticOccluded = Number.isFinite(staticHitDist) && staticHitDist < effectiveDesired - 0.05;
+  const tooClose = currentArm < minSafeArm;
+
+  let targetX = camX;
+  let targetY = camY;
+  let targetZ = camZ;
+  let strategy = 'clear';
+  let chosenYawOffset = 0;
+  let chosenLift = 0;
+
+  if ((vehicleOccluded || (tooClose && !staticOccluded)) && typeof probeCandidate === 'function' && currentArm > 1e-4) {
+    const horizLen = Math.hypot(dx, dz) || 1;
+    const baseDirX = dx / horizLen;
+    const baseDirZ = dz / horizLen;
+    const armLen = Math.max(minSafeArm, effectiveDesired);
+    const candidates = [
+      { yaw: 0.34, lift: 0.12, kind: 'vehicle-sidestep-left' },
+      { yaw: -0.34, lift: 0.12, kind: 'vehicle-sidestep-right' },
+      { yaw: 0.0, lift: 0.55, kind: 'vehicle-lift' },
+      { yaw: 0.62, lift: 0.25, kind: 'vehicle-sidestep-wide-left' },
+      { yaw: -0.62, lift: 0.25, kind: 'vehicle-sidestep-wide-right' },
+      { yaw: 0.0, lift: 0.95, kind: 'vehicle-lift-high' },
+      { yaw: 0.92, lift: 0.40, kind: 'vehicle-sidestep-max-left' },
+      { yaw: -0.92, lift: 0.40, kind: 'vehicle-sidestep-max-right' },
+    ];
+    for (const cand of candidates) {
+      const c = Math.cos(cand.yaw);
+      const s = Math.sin(cand.yaw);
+      const rx = baseDirX * c - baseDirZ * s;
+      const rz = baseDirX * s + baseDirZ * c;
+      const cx = anchorX + rx * horizLen * (armLen / Math.max(currentArm, 0.5));
+      const cz = anchorZ + rz * horizLen * (armLen / Math.max(currentArm, 0.5));
+      const cy = Math.max(anchorY + 1.25, camY + cand.lift);
+      const hit = probeCandidate(cx, cy, cz);
+      const clearDist = hit?.distance ?? Infinity;
+      const candArm = Math.hypot(cx - anchorX, cy - shoulderY, cz - anchorZ);
+      if (!hit || clearDist >= Math.max(minSafeArm, candArm - 0.15)) {
+        targetX = cx;
+        targetY = cy;
+        targetZ = cz;
+        strategy = cand.kind;
+        chosenYawOffset = cand.yaw;
+        chosenLift = cand.lift;
+        break;
+      }
+    }
+  } else if (staticOccluded && currentArm > 0.25) {
+    const safeArm = Math.max(0.95, staticHitDist - 0.22);
+    if (safeArm < currentArm) {
+      const ratio = safeArm / currentArm;
+      targetX = anchorX + dx * ratio;
+      targetY = Math.max(anchorY + 1.05, shoulderY + dy * ratio);
+      targetZ = anchorZ + dz * ratio;
+      strategy = 'wall-pull-in';
+    }
+  }
+
+  const targetOffsetX = targetX - camX;
+  const targetOffsetY = targetY - camY;
+  const targetOffsetZ = targetZ - camZ;
+  const targetArm = Math.hypot(targetX - anchorX, targetY - shoulderY, targetZ - anchorZ);
+
+  let outX = targetX;
+  let outY = targetY;
+  let outZ = targetZ;
+  if (prevState && dt > 0) {
+    const prevArm = Number.isFinite(prevState.arm) ? prevState.arm : targetArm;
+    const pullingIn = targetArm < prevArm - 0.02 || strategy !== 'clear';
+    const rate = pullingIn ? 22.0 : 5.5;
+    const alpha = 1 - Math.exp(-rate * dt);
+    const ox = (prevState.offsetX ?? 0) + (targetOffsetX - (prevState.offsetX ?? 0)) * alpha;
+    const oy = (prevState.offsetY ?? 0) + (targetOffsetY - (prevState.offsetY ?? 0)) * alpha;
+    const oz = (prevState.offsetZ ?? 0) + (targetOffsetZ - (prevState.offsetZ ?? 0)) * alpha;
+    outX = camX + ox;
+    outY = camY + oy;
+    outZ = camZ + oz;
+  }
+
+  const appliedArm = Math.hypot(outX - anchorX, outY - shoulderY, outZ - anchorZ);
+  return {
+    x: outX,
+    y: outY,
+    z: outZ,
+    strategy,
+    vehicleOccluded,
+    staticOccluded,
+    yawOffset: chosenYawOffset,
+    lift: chosenLift,
+    appliedArm,
+    headAndFeetVisible: appliedArm >= minSafeArm - 0.25,
+    state: {
+      offsetX: outX - camX,
+      offsetY: outY - camY,
+      offsetZ: outZ - camZ,
+      arm: appliedArm,
+    },
+  };
+}
+
+/**
+ * Rank recovery candidates by clearance, verified >=3m continuation, and
+ * penalty against recent stuck locations so recovery never just nudges 1m into
+ * the same trap.
+ */
+export function rankRecoveryCandidates(candidates, {
+  stuckHistory = [],
+  minExitMeters = 3.0,
+  minSafeVehicleClearance = 1.2,
+  minRecoveryMove = 0.5,
+  stuckPenaltyRadius = 2.8,
+} = {}) {
+  const scored = [];
+  for (const c of candidates ?? []) {
+    if (!c || !Number.isFinite(c.x) || !Number.isFinite(c.z)) continue;
+    if (Math.round((c.distance ?? 0) * 1000) / 1000 <= minRecoveryMove) continue;
+    const maxExit = Number.isFinite(c.maxExitMeters) ? c.maxExitMeters : 0;
+    if (maxExit < minExitMeters - 1e-6 || (c.continuousExitCount ?? 0) < 1) continue;
+    const predictedClear = Number.isFinite(c.predictedVehicleClearance) ? c.predictedVehicleClearance : Infinity;
+    if (predictedClear < 0.85) continue;
+    const vehicleClear = Number.isFinite(c.vehicleClearance) ? c.vehicleClearance : 6;
+    const clearVehicle = Math.min(vehicleClear, Number.isFinite(predictedClear) ? predictedClear : 6, 6);
+
+    let nearStuckCount = 0;
+    let minStuckDist = Infinity;
+    for (const s of stuckHistory) {
+      if (!s || !Number.isFinite(s.x) || !Number.isFinite(s.z)) continue;
+      const d = Math.hypot(c.x - s.x, c.z - s.z);
+      if (d < minStuckDist) minStuckDist = d;
+      if (d < stuckPenaltyRadius) nearStuckCount++;
+    }
+    const inBlocked = Boolean(c.inBlockedZone) || nearStuckCount > 0;
+    const tier = (c.continuousExitCount ?? 0) >= 2 && clearVehicle >= minSafeVehicleClearance && !c.onCarriageway && !inBlocked
+      ? 4
+      : (c.continuousExitCount ?? 0) >= 1 && clearVehicle >= minSafeVehicleClearance && !c.onCarriageway && !inBlocked
+        ? 3
+        : (c.continuousExitCount ?? 0) >= 1 && clearVehicle >= 0.8 && !inBlocked
+          ? 2
+          : 1;
+    const advanceBonus = c.forwardProgressVerified ? 35 : 0;
+    const goalDeltaBonus = Math.max(-6, Math.min(12, c.goalAdvanceMeters ?? 0)) * 3.5;
+    const routeBonus = (c.exitConnectsToRoute ? 25 : 0) + (c.routeDist != null ? Math.max(0, 12 - Math.min(c.routeDist, 12)) * 0.15 : 0);
+    const stuckPenalty = nearStuckCount * 85 + (minStuckDist < 1.5 ? 60 : 0);
+    const exitBonus = Math.min(maxExit, 6) * 4 + (c.continuousExitCount ?? 0) * 3;
+    const score = tier * 100 + clearVehicle * 6 + exitBonus + advanceBonus + goalDeltaBonus + routeBonus - stuckPenalty - (c.distance ?? 0) * 0.65;
+    scored.push({ candidate: c, score, tier, nearStuckCount, minStuckDist });
+  }
+  scored.sort((a, b) => b.score - a.score || (a.candidate.distance ?? 0) - (b.candidate.distance ?? 0));
+  return scored;
 }
 
 export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch = null, buildingHeightEvidence=null, buildingHeightEvidenceResolver=null, buildingSourceSha256=null, buildingExteriorCatalog=null, buildingExteriorResolver=null, environmentObjects=null, publicAreas=null, waterBodies=null, streetLifeCatalog, facadeLookOptions=null, visualDetails = {}, actorSpatialGridEnabled=true, reuseCorridorCandidates=true, budgetNpcCorridorWidths=true, fogCullHistoryChunks = true, woodPassBatching = true, scenicStaticBatching = true, frameScheduler, resourceRegistry, memoryGovernor: memoryGovernorOverride = null, useWorker=true, useSlicedPipeline=true, rendererFactory=options=>new THREE.WebGLRenderer(options), sourceModelFactory=createSourceModelKit, wuyiModuleLoader=null, onState, onNotice, onWalkStep, onFootstep, onPositionReset, onStreetFind, onStreetActivityComplete, onStreetToyEvent, onStreetToySound, onFishingAction, fishingRuleVersion=1, cityAudio, playerAppearance, welcomePreview: initialWelcomePreview = false, welcomeDirectorOptions = null, buildingDirectoryOptions = null, atmosphereControllerOptions = null, venueSessionOptions = null } = {}) {
@@ -3063,9 +3340,12 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   let disposed = false, photoMode = false, photoOptions = {}, cameraMode = 'third', timeMode = 'day';
   let weather = 'clear', cameraShelter = 'outdoor', playerUnderBridge = false, lastShelterAt = -Infinity;
   let routeSuffix=[],travelVersion=0,stallTime=0,bestKnotDistance=Infinity,trackedKnot=-1,autoStallStage=0,autoRecoveryAttempts=0;
-  let routeTargetId=null,autoBestRemainingMeters=Infinity,autoNoProgressSec=0,autoVehicleYieldSec=0;
+  let routeTargetId=null,autoBestRemainingMeters=Infinity,autoProgressResetMeters=Infinity,autoNoProgressSec=0,autoVehicleYieldSec=0;
   let routeGoalGeneration=0,activeRouteMeta=null,autoWalkClockSec=0,replanInFlight=false,autoReplanCount=0;
   let lastRouteDiagnostics=null,venueEntryDiagnostics=null,passageCameraEvidence=null,passageArmDist=null,passageExitYaw=null;
+  let thirdPersonCameraState=null,thirdPersonCameraEvidence=null,renderFrameCount=0;
+  const autoWalkTrace=[];
+  const recoveryStuckHistory=[];
   const routePlanMeta=new WeakMap();
   const blockedSegments=new Map();
   const VEHICLE_BLOCK_TTL_SEC=10.0;
@@ -5068,7 +5348,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     if (reflections && river.coverage>0 && !directPlanarReflection) removePlanarPass??=selectiveBloom.addPass('afterScene',riverReflection.pass,'planarReflection');
     else if (removePlanarPass) {removePlanarPass();removePlanarPass=undefined;if(!directPlanarReflection)riverReflection.release();}
     const wet=cityWeather.roadWetness.wetness>0.05;
-    const ssr=screenReflections.prepare(options.quality,reflections&&(wet||river.coverage>0));
+    const ssrAllowed=Boolean(qualityGovernor.getTierConfig(options.quality)?.ssr?.enabled);
+    const ssr=screenReflections.prepare(options.quality,reflections&&ssrAllowed&&(wet||river.coverage>0));
     if (ssr && !removeSSRPass) {
       const removeTrace=selectiveBloom.addPass('beforeBloom',screenReflections.pass,'ssr');
       const removeComposite=selectiveBloom.addPass('afterBloom',screenReflections.compositePass,'ssrComposite');
@@ -6818,6 +7099,10 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     };
     const prev=blockedSegments.get(dirKey);
     if(prev&&prev.kind==='static'&&kind==='vehicle')return prev;
+    if(!prev&&blockedSegments.size>=64){
+      const oldestKey=blockedSegments.keys().next().value;
+      if(oldestKey!==undefined)blockedSegments.delete(oldestKey);
+    }
     blockedSegments.set(dirKey,entry);
     return entry;
   }
@@ -6974,6 +7259,10 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
           maxTargetVertical:targetVerticalLimit,
           maxStartDistance:departure&&!nearbyScenic ? .01 : 24,targetRadius:roadNodeId!=null ? .01 : connectionId ? 4 : nearbyScenic ? 24 : roads.snapRadius,
           maxTargetSnapDistance:effectiveMaxTargetSnap,
+          ...(verifyTargetReachable&&Number.isFinite(interactionRadius)?{interactionRadius}:{}),
+          ...((verifyTargetReachable||(!roadNodeId&&!connectionId))&&targetEntry&&Number.isFinite(resolvedTargetY)?{
+            targetEndTrace:(endPoint,targetPos)=>traceBody(endPoint,{x:targetPos.x,y:resolvedTargetY,z:targetPos.z}),
+          }:{}),
           allStarts:!departure||nearbyScenic,
           compareByTotalDistance:roadNodeId==null&&!connectionId,
           startAccept:c=>(!departure||nearbyScenic||atRoadNode(c,departure.source.graphNode))&&
@@ -7034,6 +7323,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
             reachable:false,
             reason:'target-off-road-unreachable',
             lastReachablePoint:endPoint,
+            alternativePoint:endPoint,
             lastReachableDistance:endGap,
             remainingDistance:endGap,
             partialPoints:result.points,
@@ -7058,7 +7348,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
               result.targetGapMeters=newGap;
               result.finalLegAppended=true;
             }
-          }else if(verifyTargetReachable&&!finalLeg.allowed&&endGap>interactionRadius){
+          }else if(verifyTargetReachable&&(!finalLeg.allowed||(result.targetGapMeters??endGap)>Math.max(interactionRadius,0.25))){
             const lastPt=finalLeg.last??endPoint;
             const rem=Math.hypot(target.x-lastPt.x,target.z-lastPt.z);
             const rejected={
@@ -7066,8 +7356,9 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
               points:[],
               distance:0,
               reachable:false,
-              reason:finalLeg.reason??'target-final-leg-blocked',
+              reason:finalLeg.allowed?'target-outside-interaction-range':(finalLeg.reason??'target-final-leg-blocked'),
               lastReachablePoint:lastPt,
+              alternativePoint:lastPt,
               lastReachableDistance:rem,
               remainingDistance:rem,
               partialPoints:result.points,
@@ -7079,7 +7370,27 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
           }
         }
         result.withinServiceRange=(result.targetGapMeters??endGap)<=Math.max(interactionRadius,0.25);
-        if(!result.withinServiceRange)result.exactTargetReached=false;
+        if(!result.withinServiceRange){
+          result.exactTargetReached=false;
+          if(verifyTargetReachable){
+            const rejected={
+              ...result,
+              points:[],
+              distance:0,
+              reachable:false,
+              reason:'target-off-road-unreachable',
+              lastReachablePoint:result.lastReachablePoint??endPoint,
+              alternativePoint:result.lastReachablePoint??endPoint,
+              lastReachableDistance:result.targetGapMeters??endGap,
+              remainingDistance:result.targetGapMeters??endGap,
+              partialPoints:result.points,
+              exactTargetReached:false,
+              withinServiceRange:false,
+            };
+            rejected.diagnostics=buildDiagnostics(rejected,'nearest-reachable');
+            return rejected;
+          }
+        }
         result.accessBasis='source roads plus modeled connections; all loaded route intervals physically verified';
         result.targetKind=connectionId?'modeled-connection':'road-vicinity';
         result.diagnostics=buildDiagnostics(result,'primary');
@@ -7142,12 +7453,66 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       }
       return {...result,destination};
     }
-    const result=await plan(world,{
+    const primary=await plan(world,{
       connectionId:destination.connectionId,
       verifyTargetReachable,
       maxTargetSnapDistance,
       interactionRadius,
-    });return{...result,destination};
+    });
+    if(primary.reachable&&(primary.withinServiceRange||!verifyTargetReachable))return{...primary,destination};
+    // Multi-candidate real entrance search: when the primary target point is blocked
+    // or too far off-road, probe real entrances on the same layer with full body support
+    // within interaction range rather than disguising a distant road projection as arrival.
+    const entranceCandidates=[];
+    const seenCand=new Set();
+    const pushCand=(pt,meta={})=>{
+      if(!pt||!Number.isFinite(Number(pt.x))||!Number.isFinite(Number(pt.z)))return;
+      const k=`${Math.round(Number(pt.x)*2)}_${Math.round(Number(pt.z)*2)}`;
+      if(seenCand.has(k))return;
+      seenCand.add(k);
+      entranceCandidates.push({...meta,x:Number(pt.x),y:Number.isFinite(Number(pt.y))?Number(pt.y):undefined,z:Number(pt.z)});
+    };
+    if(Array.isArray(destination.entrances)){
+      for(const ent of destination.entrances)pushCand(ent?.world??ent,{kind:'declared-entrance',connectionId:ent?.connectionId});
+    }
+    const baseEntry=findEntry(world.x,world.z);
+    if(baseEntry){
+      const refY=Number.isFinite(world.y)?world.y:walkingSurface(baseEntry,world.x,world.z,player.groundY);
+      if(Number.isFinite(refY)){
+        for(const r of [Math.min(interactionRadius,2.5),Math.min(interactionRadius+2.5,5.5)]){
+          for(let i=0;i<8;i++){
+            const a=(i*Math.PI*2)/8;
+            const cx=world.x+Math.sin(a)*r,cz=world.z-Math.cos(a)*r;
+            const support=standingSupport({x:cx,y:refY,z:cz},{maxVertical:0.65,endpointClear:true});
+            if(!support||Math.abs(support.y-refY)>0.65)continue;
+            if(bodyWalk({x:cx,y:support.y,z:cz},{x:world.x,y:refY,z:world.z},{countProbes:false}).allowed||r<=interactionRadius){
+              pushCand({x:cx,y:support.y,z:cz},{kind:'nearby-entrance'});
+            }
+          }
+        }
+      }
+    }
+    let bestAlt=null;
+    const candidateAttempts=[];
+    for(const cand of entranceCandidates.slice(0,10)){
+      const alt=await plan(cand,{
+        connectionId:cand.connectionId,
+        verifyTargetReachable:true,
+        maxTargetSnapDistance:Number.isFinite(maxTargetSnapDistance)?maxTargetSnapDistance:Math.max(12,interactionRadius+4),
+        interactionRadius,
+      });
+      candidateAttempts.push({kind:cand.kind,x:cand.x,z:cand.z,reachable:Boolean(alt.reachable),reason:alt.reason??null,distance:alt.distance??null});
+      if(alt.reachable&&alt.withinServiceRange){
+        if(!bestAlt||(alt.distance??Infinity)<(bestAlt.distance??Infinity))bestAlt=alt;
+      }
+    }
+    if(bestAlt)return{...bestAlt,destination,candidateAttempts};
+    return{
+      ...primary,
+      destination,
+      alternativePoint:primary.alternativePoint??primary.lastReachablePoint??null,
+      candidateAttempts,
+    };
     };
     let failure;
     const best=await scenicDestination(poi,player,placeBindings,async anchor=>{
@@ -7170,7 +7535,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       remainingMeters+=(1-t)*Math.hypot(dx,end.y-start.y,dz);
     }else if(hasRoute&&end)remainingMeters+=Math.hypot(player.x-end.x,player.z-end.z);
     const stopReason=blocked&&hasRoute?{...blocked,recoverable:blocked.recoverable??true,recoveryActions:blocked.recoveryActions??['manual-steer','recover-nearby']}:null;
-    return {remainingMeters,estimatedSeconds:remainingMeters==null?null:remainingMeters/MOVE_SPEED,stopReason,targetId:routeTargetId,
+    return {remainingMeters,estimatedSeconds:remainingMeters==null?null:remainingMeters/AUTO_WALK_SPEED,stopReason,targetId:routeTargetId,
       phase:!hasRoute?'idle':!end?'arrived':stopReason?'blocked':autoWalk?'walking':'ready'};
   }
   function getTravelState() {
@@ -7235,6 +7600,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     while(vehicleOccluderPool.length<=index){
       const mesh=new THREE.Mesh(vehicleOccluderGeo,vehicleOccluderMat);
       mesh.name='traffic-camera-occluder';
+      mesh.userData.isVehicleOccluder=true;
       mesh.visible=true;
       vehicleOccluderPool.push(mesh);
     }
@@ -7274,6 +7640,27 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   wetReflectionRay.layers.enable(SCENIC_QUERY_LAYER);
   const wetReflectionVector=new THREE.Vector3();
   const wetReflectionSight=new WeakMap();
+  const wetReflectionMovingSight=new Map();
+  const WET_MOVING_SIGHT_TTL_MS=200;
+  const WET_MOVING_MAX_RAYS_PER_FRAME=6;
+  let wetReflectionOccludersCache=null;
+  function getWetStaticOccluders(cameraWorld,range){
+    if(wetReflectionOccludersCache&&
+      wetReflectionOccludersCache.revision===spatialRevision&&
+      wetReflectionOccludersCache.range===range&&
+      (wetReflectionOccludersCache.x-cameraWorld.x)**2+
+      (wetReflectionOccludersCache.y-cameraWorld.y)**2+
+      (wetReflectionOccludersCache.z-cameraWorld.z)**2<=1.5**2){
+      return wetReflectionOccludersCache.occluders;
+    }
+    const occluders=cameraOccludersAt(cameraWorld,range,{includeVehicles:false});
+    wetReflectionOccludersCache={
+      revision:spatialRevision,range,
+      x:cameraWorld.x,y:cameraWorld.y,z:cameraWorld.z,
+      occluders,
+    };
+    return occluders;
+  }
   function syncWetReflections(cameraWorld) {
     const road=cityWeather.roadWetness;
     const night=cameraShelter==='interior'?0:
@@ -7281,23 +7668,57 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     if(!night||!road.wetness||!road.emitterLimit)return road.syncEmitters(cameraWorld,player.groundY,0,[]);
     const range=road.reflectionRange;
     const supportY=player.groundY;
+    const nowMs=(typeof performance!=='undefined'&&typeof performance.now==='function')?performance.now():Date.now();
+    if(wetReflectionMovingSight.size>256){
+      for(const [k,v] of wetReflectionMovingSight){
+        if(nowMs-v.checkedAtMs>2000)wetReflectionMovingSight.delete(k);
+      }
+    }
     function* nearbyEmitters(){
       yield* wetEmittersCache;
       if(!road.reflectsVehicles||timeMode==='day')return;
       for(const vehicle of traffic.queryVehicleObstacles(cameraWorld.x,cameraWorld.z,supportY,range)){
         const {length,lampY,width}=VEHICLE_MODELS[vehicle.type];
         const dx=Math.sin(vehicle.yaw),dz=Math.cos(vehicle.yaw);
+        const vehicleKey=vehicle.id??`${vehicle.type}:${Math.round(vehicle.x)}:${Math.round(vehicle.z)}`;
         for(const end of [1,-1]){
           const offset=end*(length*.5-.0125);
           const surfaceY=vehicle.roadY+vehicle.grade*offset;
           yield {x:vehicle.x+dx*offset,y:surfaceY+lampY,z:vehicle.z+dz*offset,surfaceY,
-            facingX:dx*end,facingZ:dz*end,moving:true,width:width*.42,
+            facingX:dx*end,facingZ:dz*end,moving:true,movingKey:`${vehicleKey}:${end}`,width:width*.42,
             color:end===1?0xffdcaa:0xff3030,gain:end===1?1.05:.78};
         }
       }
     }
     let occluders;
+    let movingRaysUsed=0;
     road.syncEmitters(cameraWorld,supportY,night,nearbyEmitters(),emitter=>{
+      if(emitter.moving){
+        const key=emitter.movingKey;
+        const cached=key!=null?wetReflectionMovingSight.get(key):null;
+        if(cached?.revision===spatialRevision&&
+          (nowMs-cached.checkedAtMs)<WET_MOVING_SIGHT_TTL_MS&&
+          (cached.x-cameraWorld.x)**2+(cached.y-cameraWorld.y)**2+(cached.z-cameraWorld.z)**2<1.5**2){
+          return cached.visible;
+        }
+        if(movingRaysUsed>=WET_MOVING_MAX_RAYS_PER_FRAME){
+          return cached?cached.visible:true;
+        }
+        const direction=wetReflectionVector.set(emitter.x-cameraWorld.x,emitter.y-cameraWorld.y,emitter.z-cameraWorld.z);
+        const distance=direction.length();
+        if(distance<.2){
+          if(key!=null)wetReflectionMovingSight.set(key,{x:cameraWorld.x,y:cameraWorld.y,z:cameraWorld.z,revision:spatialRevision,checkedAtMs:nowMs,visible:true});
+          return true;
+        }
+        movingRaysUsed++;
+        wetReflectionRay.set(camera.position,direction.divideScalar(distance));
+        wetReflectionRay.near=.05;
+        wetReflectionRay.far=distance-.10;
+        occluders??=getWetStaticOccluders(cameraWorld,range);
+        const visible=!findFirstOpaqueHit(wetReflectionRay,occluders);
+        if(key!=null)wetReflectionMovingSight.set(key,{x:cameraWorld.x,y:cameraWorld.y,z:cameraWorld.z,revision:spatialRevision,checkedAtMs:nowMs,visible});
+        return visible;
+      }
       const cached=wetReflectionSight.get(emitter);
       if(cached?.revision===spatialRevision&&
         (cached.x-cameraWorld.x)**2+(cached.y-cameraWorld.y)**2+(cached.z-cameraWorld.z)**2<.65**2){
@@ -7309,9 +7730,9 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       wetReflectionRay.set(camera.position,direction.divideScalar(distance));
       wetReflectionRay.near=.05;
       wetReflectionRay.far=distance-.10;
-      occluders??=cameraOccludersAt(cameraWorld,range,{includeVehicles:false});
+      occluders??=getWetStaticOccluders(cameraWorld,range);
       const visible=!findFirstOpaqueHit(wetReflectionRay,occluders);
-      if(!emitter.moving)wetReflectionSight.set(emitter,{...cameraWorld,revision:spatialRevision,visible});
+      wetReflectionSight.set(emitter,{...cameraWorld,revision:spatialRevision,visible});
       return visible;
     });
   }
@@ -9206,6 +9627,71 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         passageArmDist=null;
         passageExitYaw=null;
         passageCameraEvidence=null;
+        if(!photoMode&&mode==='third'){
+          const shoulderY=anchor.y+(anchorMetrics.shoulderY??1.42);
+          const shoulderVec=taxiTmpVecA.set(x,shoulderY,z);
+          const camDir=taxiTmpVecB.subVectors(camera.position,shoulderVec);
+          const currentArm=camDir.length();
+          const staticOccluders=[];
+          const vehicleOccluders=[];
+          for(const m of occluders){
+            if(m?.userData?.isVehicleOccluder)vehicleOccluders.push(m);
+            else staticOccluders.push(m);
+          }
+          let staticHitDist=Infinity,vehicleHitDist=Infinity;
+          if(currentArm>0.25){
+            camDir.divideScalar(currentArm);
+            taxiRaycaster.set(shoulderVec,camDir);
+            taxiRaycaster.near=0.10;taxiRaycaster.far=Math.max(orbitMeters,currentArm)+0.25;
+            if(staticOccluders.length){
+              const sHit=findFirstOpaqueHit(taxiRaycaster,staticOccluders,{doubleSided:true});
+              if(sHit)staticHitDist=sHit.distance;
+            }
+            if(vehicleOccluders.length){
+              const vHit=findFirstOpaqueHit(taxiRaycaster,vehicleOccluders,{doubleSided:true});
+              if(vHit)vehicleHitDist=vHit.distance;
+            }
+          }
+          const avoid=resolveThirdPersonCameraAvoidance({
+            anchorX:x,anchorY:anchor.y,anchorZ:z,
+            shoulderY,
+            camX:camera.position.x,camY:camera.position.y,camZ:camera.position.z,
+            desiredArm:orbitMeters,
+            minSafeArm:1.65,
+            staticHitDist,
+            vehicleHitDist,
+            prevState:portalTransition?null:thirdPersonCameraState,
+            dt,
+            probeCandidate:(cx,cy,cz)=>{
+              const pDir=taxiTmpVecB.set(cx-x,cy-shoulderY,cz-z);
+              const pLen=pDir.length();
+              if(!(pLen>0.2))return {distance:0};
+              pDir.divideScalar(pLen);
+              taxiRaycaster.set(shoulderVec,pDir);
+              taxiRaycaster.near=0.10;taxiRaycaster.far=pLen+0.15;
+              return findFirstOpaqueHit(taxiRaycaster,occluders,{doubleSided:true});
+            },
+          });
+          thirdPersonCameraState=avoid.state;
+          if(avoid.strategy!=='clear'||Math.hypot(avoid.x-camera.position.x,avoid.y-camera.position.y,avoid.z-camera.position.z)>1e-3){
+            camera.position.set(avoid.x,avoid.y,avoid.z);
+            camera.lookAt(x,anchor.y+(anchorMetrics.shoulderY??1.42)*0.85,z);
+            camera.updateMatrixWorld();
+          }
+          if(rigState.hideAvatar&&avoid.appliedArm>=1.2){
+            rigState.hideAvatar=false;
+          }
+          thirdPersonCameraEvidence={
+            strategy:avoid.strategy,
+            vehicleOccluded:avoid.vehicleOccluded,
+            staticOccluded:avoid.staticOccluded,
+            appliedArm:Number(avoid.appliedArm.toFixed(3)),
+            headAndFeetVisible:avoid.headAndFeetVisible,
+          };
+        }else{
+          thirdPersonCameraState=null;
+          thirdPersonCameraEvidence=null;
+        }
       }
       syncPlayerVisibility(mode,rigState);
       if(photoMode&&mode==='selfie') {
@@ -9454,6 +9940,13 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         player.y = groundY;
         player.groundY = groundY;
         player.safe = { x: player.x, y: groundY, z: player.z };
+        if (inWuyi(player.x, player.z) && !manualPitchTouched) {
+          const wuyiOrientation = resolveSpawnOrientation('wuyi', { yaw: wuyiStart.yaw, pitch: player.pitch });
+          const baseYaw = wuyiOrientation?.adjusted ? wuyiOrientation.yaw : wuyiStart.yaw;
+          const clearance = selectClearSpawnYaw(baseYaw, yaw => measureSpawnClearance({ x: player.x, y: groundY, z: player.z }, yaw, 5.0), { minClearanceMeters: 5.0 });
+          player.yaw = clearance.yaw;
+          spawnClearanceEvidence = clearance;
+        }
         playerMade.root.position.set(player.x, player.y, player.z);
         playerMade.root.rotation.y = -player.yaw;
         spawnNpcs(entry);
@@ -9725,36 +10218,53 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     if(dist<.05)return null;
     const ux=dx/dist,uz=dz/dist,rx=-uz,rz=ux;
     const sides=[autoSide,-autoSide];
-    for(const lateralMag of [1.2,2.2,3.4]){
+    let bestPlan=null;
+    for(const lateralMag of [1.2,2.2,3.4,4.8]){
       for(const sign of sides){
         const lateral=lateralMag*sign;
-        for(const forward of [0.6,1.5,2.4,-0.6,-1.2]){
+        for(const forward of [0.6,1.5,2.4,3.5,-0.6,-1.2]){
           const sidePt={x:from.x+rx*lateral+ux*forward,z:from.z+rz*lateral+uz*forward};
           const leg1=bodyWalk(from,sidePt,{checkVehicles:true});
           if(!leg1.allowed||actorPathBlocked(from,leg1.last,actors,MOVE_SPEED))continue;
           const remDx=target.x-leg1.last.x,remDz=target.z-leg1.last.z,remDist=Math.hypot(remDx,remDz);
-          if(remDist<.05)return {type:'stall-detour',points:[leg1.last],arrivalTolerance:.12,side:sign};
+          const surf=nearestRoadSurface(findEntry(leg1.last.x,leg1.last.z),leg1.last.x,leg1.last.z,leg1.last.y);
+          const sidewalkBonus=surf?.role==='carriageway'?0:2.5;
+          if(remDist<.05){
+            return {type:'stall-detour',points:[leg1.last],arrivalTolerance:.12,side:sign};
+          }
           const probeDist=Math.min(remDist,2.2);
           const nextPt={x:leg1.last.x+remDx*probeDist/remDist,z:leg1.last.z+remDz*probeDist/remDist};
           const leg2=bodyWalk(leg1.last,nextPt,{checkVehicles:true});
           if(!leg2.allowed||actorPathBlocked(leg1.last,leg2.last,actors,MOVE_SPEED))continue;
-          return {type:'stall-detour',points:[leg1.last,leg2.last],arrivalTolerance:.12,side:sign};
+          const score=Math.hypot(target.x-leg2.last.x,target.z-leg2.last.z)-sidewalkBonus+lateralMag*0.3;
+          if(!bestPlan||score<bestPlan.score){
+            bestPlan={score,type:'stall-detour',points:[leg1.last,leg2.last],arrivalTolerance:.12,side:sign};
+          }
         }
       }
+      if(bestPlan&&bestPlan.score<dist-0.5)break;
     }
-    return null;
+    return bestPlan?{type:bestPlan.type,points:bestPlan.points,arrivalTolerance:bestPlan.arrivalTolerance,side:bestPlan.side}:null;
   }
 
   function planLocalRouteRecovery(from,actors,pointHeight){
     const activeBlocks=[...blockedSegments.values()].filter(e=>e.expiresAt>autoWalkClockSec);
-    const maxLookahead=Math.min(routePoints.length-1,routeIndex+6);
-    // Must sweep strictly past the blocked segment (k > routeIndex) unless already on the final knot.
-    const minK=routeIndex<routePoints.length-1?routeIndex+1:routeIndex;
+    let maxLookahead=Math.min(routePoints.length-1,routeIndex+6);
+    // Never skip an unsigned mandatory waypoint along the route.
+    for(let idx=routeIndex;idx<=maxLookahead;idx++){
+      if(isMandatoryRouteWaypoint(routePoints[idx])){
+        maxLookahead=idx;
+        break;
+      }
+    }
+    // Must sweep strictly past the blocked segment (k > routeIndex) unless already on the final knot or a mandatory waypoint.
+    const minK=(routeIndex<maxLookahead)?routeIndex+1:routeIndex;
+    let bestRecovery=null;
     for(let k=maxLookahead;k>=minK;k--){
       const knot=routePoints[k];
       if(!knot||Math.abs(pointHeight(knot)-from.y)>.35)continue;
       const dist=Math.hypot(knot.x-from.x,knot.z-from.z);
-      if(dist>18||dist<.1)continue;
+      if(dist>20||dist<.1)continue;
       if(k>routeIndex){
         const direct=bodyWalk(from,knot,{checkVehicles:true});
         if(direct.allowed&&!actorPathBlocked(from,direct.last,actors,MOVE_SPEED)&&
@@ -9763,20 +10273,28 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         }
       }
       const ux=(knot.x-from.x)/dist,uz=(knot.z-from.z)/dist,rx=-uz,rz=ux;
-      for(const lateral of [2.5*autoSide,-2.5*autoSide,4.0*autoSide,-4.0*autoSide]){
-        const mid={x:from.x+rx*lateral-ux*0.8,z:from.z+rz*lateral-uz*0.8};
-        const leg1=bodyWalk(from,mid,{checkVehicles:true});
-        if(!leg1.allowed||actorPathBlocked(from,leg1.last,actors,MOVE_SPEED)||segmentHitsBlockedZone(from,leg1.last,activeBlocks))continue;
-        const leg2=bodyWalk(leg1.last,knot,{checkVehicles:true});
-        if(!leg2.allowed||actorPathBlocked(leg1.last,leg2.last,actors,MOVE_SPEED)||segmentHitsBlockedZone(leg1.last,leg2.last,activeBlocks))continue;
-        return {type:'local-replan',points:[leg1.last,leg2.last],targetKnotIndex:k,arrivalTolerance:.15};
+      for(const lateral of [1.6*autoSide,-1.6*autoSide,2.8*autoSide,-2.8*autoSide,4.2*autoSide,-4.2*autoSide]){
+        for(const shift of [0.4,-0.8]){
+          const mid={x:from.x+rx*lateral+ux*shift,z:from.z+rz*lateral+uz*shift};
+          const leg1=bodyWalk(from,mid,{checkVehicles:true});
+          if(!leg1.allowed||actorPathBlocked(from,leg1.last,actors,MOVE_SPEED)||segmentHitsBlockedZone(from,leg1.last,activeBlocks))continue;
+          const leg2=bodyWalk(leg1.last,knot,{checkVehicles:true});
+          if(!leg2.allowed||actorPathBlocked(leg1.last,leg2.last,actors,MOVE_SPEED)||segmentHitsBlockedZone(leg1.last,leg2.last,activeBlocks))continue;
+          const surf=nearestRoadSurface(findEntry(leg1.last.x,leg1.last.z),leg1.last.x,leg1.last.z,leg1.last.y);
+          const sidewalkBonus=surf?.role==='carriageway'?0:4.0;
+          const score=k*10+sidewalkBonus-Math.abs(lateral)*0.5;
+          if(!bestRecovery||score>bestRecovery.score){
+            bestRecovery={score,type:'local-replan',points:[leg1.last,leg2.last],targetKnotIndex:k,arrivalTolerance:.15};
+          }
+        }
       }
+      if(bestRecovery)return {type:bestRecovery.type,points:bestRecovery.points,targetKnotIndex:bestRecovery.targetKnotIndex,arrivalTolerance:bestRecovery.arrivalTolerance};
     }
     // When the next knot on a long straight leg is >18m away, sample intermediate rejoin points
-    // along the outgoing leg so a localized obstacle at routePoints[routeIndex] can be bypassed
-    // without blacklisting the entire corridor and triggering a huge off-chunk detour.
+    // along the outgoing leg so a localized obstacle (bench/fence/rail) can be bypassed
+    // without blacklisting the entire corridor or skipping any mandatory waypoint.
     const currKnot=routePoints[routeIndex],nextKnot=routePoints[routeIndex+1];
-    if(currKnot&&nextKnot){
+    if(currKnot&&nextKnot&&!isMandatoryRouteWaypoint(currKnot)){
       const sdx=nextKnot.x-currKnot.x,sdz=nextKnot.z-currKnot.z,slen=Math.hypot(sdx,sdz);
       if(slen>4){
         const sux=sdx/slen,suz=sdz/slen;
@@ -9790,7 +10308,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
             return {type:'local-replan',points:[direct.last],targetKnotIndex:routeIndex+1,arrivalTolerance:.25};
           }
           const ux=(rejoin.x-from.x)/rdist,uz=(rejoin.z-from.z)/rdist,rx=-uz,rz=ux;
-          for(const lateral of [2.5*autoSide,-2.5*autoSide,4.0*autoSide,-4.0*autoSide]){
+          for(const lateral of [1.8*autoSide,-1.8*autoSide,3.0*autoSide,-3.0*autoSide,4.5*autoSide,-4.5*autoSide]){
             const mid={x:from.x+rx*lateral,z:from.z+rz*lateral};
             const leg1=bodyWalk(from,mid,{checkVehicles:true});
             if(!leg1.allowed||actorPathBlocked(from,leg1.last,actors,MOVE_SPEED))continue;
@@ -9909,6 +10427,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       const knotVerticalLimit=(next&&knot.network==='road')?0.72:0.35;
       if(gap>=.02){
         if(!next)break;
+        if(isMandatoryRouteWaypoint(knot)&&gap>.22)break;
         const dx=next.x-knot.x,dz=next.z-knot.z,length2=dx*dx+dz*dz;
         const progress=length2?((from.x-knot.x)*dx+(from.z-knot.z)*dz)/length2:0;
         const perpDist=Math.hypot(from.x-knot.x-dx*progress,from.z-knot.z-dz*progress);
@@ -9916,7 +10435,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         if((gap>.22&&!passed)||Math.abs(pointHeight(knot)-from.y)>knotVerticalLimit)break;
         const length=Math.hypot(next.x-knot.x,next.z-knot.z),t=Math.min(1,Math.max(0,progress)+.4/(length||1));
         const ahead={x:knot.x+(next.x-knot.x)*t,z:knot.z+(next.z-knot.z)*t};
-        if(!(knot.network==='road'&&passed)&&!bodyWalk(from,ahead,{countProbes:false}).allowed)break;
+        // Always validate shortcut/simplification with the exact same walking predicate.
+        if(!bodyWalk(from,ahead,{countProbes:false,checkVehicles:true}).allowed)break;
       }
       if(Math.abs(pointHeight(routePoints[routeIndex])-player.groundY)>knotVerticalLimit){autoWalk=false;blocked={code:'route-level-mismatch',reason:'route-level-mismatch',recoverable:true,recoveryActions:['manual-steer','recover-nearby'],message:'路线接点与当前楼层未接通，已停止行走。'};return null;}routeIndex++;
     }
@@ -9929,7 +10449,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     // intermediate knot only inside its arrival region with a real body-wide
     // connection to the next leg, preserving its level and original geometry.
     const knot=routePoints[routeIndex],next=routePoints[routeIndex+1];
-    if(canPassOccupiedKnot(from,{...knot,y:pointHeight(knot)},next,actors,{speed:MOVE_SPEED,trace:bodyWalk})){routeIndex++;autoBypass=null;autoSteering.passedOccupiedPoints++;}
+    if(!isMandatoryRouteWaypoint(knot)&&canPassOccupiedKnot(from,{...knot,y:pointHeight(knot)},next,actors,{speed:MOVE_SPEED,trace:bodyWalk})){routeIndex++;autoBypass=null;autoSteering.passedOccupiedPoints++;}
     const target=routePoints[routeIndex],distance=Math.hypot(target.x-from.x,target.z-from.z),aheadDistance=Math.min(distance,5),ahead={x:from.x+(target.x-from.x)*aheadDistance/(distance||1),y:from.y+(target.y-from.y)*aheadDistance/(distance||1),z:from.z+(target.z-from.z)*aheadDistance/(distance||1)};
 
     // Monotonic net-progress watchdog: never reset by micro-oscillations, bypass replans, or knot jitter.
@@ -9943,7 +10463,24 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       }else if(!waitingForChunk){
         autoNoProgressSec+=dt;
       }
+      if(currentRemaining<autoProgressResetMeters-1.5){
+        autoProgressResetMeters=currentRemaining;
+        autoRecoveryAttempts=0;
+        autoStallStage=0;
+      }
     }
+    if(autoWalkTrace.length>=60)autoWalkTrace.shift();
+    autoWalkTrace.push({
+      t:Number(autoWalkClockSec.toFixed(2)),
+      y:Number(from.y.toFixed(2)),
+      colliderId:blocked?.actorId??blocked?.colliderId??blocked?.code??null,
+      moveDist:Number(Math.hypot(from.vx,from.vz)*dt),
+      remainingMeters:Number.isFinite(currentRemaining)?Number(currentRemaining.toFixed(2)):null,
+      routeIndex,
+      targetKnot:target?{x:Number(target.x.toFixed(2)),z:Number(target.z.toFixed(2))}:null,
+      stallCategory:blocked?.stallCategory??null,
+      reason:blocked?.code??null,
+    });
     if(autoNoProgressSec>=8.0&&!waitingForChunk){
       stopAutoWalkStalled(blocked?.code??'route-stalled');
       return null;
@@ -9965,24 +10502,32 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         (v.x-from.x)*(target.x-from.x)+(v.z-from.z)*(target.z-from.z)>0);
     if(oncomingInBrakingCorridor){
       autoVehicleYieldSec+=dt;
-      if(autoVehicleYieldSec<1.2){
+      if(autoVehicleYieldSec<1.0){
         moveVelocity={x:0,z:0};
         autoSteering.waits++;
         return {forward:0,right:0,run:false,jump:false,dt,stallCategory:'waiting-signal'};
       }
+      if(!autoBypass){
+        const detour=stoppedVehicleDetour(from,target,actors,{maxSpeed:3.2});
+        if(detour){autoBypass={...detour,revision:spatialRevision,index:routeIndex};autoSteering.plans++;}
+      }
     }else if(movingVehicleAhead&&bodyWalk(from,forwardProbe,{checkVehicles:true}).reason==='vehicle-collision'){
       autoVehicleYieldSec+=dt;
-      if(autoVehicleYieldSec<1.2){
+      if(autoVehicleYieldSec<1.0){
         moveVelocity={x:0,z:0};
         autoSteering.waits++;
         return {forward:0,right:0,run:false,jump:false,dt,stallCategory:'dynamic-congestion'};
+      }
+      if(!autoBypass){
+        const detour=stoppedVehicleDetour(from,target,actors,{maxSpeed:3.2});
+        if(detour){autoBypass={...detour,revision:spatialRevision,index:routeIndex};autoSteering.plans++;}
       }
     }else if(blocked?.code!=='vehicle-collision'){
       autoVehicleYieldSec=Math.max(0,autoVehicleYieldSec-dt*2);
     }
 
     if(trackedKnot!==routeIndex||distance<bestKnotDistance-.08){
-      trackedKnot=routeIndex;bestKnotDistance=distance;stallTime=0;autoStallStage=0;autoRecoveryAttempts=0;
+      trackedKnot=routeIndex;bestKnotDistance=distance;stallTime=0;
     }else if(!waitingForChunk){
       stallTime+=dt;
       if(stallTime>=2.0&&autoStallStage<1){
@@ -10117,7 +10662,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     }
     const p=autoBypass?.points[0]??target,dx = p.x - player.x, dz = p.z - player.z;
     player.yaw = Math.atan2(dx, -dz);
-    const baseSpeed=autoBypass?.speed??MOVE_SPEED;
+    const baseSpeed=autoBypass?.speed??AUTO_WALK_SPEED;
     const speed=resolveAutoSprintSpeed(baseSpeed,{sprintMultiplier,maxSpeed:RUN_SPEED,bypassType:autoBypass?.type??null});
     return { forward: 1, right: 0, run: sprintMultiplier > 1.01, jump: false, speed,target:{x:p.x,z:p.z},dt };
   }
@@ -10278,7 +10823,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     let vz = forwardZ * command.forward + rightZ * command.right;
     const length = Math.hypot(vx, vz);
     if(length>0){vx/=length;vz/=length;}
-    const speed=auto?command.speed??MOVE_SPEED:command.run?
+    const speed=auto?command.speed??AUTO_WALK_SPEED:command.run?
       RUN_SPEED*(command.analog?Math.min(1,length):1):command.analog?analogMoveSpeed(length):MOVE_SPEED;
     moveVelocity=auto&&command.target?arriveVelocity(moveVelocity,{x:command.target.x-player.x,z:command.target.z-player.z},moveDt,speed):dampVelocity(moveVelocity,{x:vx*speed,z:vz*speed},moveDt);
     let nx=player.x+moveVelocity.x*moveDt,nz=player.z+moveVelocity.z*moveDt;
@@ -10312,8 +10857,9 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         }
       }
       // Keep tangential motion along a wall, railing, pillar or actor, with the same collision
-      // predicate checking each candidate. Steps, ledges, water and missing data never slide.
-      if(issue&&!auto&&['building-collision','street-furniture','actor-collision'].includes(issue.code)){
+      // predicate checking each candidate. Steps, ledges, water and missing data never slide,
+      // and head-on pushes stop cleanly without sideways drift.
+      if(issue&&!auto&&WALL_SLIDE_ALLOWED_CODES.has(issue.code)){
         const radius=ACTOR_BODY.radius,feet=player.groundY;
         let clearance=null;
         for(const entry of supportOwners(nx,nz,radius)){
@@ -10330,42 +10876,11 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
           const actor=bodies.find(a=>a.id===issue.actorId);
           if(actor)clearance=(x,z)=>Math.hypot(x-actor.x,z-actor.z);
         }
-        let slid=false;
-        if(clearance){
-          const h=.001,gx=clearance(nx+h,nz)-clearance(nx-h,nz),gz=clearance(nx,nz+h)-clearance(nx,nz-h);
-          const tx=gz,tz=-gx;
-          const norm=tx*tx+tz*tz;
-          if(norm>1e-12){
-            const invLen=1/Math.sqrt(norm);
-            const nOutX=gx*invLen,nOutZ=gz*invLen;
-            const along=((nx-player.x)*tx+(nz-player.z)*tz)/norm;
-            for(const [scale,push] of [[1,0],[1,0.012],[0.75,0.012],[0.5,0.012]]){
-              const x=player.x+tx*along*scale+nOutX*push;
-              const z=player.z+tz*along*scale+nOutZ*push;
-              if(Math.hypot(x-player.x,z-player.z)>1e-6&&!moveIssue(x,z)){
-                nx=x;nz=z;moveVelocity={x:(x-player.x)/moveDt,z:(z-player.z)/moveDt};issue=null;slid=true;
-                break;
-              }
-            }
-          }
-        }
-        // Fallback for pillar corners or multi-segment railings where the endpoint hit differs from mid-step:
-        // probe cosine-scaled deflection angles while verifying every candidate with moveIssue.
-        if(!slid){
-          const mdx=nx-player.x,mdz=nz-player.z,mLen=Math.hypot(mdx,mdz);
-          if(mLen>1e-5){
-            const angles=[0.45,-0.45,0.82,-0.82,1.15,-1.15,1.38,-1.38];
-            for(const angle of angles){
-              const c=Math.cos(angle),s=Math.sin(angle);
-              const scale=Math.max(0.2,c);
-              const rx=(mdx*c-mdz*s)*scale,rz=(mdx*s+mdz*c)*scale;
-              const x=player.x+rx,z=player.z+rz;
-              if(Math.hypot(x-player.x,z-player.z)>1e-5&&!moveIssue(x,z)){
-                nx=x;nz=z;moveVelocity={x:(x-player.x)/moveDt,z:(z-player.z)/moveDt};issue=null;
-                break;
-              }
-            }
-          }
+        const slide=resolveWallSlideStep({
+          x:player.x,z:player.z,nx,nz,moveDt,issueCode:issue.code,clearance,moveIssue,
+        });
+        if(slide.slid){
+          nx=slide.x;nz=slide.z;moveVelocity={x:slide.vx,z:slide.vz};issue=null;
         }
       }
       if (issue) {
@@ -11160,7 +11675,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     if (reflections && river.coverage>0 && !directPlanarReflection) removePlanarPass??=selectiveBloom.addPass('afterScene',riverReflection.pass,'planarReflection');
     else if (removePlanarPass) {removePlanarPass();removePlanarPass=undefined;if(!directPlanarReflection)riverReflection.release();}
     const wet=cityWeather.roadWetness.wetness>0.05;
-    const ssr=screenReflections.prepare(options.quality,reflections&&(wet||river.coverage>0));
+    const ssrAllowed=Boolean(qualityGovernor.getTierConfig(options.quality)?.ssr?.enabled);
+    const ssr=screenReflections.prepare(options.quality,reflections&&ssrAllowed&&(wet||river.coverage>0));
     if (ssr && !removeSSRPass) {
       const removeTrace=selectiveBloom.addPass('beforeBloom',screenReflections.pass,'ssr');
       const removeComposite=selectiveBloom.addPass('afterBloom',screenReflections.compositePass,'ssrComposite');
@@ -11256,6 +11772,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     if(routeLine)routeLine.visible=!photoMode;
     updateDeliveryPickupMarker(frame);
     prepareFrame();renderOutdoor();
+    renderFrameCount+=1;
     const playerIdle=(moveVelocity.x*moveVelocity.x+moveVelocity.z*moveVelocity.z)<0.04&&!autoWalk;
     if(!welcomePreview&&playerIdle&&!bvhSceneSeeded&&entries.size>0&&Number.isFinite(player.groundY)){
       if(!bvhSeedQueue){
@@ -11430,7 +11947,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       routeSuffix[i]=routeSuffix[i+1]+Math.hypot(b.x-a.x,b.y-a.y,b.z-a.z);
     }
     routeIndex = 0; autoWalk = false;autoBypass=null;autoRetry=0;autoYieldWait=0;stallTime=0;autoStallStage=0;autoRecoveryAttempts=0;
-    autoBestRemainingMeters=Infinity;autoNoProgressSec=0;autoVehicleYieldSec=0;
+    autoBestRemainingMeters=Infinity;autoProgressResetMeters=Infinity;autoNoProgressSec=0;autoVehicleYieldSec=0;autoWalkTrace.length=0;
     const previewPts=Array.isArray(route?.points)?route.points:[];
     const previewFirstSegmentPreserved=previewPts.length<2||(routePoints.length>=2&&
       Math.hypot(routePoints[0].x-previewPts[0].x,routePoints[0].z-previewPts[0].z)<=0.05&&
@@ -11470,7 +11987,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   }
   function setAutoWalk(enabled) {
     trackedKnot=-1; stallTime=0; autoStallStage=0; autoRecoveryAttempts=0;
-    autoBestRemainingMeters=Infinity; autoNoProgressSec=0; autoVehicleYieldSec=0;
+    autoBestRemainingMeters=Infinity; autoProgressResetMeters=Infinity; autoNoProgressSec=0; autoVehicleYieldSec=0;
     autoWalk = Boolean(!riding() && enabled && routePoints.length > 1 && routeIndex < routePoints.length);
     if(!autoWalk){autoBypass=null;autoRetry=0;}
     if (!autoWalk && blocked?.code === 'route-start-off-road') blocked = null;
@@ -11552,7 +12069,14 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     let forwardProgressVerified = false;
     const activeBlocks = [...blockedSegments.values()].filter(e => e.expiresAt > autoWalkClockSec);
     if (routePoints.length > 0) {
-      const maxCheck = Math.min(routePoints.length - 1, routeIndex + 5);
+      let maxCheck = Math.min(routePoints.length - 1, routeIndex + 5);
+      // Never allow recovery to skip an unsigned mandatory waypoint or inflate order progress.
+      for (let idx = routeIndex; idx <= maxCheck; idx++) {
+        if (isMandatoryRouteWaypoint(routePoints[idx])) {
+          maxCheck = idx;
+          break;
+        }
+      }
       for (let k = maxCheck; k >= routeIndex; k--) {
         const knot = routePoints[k];
         if (!knot || Math.hypot(knot.x - base.x, knot.z - base.z) > 16) continue;
@@ -11609,11 +12133,17 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     const minRecoveryMove = 0.5;
     const requiredExitMeters = 3.0;
     const minSafeVehicleClearance = 1.2;
+    const nowSec = stepClock;
+    while (recoveryStuckHistory.length && nowSec - recoveryStuckHistory[0].t > 120) {
+      recoveryStuckHistory.shift();
+    }
     const currentEval = evaluateRecoveryPoint(player.x, player.z, refY, maxRadius, requiredExitMeters);
-    if (currentEval &&
-        currentEval.continuousExitCount >= 1 &&
+    const hasActiveBlock = Boolean(blocked);
+    if (!hasActiveBlock && currentEval &&
+        currentEval.continuousExitCount >= 2 &&
+        currentEval.maxExitMeters >= requiredExitMeters &&
         currentEval.vehicleClearance >= minSafeVehicleClearance &&
-        !['vehicle-collision', 'route-stalled', 'route-no-path', 'incomplete-body-support'].includes(blocked?.code)) {
+        !currentEval.onCarriageway) {
       setAutoWalk(false);
       blocked = null;
       return {
@@ -11628,57 +12158,67 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       };
     }
 
-    const scoreCandidate = c => {
-      const clearVehicle = Math.min(
-        Number.isFinite(c.vehicleClearance) ? c.vehicleClearance : 6,
-        Number.isFinite(c.predictedVehicleClearance) ? c.predictedVehicleClearance : 6,
-        6,
-      );
-      if (c.predictedVehicleClearance < 0.85) return -Infinity;
-      const tier = c.continuousExitCount >= 1 && clearVehicle >= minSafeVehicleClearance && !c.onCarriageway && !c.inBlockedZone
-        ? 3
-        : c.continuousExitCount >= 1 && clearVehicle >= 0.8 && !c.inBlockedZone
-          ? 2
-          : c.continuousExitCount >= 1
-            ? 1
-            : 0;
-      if (tier === 0) return -Infinity;
-      const advanceBonus = c.forwardProgressVerified ? 35 : 0;
-      const goalDeltaBonus = clamp(c.goalAdvanceMeters ?? 0, -6, 12) * 3.5;
-      const routeBonus = (c.exitConnectsToRoute ? 25 : 0) + (c.routeDist != null ? Math.max(0, 12 - Math.min(c.routeDist, 12)) * 0.15 : 0);
-      return tier * 100 + clearVehicle * 6 + c.continuousExitCount * 2 + advanceBonus + goalDeltaBonus + routeBonus - c.distance * 0.65;
-    };
+    // Record current stuck position so repeated recoveries never bounce back within 1-2m.
+    recoveryStuckHistory.push({ x: player.x, y: refY, z: player.z, t: nowSec });
+    if (recoveryStuckHistory.length > 16) recoveryStuckHistory.shift();
 
-    let best = null;
-    let bestScore = -Infinity;
-    const consider = candidate => {
-      if (!candidate || Math.round(candidate.distance * 1000) / 1000 <= minRecoveryMove) return;
-      if (candidate.continuousExitCount < 1) return;
-      const score = scoreCandidate(candidate);
-      if (score > bestScore || (score === bestScore && (!best || candidate.distance < best.distance))) {
-        best = candidate;
-        bestScore = score;
-      }
+    const candidates = [];
+    const seenCandidateKeys = new Set();
+    const collect = candidate => {
+      if (!candidate) return;
+      if (Math.abs(candidate.y - refY) > 0.65) return;
+      const key = `${Math.round(candidate.x * 4)}_${Math.round(candidate.z * 4)}`;
+      if (seenCandidateKeys.has(key)) return;
+      seenCandidateKeys.add(key);
+      candidates.push(candidate);
     };
     if (player.safe && [player.safe.x, player.safe.y, player.safe.z].every(Number.isFinite) &&
         Math.abs(player.safe.y - refY) <= 0.65) {
-      consider(evaluateRecoveryPoint(player.safe.x, player.safe.z, refY, maxRadius, requiredExitMeters));
+      collect(evaluateRecoveryPoint(player.safe.x, player.safe.z, refY, maxRadius, requiredExitMeters));
     }
     const baseYaw = Number.isFinite(player.yaw) ? player.yaw : 0;
-    const radii = [1.0, 1.8, 2.8, 4.0, 5.5, 7.5, 10.0, 13.0, 16.0, 18.0];
+    const radii = [1.5, 2.5, 3.8, 5.2, 7.0, 9.5, 12.5, 15.5, 18.0];
     for (const r of radii) {
-      if (best && bestScore >= 360 && best.distance <= r) break;
       for (let i = 0; i < 16; i++) {
         const angle = baseYaw + (i * Math.PI * 2) / 16;
-        consider(evaluateRecoveryPoint(player.x + Math.sin(angle) * r, player.z - Math.cos(angle) * r, refY, maxRadius, requiredExitMeters));
+        collect(evaluateRecoveryPoint(player.x + Math.sin(angle) * r, player.z - Math.cos(angle) * r, refY, maxRadius, requiredExitMeters));
       }
+      const quickRanked = rankRecoveryCandidates(candidates, {
+        stuckHistory: recoveryStuckHistory,
+        minExitMeters: requiredExitMeters,
+        minSafeVehicleClearance,
+        minRecoveryMove,
+      });
+      if (quickRanked.length && quickRanked[0].tier >= 4 && quickRanked[0].candidate.distance <= r) break;
     }
-    if (!best) return { ok: false, reason: 'no-safe-spot-nearby', manualControlPreserved: true };
+    const ranked = rankRecoveryCandidates(candidates, {
+      stuckHistory: recoveryStuckHistory,
+      minExitMeters: requiredExitMeters,
+      minSafeVehicleClearance,
+      minRecoveryMove,
+    });
+    const best = ranked[0]?.candidate ?? null;
+    if (!best) {
+      return {
+        ok: false,
+        reason: 'no-safe-spot-nearby',
+        message: '附近暂未找到可继续前行 3 米以上的同层安全落点，请手动转向或重新规划路线。',
+        manualControlPreserved: true,
+      };
+    }
 
     const hadRoute = routePoints.length > 1;
     let rebuiltFirstLeg = false;
     if (hadRoute && best.exitConnectsToRoute && best.connectKnotIndex >= 0 && best.connectKnotIndex < routePoints.length) {
-      const rebuilt = [{ x: best.x, y: best.y, z: best.z }, ...routePoints.slice(best.connectKnotIndex)];
+      // Never advance past an unsigned mandatory waypoint during recovery.
+      let safeKnotIndex = best.connectKnotIndex;
+      for (let idx = routeIndex; idx < safeKnotIndex; idx++) {
+        if (isMandatoryRouteWaypoint(routePoints[idx])) {
+          safeKnotIndex = idx;
+          break;
+        }
+      }
+      const rebuilt = [{ x: best.x, y: best.y, z: best.z }, ...routePoints.slice(safeKnotIndex)];
       routePoints = rebuilt;
       routeSuffix = new Array(routePoints.length).fill(0);
       for (let i = routePoints.length - 2; i >= 0; i--) {
@@ -12690,7 +13230,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     });
     return api;
   }
-  const world=exposeWorldDebug(controls(),{
+  const apiControls=controls();
+  const debugHost=exposeWorldDebug({}, {
     getScenicArrival,getTravelState,traffic,streetscapeKit,entries,player,
     getWuyiLocationAt,getWuyiUndergroundMap,get spatialRevision(){return spatialRevision;},npcs,bikeSite,riding,
     mobility,ambienceAtPlayer,placeBindings,registeredPlacesForMap,pois,fittedConnections,
@@ -12709,6 +13250,49 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     isDecorativeVisual,vehicleRoots:[bike.root,scooter.root],nearestFootSurface,updateCamera,photoSubjects,get qualityMode(){return qualityMode;},
     getLastCapture
   });
+  const baseGetRenderStats=()=>debugHost.getRenderStats();
+  const extendedGetRenderStats=()=>{
+    const base=baseGetRenderStats();
+    const activeQuality=qualityGovernor?.getSnapshot?.()?.effectiveTier??qualityMode;
+    const dpr=Number(typeof renderer.getPixelRatio==='function'?renderer.getPixelRatio():pixelRatio);
+    const vehicleEvidence=typeof traffic.evidence==='function'?traffic.evidence():null;
+    const vehicleCount=Number(vehicleEvidence?.activeVehicles??vehicleEvidence?.vehicles??0);
+    const counts=Object.freeze({
+      drawCalls:base.calls,
+      triangles:base.triangles,
+      pointLights:base.pointLights,
+      visiblePointLights:base.visiblePointLights,
+      activeChunks:base.activeChunks,
+      npcs:npcs.length,
+      vehicles:vehicleCount,
+      geometries:Number(renderer.info?.memory?.geometries??0),
+      textures:Number(renderer.info?.memory?.textures??0),
+    });
+    return Object.freeze({
+      ...base,
+      quality:activeQuality,
+      activeQuality,
+      dpr:Number.isFinite(dpr)?Number(dpr.toFixed(4)):1,
+      frameIndex:renderFrameCount,
+      counts,
+    });
+  };
+  for(const key of Object.keys(debugHost))apiControls[key]=debugHost[key];
+  const wrappedDebug=Object.create(debugHost.debug);
+  Object.defineProperty(wrappedDebug,'getRenderStats',{
+    value:extendedGetRenderStats,
+    enumerable:false,
+    writable:false,
+    configurable:false,
+  });
+  Object.defineProperty(apiControls,'debug',{value:wrappedDebug});
+  Object.defineProperty(apiControls,'getRenderStats',{
+    value:extendedGetRenderStats,
+    enumerable:false,
+    writable:false,
+    configurable:false,
+  });
+  const world=apiControls;
   Object.defineProperties(world.debug,{
     actorSpatialGridEnabled:{get:()=>actorSpatialGrid.enabled,set:enabled=>{actorSpatialGrid.enabled=enabled;}},
     inspectActorSpatialGrid:{value:bounds=>actorSpatialGrid.queryInto(bounds,[]).map(entry=>entry.id)},
@@ -12845,6 +13429,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     getBlockedSegmentsEvidence:{value:()=>({goalGeneration:routeGoalGeneration,replanCount:autoReplanCount,replanInFlight,entries:[...blockedSegments.values()].map(e=>({...e}))})},
     getRouteDiagnostics:{value:()=>lastRouteDiagnostics?{...lastRouteDiagnostics}:null},
     getPassageCameraEvidence:{value:()=>passageCameraEvidence?{...passageCameraEvidence}:null},
+    getThirdPersonCameraEvidence:{value:()=>thirdPersonCameraEvidence?{...thirdPersonCameraEvidence}:null},
+    getAutoWalkDiagnostics:{value:()=>({trace:autoWalkTrace.slice(),recoveryAttempts:autoRecoveryAttempts,stallTime,noProgressSec:Number(autoNoProgressSec.toFixed(2)),vehicleYieldSec:Number(autoVehicleYieldSec.toFixed(2))})},
     getVenueEntryDiagnostics:{value:()=>venueEntryDiagnostics?{...venueEntryDiagnostics}:null},
   });
 }

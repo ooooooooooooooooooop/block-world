@@ -6443,19 +6443,18 @@ body:has(#map-panel:not([hidden])) #route-card {
   padding-bottom: 12px;
 }
 #poi-detail .quick-travel-status {
-  position: sticky;
-  top: 0;
-  z-index: 3;
+  position: static;
+  top: auto;
+  z-index: auto;
   background: rgba(20, 34, 29, 0.96);
-  backdrop-filter: blur(8px);
 }
 #poi-detail :is(.detail-actions, .detail-action-group, .poi-actions) {
-  position: sticky;
-  bottom: 0;
-  z-index: 2;
-  margin-top: auto;
+  position: static;
+  bottom: auto;
+  z-index: auto;
+  margin-top: 10px;
   padding: 8px 0 4px;
-  background: rgba(20, 34, 29, 0.96);
+  background: transparent;
   border-top: 1px solid rgba(168, 194, 174, 0.22);
 }
 #poi-detail .detail-action {
@@ -6626,4 +6625,328 @@ body:has(#map-panel:not([hidden])) #route-card {
     background: rgba(15, 23, 38, 0.72);
     border-color: rgba(186, 206, 224, 0.22);
   }
+}
+
+/* === R13 WP-C: Dual-Viewport Layout Zero-Overlap, Map Filters/Banner, Touch Safe-Area & Toast/Layer Isolation === */
+
+/* 1. Pre-allocated empty containers for WP-B (#r13-keys & #r13-work-orders) */
+#r13-keys {
+  position: fixed;
+  left: 50%;
+  bottom: 106px;
+  transform: translateX(-50%);
+  z-index: 5;
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px 10px;
+  max-width: min(760px, calc(100vw - 32px));
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(20, 32, 42, 0.88);
+  border: 1px solid rgba(216, 229, 227, 0.36);
+  color: #edf3e7;
+  font-size: 12px;
+  line-height: 1.4;
+  box-shadow: 0 3px 12px rgba(9, 15, 26, 0.28);
+  pointer-events: none;
+}
+#r13-keys[hidden],
+#r13-keys:empty,
+[data-touch] #r13-keys,
+body[data-panel]:not([data-panel=""]) #r13-keys,
+body.photo-mode #r13-keys {
+  display: none !important;
+}
+#r13-work-orders {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(239, 197, 113, 0.38);
+  background: rgba(24, 42, 36, 0.9);
+}
+#r13-work-orders[hidden],
+#r13-work-orders:empty {
+  display: none !important;
+}
+
+/* 2. Map sidebar: search, category chips & district select never shrink vertically; list owns remaining height */
+#map-panel .map-sidebar-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  gap: 6px;
+  overflow: hidden;
+}
+#map-panel .map-sidebar-body > .search,
+#map-panel .map-sidebar-body > #map-category-filters,
+#map-panel .map-sidebar-body > #district-filter,
+#map-panel .map-sidebar-body > .list-meta,
+#map-panel .map-sidebar-body > #map-cluster-picker {
+  flex: 0 0 auto;
+  flex-shrink: 0;
+}
+#map-panel #map-category-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+  min-height: 36px;
+  position: relative;
+  z-index: 2;
+}
+#map-panel #map-category-filters .map-cat-chip {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+#map-panel #district-filter {
+  margin-top: 0;
+  width: 100%;
+  box-sizing: border-box;
+  position: relative;
+  z-index: 1;
+}
+#map-panel .map-sidebar .list-meta {
+  padding: 4px 0;
+}
+#map-panel .map-sidebar-scroll {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0%;
+  min-height: 0;
+  overflow: hidden;
+  gap: 8px;
+  padding-bottom: 0;
+}
+#map-panel .map-sidebar-scroll > #poi-list {
+  flex: 1 1 0%;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  padding-bottom: 12px;
+}
+
+/* 3. Desktop & Mobile POI detail split (no dual sticky, no overlapping list or text) + Unreachable banner wrapping */
+#map-panel .map-sidebar-scroll:has(#poi-detail:not([hidden])) > #poi-list {
+  flex: 0 1 44%;
+  max-height: 46%;
+  min-height: 96px;
+  overflow-y: auto;
+}
+#map-panel .map-sidebar-scroll > #poi-detail:not([hidden]) {
+  flex: 1 1 56%;
+  min-height: 120px;
+  max-height: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  border-top: 2px solid var(--line);
+  padding: 10px 4px 14px 0;
+}
+#poi-detail .quick-travel-status,
+#poi-detail :is(.detail-actions, .detail-action-group, .poi-actions) {
+  position: static !important;
+  top: auto !important;
+  bottom: auto !important;
+}
+#poi-detail :is(.detail-actions, .detail-action-group, .poi-actions) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+#poi-detail .detail-action {
+  flex: 1 1 124px;
+  min-height: 40px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.3;
+}
+#map-panel .map-route-banner {
+  left: 10px;
+  right: 10px;
+  bottom: 42px;
+  max-width: calc(100% - 20px);
+  box-sizing: border-box;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+}
+#map-panel .map-route-banner > span {
+  flex: 1 1 100%;
+  min-width: 0;
+  white-space: normal;
+  word-break: normal;
+  overflow-wrap: break-word;
+  line-height: 1.45;
+}
+#map-panel .map-route-banner .map-route-cancel {
+  flex: 0 1 auto;
+  max-width: 100%;
+  min-height: 36px;
+  padding: 6px 12px;
+  white-space: normal;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  text-align: center;
+  line-height: 1.3;
+}
+@media (max-width: 700px) {
+  #map-panel #map-category-filters {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    min-height: 40px;
+    padding: 2px 0 4px;
+  }
+  [data-touch] #map-panel #map-category-filters {
+    min-height: 50px;
+  }
+  #map-panel #map-category-filters .map-cat-chip {
+    min-height: 36px;
+    padding: 6px 12px;
+  }
+  [data-touch] #map-panel #map-category-filters .map-cat-chip {
+    min-height: 44px;
+  }
+  #map-panel .map-sidebar-scroll:has(#poi-detail:not([hidden])) > #poi-list {
+    flex: 0 1 34%;
+    max-height: 36%;
+    min-height: 72px;
+  }
+  #map-panel .map-sidebar-scroll > #poi-detail:not([hidden]) {
+    flex: 1 1 66%;
+    min-height: 0;
+  }
+  #map-panel .map-route-banner {
+    left: 8px;
+    right: 8px;
+    bottom: 36px;
+    max-width: calc(100% - 16px);
+    font-size: 12px;
+  }
+  [data-touch] #map-panel .map-route-banner .map-route-cancel {
+    min-height: 44px;
+  }
+}
+
+/* 4. Mobile bottom-right safe-area coordinate system: #touch-jump, #touch-sprint & #phone-toggle gap >= 8px, 0 overlap */
+[data-touch] {
+  --r13-control-gap: 10px;
+  --r13-phone-size: 56px;
+  --r13-phone-bottom: max(12px, env(safe-area-inset-bottom, 0px));
+}
+body[data-touch][data-play-mode="explore"][data-panel=""]:not(.photo-mode) #phone-toggle {
+  right: var(--safe-right);
+  bottom: var(--r13-phone-bottom);
+  min-width: var(--r13-phone-size);
+  min-height: var(--r13-phone-size);
+  height: var(--r13-phone-size);
+  padding: 6px;
+  box-sizing: border-box;
+}
+[data-touch] #touch-actions {
+  right: var(--safe-right);
+  bottom: calc(var(--r13-phone-bottom) + var(--r13-phone-size) + var(--r13-control-gap));
+  display: grid;
+  grid-template-columns: repeat(2, minmax(56px, auto));
+  gap: var(--r13-control-gap);
+  align-items: stretch;
+}
+[data-touch] #route-card,
+[data-touch] #street-life-bar {
+  bottom: calc(var(--r13-phone-bottom) + var(--r13-phone-size) + var(--r13-control-gap) + 112px);
+}
+
+/* 5. Creator graffiti bottom row clears Next button; Taxi bottom button clears footer & Home bar; Economy panels block bleed-through; Toast hidden state */
+#character-options {
+  padding-bottom: 24px;
+  scroll-padding-bottom: 24px;
+}
+#character-editor .workshop-art,
+#character-editor .workshop-pixel-settings {
+  margin-bottom: 10px;
+}
+#character-editor .character-actions {
+  position: relative;
+  z-index: 3;
+  background: linear-gradient(180deg, rgba(23, 46, 64, 0.92) 0%, rgba(16, 34, 48, 0.98) 100%);
+  border-top: 1px solid var(--workshop-line);
+  padding: 10px clamp(13px, 4.5vw, 27px) max(12px, env(safe-area-inset-bottom, 0px));
+}
+#smartphone-shell #phone-app-content {
+  padding-bottom: calc(48px + env(safe-area-inset-bottom, 0px));
+  scroll-padding-bottom: calc(56px + env(safe-area-inset-bottom, 0px));
+}
+#smartphone-shell:not([data-phone-split]) #phone-app-content > section:not([hidden]) {
+  padding-bottom: calc(28px + env(safe-area-inset-bottom, 0px));
+}
+#phone-app-content [data-taxi-extra] {
+  padding-bottom: 12px;
+}
+#phone-app-content [data-taxi-extra] button:last-child {
+  margin-bottom: max(12px, env(safe-area-inset-bottom, 0px));
+}
+
+body:has(:is(#inventory-panel, #shop-panel):not([hidden])) #modal-backdrop:not([hidden]) {
+  z-index: 62;
+  pointer-events: auto;
+}
+body:has(:is(#inventory-panel, #shop-panel):not([hidden])) :is(
+  #world,
+  #touch-controls,
+  #phone-toggle,
+  #hud-balance,
+  #hud-sound-button,
+  #topbar,
+  #toolbar,
+  #minimap-button,
+  #route-card,
+  #street-life-bar,
+  .ride-hud,
+  #smartphone-shell
+) {
+  pointer-events: none !important;
+}
+:is(#inventory-panel, #shop-panel):not([hidden]) {
+  z-index: 65;
+  pointer-events: auto;
+  isolation: isolate;
+}
+#confirm-dialog {
+  z-index: 70;
+}
+#toast {
+  z-index: 75;
+}
+#toast:empty,
+#toast:not(.show),
+#toast[hidden] {
+  visibility: hidden !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+  clip-path: inset(50%);
+}
+#toast.show:not(:empty):not([hidden]) {
+  visibility: visible;
+  opacity: 1;
+  pointer-events: none;
+  clip-path: none;
 }

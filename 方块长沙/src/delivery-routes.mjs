@@ -246,12 +246,12 @@ const BASE_DELIVERY_ROUTES = Object.freeze([
   }),
   route({
     routeId:'wuyi-walk-starter', name:'五一广场街口短单', experience:'徒步可接·街口顺路',
-    roadId:'wuyi-walk-starter', chunkKeys:['-3_0'], length:135.1, reward:8, auditSpeed:1.5,
+    roadId:'wuyi-walk-starter', chunkKeys:['-3_0'], length:104.3, reward:8, auditSpeed:1.5,
     walkable:true, minRideMs:8_000,
     anchors:[
-      ['pickup', 3945060379, -2853.4260349200063, 62.420942698546256, 97.48472684064662, 4],
-      ['mid-street', 14124364844, -2857.296900938449, 62.08568898319873, 3.1357012624906204, 9],
-      ['handoff', 14124364845, -2816.589109948471, 62.13985449638505, 3.4915255194456796, 4],
+      ['pickup', 13892440175, -2777.3904667235797, 62.62506287941239, 127.56299604372543, 4],
+      ['mid-street', 13892440174, -2732.851008358843, 62.698570404797195, 132.02191876105167, 9],
+      ['handoff', 3924210919, -2673.337668282646, 62.78488895085595, 134.57940560668163, 4],
     ],
   }),
   route({
@@ -357,8 +357,28 @@ export const DELIVERY_ROUTES = Object.freeze([
   ...SPAWN_ZERO_COST_STARTER_CANDIDATES.map(item => item.candidateRoute),
 ]);
 
+export const LEGACY_DELIVERY_ROUTE_SNAPSHOTS = Object.freeze({
+  'wuyi-walk-starter:r12': route({
+    routeId:'wuyi-walk-starter', name:'五一广场街口短单', experience:'徒步可接·街口顺路',
+    roadId:'wuyi-walk-starter', chunkKeys:['-3_0'], length:135.1, reward:8, auditSpeed:1.5,
+    walkable:true, minRideMs:8_000,
+    anchors:[
+      ['pickup', 3945060379, -2853.4260349200063, 62.420942698546256, 97.48472684064662, 4],
+      ['mid-street', 14124364844, -2857.296900938449, 62.08568898319873, 3.1357012624906204, 9],
+      ['handoff', 14124364845, -2816.589109948471, 62.13985449638505, 3.4915255194456796, 4],
+    ],
+  }),
+});
+
 export function getDeliveryRoute(routeId) {
   return DELIVERY_ROUTES.find(route => route.routeId === routeId) ?? null;
+}
+
+export function resolveDeliveryRouteForRun(routeId, run = null) {
+  if (run?.anchorRevision === 'r12' && routeId === 'wuyi-walk-starter') {
+    return LEGACY_DELIVERY_ROUTE_SNAPSHOTS['wuyi-walk-starter:r12'];
+  }
+  return getDeliveryRoute(routeId);
 }
 
 export function quoteDeliveryOffer(routeId, options) {
@@ -366,7 +386,7 @@ export function quoteDeliveryOffer(routeId, options) {
 }
 
 const SPAWN_ZERO_COST_STARTER_BINDINGS = Object.freeze({
-  wuyi: Object.freeze({ routeId: 'wuyi-walk-starter', pickupDistanceMeters: 29 }),
+  wuyi: Object.freeze({ routeId: 'wuyi-walk-starter', pickupDistanceMeters: 36.8 }),
   pozi: Object.freeze({ routeId: 'pozi-walk-starter', pickupDistanceMeters: 79 }),
   dufu: Object.freeze({ routeId: 'dufu-walk-starter', pickupDistanceMeters: 39.0 }),
   'orange-isle': Object.freeze({ routeId: 'orange-isle-walk-starter', pickupDistanceMeters: 17.3 }),

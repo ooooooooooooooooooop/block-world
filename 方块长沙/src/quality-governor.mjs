@@ -111,6 +111,50 @@ export function getQualityTierBudget(tier) {
   return QUALITY_TIER_BUDGETS[assertValidTier(tier)];
 }
 
+const SUN_ONLY_PASSES = new Set(['g4-cloud-shadows', 'g4-contact-shadows']);
+
+/**
+ * Checks whether a named post-processing pass is permitted under the quality
+ * tier budget table (`QUALITY_TIER_BUDGETS`). Prevents lower tiers such as
+ * `high` from executing `ultra`-only passes (e.g. SSR) that cause tier
+ * performance inversions.
+ */
+export function isPassAllowedForTier(tier, passName) {
+  if (!tier || !Object.hasOwn(QUALITY_TIER_BUDGETS, tier)) return true;
+  const budget = QUALITY_TIER_BUDGETS[tier];
+  switch (passName) {
+    case 'ssr':
+    case 'ssrComposite':
+      return Boolean(budget.ssr?.enabled);
+    case 'gtao':
+      return Boolean(budget.gtao?.enabled);
+    case 'planarReflection':
+      return Boolean(budget.planarReflection?.enabled);
+    case 'g4-simplified-gi':
+      return Number(budget.g4GiScale) > 0;
+    case 'g4-volumetric-atmosphere':
+      return Number(budget.g4VolumetricScale) > 0;
+    default:
+      return true;
+  }
+}
+
+/**
+ * Identifies sun-driven shadow passes (`g4-cloud-shadows`, `g4-contact-shadows`)
+ * that produce zero visual contribution during deep night hours, allowing the
+ * render pipeline to skip dispatch and GPU timer query overhead.
+ */
+export function isSunOnlyPassAtNight(passName, options = {}) {
+  if (!SUN_ONLY_PASSES.has(passName)) return false;
+  const hour = Number.isFinite(options?.hour)
+    ? options.hour
+    : (Number.isFinite(options?.sample?.hour) ? options.sample.hour : NaN);
+  if (Number.isFinite(hour)) {
+    return hour >= 19.5 || hour < 5.0;
+  }
+  return options?.sample?.time === 'night';
+}
+
 export function checkTierBudgetCompliance(tier, metrics = {}) {
   const budget = getQualityTierBudget(tier);
   const violations = [];

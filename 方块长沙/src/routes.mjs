@@ -172,7 +172,7 @@ const edgePoint=(edge,t)=>t===0?pointOf(edge.from):t===1?pointOf(edge.to):{
 const routeSegment=(edge,fromT,toT)=>({edgeId:edge.id,sourceEdge:edge.sourceEdge,network:edge.network,record:edge.record,...(edge.sourceBinding?{sourceBinding:edge.sourceBinding,physicalValidation:edge.physicalValidation}:{}),fromT,toT,from:edgePoint(edge,fromT),to:edgePoint(edge,toT),distance:Math.abs(toT-fromT)*edge.distance});
 
 /** Dijkstra between projections that lie on explicit graph edges. */
-function* routeSearch(graph, startPosition, targetPosition,{maxStartVertical=.9,maxTargetVertical=.9,maxStartDistance=4,startAccept,targetAccept=()=>true,targetRadius=graph?.snapRadius??150,segmentAccept=()=>true,edgeCost=null,allStarts=false,compareByTotalDistance=false,maxTargetSnapDistance=Infinity,targetEndTrace=null}={}) {
+function* routeSearch(graph, startPosition, targetPosition,{maxStartVertical=.9,maxTargetVertical=.9,maxStartDistance=4,startAccept,targetAccept=()=>true,targetRadius=graph?.snapRadius??150,segmentAccept=()=>true,edgeCost=null,allStarts=false,compareByTotalDistance=false,maxTargetSnapDistance=Infinity,interactionRadius=Infinity,targetEndTrace=null}={}) {
   const weightOf = typeof edgeCost === 'function' ? edgeCost : (_edge, dist) => dist;
   const hasCustomStartAccept = typeof startAccept === 'function';
   const acceptStart = hasCustomStartAccept ? startAccept : () => true;
@@ -284,9 +284,13 @@ function* routeSearch(graph, startPosition, targetPosition,{maxStartVertical=.9,
     let bestFallbackRoute = null;
     let bestFallbackTarget = null;
     let bestBlockedLeg = null;
+    let rejectedEndGapCount = 0;
+    let rejectedEndTraceCount = 0;
+    const effectiveInteractionLimit = Number.isFinite(interactionRadius) ? Math.max(interactionRadius, 0.25) : Infinity;
     const consider = (target, route) => {
       const endGap = target.horizontalDistance;
       if (Number.isFinite(maxTargetSnapDistance) && endGap > maxTargetSnapDistance) {
+        rejectedEndGapCount++;
         if (isBetterCandidate(target, route, bestFallbackTarget, bestFallbackRoute)) {
           bestFallbackRoute = route; bestFallbackTarget = target; bestBlockedLeg = null;
         }
@@ -295,12 +299,27 @@ function* routeSearch(graph, startPosition, targetPosition,{maxStartVertical=.9,
       if (endTraceCache && endGap > 0.25) {
         const endPoint = pointOf(target.point);
         const finalLeg = checkEndTrace(endPoint);
-        if (!finalLeg?.allowed) {
+        const reachedPoint = finalLeg?.last && Number.isFinite(finalLeg.last.x) && Number.isFinite(finalLeg.last.z)
+          ? finalLeg.last
+          : endPoint;
+        const reachedGap = horizontalDistance(reachedPoint, targetPosition);
+        if (!finalLeg?.allowed || (Number.isFinite(effectiveInteractionLimit) && reachedGap > effectiveInteractionLimit)) {
+          rejectedEndTraceCount++;
           if (isBetterCandidate(target, route, bestFallbackTarget, bestFallbackRoute)) {
-            bestFallbackRoute = route; bestFallbackTarget = target; bestBlockedLeg = finalLeg ?? { allowed: false };
+            bestFallbackRoute = route;
+            bestFallbackTarget = target;
+            bestBlockedLeg = finalLeg?.allowed
+              ? { allowed: false, reason: 'target-outside-interaction-range', last: reachedPoint }
+              : (finalLeg ?? { allowed: false, reason: 'target-final-leg-blocked' });
           }
           return;
         }
+      } else if (!endTraceCache && Number.isFinite(effectiveInteractionLimit) && endGap > effectiveInteractionLimit) {
+        rejectedEndGapCount++;
+        if (isBetterCandidate(target, route, bestFallbackTarget, bestFallbackRoute)) {
+          bestFallbackRoute = route; bestFallbackTarget = target; bestBlockedLeg = null;
+        }
+        return;
       }
       if (isBetterCandidate(target, route, bestTarget, bestRoute)) {
         bestRoute = route; bestTarget = target;
@@ -358,7 +377,7 @@ function* routeSearch(graph, startPosition, targetPosition,{maxStartVertical=.9,
         consider(target, { departure, distance: total, points, segments, startNodeId: rootId, targetNodeId: option.id });
       }
     }
-    return { bestRoute, bestTarget, bestFallbackRoute, bestFallbackTarget, bestBlockedLeg, distances, starts, approachCost };
+    return { bestRoute, bestTarget, bestFallbackRoute, bestFallbackTarget, bestBlockedLeg, rejectedEndGapCount, rejectedEndTraceCount, distances, starts, approachCost };
   }
 
   let outcome = yield* searchFromStarts(allStarts ? qualifiedStarts : [qualifiedStarts[0]], allStarts);
@@ -388,7 +407,7 @@ function* routeSearch(graph, startPosition, targetPosition,{maxStartVertical=.9,
       nearestPointDisabled: zeroProgress,
     };
   };
-  const { bestRoute, bestTarget, bestFallbackRoute, bestFallbackTarget, bestBlockedLeg, distances, starts, approachCost } = outcome;
+  const { bestRoute, bestTarget, bestFallbackRoute, bestFallbackTarget, bestBlockedLeg, rejectedEndGapCount, rejectedEndTraceCount, distances, starts, approachCost } = outcome;
   if (!bestRoute) {
     if (bestFallbackRoute) {
       const endPoint = pointOf(bestFallbackTarget.point);
@@ -402,21 +421,39 @@ function* routeSearch(graph, startPosition, targetPosition,{maxStartVertical=.9,
         return empty(bestBlockedLeg.reason ?? 'target-final-leg-blocked', {
           ...endpointMeta(bestFallbackTarget, bestFallbackRoute.departure),
           lastReachablePoint: lastPt,
+          alternativePoint: lastPt,
           lastReachableDistance: rem,
           ...progressMeta(lastPt, rem),
           partialPoints: bestFallbackRoute.points,
           partialDistance: routeDist,
           exactTargetReached: false,
+          routeDiagnostics: {
+            startCandidates: withinStartDistance.length,
+            qualifiedStarts: qualifiedStarts.length,
+            targetCandidates: nearbyTarget.length,
+            qualifiedTargets: targets.length,
+            rejectedEndGapCount,
+            rejectedEndTraceCount,
+          },
         });
       }
       return empty('target-off-road-unreachable', {
         ...endpointMeta(bestFallbackTarget, bestFallbackRoute.departure),
         lastReachablePoint: endPoint,
+        alternativePoint: endPoint,
         lastReachableDistance: endGap,
         ...progressMeta(endPoint, endGap),
         partialPoints: bestFallbackRoute.points,
         partialDistance: routeDist,
         exactTargetReached: false,
+        routeDiagnostics: {
+          startCandidates: withinStartDistance.length,
+          qualifiedStarts: qualifiedStarts.length,
+          targetCandidates: nearbyTarget.length,
+          qualifiedTargets: targets.length,
+          rejectedEndGapCount,
+          rejectedEndTraceCount,
+        },
       });
     }
     let closestPoint = pointOf(start.point);
@@ -456,6 +493,7 @@ function* routeSearch(graph, startPosition, targetPosition,{maxStartVertical=.9,
     return empty('disconnected-road-network', {
       ...endpointMeta(targets[0]),
       lastReachablePoint: closestPoint,
+      alternativePoint: closestPoint,
       lastReachableDistance: closestDist,
       ...progressMeta(closestPoint, closestDist),
     });
@@ -475,6 +513,8 @@ function* routeSearch(graph, startPosition, targetPosition,{maxStartVertical=.9,
       qualifiedStarts: qualifiedStarts.length,
       targetCandidates: nearbyTarget.length,
       qualifiedTargets: targets.length,
+      rejectedEndGapCount,
+      rejectedEndTraceCount,
       compareByTotalDistance: Boolean(compareByTotalDistance),
       startEdgeNetwork: bestRoute.departure.edge.network ?? null,
       targetEdgeNetwork: bestTarget.edge.network ?? null,
@@ -490,4 +530,113 @@ export function findRoute(graph,start,target,options){
 export async function findRouteAsync(graph,start,target,{checkpoint,...options}={}){
   const work=routeSearch(graph,start,target,options);let step;
   do{if(checkpoint)await checkpoint();step=work.next();}while(!step.done);return step.value;
+}
+
+/**
+ * Evaluate multiple real entrance candidates for a destination and return the
+ * shortest physically reachable route whose endpoint actually enters the
+ * interaction range. Never disguises a distant nearest point as direct arrival.
+ */
+export function findMultiCandidateRoute(graph, start, candidates, options = {}) {
+  const list = Array.isArray(candidates) ? candidates.filter((c) => c && Number.isFinite(Number(c.x)) && Number.isFinite(Number(c.z))) : [];
+  if (!list.length) {
+    return { points: [], distance: 0, reachable: false, reason: 'no-target-candidates', lastReachablePoint: null, alternativePoint: null, candidateAttempts: [] };
+  }
+  let bestReachable = null;
+  let bestFallback = null;
+  const attempts = [];
+  for (let i = 0; i < list.length; i++) {
+    const cand = list[i];
+    const perOptions = typeof options === 'function' ? options(cand, i) : options;
+    const res = findRoute(graph, start, cand, perOptions);
+    attempts.push({
+      index: i,
+      candidateId: cand.id ?? cand.kind ?? `candidate-${i}`,
+      reachable: Boolean(res.reachable),
+      reason: res.reason ?? null,
+      distance: Number.isFinite(res.distance) ? res.distance : null,
+      targetSnapDistance: res.targetSnapDistance ?? null,
+      lastReachableDistance: res.lastReachableDistance ?? null,
+    });
+    if (res.reachable) {
+      const score = (res.distance ?? Infinity) + (res.targetSnapDistance ?? 0);
+      if (!bestReachable || score < bestReachable.score) {
+        bestReachable = { score, candidate: cand, route: res };
+      }
+    } else if (res.lastReachablePoint) {
+      const rem = Number.isFinite(res.lastReachableDistance) ? res.lastReachableDistance : Infinity;
+      if (!bestFallback || rem < bestFallback.rem) {
+        bestFallback = { rem, candidate: cand, route: res };
+      }
+    }
+  }
+  if (bestReachable) {
+    return {
+      ...bestReachable.route,
+      selectedCandidate: bestReachable.candidate,
+      candidateAttempts: attempts,
+    };
+  }
+  const fallback = bestFallback?.route ?? {
+    points: [], distance: 0, reachable: false, reason: attempts[0]?.reason ?? 'disconnected-road-network',
+    lastReachablePoint: null, lastReachableDistance: null,
+  };
+  return {
+    ...fallback,
+    reachable: false,
+    alternativePoint: fallback.alternativePoint ?? fallback.lastReachablePoint ?? null,
+    candidateAttempts: attempts,
+  };
+}
+
+export async function findMultiCandidateRouteAsync(graph, start, candidates, options = {}) {
+  const list = Array.isArray(candidates) ? candidates.filter((c) => c && Number.isFinite(Number(c.x)) && Number.isFinite(Number(c.z))) : [];
+  if (!list.length) {
+    return { points: [], distance: 0, reachable: false, reason: 'no-target-candidates', lastReachablePoint: null, alternativePoint: null, candidateAttempts: [] };
+  }
+  let bestReachable = null;
+  let bestFallback = null;
+  const attempts = [];
+  for (let i = 0; i < list.length; i++) {
+    const cand = list[i];
+    const perOptions = typeof options === 'function' ? options(cand, i) : options;
+    const res = await findRouteAsync(graph, start, cand, perOptions);
+    attempts.push({
+      index: i,
+      candidateId: cand.id ?? cand.kind ?? `candidate-${i}`,
+      reachable: Boolean(res.reachable),
+      reason: res.reason ?? null,
+      distance: Number.isFinite(res.distance) ? res.distance : null,
+      targetSnapDistance: res.targetSnapDistance ?? null,
+      lastReachableDistance: res.lastReachableDistance ?? null,
+    });
+    if (res.reachable) {
+      const score = (res.distance ?? Infinity) + (res.targetSnapDistance ?? 0);
+      if (!bestReachable || score < bestReachable.score) {
+        bestReachable = { score, candidate: cand, route: res };
+      }
+    } else if (res.lastReachablePoint) {
+      const rem = Number.isFinite(res.lastReachableDistance) ? res.lastReachableDistance : Infinity;
+      if (!bestFallback || rem < bestFallback.rem) {
+        bestFallback = { rem, candidate: cand, route: res };
+      }
+    }
+  }
+  if (bestReachable) {
+    return {
+      ...bestReachable.route,
+      selectedCandidate: bestReachable.candidate,
+      candidateAttempts: attempts,
+    };
+  }
+  const fallback = bestFallback?.route ?? {
+    points: [], distance: 0, reachable: false, reason: attempts[0]?.reason ?? 'disconnected-road-network',
+    lastReachablePoint: null, lastReachableDistance: null,
+  };
+  return {
+    ...fallback,
+    reachable: false,
+    alternativePoint: fallback.alternativePoint ?? fallback.lastReachablePoint ?? null,
+    candidateAttempts: attempts,
+  };
 }

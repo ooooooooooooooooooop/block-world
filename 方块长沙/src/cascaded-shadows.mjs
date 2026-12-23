@@ -16,7 +16,7 @@ function shadowShader(count, splits) {
     if (cityShadowDepth >= ${lower} && cityShadowDepth < ${splits[index + 1]}.0) {
       DirectionalLightShadow cityCascade = directionalLightShadows[${index}];
       float citySample = getShadow(directionalShadowMap[${index}], cityCascade.shadowMapSize,
-        cityCascade.shadowIntensity, cityCascade.shadowBias, abs(cityCascade.shadowRadius),
+        cityCascade.shadowIntensity, cityCascade.shadowBias * citySlopeScale, abs(cityCascade.shadowRadius),
         vDirectionalShadowCoord[${index}]);
       cityShadow = mix(cityShadow, citySample, ${blend});
     }`;
@@ -48,6 +48,9 @@ function installCascadeShader() {
       if (directLight.visible && receiveShadow) {
         float cityShadow = 1.0;
         float cityShadowDepth = vViewPosition.z;
+        float cityNdotL = clamp(dot(geometryNormal, directLight.direction), 0.0, 1.0);
+        float citySlope = 1.0 - cityNdotL;
+        float citySlopeScale = 1.0 + 1.15 * citySlope * citySlope;
         bool cityRainShadow = directionalLightShadows[0].shadowIntensity == 0.0;
         #if NUM_DIR_LIGHT_SHADOWS == 2
         ${shadowShader(2, CASCADE_SPLITS.medium)}
@@ -77,24 +80,26 @@ export function computeCascadeShadowBias(extent, mapSize, sunElevation, isNear =
   const safeMap = Math.max(256, Number.isFinite(mapSize) ? mapSize : 1024);
   const safeExtent = Math.max(16, Number.isFinite(extent) ? extent : 80);
   const texel = (2 * safeExtent) / safeMap;
+  const depthRange = 2 * safeExtent + CASTER_REACH + 2.5;
+  const texelDepth = texel / depthRange;
   const elevation = THREE.MathUtils.clamp(Number.isFinite(sunElevation) ? sunElevation : 0.5, 0.12, 1);
   const grazing = 1 - elevation;
   const level = isNear ? 0 : Math.max(1, Number.isFinite(cascadeIndex) ? Math.floor(cascadeIndex) : 1);
   if (level === 0) {
     return {
-      normalBias: THREE.MathUtils.clamp(texel * (1.55 + 0.85 * grazing), 0.125, 0.38),
-      bias: -(0.00032 + 0.00038 * grazing),
+      normalBias: THREE.MathUtils.clamp(texel * (1.65 + 1.25 * grazing), 0.135, 0.40),
+      bias: -THREE.MathUtils.clamp(texelDepth * (4.2 + 4.8 * grazing) + 0.00012 * grazing, 0.00045, 0.0018),
     };
   }
   if (level === 1) {
     return {
-      normalBias: THREE.MathUtils.clamp(texel * (1.35 + 0.70 * grazing), 0.18, 0.78),
-      bias: -(0.00048 + 0.00036 * grazing),
+      normalBias: THREE.MathUtils.clamp(texel * (1.45 + 0.85 * grazing), 0.22, 0.78),
+      bias: -THREE.MathUtils.clamp(texelDepth * (3.6 + 3.8 * grazing) + 0.00016 * grazing, 0.00068, 0.0026),
     };
   }
   return {
-    normalBias: THREE.MathUtils.clamp(texel * (1.20 + 0.55 * grazing), 0.28, 1.35),
-    bias: -(0.00060 + 0.00042 * grazing),
+    normalBias: THREE.MathUtils.clamp(texel * (1.28 + 0.65 * grazing), 0.34, 1.35),
+    bias: -THREE.MathUtils.clamp(texelDepth * (3.2 + 3.4 * grazing) + 0.00020 * grazing, 0.00090, 0.0036),
   };
 }
 
@@ -108,8 +113,8 @@ export function createCascadedShadows(scene, sun) {
   });
   for (const light of [sun, ...far.map(cascade => cascade.light)]) {
     light.shadow.autoUpdate = false;
-    light.shadow.bias = -.00035;
-    light.shadow.normalBias = .12;
+    light.shadow.bias = -.00050;
+    light.shadow.normalBias = .14;
   }
 
   const eye = new THREE.Vector3(), origin = new THREE.Vector3(), lastOrigin = new THREE.Vector3();
@@ -204,7 +209,7 @@ export function createCascadedShadows(scene, sun) {
     place(sun, nearAnchor, nearBasis, Math.max(80, extentAt(splits[1] ?? 0, nearMove + 4)), 0);
   }
 
-  function syncFar(pageVersion, { maxUpdatesPerFrame = 1 } = {}) {
+  function syncFar(pageVersion, { maxUpdatesPerFrame = far.length } = {}) {
     if (mode === 'muted') return false;
     const rebased = !lastOrigin.equals(origin);
     if (rebased) shift.makeTranslation(origin.x - lastOrigin.x, 0, origin.z - lastOrigin.z);

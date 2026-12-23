@@ -759,6 +759,8 @@ export function createSeasonalEcology({
   // Particle meshes (one InstancedMesh per distinct voxel leaf/floret geometry)
   const leafMaterial = new THREE.MeshLambertMaterial({
     color: 0xffffff,
+    emissive: 0x384434,
+    emissiveIntensity: 0.35,
     side: THREE.DoubleSide,
     transparent: false,
   });
@@ -1041,102 +1043,128 @@ export function createSeasonalEcology({
     const windX = finiteOr(Array.isArray(windRaw) ? windRaw[0] : windRaw?.x, 0.4);
     const windZ = finiteOr(Array.isArray(windRaw) ? windRaw[1] : windRaw?.z, 0.15);
 
+    const hasHour = Number.isFinite(safeCtx.hour);
+    const hourVal = hasHour ? ((safeCtx.hour % 24) + 24) % 24 : 12;
+    const isNightOrDark = (hasHour && (hourVal < 6.0 || hourVal >= 19.0))
+      || (Number.isFinite(safeCtx.sunIntensity) && safeCtx.sunIntensity <= 0.12);
+
     // 1. Spawn & update falling leaves/petals
     const motionScale = isReducedMotion ? 0.35 : 1.0;
     const maxParticles = Math.max(8, Math.round(cfg.maxParticles * motionScale));
-    let totalAlive = 0;
-    for (const species of SPECIES_LIST) {
-      const aliveArr = pools[species].alive;
-      for (let i = 0; i < MAX_POOL_PER_SPECIES; i++) totalAlive += aliveArr[i];
-    }
+    if (isNightOrDark) {
+      for (const species of SPECIES_LIST) {
+        const pool = pools[species];
+        const mesh = leafMeshes[species];
+        pool.activeCount = 0;
+        mesh.count = 0;
+        mesh.visible = false;
+      }
+      lastActiveParticles = 0;
+      lastGroundedParticles = 0;
+      lastPhenology = pheno;
+    } else {
+      let totalAlive = 0;
+      for (const species of SPECIES_LIST) {
+        const aliveArr = pools[species].alive;
+        for (let i = 0; i < MAX_POOL_PER_SPECIES; i++) totalAlive += aliveArr[i];
+      }
 
-    const spawnRate = pheno.fallRate * (maxParticles / 6.0);
-    spawnAccum += spawnRate * stepDt;
-    let toSpawn = Math.min(8, Math.floor(spawnAccum));
-    spawnAccum -= toSpawn;
+      const spawnRate = pheno.fallRate * (maxParticles / 6.0);
+      spawnAccum += spawnRate * stepDt;
+      let toSpawn = Math.min(8, Math.floor(spawnAccum));
+      spawnAccum -= toSpawn;
 
-    while (toSpawn-- > 0 && totalAlive < maxParticles) {
-      const sp = pickSpeciesForPhenology(pheno);
-      const tint = pheno.foliageTint[sp] ?? pheno.foliageTint.camphor;
-      if (spawnParticle(sp, camPos, tint)) totalAlive++;
-    }
+      while (toSpawn-- > 0 && totalAlive < maxParticles) {
+        const sp = pickSpeciesForPhenology(pheno);
+        const tint = pheno.foliageTint[sp] ?? pheno.foliageTint.camphor;
+        if (spawnParticle(sp, camPos, tint)) totalAlive++;
+      }
 
-    // Landing height: ctx.groundAt(x,z) (preferred) -> ctx.groundY ->
-    // camera eye height minus 1.65 m (roughly chest/ground offset). Never an
-    // absolute 0.03, which sank leaves through elevated old-town terrain.
-    const groundAtFn = typeof safeCtx.groundAt === 'function' ? safeCtx.groundAt : null;
-    const groundYFallback = Number.isFinite(safeCtx.groundY) ? safeCtx.groundY : camY - 1.65;
-    const rainWet = safeCtx.weather === 'rain';
-    const retentionNow = groundRetentionSeconds(pheno.fallRate);
-    let renderedTotal = 0;
-    let groundedTotal = 0;
-    for (const species of SPECIES_LIST) {
-      const pool = pools[species];
-      const mesh = leafMeshes[species];
-      const spParams = SPECIES_PARAMS[species];
-      let visibleCount = 0;
+      // Landing height: ctx.groundAt(x,z) (preferred) -> ctx.groundY ->
+      // camera eye height minus 1.65 m (roughly chest/ground offset). Never an
+      // absolute 0.03, which sank leaves through elevated old-town terrain.
+      const groundAtFn = typeof safeCtx.groundAt === 'function' ? safeCtx.groundAt : null;
+      const groundYFallback = Number.isFinite(safeCtx.groundY) ? safeCtx.groundY : camY - 1.65;
+      const rainWet = safeCtx.weather === 'rain';
+      const retentionNow = groundRetentionSeconds(pheno.fallRate);
+      let renderedTotal = 0;
+      let groundedTotal = 0;
+      for (const species of SPECIES_LIST) {
+        const pool = pools[species];
+        const mesh = leafMeshes[species];
+        mesh.visible = true;
+        const spParams = SPECIES_PARAMS[species];
+        let visibleCount = 0;
 
-      for (let i = 0; i < MAX_POOL_PER_SPECIES; i++) {
-        if (!pool.alive[i]) continue;
+        for (let i = 0; i < MAX_POOL_PER_SPECIES; i++) {
+          if (!pool.alive[i]) continue;
 
-        if (!pool.grounded[i]) {
-          const flutter = Math.sin(simTime * spParams.flutterFreq + pool.phase[i]) * spParams.flutterAmp * motionScale;
-          pool.x[i] += (pool.vx[i] + windX + flutter) * stepDt;
-          pool.y[i] += pool.vy[i] * stepDt;
-          pool.z[i] += (pool.vz[i] + windZ + flutter * 0.5) * stepDt;
-          pool.rx[i] += pool.srx[i] * motionScale * stepDt;
-          pool.ry[i] += pool.sry[i] * motionScale * stepDt;
-          pool.rz[i] += pool.srz[i] * motionScale * stepDt;
+          if (!pool.grounded[i]) {
+            const flutter = Math.sin(simTime * spParams.flutterFreq + pool.phase[i]) * spParams.flutterAmp * motionScale;
+            pool.x[i] += (pool.vx[i] + windX + flutter) * stepDt;
+            pool.y[i] += pool.vy[i] * stepDt;
+            pool.z[i] += (pool.vz[i] + windZ + flutter * 0.5) * stepDt;
+            pool.rx[i] += pool.srx[i] * motionScale * stepDt;
+            pool.ry[i] += pool.sry[i] * motionScale * stepDt;
+            pool.rz[i] += pool.srz[i] * motionScale * stepDt;
 
-          const groundHere = resolveGroundY(pool.x[i], pool.z[i], groundAtFn, groundYFallback);
-          if (pool.y[i] <= groundHere) {
-            pool.y[i] = groundHere;
-            pool.grounded[i] = 1;
-            pool.rx[i] = 0;
-            pool.rz[i] = 0;
-            // Lying flat: keep only a deterministic y-axis yaw per landing.
-            pool.ry[i] = (pool.phase[i] * 1.6180339887 + i * 0.7548776662) % (Math.PI * 2);
-            pool.groundLife[i] = retentionNow;
+            const groundHere = resolveGroundY(pool.x[i], pool.z[i], groundAtFn, groundYFallback);
+            if (pool.y[i] <= groundHere) {
+              pool.y[i] = groundHere;
+              pool.grounded[i] = 1;
+              pool.rx[i] = 0;
+              pool.rz[i] = 0;
+              // Lying flat: keep only a deterministic y-axis yaw per landing.
+              pool.ry[i] = (pool.phase[i] * 1.6180339887 + i * 0.7548776662) % (Math.PI * 2);
+              pool.groundLife[i] = retentionNow;
+            }
+          } else {
+            pool.groundAge[i] += stepDt;
+            const life = pool.groundLife[i] > 0 ? pool.groundLife[i] : retentionNow;
+            if (pool.groundAge[i] >= life) {
+              pool.alive[i] = 0;
+              continue;
+            }
           }
-        } else {
-          pool.groundAge[i] += stepDt;
-          const life = pool.groundLife[i] > 0 ? pool.groundLife[i] : retentionNow;
-          if (pool.groundAge[i] >= life) {
+
+          if (renderedTotal >= maxParticles) {
             pool.alive[i] = 0;
             continue;
           }
+
+          const camDist = Math.hypot(pool.x[i] - camX, pool.y[i] - camY, pool.z[i] - camZ);
+          if (!pool.grounded[i] && camDist < 4.0) continue;
+          if (pool.grounded[i] && camDist < 1.2) continue;
+          const nearFade = !pool.grounded[i] && camDist < 8.0 ? smoothstep01((camDist - 4.0) / 4.0) : 1.0;
+          const maxScaleForAngle = (camDist * 0.011) / 0.17;
+
+          const life = pool.groundLife[i] > 0 ? pool.groundLife[i] : retentionNow;
+          const fade = pool.grounded[i] ? groundLeafFade(pool.groundAge[i], life) : 1.0;
+          const sc = Math.min(pool.scale[i] * fade * nearFade, maxScaleForAngle);
+          if (sc <= 1e-4) continue;
+          _pos.set(pool.x[i], pool.y[i], pool.z[i]);
+          _euler.set(pool.rx[i], pool.ry[i], pool.rz[i]);
+          _quat.setFromEuler(_euler);
+          _scale.set(sc, sc, sc);
+          _mat4.compose(_pos, _quat, _scale);
+          mesh.setMatrixAt(visibleCount, _mat4);
+          _color.setHex(pool.colorHex[i]);
+          if (rainWet && pool.grounded[i]) _color.multiplyScalar(0.78);
+          mesh.setColorAt(visibleCount, _color);
+          if (pool.grounded[i]) groundedTotal++;
+          visibleCount++;
+          renderedTotal++;
         }
 
-        if (renderedTotal >= maxParticles) {
-          pool.alive[i] = 0;
-          continue;
-        }
-
-        const life = pool.groundLife[i] > 0 ? pool.groundLife[i] : retentionNow;
-        const fade = pool.grounded[i] ? groundLeafFade(pool.groundAge[i], life) : 1.0;
-        const sc = pool.scale[i] * fade;
-        _pos.set(pool.x[i], pool.y[i], pool.z[i]);
-        _euler.set(pool.rx[i], pool.ry[i], pool.rz[i]);
-        _quat.setFromEuler(_euler);
-        _scale.set(sc, sc, sc);
-        _mat4.compose(_pos, _quat, _scale);
-        mesh.setMatrixAt(visibleCount, _mat4);
-        _color.setHex(pool.colorHex[i]);
-        if (rainWet && pool.grounded[i]) _color.multiplyScalar(0.78);
-        mesh.setColorAt(visibleCount, _color);
-        if (pool.grounded[i]) groundedTotal++;
-        visibleCount++;
-        renderedTotal++;
+        pool.activeCount = visibleCount;
+        mesh.count = visibleCount;
+        mesh.instanceMatrix.needsUpdate = true;
+        if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
       }
-
-      pool.activeCount = visibleCount;
-      mesh.count = visibleCount;
-      mesh.instanceMatrix.needsUpdate = true;
-      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      lastActiveParticles = renderedTotal;
+      lastGroundedParticles = groundedTotal;
+      lastPhenology = pheno;
     }
-    lastActiveParticles = renderedTotal;
-    lastGroundedParticles = groundedTotal;
-    lastPhenology = pheno;
 
     // 2. Distant horizon thunderstorm cell
     const stormSeed = safeCtx.stormSeed !== undefined ? safeCtx.stormSeed : defaultStormSeed;
