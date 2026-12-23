@@ -779,8 +779,32 @@ function checkBuildHardlinks(rootDir, buildHardlinkMode) {
   return findings;
 }
 
+const STANDALONE_GATE_SCRIPT_REGEX = /^r(1[6-9]|[2-9]\d|\d{3,})-fast-gate\.py$/i;
+
+function checkStandaloneGateScripts(rootDir) {
+  const findings = [];
+  const scriptsDir = path.join(rootDir, "scripts");
+  if (!fs.existsSync(scriptsDir)) return findings;
+
+  const entries = fs.readdirSync(scriptsDir, { withFileTypes: true });
+  entries.sort((a, b) => a.name.localeCompare(b.name));
+  for (const entry of entries) {
+    if (!entry.isFile()) continue;
+    if (STANDALONE_GATE_SCRIPT_REGEX.test(entry.name)) {
+      findings.push({
+        rule: "A7-standalone-gate-script",
+        severity: "error",
+        file: `scripts/${entry.name}`,
+        line: 1,
+        message: `禁止新增独立门禁脚本 \`scripts/${entry.name}\`，请改用 \`scripts/gates/<profile>.py\` + \`scripts/fast-gate.py\``,
+      });
+    }
+  }
+  return findings;
+}
+
 /**
- * Runs all static architecture guard rules (A1-A6) against `rootDir`.
+ * Runs all static architecture guard rules (A1-A7) against `rootDir`.
  *
  * @param {object} [options]
  * @param {string} [options.rootDir] Project directory containing `src/`, `server/`, and `scripts/` (defaults to `方块长沙/`).
@@ -1031,6 +1055,12 @@ export function runArchitectureGuard({
     } else {
       warnings.push(finding);
     }
+  }
+
+  // Rule A7: Ban new standalone r16+-fast-gate.py scripts
+  const standaloneGateFindings = checkStandaloneGateScripts(resolvedRoot);
+  for (const finding of standaloneGateFindings) {
+    violations.push(finding);
   }
 
   const rootLegacyFiles = srcFiles.length - layeredFileCount;

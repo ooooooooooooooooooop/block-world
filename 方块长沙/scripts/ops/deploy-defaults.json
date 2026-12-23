@@ -1,0 +1,16 @@
+{
+  "sshUser": "ubuntu",
+  "sshHost": "129.146.35.57",
+  "defaultKeyName": "oci_phoenix_ed25519",
+  "fallbackKeyName": "oracle_phoenix",
+  "webRoot": "/var/www/block-world",
+  "appRoot": "/opt/block-world",
+  "baseUrl": "https://play.wurank.top",
+  "services": [
+    "block-world-account.service",
+    "block-world-city.service"
+  ],
+  "preserveFiles": [
+    "privacy.html"
+  ]
+}

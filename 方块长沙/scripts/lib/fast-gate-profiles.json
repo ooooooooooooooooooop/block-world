@@ -1,0 +1,66 @@
+{
+  "schema_version": 1,
+  "profiles": {
+    "r15": {
+      "description": "Historical R15 fast-gate profile (16 required stages, diagnostic audit)",
+      "required_stages": [
+        "dist_integrity",
+        "route_json_integrity",
+        "welcome_first_click",
+        "first_reveal_frame",
+        "gpu_d3d11",
+        "night_perf",
+        "desktop_point_lights",
+        "mobile_map_and_search",
+        "mobile_back_real",
+        "mobile_point_lights",
+        "first_delivery_closure",
+        "ebike_ride_forward",
+        "hospital_indoor_service",
+        "tea_shop_and_bag",
+        "zero_runtime_errors",
+        "dist_recheck"
+      ],
+      "required_dist_files": [
+        "index.html",
+        "styles.css",
+        "build-info.json"
+      ],
+      "rules": {
+        "require_hardware_gpu": true,
+        "require_zero_runtime_errors": true,
+        "max_point_lights": 0,
+        "forbid_partial_run": true,
+        "require_top_level_digests": true,
+        "require_stage_digest_match": true
+      }
+    },
+    "r16": {
+      "description": "R16 fast-gate base profile (required stages template for shared runner)",
+      "required_stages": [
+        "dist_integrity",
+        "route_json_integrity",
+        "welcome_first_click",
+        "first_reveal_frame",
+        "gpu_d3d11",
+        "desktop_point_lights",
+        "mobile_point_lights",
+        "zero_runtime_errors",
+        "dist_recheck"
+      ],
+      "required_dist_files": [
+        "index.html",
+        "styles.css",
+        "build-info.json"
+      ],
+      "rules": {
+        "require_hardware_gpu": true,
+        "require_zero_runtime_errors": true,
+        "max_point_lights": 0,
+        "forbid_partial_run": true,
+        "require_top_level_digests": true,
+        "require_stage_digest_match": true
+      }
+    }
+  }
+}
