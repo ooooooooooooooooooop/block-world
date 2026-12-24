@@ -322,6 +322,19 @@ def probe_welcome_first_click(context):
     return {**legacy._load_r15_helpers(context).evaluate_welcome_first_click(sample), "sample": sample}
 
 
+def _locate_starter_pickup(page):
+    # A far offer only starts asynchronous navigation. Confirm the actual
+    # pickup route before leaving the phone, including on the return trip.
+    _press(page, '.delivery-offer-card[data-delivery-route="wuyi-walk-starter"][data-delivery-pickup="far"]')
+    page.wait_for_function("""() => {
+      const s = window.__game.world.getTravelState();
+      return s.targetId === 'delivery:wuyi-walk-starter:pickup' && s.remainingMeters > 0;
+    }""", timeout=15000)
+    if page.locator("#phone-close-button").is_visible():
+        _press(page, "#phone-close-button")
+    _wait_for(page.locator("#smartphone-shell"), state="hidden", timeout=6000)
+
+
 def _delivery(page, evidence=None, *, expected_initial=0):
     start = time.monotonic()
     initial = _read_wallet_balance(page)
@@ -329,9 +342,7 @@ def _delivery(page, evidence=None, *, expected_initial=0):
     _press(page, '[data-phone-app="delivery"]')
     card = page.locator('.delivery-offer-card[data-delivery-route="wuyi-walk-starter"]').first
     reward = _amount(card.locator(".delivery-offer-reward").inner_text())
-    _press(page, '.delivery-offer-card[data-delivery-route="wuyi-walk-starter"]')
-    if page.locator("#phone-close-button").is_visible():
-        _press(page, "#phone-close-button")
+    _locate_starter_pickup(page)
     started = False
     run = None
     arrival = None
@@ -362,15 +373,13 @@ def _delivery(page, evidence=None, *, expected_initial=0):
             if snap["targetId"] == evidence.actions[0]["targetId"]:
                 arrival = {k:snap[k] for k in ("routeVersion","targetId","remainingMeters","arrived")}
         started |= snap["autoWalk"] is True
-        # The locate action already accepts and settles the run automatically.
-        # Reopening the phone at arrival races the transition and pauses walking.
+        # Pickup requires explicit acceptance. Active runs can auto-settle.
         if snap["autoWalk"] or not snap["targetId"]:
             idle_since = None
         elif idle_since is None:
             idle_since = time.monotonic()
         elif time.monotonic() - idle_since >= 1:
-            # A paused route may have cancelled automatic acceptance. Only act
-            # after the same stage remains stationary across multiple frames.
+            # Only act after the route remains stationary across multiple frames.
             if (not run and snap["arrived"]) or (run and snap["deliveryStage"] == "ready"):
                 # A delayed generic interact can enter the adjacent hospital
                 # after auto-settlement. Bind the fallback to this delivery.
@@ -1192,9 +1201,7 @@ def _tea(e, funded):
         # before accepting anything so the second timed run starts on foot.
         _press(p, "#phone-toggle")
         _press(p, '[data-phone-app="delivery"]')
-        _press(p, '.delivery-offer-card[data-delivery-route="wuyi-walk-starter"][data-delivery-pickup="far"]')
-        if p.locator("#phone-close-button").is_visible():
-            _press(p, "#phone-close-button")
+        _locate_starter_pickup(p)
         p.wait_for_function("""() => {
           const s=window.__game.world.getTravelState();
           return s.targetId==='delivery:wuyi-walk-starter:pickup' &&

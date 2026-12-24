@@ -6,6 +6,43 @@ function python(...args) {
   return spawnSync('python', ['-B', '-X', 'utf8', ...args], {encoding:'utf8', timeout:150000});
 }
 
+test('only a direct Windows console host without children is exempt from orphan cleanup', () => {
+  const r = python('-c', String.raw`
+import os, psutil, runpy, sys
+from unittest.mock import Mock, patch
+check = runpy.run_path("scripts/fast-gate.py")["_check_children"]
+for platform, name, direct, nested, denied, exempt in [
+    ("win32", "ConHost.EXE", True, False, False, True),
+    ("win32", "conhost.exe", True, True, False, False),
+    ("win32", "conhost.exe", False, False, False, False),
+    ("win32", "conhost.exe", True, False, True, False),
+    ("linux", "conhost.exe", True, False, False, False),
+    *(("win32", n, True, False, False, False) for n in ("msedge.exe","node.exe","python.exe","cmd.exe"))
+]:
+    child, grandchild = Mock(), Mock()
+    child.ppid.return_value = os.getpid() if direct else -1
+    child.name.return_value = name
+    child.children.return_value = [grandchild] if nested else []
+    if denied:
+        child.children.side_effect = psutil.AccessDenied()
+    grandchild.name.return_value = "node.exe"
+    tree = [child] + child.children.return_value
+    def wait(group, timeout):
+        return ([], group) if timeout == 2 else (group, [])
+    with patch.object(sys, "platform", platform), patch.object(psutil, "Process") as proc, patch.object(psutil, "wait_procs", wait):
+        proc.return_value.children.return_value = tree
+        try:
+            check()
+        except RuntimeError as exc:
+            assert not exempt and "orphan process" in str(exc) and "remaining=0" in str(exc), exc
+        else:
+            assert exempt, (platform, name, direct, nested, denied)
+        for process in tree:
+            assert process.kill.call_count == int(not exempt)
+`);
+  assert.equal(r.status, 0, r.stderr);
+});
+
 test('workers are opt-in and cannot promote subsets, custom rules or legacy profiles', () => {
   for (const args of [['--profile','r16'], ['--profile','r17','--only','gpu_d3d11'],
     ['--profile','r17','--profiles','custom.json'], ['--profile','r17','--report','old.json']]) {

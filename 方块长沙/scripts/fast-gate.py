@@ -338,6 +338,16 @@ def _pool_module():
 def _check_children():
     import psutil
     children = psutil.Process().children(recursive=True)
+    if sys.platform == "win32":
+        # A detached console's own host can live until this runner exits.
+        def is_console_host(child):
+            try:
+                return (child.ppid() == os.getpid() and child.name().lower() == "conhost.exe"
+                        and not child.children())
+            except psutil.Error:
+                return False  # Unverified processes still go through wait/cleanup.
+
+        children = [child for child in children if not is_console_host(child)]
     # Browser drivers and their console hosts can exit asynchronously after close.
     _, alive = psutil.wait_procs(children, timeout=2.0)
     if alive:
