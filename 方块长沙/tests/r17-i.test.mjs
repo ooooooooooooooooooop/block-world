@@ -22,6 +22,54 @@ const run=(env,body)=>Function(...Object.keys(env),body)(...Object.values(env));
 const noop=()=>{};
 const walk={mobility:{mode:'walk'}};
 
+test('a traffic stall tries the swept local route before the global watchdog, once per stall',()=>{
+  const world=readFileSync(new URL('../src/world.mjs',import.meta.url),'utf8');
+  const start=world.indexOf('if(autoNoProgressSec>=1.5');
+  const end=world.indexOf('if(autoNoProgressSec>=3.0',start);
+  assert.ok(start>0&&end>start);
+  for(const [elapsed,stage,expected] of [[1,0,false],[1.6,0,true],[1.6,1,false]]){
+    const calls=[];
+    const env={autoNoProgressSec:elapsed,waitingForChunk:false,replanInFlight:false,autoStallStage:stage,
+      blocked:{code:'vehicle-collision'},autoRecoveryAttempts:0,routeIndex:1,autoBypass:null,
+      spatialRevision:4,autoSteering:{plans:0},moveVelocity:null,dt:.05,from:{},actors:[],pointHeight:noop,
+      planLocalRouteRecovery:()=>{calls.push('sweep');return {targetKnotIndex:2,points:[{x:1,z:2}]};}};
+    const command=run(env,world.slice(start,end));
+    assert.deepEqual(calls,expected?['sweep']:[]);
+    if(expected)assert.equal(command.forward,0);
+  }
+});
+
+test('traffic prediction follows the clear side leg while the original knot is queued',()=>{
+  const world=readFileSync(new URL('../src/world.mjs',import.meta.url),'utf8');
+  const probe=world.slice(world.indexOf('const steeringTarget=autoBypass'),world.indexOf('if(oncomingInBrakingCorridor){'));
+  for(const bypass of [null,{points:[{x:0,z:4}]}]){
+    const env={from:{x:0,z:0,y:0},target:{x:6,z:0},autoBypass:bypass,ACTOR_BODY:{radius:.3,height:1.8},
+      nearestRoadSurface:noop,findEntry:noop,traffic:{queryVehicleObstacles:()=>[{x:2,z:0,minY:0,maxY:2,speed:1}]}};
+    const result=run(env,probe+'return {forwardProbe,movingVehicleAhead}');
+    assert.deepEqual(result.forwardProbe,bypass?{x:0,z:2.4}:{x:2.4,z:0});
+    assert.equal(result.movingVehicleAhead,!bypass);
+  }
+});
+
+test('arrival refreshes the street E action before the next throttled HUD tick',()=>{
+  for(const moving of [true,false]){
+    const calls=[];
+    const env={auto:true,world:{getTravelState:()=>({autoWalk:moving})},now:20,lastStreetHud:10,activities:null,
+      syncRouteLocale:()=>calls.push('route'),syncStreetPlay:()=>calls.push('street')};
+    run(env,code('const walkStopped=','friendsPanel?.updateCarpoolControls();')+'}');
+    assert.deepEqual(calls,moving?[]:['route','street']);
+  }
+});
+
+test('a recoverable corner leaves time for the world detour, missing terrain stops input',()=>{
+  for(const reason of ['building-collision','street-furniture','missing-terrain']){
+    const calls=[];
+    run({auto:true,state:{blocked:{code:reason}},world:{setAutoWalk:v=>calls.push(v)},syncRouteLocale:noop},
+      code('if(state.blocked&&auto','hud.setArrivalBanner'));
+    assert.deepEqual(calls,reason==='missing-terrain'?[false]:[]);
+  }
+});
+
 test('Wuyi session uses v2 sidewalk for new orders, retains v1 on reload and rejects distant pickup',async()=>{
   const routeId='wuyi-walk-starter',curb=resolveDeliveryRouteForRun(routeId);
   for(const legacy of [false,true]){

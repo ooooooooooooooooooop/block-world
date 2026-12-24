@@ -725,11 +725,21 @@ class _R17Page(HTMLParser):
             self.entries.append((fields.get("src"), fields["data-app-entry"]))
 
 
+_SEMVER_NUMBER = r"(?:0|[1-9][0-9]*)"
+_SEMVER_PRE = rf"(?:{_SEMVER_NUMBER}|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
+_SEMVER = re.compile(
+    rf"{_SEMVER_NUMBER}\.{_SEMVER_NUMBER}\.{_SEMVER_NUMBER}"
+    rf"(?:-{_SEMVER_PRE}(?:\.{_SEMVER_PRE})*)?"
+    r"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?"
+)
+
+
 def _r17_manifest(dist: Path):
     """Same keys for local files and L's observed browser response bodies."""
     try:
         info = _read_gate_json(dist / "build-info.json")
-        if not isinstance(info, dict) or info.get("version") != "0.5.0" or not _text(info.get("commit")):
+        if (not isinstance(info, dict) or not isinstance(info.get("version"), str)
+                or not _SEMVER.fullmatch(info["version"]) or not _text(info.get("commit"))):
             return {}, {}
         bundled = info.get("bundled", False)
         if type(bundled) is not bool:

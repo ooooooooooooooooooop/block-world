@@ -19,6 +19,42 @@ def rejected(fn):
   assert.equal(result.status, 0, result.stderr || result.stdout);
 }
 
+test('identity samples one visible shortcut, sends real E and rejects a stale shop target',()=>python(`
+for stale in (False,True):
+    tea, hospital=Mock(),Mock()
+    tea.locator.return_value.evaluate.return_value=dict(
+        active=dict(action='tea-menu',targetId='wuyi-tea'),action='tea-menu',
+        target='wuyi-fashion' if stale else 'wuyi-tea',text='E Tea')
+    tea.locator.return_value.get_attribute.return_value='wuyi-tea'
+    hospital.locator.return_value.evaluate.return_value=dict(
+        active=dict(action='venue-enter',targetId='venue:h'),action='venue-enter',target='venue:h',text='E Enter')
+    hospital.evaluate.side_effect=[dict(id='h',portalId='venue:h'),'h']
+    with patch.object(gate,'_ready'), patch.object(gate,'_new_page',return_value=hospital), patch.object(gate,'_walk'), patch.object(gate,'_press'):
+        result=gate.probe_interaction_identity(dict(_r16_session=dict(desktop_page=tea,base_url='local')))
+    assert result['passed'] == (not stale)
+    for page in (tea,hospital):
+        page.keyboard.press.assert_called_once_with('KeyE')
+        page.locator.return_value.evaluate.assert_called_once()
+`));
+
+test('tea walk accepts only arrival and bounds real replan attempts on a persistent obstruction',()=>python(`
+for blocks in (0, 1, 3):
+    p=Mock()
+    waits=[]
+    for version in range(blocks):
+        waits.append(Mock(json_value=Mock(return_value=dict(arrived=False, routeVersion=version))))
+        if version<2: waits.append(True)
+    if blocks<3: waits.append(Mock(json_value=Mock(return_value=dict(arrived=True))))
+    p.wait_for_function.side_effect=waits
+    with patch.object(gate,'_plan'), patch.object(gate,'_press') as press:
+        try: gate._walk(p)
+        except RuntimeError as exc:
+            assert blocks==3 and 'still blocked' in str(exc)
+        else: assert blocks<3
+        assert [c.args[1] for c in press.call_args_list]==['#auto-walk']+['#auto-walk:visible:enabled']*min(2,blocks)
+        assert all(0<c.kwargs['timeout']<=120000 for c in p.wait_for_function.call_args_list)
+`));
+
 test('one parent socket survives borrowed sessions and serves the original dist', () => python(`
 with tempfile.TemporaryDirectory() as d:
     Path(d, 'index.html').write_text('fixture')

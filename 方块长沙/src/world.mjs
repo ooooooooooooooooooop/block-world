@@ -11159,6 +11159,27 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       stallCategory:blocked?.stallCategory??null,
       reason:blocked?.code??null,
     });
+    // The global watchdog re-routes after 3 s. Give a queue escape a chance
+    // first, before replacing its side leg or blacklisting the departure.
+    if(autoNoProgressSec>=1.5&&!waitingForChunk&&!replanInFlight&&autoStallStage===0&&
+       (blocked?.code==='vehicle-collision'||autoVehicleYieldSec>=1||
+        bodyWalk(from,ahead,{checkVehicles:true}).reason==='vehicle-collision')){
+      autoStallStage=1;
+      const recovery=autoRecoveryAttempts<2?planLocalRouteRecovery(from,actors,pointHeight):null;
+      if(recovery){
+        autoRecoveryAttempts++;
+        routeIndex=recovery.targetKnotIndex;
+        autoBypass={...recovery,revision:spatialRevision,index:routeIndex};
+        autoSteering.plans++;
+        moveVelocity={x:0,z:0};
+        return {forward:0,right:0,run:false,jump:false,dt};
+      }
+      const escape=planStallSideDetour(from,target,actors,{allowSlowVehicles:true});
+      if(escape){
+        autoBypass={...escape,revision:spatialRevision,index:routeIndex};
+        autoSteering.plans++;
+      }
+    }
     if(autoNoProgressSec>=3.0&&!waitingForChunk&&!replanInFlight){
       if(autoReplanAttempts<2){
         const segFrom=routePoints[Math.max(0,routeIndex-1)]??from;
@@ -11182,8 +11203,12 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
 
     // Yield at the curb when about to step into a carriageway with an oncoming vehicle
     // inside its predicted occupancy / braking corridor, or yield briefly to moving vehicles ahead.
-    const forwardReach=Math.min(distance,2.4);
-    const forwardProbe=forwardReach>.05?{x:from.x+(target.x-from.x)*forwardReach/(distance||1),z:from.z+(target.z-from.z)*forwardReach/(distance||1)}:target;
+    // While escaping a queue, yield along the actual next leg. Probing the
+    // blocked original knot repeatedly stops a clear lateral escape.
+    const steeringTarget=autoBypass?.points[0]??target;
+    const forwardDistance=Math.hypot(steeringTarget.x-from.x,steeringTarget.z-from.z);
+    const forwardReach=Math.min(forwardDistance,2.4);
+    const forwardProbe=forwardReach>.05?{x:from.x+(steeringTarget.x-from.x)*forwardReach/forwardDistance,z:from.z+(steeringTarget.z-from.z)*forwardReach/forwardDistance}:steeringTarget;
     const currentRoadSurf=nearestRoadSurface(findEntry(from.x,from.z),from.x,from.z,from.y);
     const probeRoadSurf=nearestRoadSurface(findEntry(forwardProbe.x,forwardProbe.z),forwardProbe.x,forwardProbe.z,from.y);
     const enteringCarriageway=currentRoadSurf?.role!=='carriageway'&&probeRoadSurf?.role==='carriageway';
@@ -11193,7 +11218,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     const oncomingInBrakingCorridor=enteringCarriageway&&predictedVehicles.some(v=>v.speed>0.8&&v.minY<from.y+ACTOR_BODY.height&&v.maxY>from.y);
     const movingVehicleAhead=traffic.queryVehicleObstacles(from.x,from.z,from.y,forwardReach+ACTOR_BODY.radius+0.5)
       .some(v=>v.speed>0.25&&v.minY<from.y+ACTOR_BODY.height&&v.maxY>from.y&&
-        (v.x-from.x)*(target.x-from.x)+(v.z-from.z)*(target.z-from.z)>0);
+        (v.x-from.x)*(steeringTarget.x-from.x)+(v.z-from.z)*(steeringTarget.z-from.z)>0);
     if(oncomingInBrakingCorridor){
       autoVehicleYieldSec+=dt;
       if(autoVehicleYieldSec<1.0){

@@ -8636,7 +8636,11 @@ function tick(rafTimestamp){
       syncTransitPisTicker(now);
       if(!session.photography)syncClockControls();
     }
-    if(now-lastStreetHud>=(activities?.getSnapshot().mode==='fishing'?33:100)){
+    // Arrival can switch the E target inside one HUD interval. Publish it
+    // in the same frame as the world stops, before accepting another input.
+    const walkStopped=auto&&!world.getTravelState().autoWalk;
+    if(walkStopped){auto=false;syncRouteLocale();}
+    if(walkStopped||now-lastStreetHud>=(activities?.getSnapshot().mode==='fishing'?33:100)){
       lastStreetHud=now;syncStreetPlay();
       friendsPanel?.updateCarpoolControls();
       if($('smartphone-shell')?.open){
@@ -8690,8 +8694,9 @@ function tick(rafTimestamp){
         }
       }
       for(const id of visitSince.keys())if(!eligibleIds.has(id))visitSince.delete(id);
-      if(auto&&!state.autoWalk){auto=false;syncRouteLocale();}
-      if(state.blocked&&auto&&!['chunk-loading','chunk-unavailable','actor-collision','vehicle-collision'].includes(state.blocked.code)){auto=false;world.setAutoWalk(false);syncRouteLocale();if(state.blocked.message)toast(state.blocked.message,{safety:true});}
+      // Let the world's bounded stall controller try a swept side step at
+      // corners. Cancelling here every 500 ms preempts its two-second timer.
+      if(state.blocked&&auto&&!['chunk-loading','chunk-unavailable','actor-collision','vehicle-collision','building-collision','street-furniture'].includes(state.blocked.code)){auto=false;world.setAutoWalk(false);syncRouteLocale();if(state.blocked.message)toast(state.blocked.message,{safety:true});}
       hud.setArrivalBanner(arrivalBanner.update({now,district:foreground?districtAt(state,districtBoundaries):null,newDiscoveries,visible:foreground}));
       expireToastIfDue();
       updateInteractionHint();syncDesktopKeyHintLayout();stepDeliveryAutoAdvance();hud.update(hudState(state));syncPhoneStatus();syncRouteLocale();updatePassport();

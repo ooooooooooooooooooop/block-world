@@ -280,7 +280,27 @@ def _walk(page, hospital=False):
         return
     _plan(page)
     _press(page, "#auto-walk")
-    page.wait_for_function("() => window.__game.world.getTravelState().arrived === true", timeout=120000)
+    deadline = time.monotonic() + 120
+    for attempt in range(3):
+        remaining = int((deadline - time.monotonic()) * 1000)
+        if remaining <= 0:
+            raise TimeoutError("tea walk exceeded 120s")
+        travel = page.wait_for_function("""() => {
+          const t=window.__game.world.getTravelState();
+          if(t.arrived === true) return t;
+          const button=document.querySelector('#auto-walk');
+          return !t.autoWalk && t.phase==='blocked' && button && !button.disabled &&
+            button.innerText.trim()==='重新规划路线' ? t : false;
+        }""", timeout=remaining).json_value()
+        if travel["arrived"]:
+            return
+        if attempt == 2:
+            raise RuntimeError(f"tea walk still blocked: {travel}")
+        _press(page, "#auto-walk:visible:enabled")
+        page.wait_for_function("""version => {
+          const t=window.__game.world.getTravelState();
+          return t.routeVersion!==version && (t.autoWalk || t.arrived);
+        }""", arg=travel["routeVersion"], timeout=min(15000, max(1, int((deadline-time.monotonic())*1000))))
 
 
 def probe_welcome_first_click(context):
@@ -366,7 +386,7 @@ def _delivery(page, evidence=None, *, expected_initial=0):
                 _press(page, "#auto-walk")
             idle_since = None
         page.wait_for_timeout(50)
-    raise TimeoutError("starter delivery exceeded 90s")
+    raise TimeoutError(f"starter delivery exceeded 90s: {page.evaluate('() => window.__game.world.getTravelState()')}")
 
 
 def _earn_starter_delivery_on_page(page):
@@ -412,19 +432,20 @@ def probe_interaction_identity(context):
             page = _new_page(context, "desktop")
             _ready(page, state["base_url"])
         _walk(page, hospital)
-        active = page.evaluate("() => window.__game.getActiveInteraction()")
         selector = '#street-life-actions button[aria-keyshortcuts="E"]:visible'
-        button = page.locator(selector)
-        action = button.get_attribute("data-street-action")
-        target = button.get_attribute("data-target-id") or button.get_attribute("data-value")
-        text = button.inner_text()
+        # A live locator can resolve to a different button on each frame.
+        sample = page.locator(selector).evaluate("""button => ({
+          active:window.__game.getActiveInteraction(), action:button.dataset.streetAction,
+          target:button.dataset.targetId || button.dataset.value, text:button.innerText
+        })""")
+        active, action, target, text = (sample[k] for k in ("active", "action", "target", "text"))
         if hospital:
             venue = page.evaluate("() => window.__game.world.getVenueInteraction().venue")
             if target == venue.get("portalId") and target:
                 target = venue["id"]
                 if active and active["targetId"] == venue["portalId"]:
                     active = dict(active, targetId=target, portalId=venue["portalId"])
-        _press(page, selector)
+        page.keyboard.press("KeyE")
         if hospital:
             page.wait_for_function("() => window.__game.world.getVenueInteraction()?.inside")
             opened = page.evaluate("() => window.__game.world.getVenueInteraction().venue.id")

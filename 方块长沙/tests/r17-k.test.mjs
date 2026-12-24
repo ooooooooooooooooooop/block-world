@@ -51,7 +51,15 @@ with tempfile.TemporaryDirectory() as tmp:
     for f in ("index.html", "styles.css", "src/home-shell.mjs", "src/app.mjs"):
         (dist/f).write_text(f)
     (dist/"index.html").write_text('<script type="module" src="./src/home-shell.mjs" data-app-entry="./src/app.mjs"></script>')
-    (dist/"build-info.json").write_text(json.dumps(dict(version="0.5.0",commit="a"*40)))
+    def manifest(version):
+        (dist/"build-info.json").write_text(json.dumps(dict(version=version,commit="a"*40)))
+        return c["r17_build"](dist)
+    for version in ("0.6.0", "1.2.3-rc.1+build.007", "0.5.0"):
+        assert manifest(version)["version"] == version
+    for invalid in (None, False, 6, [], {}, "", " ", "0.6", "v0.6.0", "00.6.0",
+                    "0.6.0-01", "0.6.0-a..b", "0.6.0+", "0.6.0\n", "０.6.0"):
+        assert manifest(invalid) == {}, invalid
+    manifest("0.5.0")
     (dist/"route.json").write_text("{}")
     build = c["r17_build"](dist)
     url = "https://play.wurank.top/"
@@ -122,6 +130,8 @@ with tempfile.TemporaryDirectory() as tmp:
     local["runtime_errors"] = []
     assert not audit(local)["ok"]
     for field,value in [
+        ("dist_integrity.observed_build.version","0.6.0"),
+        ("dist_recheck.observed_build.version","0.6.0"),
         ("dist_integrity.url","http://localhost:4173/"),("dist_recheck.observed_build.commit","old"),
         ("dist_recheck.observed_build.entries.src/app.mjs","bad"),
         ("ride_supply.sample.mobile.actions.1.id","0"),("ride_supply.sample.mobile.actions.0.endMs",0),

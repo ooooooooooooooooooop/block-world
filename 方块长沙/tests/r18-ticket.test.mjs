@@ -28,9 +28,12 @@ with tempfile.TemporaryDirectory() as tmp:
     for f in ("index.html", "styles.css", "src/home-shell.mjs", "src/app.mjs"):
         (dist/f).write_text(f)
     (dist/"index.html").write_text('<script type="module" src="./src/home-shell.mjs" data-app-entry="./src/app.mjs"></script>')
-    (dist/"build-info.json").write_text(json.dumps(dict(version="0.5.0",commit="a"*40)))
+    # Match scripts/build.mjs so the CLI and audit exercise every release bump.
+    release = json.loads(Path("package.json").read_text(encoding="utf-8"))["version"]
+    (dist/"build-info.json").write_text(json.dumps(dict(version=release,commit="a"*40)))
     (dist/"route.json").write_text("{}")
     build = c["r17_build"](dist)
+    assert build.get("version") == release, (release, build)
     url = "https://play.wurank.top/"
     profile = c["load_gate_profile"]("r17")
     keys = list(c["_R17_CHECKS"])
