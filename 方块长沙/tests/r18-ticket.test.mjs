@@ -105,8 +105,9 @@ def probe(ctx, name):
                     frame['path'] = dest.name
     if name == 'dist_recheck' and fault == 'wrong-build':
         row['observed_build']['commit'] = 'stale'
-    if name == 'first_reveal_frame' and fault == 'orphan':
-        child = subprocess.Popen([sys.executable,'-c','import time;time.sleep(25)'])
+    if name == 'first_reveal_frame' and fault in ('orphan', 'normal-exit'):
+        delay = 25 if fault == 'orphan' else 0.15
+        child = subprocess.Popen([sys.executable,'-c',f'import time;time.sleep({delay})'])
         (root/'child.pid').write_text(str(child.pid))
     return row
 def run_task(task):
@@ -178,8 +179,12 @@ STAGES = {n: (lambda ctx, k=n: probe(ctx,k)) for n in samples}
         bad = invoke(fault,"--workers","1")
         assert bad.returncode and not ticket.exists() and reason in bad.stdout+bad.stderr, (fault,bad)
     for workers in ("1","2"):
+        normal = invoke("normal-exit","--workers",workers)
+        assert normal.returncode == 0 and ticket.exists(), normal
+        assert not psutil.pid_exists(int((root/"child.pid").read_text()))
         bad = invoke("orphan","--workers",workers)
         assert bad.returncode and not ticket.exists() and "orphan process" in bad.stderr, bad
+        assert "python" in bad.stderr.lower().split("orphan process after close:")[-1] and "remaining=0" in bad.stderr, bad
         assert not psutil.pid_exists(int((root/"child.pid").read_text()))
     bad = invoke("missing-interface","--workers","2")
     assert bad.returncode == 2 and "requires run_task and merge_devices" in bad.stderr and not ticket.exists(), bad

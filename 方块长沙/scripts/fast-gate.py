@@ -338,14 +338,22 @@ def _pool_module():
 def _check_children():
     import psutil
     children = psutil.Process().children(recursive=True)
-    if children:
-        for child in reversed(children):
+    # Browser drivers and their console hosts can exit asynchronously after close.
+    _, alive = psutil.wait_procs(children, timeout=2.0)
+    if alive:
+        process_names = []
+        for child in reversed(alive):
+            try:
+                process_names.append(child.name())
+            except psutil.Error:
+                process_names.append(f"pid={child.pid}")
             try:
                 child.kill()
             except psutil.NoSuchProcess:
                 pass
-        _, alive = psutil.wait_procs(children, timeout=5)
-        raise RuntimeError(f"orphan process after close: {len(children)}, remaining={len(alive)}")
+        _, still_alive = psutil.wait_procs(alive, timeout=5)
+        names = ", ".join(process_names)
+        raise RuntimeError(f"orphan process after close: {len(alive)} ({names}), remaining={len(still_alive)}")
 
 
 def _worker(task):
