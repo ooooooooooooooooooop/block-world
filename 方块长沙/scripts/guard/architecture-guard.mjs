@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -803,6 +804,84 @@ function checkStandaloneGateScripts(rootDir) {
   return findings;
 }
 
+function checkGateProbePolicy(rootDir, mode = "observe") {
+  const gatesDir = path.join(rootDir, "scripts", "gates");
+  if (!fs.existsSync(gatesDir)) return [];
+  const policyScript = path.join(__dirname, "probe-policy.py");
+  if (!fs.existsSync(policyScript)) {
+    return mode === "enforce"
+      ? [
+          {
+            rule: "A8-gate-probe-policy",
+            severity: "error",
+            file: "scripts/guard/probe-policy.py",
+            line: 1,
+            message: "缺少探针静态策略检查器 scripts/guard/probe-policy.py",
+          },
+        ]
+      : [];
+  }
+
+  const res = spawnSync(
+    "python",
+    ["-B", policyScript, "--root", rootDir, "--mode", mode, "--json"],
+    { cwd: rootDir, encoding: "utf8" }
+  );
+  if (res.error || res.status === null) {
+    return mode === "enforce"
+      ? [
+          {
+            rule: "A8-gate-probe-policy",
+            severity: "error",
+            file: "scripts/guard/probe-policy.py",
+            line: 1,
+            message: `探针策略解析器执行失败：${res.error?.message || "unknown error"}`,
+          },
+        ]
+      : [];
+  }
+
+  if (mode === "observe") {
+    return [];
+  }
+
+  const findings = [];
+  let payload = null;
+  try {
+    payload = JSON.parse(res.stdout || "{}");
+  } catch {
+    findings.push({
+      rule: "A8-gate-probe-policy",
+      severity: "error",
+      file: "scripts/guard/probe-policy.py",
+      line: 1,
+      message: `探针策略输出非合法 JSON（exit=${res.status}）`,
+    });
+    return findings;
+  }
+
+  if (Array.isArray(payload.violations)) {
+    for (const v of payload.violations) {
+      findings.push({
+        rule: "A8-gate-probe-policy",
+        severity: "error",
+        file: v.file || "scripts/gates",
+        line: Number.isInteger(v.line) ? v.line : 1,
+        message: `[${v.code || "violation"}] ${v.message || ""}`.trim(),
+      });
+    }
+  } else if (res.status !== 0) {
+    findings.push({
+      rule: "A8-gate-probe-policy",
+      severity: "error",
+      file: "scripts/gates",
+      line: 1,
+      message: `探针静态策略校验失败（exit=${res.status}）`,
+    });
+  }
+  return findings;
+}
+
 /**
  * Runs all static architecture guard rules (A1-A7) against `rootDir`.
  *
@@ -1060,6 +1139,12 @@ export function runArchitectureGuard({
   // Rule A7: Ban new standalone r16+-fast-gate.py scripts
   const standaloneGateFindings = checkStandaloneGateScripts(resolvedRoot);
   for (const finding of standaloneGateFindings) {
+    violations.push(finding);
+  }
+
+  // Rule A8: Gate probe static policy check (enforce mode)
+  const probePolicyFindings = checkGateProbePolicy(resolvedRoot, "enforce");
+  for (const finding of probePolicyFindings) {
     violations.push(finding);
   }
 

@@ -32,11 +32,13 @@
         "max_point_lights": 0,
         "forbid_partial_run": true,
         "require_top_level_digests": true,
-        "require_stage_digest_match": true
+        "require_stage_digest_match": true,
+        "evidence_version": null,
+        "stage_evidence": {}
       }
     },
     "r16": {
-      "description": "R16 fast-gate base profile (required stages template for shared runner)",
+      "description": "R16 fast-gate profile (9 base stages + 9 R16 real-device stages)",
       "required_stages": [
         "dist_integrity",
         "route_json_integrity",
@@ -46,7 +48,16 @@
         "desktop_point_lights",
         "mobile_point_lights",
         "zero_runtime_errors",
-        "dist_recheck"
+        "dist_recheck",
+        "walk_delivery",
+        "endpoint_recovery",
+        "interaction_identity",
+        "food_order",
+        "map_layout",
+        "ride_kind",
+        "hospital_clock",
+        "spawn_tea",
+        "ultra_rain"
       ],
       "required_dist_files": [
         "index.html",
@@ -59,7 +70,11 @@
         "max_point_lights": 0,
         "forbid_partial_run": true,
         "require_top_level_digests": true,
-        "require_stage_digest_match": true
+        "require_stage_digest_match": true,
+        "evidence_version": "r16.v2",
+        "stage_evidence": {
+          "food_order": "food_order"
+        }
       }
     }
   }

@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import signal
 import subprocess
@@ -294,7 +295,7 @@ def evaluate_stage_gate(
     - If partial_only is non-empty, forces partial_run=True and all_passed=False.
     - Any missing required key or stage.passed is not True forces all_passed=False.
     """
-    partial_list = sorted(str(x) for x in (partial_only or ()) if str(x))
+    partial_list = list(dict.fromkeys(str(x) for x in (partial_only or ()) if str(x)))
     is_partial = len(partial_list) > 0
     missing_keys: list[str] = []
     failed_keys: list[str] = []
@@ -323,6 +324,11 @@ def build_final_report(
     expected_dist_digest: str | None = None,
     partial_only: list[str] | tuple[str, ...] | set[str] | None = None,
     extra: dict[str, Any] | None = None,
+    profile: str | None = None,
+    runtime_errors: list[dict[str, Any]] | None = None,
+    started_at: str | None = None,
+    finished_at: str | None = None,
+    elapsed_s: float | None = None,
 ) -> dict[str, Any]:
     """Build final gate report, persisting dist_digest & route_digest at top level and stages['dist_integrity']."""
     d_sum = _digest_summary(dist_digest)
@@ -369,6 +375,16 @@ def build_final_report(
         "digest_errors": errors,
         "stages": merged_stages,
     }
+    if profile is not None:
+        report["profile"] = profile
+    if runtime_errors is not None:
+        report["runtime_errors"] = runtime_errors
+    if started_at is not None:
+        report["started_at"] = started_at
+    if finished_at is not None:
+        report["finished_at"] = finished_at
+    if elapsed_s is not None:
+        report["elapsed_s"] = elapsed_s
     if extra:
         if not isinstance(extra, dict):
             raise TypeError("extra must be a dict")
@@ -381,6 +397,17 @@ def build_final_report(
     return report
 
 
+class _InvalidGateJSON(ValueError):
+    pass
+
+
+def _read_gate_json(path: Path) -> Any:
+    try:
+        return json.loads(path.read_text(encoding="utf-8-sig"))
+    except (json.JSONDecodeError, ValueError) as exc:
+        raise _InvalidGateJSON(str(exc)) from exc
+
+
 def load_gate_profile(
     profile_id: str,
     profiles_path: Path | str | None = None,
@@ -389,7 +416,7 @@ def load_gate_profile(
     path = Path(profiles_path) if profiles_path is not None else DEFAULT_PROFILES_PATH
     if not path.is_file():
         raise FileNotFoundError(f"profiles file not found: {path}")
-    data = json.loads(path.read_text(encoding="utf-8-sig"))
+    data = _read_gate_json(path)
     if not isinstance(data, dict) or not isinstance(data.get("profiles"), dict):
         raise ValueError(f"invalid profiles schema in {path}")
     profiles = data["profiles"]
@@ -432,6 +459,256 @@ def _validate_digest_object(
     return {"combined_sha256": sha.strip(), "file_count": fc}
 
 
+def _is_strict_bool(value: Any) -> bool:
+    return type(value) is bool
+
+
+def _is_strict_finite_number(value: Any) -> bool:
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
+
+def _safe_repr(value: Any) -> str:
+    try:
+        return repr(value)
+    except ValueError:
+        return f"<{type(value).__name__}:unrepresentable>"
+
+
+def _validate_food_order_evidence(
+    stage_obj: dict[str, Any] | None,
+    stage_key: str,
+    defects: list[dict[str, Any]],
+) -> None:
+    """Fixed independent evidence recomputation for stage 'food_order' (aligned with r16.py:1288-1302).
+
+    Boundary note: action_source is only a declaration inside the report sample;
+    it must be cross-checked with WP-F and live real-device runs.
+    Unmigrated stages must NOT claim to be independently recomputed.
+    """
+    base_path = f"$.stages.{stage_key}.sample"
+    if not isinstance(stage_obj, dict):
+        defects.append({
+            "code": "NEEDS_RERUN",
+            "path": f"$.stages.{stage_key}",
+            "detail": f"stage '{stage_key}' missing object required for evidence recomputation",
+            "severity_exit": 2,
+        })
+        return
+
+    sample = stage_obj.get("sample")
+    if not isinstance(sample, dict):
+        defects.append({
+            "code": "NEEDS_RERUN",
+            "path": base_path,
+            "detail": f"stage '{stage_key}' missing sample object (legacy report cannot satisfy strict evidence)",
+            "severity_exit": 2,
+        })
+        return
+
+    required_top_fields = (
+        "balance_before",
+        "balance_after",
+        "far_check",
+        "near_check",
+        "dist_before_walk",
+        "dist_after_walk",
+        "auto_walk_started",
+        "action_source",
+    )
+    missing_fields = [f for f in required_top_fields if f not in sample]
+    if missing_fields:
+        defects.append({
+            "code": "NEEDS_RERUN",
+            "path": base_path,
+            "detail": f"stage '{stage_key}' missing required evidence fields: {', '.join(missing_fields)}",
+            "severity_exit": 2,
+        })
+        return
+
+    bal_before = sample.get("balance_before")
+    bal_after = sample.get("balance_after")
+    if not _is_strict_finite_number(bal_before):
+        defects.append({
+            "code": "EVIDENCE_TYPE_ERROR",
+            "path": f"{base_path}.balance_before",
+            "detail": f"balance_before must be a finite number (not bool/str), got {type(bal_before).__name__} ({_safe_repr(bal_before)})",
+            "severity_exit": 2,
+        })
+    if not _is_strict_finite_number(bal_after):
+        defects.append({
+            "code": "EVIDENCE_TYPE_ERROR",
+            "path": f"{base_path}.balance_after",
+            "detail": f"balance_after must be a finite number (not bool/str), got {type(bal_after).__name__} ({_safe_repr(bal_after)})",
+            "severity_exit": 2,
+        })
+    if _is_strict_finite_number(bal_before) and _is_strict_finite_number(bal_after):
+        diff = bal_before - bal_after
+        if bal_before != 8.0 or bal_after != 2.0 or abs(diff - 6.0) >= 1e-6:
+            defects.append({
+                "code": "EVIDENCE_CHECK_FAILED",
+                "path": f"{base_path}.balance_after",
+                "detail": f"expected balance 8 -> 2 (deducted 6), got {_safe_repr(bal_before)} -> {_safe_repr(bal_after)} (diff={_safe_repr(diff)})",
+                "severity_exit": 1,
+            })
+
+    dist_before = sample.get("dist_before_walk")
+    dist_after = sample.get("dist_after_walk")
+    if not _is_strict_finite_number(dist_before):
+        defects.append({
+            "code": "EVIDENCE_TYPE_ERROR",
+            "path": f"{base_path}.dist_before_walk",
+            "detail": f"dist_before_walk must be a finite number (not bool/str), got {type(dist_before).__name__} ({_safe_repr(dist_before)})",
+            "severity_exit": 2,
+        })
+    elif not (dist_before > 10.0):
+        defects.append({
+            "code": "EVIDENCE_CHECK_FAILED",
+            "path": f"{base_path}.dist_before_walk",
+            "detail": f"expected dist_before_walk > 10, got {_safe_repr(dist_before)}",
+            "severity_exit": 1,
+        })
+
+    if not _is_strict_finite_number(dist_after):
+        defects.append({
+            "code": "EVIDENCE_TYPE_ERROR",
+            "path": f"{base_path}.dist_after_walk",
+            "detail": f"dist_after_walk must be a finite number (not bool/str), got {type(dist_after).__name__} ({_safe_repr(dist_after)})",
+            "severity_exit": 2,
+        })
+    elif not (0.0 <= dist_after <= 10.0):
+        defects.append({
+            "code": "EVIDENCE_CHECK_FAILED",
+            "path": f"{base_path}.dist_after_walk",
+            "detail": f"expected 0 <= dist_after_walk <= 10, got {_safe_repr(dist_after)}",
+            "severity_exit": 1,
+        })
+
+    auto_walk_started = sample.get("auto_walk_started")
+    if not _is_strict_bool(auto_walk_started):
+        defects.append({
+            "code": "EVIDENCE_TYPE_ERROR",
+            "path": f"{base_path}.auto_walk_started",
+            "detail": f"auto_walk_started must be strict bool, got {type(auto_walk_started).__name__} ({_safe_repr(auto_walk_started)})",
+            "severity_exit": 2,
+        })
+    elif auto_walk_started is not True:
+        defects.append({
+            "code": "EVIDENCE_CHECK_FAILED",
+            "path": f"{base_path}.auto_walk_started",
+            "detail": "expected auto_walk_started is True",
+            "severity_exit": 1,
+        })
+
+    # Note: action_source is only a declaration; must be cross-checked with WP-F and live runs.
+    action_source = sample.get("action_source")
+    if not isinstance(action_source, str):
+        defects.append({
+            "code": "EVIDENCE_TYPE_ERROR",
+            "path": f"{base_path}.action_source",
+            "detail": f"action_source must be a string, got {type(action_source).__name__}",
+            "severity_exit": 2,
+        })
+    elif action_source != "locator":
+        defects.append({
+            "code": "EVIDENCE_CHECK_FAILED",
+            "path": f"{base_path}.action_source",
+            "detail": f"expected action_source == 'locator', got {_safe_repr(action_source)}",
+            "severity_exit": 1,
+        })
+
+    far_flags = ("buy_disabled", "has_far_reason", "has_guide_btn", "nav_clicked")
+    near_flags = ("baba_selected", "buy_enabled")
+    for name, fields in (("far_check", ("nav_target_id", *far_flags)), ("near_check", near_flags)):
+        check = sample[name]
+        if isinstance(check, dict):
+            for field in fields:
+                if field not in check:
+                    defects.append({
+                        "code": "NEEDS_RERUN",
+                        "path": f"{base_path}.{name}.{field}",
+                        "detail": f"missing required evidence field: {name}.{field}",
+                        "severity_exit": 2,
+                    })
+                    return
+
+    far_check = sample.get("far_check")
+    if not isinstance(far_check, dict):
+        defects.append({
+            "code": "EVIDENCE_TYPE_ERROR",
+            "path": f"{base_path}.far_check",
+            "detail": f"far_check must be an object, got {type(far_check).__name__}",
+            "severity_exit": 2,
+        })
+    else:
+        nav_target_id = far_check.get("nav_target_id")
+        if not isinstance(nav_target_id, str):
+            defects.append({
+                "code": "EVIDENCE_TYPE_ERROR",
+                "path": f"{base_path}.far_check.nav_target_id",
+                "detail": f"nav_target_id must be a string, got {type(nav_target_id).__name__}",
+                "severity_exit": 2,
+            })
+        elif nav_target_id != "commerce:pozi-tofu":
+            defects.append({
+                "code": "EVIDENCE_CHECK_FAILED",
+                "path": f"{base_path}.far_check.nav_target_id",
+                "detail": f"expected nav_target_id == 'commerce:pozi-tofu', got {_safe_repr(nav_target_id)}",
+                "severity_exit": 1,
+            })
+        for bool_field in far_flags:
+            val = far_check.get(bool_field)
+            if not _is_strict_bool(val):
+                defects.append({
+                    "code": "EVIDENCE_TYPE_ERROR",
+                    "path": f"{base_path}.far_check.{bool_field}",
+                    "detail": f"{bool_field} must be strict bool, got {type(val).__name__} ({_safe_repr(val)})",
+                    "severity_exit": 2,
+                })
+            elif val is not True:
+                defects.append({
+                    "code": "EVIDENCE_CHECK_FAILED",
+                    "path": f"{base_path}.far_check.{bool_field}",
+                    "detail": f"expected far_check.{bool_field} is True, got {_safe_repr(val)}",
+                    "severity_exit": 1,
+                })
+
+    near_check = sample.get("near_check")
+    if not isinstance(near_check, dict):
+        defects.append({
+            "code": "EVIDENCE_TYPE_ERROR",
+            "path": f"{base_path}.near_check",
+            "detail": f"near_check must be an object, got {type(near_check).__name__}",
+            "severity_exit": 2,
+        })
+    else:
+        for bool_field in near_flags:
+            val = near_check.get(bool_field)
+            if not _is_strict_bool(val):
+                defects.append({
+                    "code": "EVIDENCE_TYPE_ERROR",
+                    "path": f"{base_path}.near_check.{bool_field}",
+                    "detail": f"{bool_field} must be strict bool, got {type(val).__name__} ({_safe_repr(val)})",
+                    "severity_exit": 2,
+                })
+            elif val is not True:
+                defects.append({
+                    "code": "EVIDENCE_CHECK_FAILED",
+                    "path": f"{base_path}.near_check.{bool_field}",
+                    "detail": f"expected near_check.{bool_field} is True, got {_safe_repr(val)}",
+                    "severity_exit": 1,
+                })
+
+
+_STAGE_EVIDENCE_VALIDATORS = {
+    "food_order": _validate_food_order_evidence,
+}
+
+
 def audit_report(
     report_path: Path | str,
     dist_dir: Path | str,
@@ -452,9 +729,9 @@ def audit_report(
     profile: dict[str, Any] | None = None
     try:
         profile = load_gate_profile(profile_id, profiles_path=profiles_path)
-    except (FileNotFoundError, ValueError, KeyError, json.JSONDecodeError) as exc:
+    except (FileNotFoundError, ValueError, KeyError) as exc:
         defects.append({
-            "code": "UNKNOWN_PROFILE",
+            "code": "REPORT_INVALID_JSON" if isinstance(exc, _InvalidGateJSON) else "UNKNOWN_PROFILE",
             "path": "$.profile",
             "detail": str(exc),
             "severity_exit": 2,
@@ -470,7 +747,7 @@ def audit_report(
         })
     else:
         try:
-            loaded = json.loads(report_file.read_text(encoding="utf-8-sig"))
+            loaded = _read_gate_json(report_file)
             if not isinstance(loaded, dict):
                 defects.append({
                     "code": "REPORT_TYPE_ERROR",
@@ -480,7 +757,7 @@ def audit_report(
                 })
             else:
                 report = loaded
-        except json.JSONDecodeError as exc:
+        except _InvalidGateJSON as exc:
             defects.append({
                 "code": "REPORT_INVALID_JSON",
                 "path": "$",
@@ -524,7 +801,7 @@ def audit_report(
             defects.append({
                 "code": "PROFILE_MISMATCH",
                 "path": "$.profile",
-                "detail": f"report profile={rep_profile!r} does not match expected profile={profile_id!r}",
+                "detail": f"report profile={_safe_repr(rep_profile)} does not match expected profile={_safe_repr(profile_id)}",
                 "severity_exit": 2,
             })
 
@@ -534,7 +811,7 @@ def audit_report(
             defects.append({
                 "code": "ALL_PASSED_TYPE_ERROR",
                 "path": "$.all_passed",
-                "detail": f"all_passed must be a strict bool, got {type(all_passed_val).__name__} ({all_passed_val!r})",
+                "detail": f"all_passed must be a strict bool, got {type(all_passed_val).__name__} ({_safe_repr(all_passed_val)})",
                 "severity_exit": 2,
             })
         elif all_passed_val is False:
@@ -550,7 +827,7 @@ def audit_report(
             defects.append({
                 "code": "PARTIAL_RUN_TYPE_ERROR",
                 "path": "$.partial_run",
-                "detail": f"partial_run must be a strict bool, got {type(partial_run_val).__name__} ({partial_run_val!r})",
+                "detail": f"partial_run must be a strict bool, got {type(partial_run_val).__name__} ({_safe_repr(partial_run_val)})",
                 "severity_exit": 2,
             })
         elif partial_run_val is True:
@@ -667,14 +944,14 @@ def audit_report(
                     defects.append({
                         "code": "STAGE_PASSED_TYPE_ERROR",
                         "path": f"$.stages.{key}.passed",
-                        "detail": f"stage '{key}' passed must be a strict bool, got {type(passed_val).__name__} ({passed_val!r})",
+                        "detail": f"stage '{key}' passed must be a strict bool, got {type(passed_val).__name__} ({_safe_repr(passed_val)})",
                         "severity_exit": 2,
                     })
                 elif passed_val is not True:
                     defects.append({
                         "code": "STAGE_FAILED",
                         "path": f"$.stages.{key}.passed",
-                        "detail": f"stage '{key}' passed={passed_val!r}",
+                        "detail": f"stage '{key}' passed={_safe_repr(passed_val)}",
                         "severity_exit": 1,
                     })
                 if key == "gpu_d3d11" and rules.get("require_hardware_gpu", True):
@@ -693,7 +970,7 @@ def audit_report(
                         defects.append({
                             "code": "POINT_LIGHT_INVALID",
                             "path": f"$.stages.{key}.pointLights",
-                            "detail": f"pointLights must be a non-negative strict int, got {type(pl).__name__} ({pl!r})",
+                            "detail": f"pointLights must be a non-negative strict int, got {type(pl).__name__} ({_safe_repr(pl)})",
                             "severity_exit": 2,
                         })
                     elif pl > max_point_lights:
@@ -715,7 +992,7 @@ def audit_report(
                         defects.append({
                             "code": "POINT_LIGHT_INVALID",
                             "path": f"$.stages.{pl_key}.pointLights",
-                            "detail": f"pointLights must be a non-negative strict int, got {type(pl).__name__} ({pl!r})",
+                            "detail": f"pointLights must be a non-negative strict int, got {type(pl).__name__} ({_safe_repr(pl)})",
                             "severity_exit": 2,
                         })
                     elif pl > max_point_lights:
@@ -781,6 +1058,36 @@ def audit_report(
                                     "detail": "stage route_digest differs from live route_digest",
                                     "severity_exit": 3,
                                 })
+
+            # Stage independent evidence recomputation (fixed Python validators only; no eval/exec).
+            # Never allow report self-reported version to downgrade or bypass trusted profile rules.
+            evidence_version = rules.get("evidence_version")
+            stage_evidence = rules.get("stage_evidence")
+            if isinstance(evidence_version, str) and evidence_version.strip():
+                if not isinstance(stage_evidence, dict):
+                    defects.append({
+                        "code": "INVALID_STAGE_EVIDENCE_CONFIG",
+                        "path": "$.profile.rules.stage_evidence",
+                        "detail": f"evidence_version={_safe_repr(evidence_version)} requires rules.stage_evidence object",
+                        "severity_exit": 2,
+                    })
+                else:
+                    for stage_key, validator_name in stage_evidence.items():
+                        validator = (
+                            _STAGE_EVIDENCE_VALIDATORS.get(validator_name)
+                            if isinstance(validator_name, str)
+                            else None
+                        )
+                        if validator is None:
+                            defects.append({
+                                "code": "UNKNOWN_EVIDENCE_VALIDATOR",
+                                "path": f"$.profile.rules.stage_evidence.{stage_key}",
+                                "detail": f"unknown fixed evidence validator: {_safe_repr(validator_name)}",
+                                "severity_exit": 2,
+                            })
+                            continue
+                        st_obj = stages.get(stage_key)
+                        validator(st_obj if isinstance(st_obj, dict) else None, stage_key, defects)
 
         # 6. Contradiction check (never trust reported all_passed)
         if defects and (report.get("all_passed") is True or report.get("passed") is True):
@@ -982,6 +1289,25 @@ def _run_self_test() -> dict[str, Any]:
         r16_stages["mobile_point_lights"]["pointLights"] = 0
         r16_stages["dist_integrity"]["dist_digest"] = _digest_summary(d_digest)
         r16_stages["dist_integrity"]["route_digest"] = _digest_summary(r_digest)
+        r16_stages["food_order"]["sample"] = {
+            "balance_before": 8.0,
+            "balance_after": 2.0,
+            "dist_before_walk": 25.0,
+            "dist_after_walk": 4.0,
+            "auto_walk_started": True,
+            "action_source": "locator",
+            "far_check": {
+                "nav_target_id": "commerce:pozi-tofu",
+                "buy_disabled": True,
+                "has_far_reason": True,
+                "has_guide_btn": True,
+                "nav_clicked": True,
+            },
+            "near_check": {
+                "baba_selected": True,
+                "buy_enabled": True,
+            },
+        }
 
         pos_audit_report = build_final_report(
             stages=r16_stages,

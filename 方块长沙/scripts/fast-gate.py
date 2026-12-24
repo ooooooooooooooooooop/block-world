@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 import time
@@ -25,6 +26,8 @@ from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CORE_PATH = REPO_ROOT / "scripts" / "lib" / "fast-gate-core.py"
+DIAGNOSTICS_PATH = REPO_ROOT / "scripts" / "lib" / "gate_diagnostics.py"
+DEFAULT_PROFILES_PATH = REPO_ROOT / "scripts" / "lib" / "fast-gate-profiles.json"
 GATES_DIR = REPO_ROOT / "scripts" / "gates"
 ARCH_GUARD_PATH = REPO_ROOT / "scripts" / "guard" / "architecture-guard.mjs"
 
@@ -41,6 +44,18 @@ def _load_module(name: str, file_path: Path) -> Any:
 
 def _load_core() -> Any:
     return _load_module("fast_gate_core", CORE_PATH)
+
+
+def _load_diagnostics() -> Any:
+    return _load_module("gate_diagnostics", DIAGNOSTICS_PATH)
+
+
+def _is_custom_profiles(profiles_arg: str | None) -> bool:
+    if not profiles_arg:
+        return False
+    actual = os.path.normcase(str(Path(profiles_arg).resolve()))
+    default = os.path.normcase(str(DEFAULT_PROFILES_PATH.resolve()))
+    return actual != default
 
 
 def _load_plugin(profile_id: str) -> Any:
@@ -74,44 +89,139 @@ def _run_plugin_stages(
     dist_dir: Path,
     only_stages: list[str],
     clock: Any,
-) -> tuple[dict[str, Any], list[dict[str, str]]]:
+    out_dir: Path | None = None,
+) -> tuple[dict[str, Any], list[dict[str, str]], dict[str, Any]]:
+    diag_mod = _load_diagnostics()
+    diagnostics = diag_mod.FailureDiagnostics(out_dir=out_dir, clock=clock)
     runtime_errors: list[dict[str, str]] = []
-    context = {
+    context: dict[str, Any] = {
         "profile": profile_id,
         "repo_root": REPO_ROOT,
         "dist_dir": dist_dir,
+        "out_dir": out_dir,
         "only": list(only_stages),
         "clock": clock,
         "runtime_errors": runtime_errors,
+        "active_page": None,
+        "capture_failure": diagnostics.capture_failure,
+        "diagnostics": diagnostics,
     }
     raw_stages: dict[str, Any] = {}
+    category = diag_mod._sanitize_error_category
+
+    def record_exception(stage: str, phase: str, exc: Exception) -> None:
+        runtime_errors.append({"stage": stage, "phase": phase, "error_category": category(exc)})
+        if phase in ("before_stage", "probe", "run_stages"):
+            receipt = diagnostics.capture_failure(stage, exc, page=context.get("active_page"))
+            raw_stages[stage] = {"passed": False, "phase": phase,
+                                 "error_category": receipt["error_category"],
+                                 "capture_path": receipt["path"]}
+
+    before_stage = getattr(plugin, "before_stage", None)
+    after_stage = getattr(plugin, "after_stage", None)
+    close_sessions = getattr(plugin, "close_sessions", None)
     stage_registry = getattr(plugin, "STAGES", None)
-    if isinstance(stage_registry, dict):
-        targets = only_stages if only_stages else list(stage_registry.keys())
-        for stage_name in targets:
-            fn = stage_registry.get(stage_name)
-            if not callable(fn):
-                raw_stages[stage_name] = {
-                    "passed": False,
-                    "error": f"stage '{stage_name}' not registered in plugin '{profile_id}'",
-                }
-                continue
+    try:
+        if isinstance(stage_registry, dict):
+            targets = only_stages if only_stages else list(stage_registry.keys())
+            for stage_name in targets:
+                fn = stage_registry.get(stage_name)
+                if not callable(fn):
+                    raw_stages[stage_name] = {
+                        "passed": False,
+                        "error": f"stage '{stage_name}' not registered in plugin '{profile_id}'",
+                    }
+                    diagnostics.capture_failure(
+                        stage_name,
+                        "STAGE_NOT_REGISTERED",
+                        page=context.get("active_page"),
+                    )
+                    continue
+                diagnostics.mark_stage_started(stage_name)
+                phase = "before_stage"
+                try:
+                    if callable(before_stage):
+                        before_stage(context, stage_name)
+                    phase = "probe"
+                    cleaned = _sanitize_stage_observation(stage_name, fn(context))
+                    raw_stages[stage_name] = cleaned
+                    if cleaned.get("passed") is not True:
+                        reason = (
+                            cleaned.get("type_error")
+                            or ("MISSING_PASSED" if "passed" not in cleaned else None)
+                            or cleaned.get("error")
+                            or "STAGE_FAILED"
+                        )
+                        diagnostics.capture_failure(
+                            stage_name,
+                            reason,
+                            page=context.get("active_page"),
+                        )
+                except Exception as exc:
+                    record_exception(stage_name, phase, exc)
+                finally:
+                    if callable(after_stage):
+                        try:
+                            after_stage(context, stage_name)
+                        except Exception as exc:
+                            record_exception(stage_name, "after_stage", exc)
+                    diagnostics.mark_stage_finished(stage_name)
+        elif callable(getattr(plugin, "run_stages", None)):
             try:
-                raw_stages[stage_name] = _sanitize_stage_observation(stage_name, fn(context))
+                result = plugin.run_stages(context)
+                if not isinstance(result, dict):
+                    raise TypeError(f"plugin '{profile_id}'.run_stages must return dict")
+                for stage_name, obs in result.items():
+                    if only_stages and stage_name not in only_stages:
+                        continue
+                    cleaned = _sanitize_stage_observation(stage_name, obs)
+                    raw_stages[stage_name] = cleaned
+                    if cleaned.get("passed") is not True:
+                        reason = (
+                            cleaned.get("type_error")
+                            or ("MISSING_PASSED" if "passed" not in cleaned else None)
+                            or cleaned.get("error")
+                            or "STAGE_FAILED"
+                        )
+                        diagnostics.capture_failure(
+                            stage_name,
+                            reason,
+                            page=context.get("active_page"),
+                        )
             except Exception as exc:
-                runtime_errors.append({"stage": stage_name, "error": str(exc)})
-                raw_stages[stage_name] = {"passed": False, "error": str(exc)}
-    elif callable(getattr(plugin, "run_stages", None)):
-        result = plugin.run_stages(context)
-        if not isinstance(result, dict):
-            raise TypeError(f"plugin '{profile_id}'.run_stages must return dict")
-        for stage_name, obs in result.items():
-            if only_stages and stage_name not in only_stages:
-                continue
-            raw_stages[stage_name] = _sanitize_stage_observation(stage_name, obs)
-    else:
-        raise ValueError(f"Gate plugin '{profile_id}' must expose STAGES dict or run_stages(context)")
-    return raw_stages, runtime_errors
+                record_exception("run_stages", "run_stages", exc)
+        else:
+            raise ValueError(f"Gate plugin '{profile_id}' must expose STAGES dict or run_stages(context)")
+    finally:
+        if callable(close_sessions):
+            try:
+                close_sessions(context)
+            except Exception as exc:
+                record_exception("close_sessions", "close_sessions", exc)
+
+    # Plugins also append errors directly and may copy them into stage observations.
+    def safe_error(item: Any) -> dict[str, str]:
+        row = item if isinstance(item, dict) else {}
+        phase = row.get("phase")
+        return {"stage": diag_mod._safe_slug(row.get("stage")),
+                "phase": phase if phase in ("before_stage", "probe", "after_stage",
+                                            "run_stages", "close_sessions") else "probe",
+                "error_category": category(row.get("error_category"))}
+
+    runtime_errors = [safe_error(item) for item in runtime_errors]
+    for obs in raw_stages.values():
+        for key in ("runtime_errors", "page_errors"):
+            if isinstance(obs.get(key), list):
+                obs[key] = [safe_error(item) for item in obs[key]]
+        if "error" in obs or "detail" in obs or "error_category" in obs:
+            obs.pop("detail", None)
+            obs["error_category"] = category(obs.pop("error", obs.get("error_category")))
+        if not isinstance(obs.get("parse_errors"), list):
+            continue
+        for item in obs["parse_errors"]:
+            if isinstance(item, dict) and "error" in item:
+                item["error_category"] = category(item.pop("error"))
+    return raw_stages, runtime_errors, diagnostics.summary()
 
 
 def _run_arch_guard() -> int:
@@ -144,7 +254,7 @@ def _emit_ticket(
 def _parse_only(raw: str | None) -> list[str]:
     if not raw:
         return []
-    return [part.strip() for part in raw.split(",") if part.strip()]
+    return list(dict.fromkeys(part.strip() for part in raw.split(",") if part.strip()))
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -168,6 +278,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     core = _load_core()
     only_stages = _parse_only(args.only)
+    diagnostic_only = _is_custom_profiles(args.profiles)
     dist_dir = Path(args.dist).resolve()
     out_dir = Path(args.out_dir).resolve() if args.out_dir else (REPO_ROOT / ".gate-reports" / args.profile)
     ticket_path = Path(args.emit_ticket).resolve() if args.emit_ticket else None
@@ -186,8 +297,18 @@ def main(argv: list[str] | None = None) -> int:
                 args.profile,
                 profiles_path=args.profiles,
             )
+            if diagnostic_only:
+                audit_result["diagnostic_only"] = True
+                audit_result["ticket_suppressed"] = "CUSTOM_PROFILES_DIAGNOSTIC_ONLY"
             print(json.dumps(audit_result, ensure_ascii=False, indent=2))
             rc = int(audit_result["exit_code"])
+            if diagnostic_only:
+                if ticket_path is not None:
+                    print(
+                        "[fast-gate] ticket suppressed: custom --profiles forces diagnostic_only mode",
+                        file=sys.stderr,
+                    )
+                return rc if rc != 0 else 2
             if rc == 0 and ticket_path is not None and not only_stages:
                 _emit_ticket(ticket_path, args.profile, report_path, audit_result)
             elif rc != 0 and ticket_path is not None:
@@ -213,7 +334,9 @@ def main(argv: list[str] | None = None) -> int:
     else:
         plugin = _load_plugin(args.profile)
 
-    stages, runtime_errors = _run_plugin_stages(plugin, args.profile, dist_dir, only_stages, clock)
+    stages, runtime_errors, diagnostics_summary = _run_plugin_stages(
+        plugin, args.profile, dist_dir, only_stages, clock, out_dir=out_dir
+    )
     dist_digest = core.compute_dist_digest(dist_dir) if dist_dir.is_dir() else None
     route_digest = core.compute_route_digest(dist_dir) if dist_dir.is_dir() else None
 
@@ -223,14 +346,15 @@ def main(argv: list[str] | None = None) -> int:
         dist_digest=dist_digest,
         route_digest=route_digest,
         partial_only=only_stages if only_stages else None,
-        extra={
-            "profile": args.profile,
-            "runtime_errors": runtime_errors,
-            "started_at": started_at,
-            "finished_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-            "elapsed_s": round(clock.elapsed_s(), 3),
-        },
+        profile=args.profile,
+        runtime_errors=runtime_errors,
+        started_at=started_at,
+        finished_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        elapsed_s=round(clock.elapsed_s(), 3),
     )
+    report["diagnostics"] = diagnostics_summary
+    if diagnostic_only:
+        report["diagnostic_only"] = True
 
     out_dir.mkdir(parents=True, exist_ok=True)
     report_path = out_dir / f"{args.profile}-fast-gate-report.json"
@@ -244,6 +368,7 @@ def main(argv: list[str] | None = None) -> int:
                     "ok": False,
                     "partial_run": True,
                     "partial_only": only_stages,
+                    "diagnostic_only": diagnostic_only,
                     "report_path": str(report_path),
                     "ticket_emitted": False,
                 },
@@ -266,18 +391,33 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     rc = int(audit_result["exit_code"])
+    has_runtime_errors = bool(runtime_errors)
     ticket_emitted = False
-    if rc == 0 and ticket_path is not None:
-        _emit_ticket(ticket_path, args.profile, report_path, audit_result)
-        ticket_emitted = True
-    elif rc != 0 and ticket_path is not None:
-        print(f"[fast-gate] ticket suppressed: audit exit_code={rc}", file=sys.stderr)
+    if diagnostic_only:
+        if ticket_path is not None:
+            print(
+                "[fast-gate] ticket suppressed: custom --profiles forces diagnostic_only mode",
+                file=sys.stderr,
+            )
+        final_rc = rc if rc != 0 else 2
+    elif has_runtime_errors:
+        if ticket_path is not None:
+            print("[fast-gate] ticket suppressed: runtime_errors non-empty", file=sys.stderr)
+        final_rc = rc if rc != 0 else 1
+    else:
+        if rc == 0 and ticket_path is not None:
+            _emit_ticket(ticket_path, args.profile, report_path, audit_result)
+            ticket_emitted = True
+        elif rc != 0 and ticket_path is not None:
+            print(f"[fast-gate] ticket suppressed: audit exit_code={rc}", file=sys.stderr)
+        final_rc = rc
 
     print(
         json.dumps(
             {
-                "ok": rc == 0,
-                "exit_code": rc,
+                "ok": final_rc == 0,
+                "exit_code": final_rc,
+                "diagnostic_only": diagnostic_only,
                 "report_path": str(report_path),
                 "ticket_emitted": ticket_emitted,
                 "ticket_path": str(ticket_path) if ticket_emitted and ticket_path else None,
@@ -287,7 +427,7 @@ def main(argv: list[str] | None = None) -> int:
             indent=2,
         )
     )
-    return rc
+    return final_rc
 
 
 if __name__ == "__main__":
