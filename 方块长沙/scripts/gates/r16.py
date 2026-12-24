@@ -20,6 +20,7 @@ import http.server
 import importlib.util
 import json
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -74,6 +75,21 @@ SHARED_BROWSER_STAGES = frozenset({
 
 def _repo_root(context: dict[str, Any]) -> Path:
     return Path(context.get("repo_root") or Path(__file__).resolve().parents[2])
+
+
+@functools.lru_cache(maxsize=1)
+def _probe_locations() -> dict[str, Any]:
+    """Read static reference data locally. Public builds omit source modules."""
+    script = """
+      import {getDeliveryRoute} from './src/delivery-routes.mjs';
+      import {NIGHT_MARKET_STALL} from './src/night-market.mjs';
+      const {x, z} = getDeliveryRoute('wuyi-walk-starter').pickup;
+      const {id, radiusMeters} = NIGHT_MARKET_STALL;
+      process.stdout.write(JSON.stringify({pickup: {x, z}, stall: {id, radiusMeters}}));
+    """
+    return json.loads(subprocess.check_output(
+        ["node", "--input-type=module", "-e", script], cwd=_repo_root({}), timeout=15,
+    ))
 
 
 def _load_sibling_module(name: str, file_path: Path) -> Any:
@@ -911,10 +927,7 @@ def probe_walk_delivery(context: dict[str, Any]) -> dict[str, Any]:
             return _missing_sample("walk_delivery", "missing_balance_before")
 
         # Set the initial fixture at the catalog pickup, independent of earlier probes.
-        pickup = page.evaluate("""async () => {
-          const {getDeliveryRoute} = await import('./src/delivery-routes.mjs');
-          return getDeliveryRoute('wuyi-walk-starter').pickup;
-        }""")
+        pickup = _probe_locations()["pickup"]
         if not _restore_near_point(page, pickup["x"], pickup["z"], [1.8, 2.3, 2.8]):
             return _missing_sample("walk_delivery", "pickup_spawn_unavailable")
 
@@ -1277,10 +1290,7 @@ def _select_food_chip(page: Any, field: str, value: str) -> bool:
 
 def _earn_starter_delivery_on_page(page: Any) -> bool:
     """Run the real wuyi-walk-starter delivery flow on the current isolated page so balance reaches 8."""
-    pickup = page.evaluate("""async () => {
-      const {getDeliveryRoute} = await import('./src/delivery-routes.mjs');
-      return getDeliveryRoute('wuyi-walk-starter').pickup;
-    }""")
+    pickup = _probe_locations()["pickup"]
     if not _restore_near_point(page, pickup["x"], pickup["z"], [1.8, 2.3, 2.8]):
         return False
     phone_toggle = page.locator("#phone-toggle")
@@ -1489,10 +1499,7 @@ def probe_food_order(context: dict[str, Any]) -> dict[str, Any]:
             return {"passed": False, "sample": {"far_check": far_check}}
         auto_walk_started = True
         # In addition to horizontal distance, the shop checks the stall's live floor.
-        stall = page.evaluate("""async () => {
-          const {NIGHT_MARKET_STALL} = await import('./src/night-market.mjs');
-          return NIGHT_MARKET_STALL;
-        }""")
+        stall = _probe_locations()["stall"]
         cur = page.wait_for_function(
             """({tx, tz, stall}) => {
               const w = window.__game.world;

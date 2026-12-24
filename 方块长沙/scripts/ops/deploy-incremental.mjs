@@ -12,6 +12,7 @@
  *   Phase 3: Sync /opt/block-world/build-info.json, restart systemd services, prune stale bundles
  */
 
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -170,7 +171,7 @@ function buildDeployPlan(distDir, defaults, opts = {}, keyPath = null, buildInfo
       {
         id: 1,
         name: 'upload-and-overwrite-artifacts',
-        action: `Upload [${[...uploadDirs, ...uploadFiles].join(', ')}] to ${defaults.webRoot} with strict cp -rf overwrite and chown www-data:www-data chmod 0644`,
+        action: `Upload SHA-256 delta via tar.gz from [${[...uploadDirs, ...uploadFiles].join(', ')}] to ${defaults.webRoot} with strict cp -rf overwrite and chown www-data:www-data chmod 0644`,
       },
       {
         id: 2,
@@ -190,13 +191,47 @@ function buildPlan(defaults, opts, keyPath, buildInfo, entryFiles) {
   return buildDeployPlan(opts.dist, defaults, opts, keyPath, buildInfo, entryFiles);
 }
 
-function runRemote(target, keyPath, remoteCmd) {
-  const res = spawnSync('ssh', ['-i', keyPath, '-o', 'StrictHostKeyChecking=accept-new', target, remoteCmd], {
-    stdio: 'inherit',
-  });
-  if (res.status !== 0) {
-    throw new Error(`SSH command failed with exit code ${res.status}`);
+export function computeDeltaFiles(localManifest, remoteManifest, { exclude = [] } = {}) {
+  const ignored = new Set(exclude);
+  const entries = localManifest instanceof Map ? localManifest : Object.entries(localManifest);
+  const remote = remoteManifest instanceof Map ? remoteManifest : new Map(Object.entries(remoteManifest));
+  return Array.from(entries)
+    .filter(([name, hash]) => !ignored.has(name) && remote.get(name) !== hash)
+    .map(([name]) => name).sort();
+}
+
+function localHashes(root, prefix = '', hashes = new Map()) {
+  for (const entry of fs.readdirSync(path.join(root, prefix), { withFileTypes: true })) {
+    const name = path.posix.join(prefix, entry.name);
+    if (entry.isDirectory()) localHashes(root, name, hashes);
+    else if (entry.isFile()) hashes.set(name, createHash('sha256').update(fs.readFileSync(path.join(root, name))).digest('hex'));
+    else throw new Error(`Unsupported dist entry: ${name}`);
   }
+  return hashes;
+}
+
+const connectionOptions = ['-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=4',
+  '-o', 'ConnectTimeout=20', '-o', 'StrictHostKeyChecking=accept-new'];
+
+function runRemote(target, keyPath, remoteCmd, capture = false) {
+  const res = spawnSync('ssh', [...connectionOptions, '-i', keyPath, target, remoteCmd], {
+    stdio: capture ? ['ignore', 'pipe', 'inherit'] : 'inherit',
+    encoding: 'utf8', maxBuffer: 64 * 1024 * 1024,
+  });
+  if (res.error) throw res.error;
+  if (res.status !== 0) throw new Error(`SSH command failed with exit code ${res.status}`);
+  return res.stdout;
+}
+
+export function parseRemoteHashes(output) {
+  const hashes = new Map();
+  for (const row of output.split('\0')) {
+    if (!row) continue;
+    const match = /^([a-f0-9]{64})  \.\/(.+)$/s.exec(row);
+    if (!match) throw new Error('Malformed remote SHA-256 manifest');
+    hashes.set(match[2], match[1]);
+  }
+  return hashes;
 }
 
 export function buildRemoteCleanupScript({ bundlesDir, keepFile, rmCmd = 'sudo rm -f' }) {
@@ -227,35 +262,46 @@ function executeDeploy(plan, keyPath) {
   const target = plan.target;
   const stagingDir = `/tmp/bw-deploy-${Date.now()}`;
 
-  // Phase 1: Stage & upload actual dist dirs/files with strict overwrite (no || true)
-  const uploadItems = [...plan.uploadDirs, ...plan.uploadFiles];
-  if (uploadItems.length > 0) {
-    runRemote(target, keyPath, `set -euo pipefail; mkdir -p ${stagingDir}`);
-    const scpArgs = ['-i', keyPath, '-r', ...uploadItems.map((name) => path.join(plan.distDir, name)), `${target}:${stagingDir}/`];
-    const scpRes = spawnSync('scp', scpArgs, { stdio: 'inherit' });
-    if (scpRes.status !== 0) {
-      throw new Error(`SCP artifact upload failed with exit code ${scpRes.status}`);
+  const started = Date.now();
+  const local = localHashes(plan.distDir);
+  const remote = parseRemoteHashes(runRemote(target, keyPath,
+    `set -euo pipefail; mkdir -m 700 ${stagingDir}; cd ${remoteBase}; find . -type f -print0 | xargs -0 -r sha256sum -z`, true));
+  const exclude = [...plan.entryFiles, ...plan.preserveFiles];
+  const delta = computeDeltaFiles(local, remote, { exclude });
+  let archiveBytes = 0;
+  if (delta.length) {
+    const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'bw-delta-'));
+    try {
+      const archive = path.join(temp, 'delta.tar.gz');
+      const tar = spawnSync('tar', ['-czf', archive, '--null', '-T', '-'], {
+        cwd: plan.distDir, input: delta.map(name => './' + name + '\0').join(''),
+        stdio: ['pipe', 'inherit', 'inherit'],
+      });
+      if (tar.error) throw tar.error;
+      if (tar.status !== 0) throw new Error(`tar failed with exit code ${tar.status}`);
+      archiveBytes = fs.statSync(archive).size;
+      const upload = spawnSync('scp', [...connectionOptions, '-i', keyPath, archive, `${target}:${stagingDir}/delta.tar.gz`], { stdio: 'inherit' });
+      if (upload.error) throw upload.error;
+      if (upload.status !== 0) throw new Error(`SCP delta upload failed with exit code ${upload.status}`);
+    } finally {
+      fs.rmSync(temp, { recursive: true, force: true });
     }
-    const targetPaths = uploadItems.map((name) => `${remoteBase}/${name}`).join(' ');
-    const dirPaths = plan.uploadDirs.map((name) => `${remoteBase}/${name}`).join(' ');
-    const filePaths = plan.uploadFiles.map((name) => `${remoteBase}/${name}`).join(' ');
-    const chmodCmds = [
-      dirPaths ? `sudo chown -R www-data:www-data ${dirPaths} && sudo find ${dirPaths} -type f -exec chmod 0644 {} +` : null,
-      filePaths ? `sudo chown www-data:www-data ${filePaths} && sudo chmod 0644 ${filePaths}` : null,
-    ].filter(Boolean).join(' && ');
-    runRemote(
-      target,
-      keyPath,
-      `set -euo pipefail; sudo cp -rf ${stagingDir}/* ${remoteBase}/${chmodCmds ? ` && ${chmodCmds}` : ''}`,
-    );
-  } else {
-    runRemote(target, keyPath, `set -euo pipefail; mkdir -p ${stagingDir}`);
+    runRemote(target, keyPath, [
+      'set -euo pipefail',
+      `cd ${stagingDir}; mkdir payload; cd payload; tar -xzf ../delta.tar.gz`,
+      `sudo cp -rf . ${remoteBase}/`,
+      `find . -type f -print0 | (cd ${remoteBase} && sudo xargs -0 -r chown www-data:www-data)`,
+      `find . -type f -print0 | (cd ${remoteBase} && sudo xargs -0 -r chmod 0644)`,
+    ].join('\n'));
   }
+  console.log(JSON.stringify({ totalFiles: local.size, remoteFiles: remote.size,
+    eligibleFiles: [...local.keys()].filter(name => !exclude.includes(name)).length,
+    deltaFiles: delta.length, archiveBytes, phase1Ms: Date.now() - started }));
 
   // Phase 2: Atomic replace entry files (preserving preserveFiles e.g. privacy.html)
   const scpEntry = spawnSync(
     'scp',
-    ['-i', keyPath, ...plan.entryFiles.map((f) => path.join(plan.distDir, f)), `${target}:${stagingDir}/`],
+    [...connectionOptions, '-i', keyPath, ...plan.entryFiles.map((f) => path.join(plan.distDir, f)), `${target}:${stagingDir}/`],
     { stdio: 'inherit' },
   );
   if (scpEntry.status !== 0) {
@@ -278,7 +324,7 @@ function executeDeploy(plan, keyPath) {
     const localKeepList = path.join(os.tmpdir(), `bw-keep-bundles-${Date.now()}.txt`);
     fs.writeFileSync(localKeepList, plan.bundleFiles.join('\n') + '\n', 'utf8');
     try {
-      const scpKeep = spawnSync('scp', ['-i', keyPath, localKeepList, `${target}:${keepListPath}`], { stdio: 'inherit' });
+      const scpKeep = spawnSync('scp', [...connectionOptions, '-i', keyPath, localKeepList, `${target}:${keepListPath}`], { stdio: 'inherit' });
       if (scpKeep.status !== 0) {
         throw new Error(`SCP keep-bundles manifest failed with exit code ${scpKeep.status}`);
       }
@@ -289,7 +335,10 @@ function executeDeploy(plan, keyPath) {
     phase3Lines.push(buildRemoteCleanupScript({ bundlesDir: bundlesRemote, keepFile: keepListPath }));
   }
   phase3Lines.push(`rm -rf ${stagingDir}`);
+  // Only expired staging directories owned by this deploy user, never an arbitrary /tmp glob.
+  phase3Lines.push(`find /tmp -maxdepth 1 -type d -user "$(id -un)" -regextype posix-extended -regex '/tmp/bw-deploy-[0-9]{13}' -mmin +30 -exec rm -rf -- {} +`);
   runRemote(target, keyPath, phase3Lines.join('\n'));
+  console.log(JSON.stringify({ deployMs: Date.now() - started }));
 }
 
 function main() {
