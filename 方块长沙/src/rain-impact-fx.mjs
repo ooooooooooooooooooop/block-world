@@ -6,7 +6,7 @@ export const MAX_RAIN_RINGS = 64;
 const QUALITY_PRESETS = Object.freeze({
   low: Object.freeze({ enabled: false, maxSplashes: 0, maxRings: 0, radius: 0, probesPerFrame: 0 }),
   medium: Object.freeze({ enabled: true, maxSplashes: 48, maxRings: 32, radius: 14, probesPerFrame: 12 }),
-  high: Object.freeze({ enabled: true, maxSplashes: MAX_RAIN_SPLASHES, maxRings: MAX_RAIN_RINGS, radius: 18, probesPerFrame: 20 }),
+  high: Object.freeze({ enabled: true, maxSplashes: MAX_RAIN_SPLASHES, maxRings: MAX_RAIN_RINGS, radius: 18, probesPerFrame: 12 }),
 });
 
 const MOBILE_SCALE = 0.6;
@@ -230,6 +230,7 @@ export function createRainImpactFx({
 
   let effectiveQuality = Object.hasOwn(QUALITY_PRESETS, quality) ? quality : 'medium';
   let preset = resolvePreset(effectiveQuality, mobile);
+  let throttleScale = 1;
   let active = false;
   let disposed = false;
   let rngState = 0x5f3759df;
@@ -426,7 +427,9 @@ export function createRainImpactFx({
 
       const needRefill = splashes.count < preset.maxSplashes || rings.count < preset.maxRings;
       if (needRefill) {
-        const budget = preset.probesPerFrame;
+        const budget = preset.probesPerFrame > 0
+          ? Math.max(1, Math.min(preset.probesPerFrame, Math.round(preset.probesPerFrame * throttleScale)))
+          : 0;
         for (let i = 0; i < budget; i += 1) {
           if (splashes.count >= preset.maxSplashes && rings.count >= preset.maxRings) break;
           spawnAt(camera, originX, originZ, cover);
@@ -449,13 +452,23 @@ export function createRainImpactFx({
       ringGeometry.dispose();
       ringMaterial.dispose();
     },
+    setThrottleScale(value) {
+      if (disposed || !Number.isFinite(value)) return;
+      throttleScale = Math.max(0.4, Math.min(1, value));
+    },
     evidence() {
+      const effectiveProbes = preset.probesPerFrame > 0
+        ? Math.max(1, Math.min(preset.probesPerFrame, Math.round(preset.probesPerFrame * throttleScale)))
+        : 0;
       return {
         quality: effectiveQuality,
         enabled: preset.enabled,
         active,
         activeSplashes: splashes.count,
         activeRings: rings.count,
+        probesPerFrame: effectiveProbes,
+        maxProbesPerFrame: preset.probesPerFrame,
+        throttleScale,
         drawCalls: Number(splashMesh.visible) + Number(ringMesh.visible),
         disposed,
       };

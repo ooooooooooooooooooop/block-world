@@ -6,6 +6,7 @@ const { sourceEdge } = streetLife.spots.find(spot => spot.id === anchorId);
 export const NIGHT_MARKET_STALL = Object.freeze({
   id: anchorId,
   ...foodCounter(anchorId, '坡子街夜市'),
+  radiusMeters: 10,
   sourceEdge: Object.freeze({ ...sourceEdge, nodeIds: Object.freeze([...sourceEdge.nodeIds]) }),
 });
 

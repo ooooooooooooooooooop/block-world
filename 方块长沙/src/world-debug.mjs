@@ -28,11 +28,14 @@ export function createWorldDebug(context){
     }
     const cameraY=Number(context.camera?.position?.y);
     const cameraClearance=Number.isFinite(cameraY)&&Number.isFinite(groundY)?Number((cameraY-groundY).toFixed(4)):null;
+    const weatherEvidence=typeof context.cityWeather?.evidence==='function'?context.cityWeather.evidence():null;
+    const rainInstances=Number(weatherEvidence?.instances??weatherEvidence?.rainCount??0);
     return {
       calls:Number(context.renderer?.info?.render?.calls??0),
       triangles:Number(context.renderer?.info?.render?.triangles??0),
       pointLights,
       visiblePointLights,
+      rainInstances,
       activeChunks:Number(context.entries?.size??0),
       chunkKey,
       groundY,

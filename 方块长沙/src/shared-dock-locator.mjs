@@ -3,6 +3,24 @@ import { SHARED_MOBILITY_RATES } from './economy-catalog.mjs';
 const COMPASS_DIRS = ['东', '东南', '南', '西南', '西', '西北', '北', '东北'];
 const DEFAULT_DOCK_VEHICLE_KIND = 'shared-ebike';
 
+function normalizeVehicleKind(raw) {
+  if (typeof raw !== 'string') return null;
+  const key = raw.trim().toLowerCase();
+  if (key === 'shared-bike' || key === 'bike' || key === 'bicycle' || key === 'bike-dock') return 'shared-bike';
+  if (key === 'shared-ebike' || key === 'ebike' || key === 'scooter' || key === 'scooter-dock') return 'shared-ebike';
+  if (key === 'shared-car' || key === 'car') return 'shared-car';
+  return null;
+}
+
+function resolveSpotVehicleKind(spot) {
+  if (!spot || typeof spot !== 'object') return null;
+  const explicit = normalizeVehicleKind(spot.vehicleKind ?? spot.sharedKind ?? spot.rateKind);
+  if (explicit) return explicit;
+  if (spot.kind === 'bike-dock') return 'shared-bike';
+  if (spot.kind === 'scooter-dock') return DEFAULT_DOCK_VEHICLE_KIND;
+  return null;
+}
+
 /**
  * Computes an 8-way Chinese compass direction in world XZ space (+X=东, +Z=南).
  * @param {number} dx
@@ -19,13 +37,22 @@ export function compassDirection(dx, dz) {
 
 function formatDockRateText(vehicleKind) {
   const rate = SHARED_MOBILITY_RATES[vehicleKind] ?? SHARED_MOBILITY_RATES[DEFAULT_DOCK_VEHICLE_KIND];
-  if (!rate || !Number.isFinite(rate.hourlyRate)) return '';
-  return `${rate.hourlyRate} 长沙币/小时`;
+  if (!rate) return '';
+  if (Number.isFinite(rate.intervalFee) && Number.isFinite(rate.intervalMs) && rate.intervalMs > 0) {
+    const mins = Math.round(rate.intervalMs / 60_000);
+    return `${rate.intervalFee} 长沙币/${mins} 分钟`;
+  }
+  if (Number.isFinite(rate.hourlyRate)) {
+    return `${rate.hourlyRate} 长沙币/小时`;
+  }
+  return '';
 }
 
-function collectDockCandidate(map, spot, source, from) {
+function collectDockCandidate(map, spot, source, from, targetVehicleKind) {
   if (!spot || typeof spot !== 'object') return;
-  if (spot.kind !== 'scooter-dock') return;
+  const resolvedKind = resolveSpotVehicleKind(spot);
+  if (!resolvedKind) return;
+  if (targetVehicleKind && resolvedKind !== targetVehicleKind) return;
   if (!Number.isFinite(spot.x) || !Number.isFinite(spot.z)) return;
 
   const id = typeof spot.id === 'string' && spot.id.trim()
@@ -36,11 +63,12 @@ function collectDockCandidate(map, spot, source, from) {
   const dx = spot.x - from.x;
   const dz = spot.z - from.z;
   const distance = Math.hypot(dx, dz);
+  const defaultName = resolvedKind === 'shared-bike' ? '共享单车停放点' : '共享电单车停放点';
   const name = (typeof spot.name === 'string' && spot.name.trim())
     ? spot.name.trim()
     : (typeof spot.label === 'string' && spot.label.trim())
       ? spot.label.trim()
-      : '共享电单车停放点';
+      : defaultName;
 
   map.set(id, {
     id,
@@ -50,20 +78,21 @@ function collectDockCandidate(map, spot, source, from) {
     distance,
     direction: compassDirection(dx, dz),
     source,
-    vehicleKind: DEFAULT_DOCK_VEHICLE_KIND,
-    rateText: formatDockRateText(DEFAULT_DOCK_VEHICLE_KIND),
+    vehicleKind: resolvedKind,
+    rateText: formatDockRateText(resolvedKind),
   });
 }
 
 /**
- * Finds the nearest shared scooter dock across active (loaded) and catalog (city directory) docks.
- * Pure navigation lookup: never returns a scannable candidate and never includes owned/parked vehicles.
+ * Finds the nearest shared dock across active (loaded) and catalog (city directory) docks.
+ * Filters strictly by vehicleKind when provided. Never fabricates a dock when none match.
  *
  * @param {object} params
  * @param {{ x: number, z: number }} params.from
  * @param {Array<object>} [params.activeDocks]
  * @param {Array<object>} [params.catalogDocks]
  * @param {number} [params.maxRadius]
+ * @param {string|null} [params.vehicleKind]
  * @returns {{ id: string, name: string, x: number, z: number, distance: number, direction: string, source: 'active'|'catalog', withinRadius: boolean, vehicleKind: string, rateText: string } | null}
  */
 export function findNearestSharedDock({
@@ -71,20 +100,22 @@ export function findNearestSharedDock({
   activeDocks = [],
   catalogDocks = [],
   maxRadius = Infinity,
+  vehicleKind = null,
 } = {}) {
   if (!from || !Number.isFinite(from.x) || !Number.isFinite(from.z)) {
     return null;
   }
 
+  const targetVehicleKind = normalizeVehicleKind(vehicleKind);
   const byId = new Map();
   if (Array.isArray(activeDocks)) {
     for (const spot of activeDocks) {
-      collectDockCandidate(byId, spot, 'active', from);
+      collectDockCandidate(byId, spot, 'active', from, targetVehicleKind);
     }
   }
   if (Array.isArray(catalogDocks)) {
     for (const spot of catalogDocks) {
-      collectDockCandidate(byId, spot, 'catalog', from);
+      collectDockCandidate(byId, spot, 'catalog', from, targetVehicleKind);
     }
   }
 

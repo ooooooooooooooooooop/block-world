@@ -15,7 +15,7 @@ const KINDS = new Set(['tea','tofu','noodles','neon','river','scooter-dock']);
 const SIGN_ROWS = {tea:1,tofu:1,noodles:1,neon:3};
 const NEON_LABELS = ['解放西','夜长沙','街巷有光'];
 const signColors = {
-  tea:['#722d37','#fff0ba'], tofu:['#af2927','#ffe47e'],
+  tea:['#4c131d','#fff8d6'], tofu:['#af2927','#ffe47e'],
   noodles:['#805838','#fff0bf'], neon:['#52287f','#ffc7f6'],
 };
 const CELL_WIDTH = 256, CELL_HEIGHT = 64, ATLAS_COLUMNS = 4;
@@ -402,10 +402,11 @@ export function createStreetLife(catalog,{createCanvas=()=>document.createElemen
       function sign(row,u,h,v,w,t){
         const index=signs.get(spot.id)[row].index,base=positions.length/3;
         const col=index%ATLAS_COLUMNS,line=Math.floor(index/ATLAS_COLUMNS),a=atlas.image;
+        const signEmissive=spot.kind==='tea'?0.92:0.55;
         for(const [du,dh] of [[0,0],[1,0],[1,1],[0,1]]){
           positions.push(...local(u+w*(du-.5),h+t*(dh-.5),v));
           normals.push(Math.sin(spot.yaw),0,Math.cos(spot.yaw));
-          colors.push(1,1,1);finishes.push(.55,.55,.55,.85);
+          colors.push(1,1,1);finishes.push(signEmissive,signEmissive,signEmissive,.85);
           uvs.push((col*CELL_WIDTH+2+du*(CELL_WIDTH-4))/a.width,1-(line*CELL_HEIGHT+2+(1-dh)*(CELL_HEIGHT-4))/a.height);
         }
         indices.push(base,base+1,base+2,base,base+2,base+3);

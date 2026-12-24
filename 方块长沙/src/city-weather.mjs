@@ -3,7 +3,14 @@ import {createRoadWetness} from './city-surfaces.mjs';
 import {clearActorPresentation, syncActorPresentation} from './actor-presentation.mjs';
 import {createRainImpactFx} from './rain-impact-fx.mjs';
 
-const COUNTS = Object.freeze({ low: 192, medium: 384, high: 768 });
+const COUNTS = Object.freeze({ low: 192, medium: 384, high: 512 });
+const OVER_BUDGET_MS = 50;
+const STABLE_BUDGET_MS = 33.3;
+const THROTTLE_TRIGGER_FRAMES = 6;
+const RECOVER_TRIGGER_SECONDS = 2.0;
+const MIN_THROTTLE_SCALE = 0.5;
+const THROTTLE_STEP = 0.25;
+const RECOVER_STEP = 0.25;
 const VOLUME = Object.freeze([36, 24, 36]);
 const PERIOD = 56;
 const RAIN_FADE_IN_SECONDS = 0.45;
@@ -128,6 +135,9 @@ export function createCityWeather(scene, { quality = 'medium', mobile = false, s
   const presentationOwner = {};
   let lastCamera;
   let count = Object.hasOwn(COUNTS, quality) ? COUNTS[quality] : COUNTS.medium;
+  let throttleScale = 1;
+  let overBudgetFrames = 0;
+  let stableSeconds = 0;
   let mesh = null;
   let impactFx = null;
   let impactDeferred = false;
@@ -155,11 +165,21 @@ export function createCityWeather(scene, { quality = 'medium', mobile = false, s
     return false;
   }
 
+  function activeRainCount() {
+    return Math.max(1, Math.min(count, Math.round(count * throttleScale)));
+  }
+
+  function applyRainBudget() {
+    const target = activeRainCount();
+    if (mesh) mesh.geometry.instanceCount = target;
+    impactFx?.setThrottleScale?.(throttleScale);
+  }
+
   function ensureRainMesh() {
     if (mesh) return mesh;
     const t0 = nowMs();
     mesh = createRainBatch();
-    mesh.geometry.instanceCount = count;
+    mesh.geometry.instanceCount = activeRainCount();
     mesh.visible = false;
     scene.add(mesh);
     rainBatchAllocMs = Math.max(0, nowMs() - t0);
@@ -299,28 +319,52 @@ export function createCityWeather(scene, { quality = 'medium', mobile = false, s
       prewarmed = false;
       // Keep sky celestial visibility synced when switching to/from 'low' quality.
       uWeatherCelestialVisibility.value = Number(mode !== 'rain');
-      if (mesh) mesh.geometry.instanceCount = count;
+      if (mesh) mesh.geometry.instanceCount = activeRainCount();
       if (impactFx) {
         impactFx.setQuality(value);
+        impactFx.setThrottleScale?.(throttleScale);
         if (mode === 'rain' && shelter !== 'interior') impactFx.setActive(true);
       } else if (mode === 'rain' && value !== 'low' && mesh) {
         impactDeferred = true;
       }
     },
-    advance(dt) {
+    advance(dt, { frameMs = null } = {}) {
       if (disposed || !Number.isFinite(dt) || dt <= 0) return;
       if (mode !== 'rain') {
+        overBudgetFrames = 0;
+        stableSeconds = 0;
         if (dryElapsed < ROAD_DRYING_SECONDS) {
           dryElapsed = Math.min(ROAD_DRYING_SECONDS, dryElapsed + dt);
           roadWetness.setWetness(1 - THREE.MathUtils.smoothstep(dryElapsed, 0, ROAD_DRYING_SECONDS));
         }
         return;
       }
+      const sampleMs = Number.isFinite(frameMs) ? frameMs : dt * 1000;
+      if (sampleMs > OVER_BUDGET_MS) {
+        overBudgetFrames += 1;
+        stableSeconds = 0;
+        if (overBudgetFrames >= THROTTLE_TRIGGER_FRAMES && throttleScale > MIN_THROTTLE_SCALE) {
+          throttleScale = Math.max(MIN_THROTTLE_SCALE, throttleScale - THROTTLE_STEP);
+          overBudgetFrames = 0;
+          applyRainBudget();
+        }
+      } else if (sampleMs <= STABLE_BUDGET_MS) {
+        overBudgetFrames = 0;
+        if (throttleScale < 1) {
+          stableSeconds += dt;
+          if (stableSeconds >= RECOVER_TRIGGER_SECONDS) {
+            throttleScale = Math.min(1, throttleScale + RECOVER_STEP);
+            stableSeconds = 0;
+            applyRainBudget();
+          }
+        }
+      }
       time = (time + dt) % PERIOD;
       rainFade = Math.min(1, rainFade + dt / RAIN_FADE_IN_SECONDS);
       if (mesh) mesh.material.uniforms.uRainFade.value = rainFade;
       if (impactDeferred && !impactFx && effectiveQuality !== 'low') {
         ensureImpactFx();
+        impactFx?.setThrottleScale?.(throttleScale);
         impactFx?.setActive(shelter !== 'interior');
       }
       const change = dt * 0.85 / 0.15;
@@ -376,11 +420,16 @@ export function createCityWeather(scene, { quality = 'medium', mobile = false, s
         drawCalls: 0,
         disposed,
       };
+      const currentRainCount = mesh?.visible ? activeRainCount() : 0;
       return {
         mode,
         quality: effectiveQuality,
         allocated: Boolean(mesh),
-        instances: (mesh?.visible ? count : 0) + impact.activeSplashes + impact.activeRings,
+        instances: currentRainCount + impact.activeSplashes + impact.activeRings,
+        rainCount: currentRainCount,
+        maxRainCount: count,
+        throttleScale,
+        throttled: throttleScale < 1,
         drawCalls: Number(Boolean(mesh?.visible)) + impact.drawCalls,
         shelter,
         nearRain,

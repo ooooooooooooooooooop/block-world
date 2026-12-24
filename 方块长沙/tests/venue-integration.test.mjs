@@ -93,7 +93,9 @@ test('createWorld enters explicitly, moves inside, serves locally and safely dis
   assert.deepEqual(world.getVenueInteraction().position, stopped);
   assert.equal(world.getTravelState().x, outdoorPose.x);
   assert.equal(world.getTravelState().z, outdoorPose.z);
-  walk({ forward: -1 }, 22);
+  // Entry faces the counter, so strafing right also moves away from the door.
+  // Stop inside manual interaction range but outside the automatic threshold.
+  walk({ forward: -1 }, 24);
   walk({ right: 1 }, 5);
   assert.ok(world.getVenueInteraction().atExit);
   now += 600;
@@ -117,7 +119,7 @@ test('night market uses one durable debit and ticket, validates location on orde
   const {indexedDB,committed}=indexedDBFixture({ legacy: {...createEconomyState(),balance:100} });
   const store=openEconomyStore({indexedDB});
   t.after(store.close);
-  let position={x:NIGHT_MARKET_STALL.x+6,z:NIGHT_MARKET_STALL.z};
+  let position={x:NIGHT_MARKET_STALL.x+NIGHT_MARKET_STALL.radiusMeters+1,z:NIGHT_MARKET_STALL.z};
   const playerPosition=()=>position;
   const order={itemId:'spicy-crayfish',portionId:'half-jin',flavorId:'braised',hour:20};
   const input={operationId:'snack-1',kind:'night-market',order,playerPosition};

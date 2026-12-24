@@ -6800,11 +6800,20 @@ body.photo-mode #r13-keys {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  overflow: hidden;
+  border-top: 2px solid var(--line);
+  padding: 10px 4px 0 0;
+}
+#poi-detail .poi-detail-actions {
+  flex: 0 0 auto;
+}
+#poi-detail .poi-detail-body {
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior: contain;
-  border-top: 2px solid var(--line);
-  padding: 10px 4px 14px 0;
+  padding-bottom: 14px;
 }
 #poi-detail .quick-travel-status,
 #poi-detail :is(.detail-actions, .detail-action-group, .poi-actions) {
@@ -7200,6 +7209,7 @@ body:has(#r13-keys:not([hidden]):not(:empty)) #toast {
   #map-panel .map-navigation-legend {
     top: 8px;
     left: 8px;
+    right: 64px;
     max-width: calc(100% - 76px);
     flex-wrap: nowrap;
     overflow-x: auto;

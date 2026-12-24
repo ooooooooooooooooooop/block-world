@@ -33,6 +33,20 @@ const point = (x, z) => Object.freeze({ x, y: 0, z });
 const roundM = value => Math.round(value * 1000) / 1000;
 const anchors = new Map(streetLife.spots.map(spot => [spot.id, spot]));
 
+const MEDICAL_TAG_VALUES = new Set(['hospital', 'clinic', 'doctors', 'healthcare', 'medical']);
+const MEDICAL_NAME_RE = /(?:医院|门诊部?|急诊|卫生院|卫生服务中心|诊所|保健院|中医院|口腔医院|眼科医院|骨科医院|妇幼)/;
+const MEDICAL_NEG_RE = /(?:医院|诊所|门诊|卫生院)(?:路|街|巷|道|桥|站|口|门(?!诊)|旁|边|对面|附近|隔壁|楼下|北|南|东|西|中|公寓|小区|宿舍|便利店|超市|奶茶|茶饮|餐饮|饭店|小吃|米粉|咖啡|宾馆|酒店|网吧|停车场|药店)/;
+
+export function isMedicalBuilding({ building = '', amenity = '', name = '' } = {}) {
+  const b = typeof building === 'string' ? building.trim().toLowerCase() : '';
+  const a = typeof amenity === 'string' ? amenity.trim().toLowerCase() : '';
+  if (MEDICAL_TAG_VALUES.has(b) || MEDICAL_TAG_VALUES.has(a)) return true;
+  const n = typeof name === 'string' ? name.trim() : '';
+  if (!n) return false;
+  if (MEDICAL_NEG_RE.test(n)) return false;
+  return MEDICAL_NAME_RE.test(n);
+}
+
 const ARCHETYPE_VENUE_KIND = Object.freeze({
   'changsha-old-walkup-2br': 'residential',
   'changsha-modern-highrise-3br': 'residential',
@@ -42,6 +56,7 @@ const ARCHETYPE_VENUE_KIND = Object.freeze({
   'shop-convenience-mart': 'convenience',
   'shop-street-barber': 'barber',
   'office-tower-lobby': 'office',
+  'hospital-lobby': 'hospital',
 });
 
 function venue(id, kind, name, anchorId, offsetX, offsetZ, {

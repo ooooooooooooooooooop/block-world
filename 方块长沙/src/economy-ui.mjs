@@ -530,10 +530,26 @@ export function createEconomyUi({
     const ticketsHtml = tickets.map(({ order, operationId, status }) => `<div class="economy-actions"><span>${escape(nightMarketLabel(order))}</span>
       ${action(status === 'pending' ? 'night-pickup' : 'night-eat', escape(operationId),
         status === 'pending' ? '取餐' : '趁热吃', !usable || pending || status === 'pending' && !atNightMarket)}</div>`).join('');
+    const balance = snapshot?.balance ?? 0;
+    const liveQuote = atNightMarket ? quote : quoteNightMarketOrder({ ...nightOrder, playerPos: { x: 0, y: 0, z: 0 } });
+    const outOfRange = !atNightMarket || liveQuote?.code === 'OUT_OF_SHOP_RANGE';
+    const insufficient = usable && quote.ok && balance < quote.amount;
+    let disabledReason = '';
+    if (pending) disabledReason = t('订单处理中，请稍候。');
+    else if (!usable) disabledReason = t('档案尚未就绪，暂不可下单。');
+    else if (!quote.ok) disabledReason = t('请先选择有效小吃配方。');
+    else if (outOfRange) disabledReason = t('当前不在坡子街夜市摊位旁，请前往摊位后再下单。');
+    else if (insufficient) disabledReason = t(`余额不足，需要 ${formatCoins(quote.amount)}，当前 ${formatCoins(balance)}。`);
+    const reasonHtml = disabledReason
+      ? `<span class="economy-disabled-reason" role="status">${escape(disabledReason)}</span>`
+      : '';
+    const locateHtml = outOfRange
+      ? `<button type="button" class="secondary" data-economy-action="locate-shop" data-sku="pozi-tofu">${escape(t('导航到坡子街摊位'))}</button>`
+      : '';
     return renderOrderCardShell({
       title: '坡子街夜市小吃',
       bodyHtml: rushHtml + fieldsHtml + receiptHtml + ticketsHtml,
-      actionsHtml: action('buy-food', 'night-market', '下单取票', !quote.ok || !atNightMarket || !usable || pending),
+      actionsHtml: `${action('buy-food', 'night-market', '下单取票', Boolean(disabledReason))}${locateHtml}${reasonHtml}`,
       t,
       escape,
     });

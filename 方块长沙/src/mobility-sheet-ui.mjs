@@ -396,6 +396,7 @@ export function buildSharedRideSheet(doc, {
   onRefresh,
   onTrackNearest,
   onOpenDelivery,
+  onSelectVehicle,
 } = {}) {
   const docRefreshState = getDocRefreshState(doc);
   const isRiding = Boolean(
@@ -621,11 +622,20 @@ export function buildSharedRideSheet(doc, {
       btn.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
       if (isSelected) btn.classList.add('is-active');
       btn.onclick = () => {
+        const nextKind = modeId === 'ebike' ? 'shared-ebike' : 'shared-bike';
         card.dataset.selectedVehicle = modeId;
         for (const other of modeButtons) {
           const active = other.dataset.mobilitySelect === modeId;
           other.setAttribute('aria-pressed', active ? 'true' : 'false');
           other.classList.toggle('is-active', active);
+        }
+        const billingEl = card.querySelector('.v7-mobility-billing');
+        const nextRateRule = describeSharedRateRule(nextKind, { t, formatCoins });
+        if (billingEl && nextRateRule) {
+          billingEl.textContent = nextRateRule;
+        }
+        if (typeof onSelectVehicle === 'function') {
+          onSelectVehicle(nextKind);
         }
       };
       modeButtons.push(btn);
@@ -694,17 +704,18 @@ export function buildSharedRideSheet(doc, {
     meta.append(directionEl);
     const nearestRateKind = resolveSharedRateKind(nearest);
     const nearestBillingSource = nearest.quote ?? nearest.billing;
+    const fallbackKind = selected === 'ebike' || selected === 'shared-ebike' ? 'shared-ebike' : 'shared-bike';
     const nearestRateText = nearest.shared === false
       ? tr('自有车辆 · 免费骑行', 'Owned · Free ride', t)
-      : typeof nearest.rateText === 'string' && nearest.rateText.trim()
-        ? translateExisting(nearest.rateText, t)
-        : nearestRateKind
-          ? describeSharedRateRule(nearestRateKind, { t, formatCoins })
+      : nearestRateKind
+        ? describeSharedRateRule(nearestRateKind, { t, formatCoins })
+        : typeof nearest.rateText === 'string' && nearest.rateText.trim()
+          ? translateExisting(nearest.rateText, t)
           : nearestBillingSource
             ? describeBilling(nearestBillingSource, t)
             : Number.isFinite(nearest.hourlyRate)
               ? `${formatCoins(nearest.hourlyRate)}/${tr('小时', 'hr', t)}`
-              : '';
+              : describeSharedRateRule(fallbackKind, { t, formatCoins });
     if (nearestRateText) {
       meta.append(createEl(doc, 'p', 'v7-mobility-billing v7-mobility-num', nearestRateText));
     }
@@ -725,6 +736,11 @@ export function buildSharedRideSheet(doc, {
       ));
     }
   } else {
+    const selectedKind = selected === 'ebike' || selected === 'shared-ebike' ? 'shared-ebike' : 'shared-bike';
+    const selectedRateRule = describeSharedRateRule(selectedKind, { t, formatCoins });
+    if (selectedRateRule) {
+      meta.append(createEl(doc, 'p', 'v7-mobility-billing v7-mobility-num', selectedRateRule));
+    }
     meta.append(createEl(
       doc,
       'p',

@@ -27,7 +27,7 @@ export const SPAWN_INITIAL_ORIENTATIONS = Object.freeze({
     id: 'wuyi',
     mode: 'absolute',
     yaw: 3.05,
-    pitch: 0.42,
+    pitch: 0.12,
     preserveRestoreCamera: true,
     basis: 'Face Wuyi Avenue bustling intersection, Heiwado curved frontage, and IFS skyline from verified wuyiStart (-2790, 93)',
   }),

@@ -67,8 +67,8 @@ test('摊位复用估算锚点，报价与领取都限制在摊位范围内', ()
   assert.equal(NIGHT_MARKET_STALL.estimated, true);
   assert.deepEqual(NIGHT_MARKET_STALL.sourceEdge, anchor.sourceEdge);
   assert.deepEqual(near, { x: anchor.x, z: anchor.z });
-  assert.equal(isNearNightMarketStall({ x: x + 5, z }, anchor.id), true);
-  assert.equal(isNearNightMarketStall({ x: x + 5.01, z }, anchor.id), false);
+  assert.equal(isNearNightMarketStall({ x: x + NIGHT_MARKET_STALL.radiusMeters, z }, anchor.id), true);
+  assert.equal(isNearNightMarketStall({ x: x + NIGHT_MARKET_STALL.radiusMeters + 0.01, z }, anchor.id), false);
   assert.equal(isNearNightMarketStall(near, 'wuyi-tea'), false);
   for (const playerPos of [undefined, far, { x: Infinity, z }]) {
     assert.equal(quote({ playerPos }).code, 'OUT_OF_SHOP_RANGE');

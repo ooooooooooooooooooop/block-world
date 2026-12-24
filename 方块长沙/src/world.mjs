@@ -17,7 +17,7 @@ import {ensureWorldGameplayModules,getWorldGameplayModules,FISHING_ACTIVE_PHASES
 // lazy-loaded via world-gameplay-loader.mjs: street-tricks.mjs
 // lazy-loaded via world-gameplay-loader.mjs: street-toys.mjs
 import {createRiverPlay,RIVER_FISHING_RANGE_M} from './river-play.mjs';
-import {VENUES,getVenue,createOsmBuildingVenueSpec,ensureChangshaBuildingInteriors} from './venue-registry.mjs';
+import {VENUES,getVenue,createOsmBuildingVenueSpec,ensureChangshaBuildingInteriors,isMedicalBuilding} from './venue-registry.mjs';
 import {createVenueInstance,createVenueTransitionController} from './venue-runtime.mjs';
 import {isYuefangTeaVenue,resolveTeaEntry} from './r8-venue-entry.mjs';
 import {createSquareForegroundKit} from './r8-square.mjs';
@@ -1478,6 +1478,153 @@ export function resolveThirdPersonCameraAvoidance({
       arm: appliedArm,
     },
   };
+}
+
+export function pruneDynamicBlockedZones(zones, nowSec = 0) {
+  const entries = zones instanceof Map ? [...zones.values()] : (Array.isArray(zones) ? zones : []);
+  return entries.filter(e => e && Number.isFinite(e.expiresAt) && e.expiresAt > nowSec);
+}
+
+/**
+ * Finite edge-cost callback for pedestrian routing. Penalizes sustained walking
+ * along motorized carriageways proportionally to intersection length and
+ * direction, without hard-banning bridges, sidewalks, crossings, unique links,
+ * or unknown road bands.
+ */
+export function scoreWalkRouteEdge(edge, dist, { alongCarriageway = false } = {}) {
+  const baseDist = Number.isFinite(dist) && dist > 0 ? dist : 0;
+  if (!edge || baseDist === 0) return baseDist;
+  if (edge.uniqueConnection === true) return baseDist;
+  if (edge.network === 'local' || ['bridge-sidewalk', 'sidewalk', 'walkway', 'band-crossing'].includes(edge.kind) || edge.role === 'sidewalk') {
+    return baseDist;
+  }
+  if (edge.role === 'carriageway' || edge.onCarriageway === true) {
+    const segLen = Number.isFinite(edge.carriagewayLength) ? Math.max(0, Math.min(baseDist, edge.carriagewayLength)) : baseDist;
+    const ratio = baseDist > 0 ? segLen / baseDist : 0;
+    const isCrossing = edge.crossing === true || (!alongCarriageway && ratio < 0.35);
+    const penaltyFactor = isCrossing ? 0.25 : 1.15;
+    return baseDist * (1 + ratio * penaltyFactor);
+  }
+  if (edge.kind === 'source-ground-road') {
+    return baseDist * 1.1;
+  }
+  return baseDist * 1.35;
+}
+
+/**
+ * Shared walk-endpoint arrival predicate. Stops auto-walk and clears blocked
+ * state ONLY when target ID matches, final chunk is loaded, pendingFinalLeg is
+ * settled, distance is within interaction radius, vertical delta is within
+ * limit, physical body path is allowed, and business eligibility holds.
+ */
+export function resolveWalkEndpoint({
+  from,
+  target,
+  routeTargetId = null,
+  targetId = null,
+  interactionRadius = 3,
+  verticalLimit = 1.2,
+  finalChunkLoaded = true,
+  pendingFinalLeg = false,
+  pathAllowed = false,
+  businessEligible = true,
+  businessReason = null,
+} = {}) {
+  const resolvedTargetId = targetId ?? target?.id ?? routeTargetId ?? null;
+  const hasCoords = Number.isFinite(from?.x) && Number.isFinite(from?.z) && Number.isFinite(target?.x) && Number.isFinite(target?.z);
+  const remainingMeters = hasCoords ? Math.hypot(target.x - from.x, target.z - from.z) : null;
+  const displayNotArrived = remainingMeters == null ? null : Math.max(1, Math.ceil(remainingMeters));
+  if (routeTargetId != null && resolvedTargetId != null && routeTargetId !== resolvedTargetId) {
+    return { arrived: false, remainingMeters, displayMeters: displayNotArrived, reason: 'target-mismatch', shouldStop: false, clearBlocked: false };
+  }
+  if (!finalChunkLoaded) {
+    return { arrived: false, remainingMeters, displayMeters: displayNotArrived, reason: 'chunk-loading', shouldStop: false, clearBlocked: false };
+  }
+  if (pendingFinalLeg) {
+    return { arrived: false, remainingMeters, displayMeters: displayNotArrived, reason: 'pending-final-leg', shouldStop: false, clearBlocked: false };
+  }
+  if (!hasCoords) {
+    return { arrived: false, remainingMeters: null, displayMeters: null, reason: 'missing-coordinates', shouldStop: false, clearBlocked: false };
+  }
+  if (remainingMeters > interactionRadius) {
+    return { arrived: false, remainingMeters, displayMeters: displayNotArrived, reason: 'out-of-range', shouldStop: false, clearBlocked: false };
+  }
+  const hasY = Number.isFinite(from?.y) && Number.isFinite(target?.y);
+  if (hasY && Math.abs(target.y - from.y) > verticalLimit) {
+    return { arrived: false, remainingMeters, displayMeters: displayNotArrived, reason: 'level-mismatch', shouldStop: false, clearBlocked: false };
+  }
+  if (!pathAllowed) {
+    return { arrived: false, remainingMeters, displayMeters: displayNotArrived, reason: 'path-blocked', shouldStop: false, clearBlocked: false };
+  }
+  if (!businessEligible) {
+    return { arrived: false, remainingMeters, displayMeters: displayNotArrived, reason: businessReason ?? 'business-ineligible', shouldStop: false, clearBlocked: false };
+  }
+  return { arrived: true, remainingMeters, displayMeters: 0, reason: null, shouldStop: true, clearBlocked: true };
+}
+
+/**
+ * Evaluate whether the player's current position is genuinely safe or requires
+ * recovery (preventing false `already-safe` when wedged in a car-wall corner
+ * where only backing out is clear after recent continuous blockage).
+ */
+export function evaluateRecoverySafety(evalPoint, {
+  hasActiveBlock = false,
+  recentStuckAgeSec = Infinity,
+  onlyBackwardClear = false,
+  requiredExitMeters = 3.0,
+  minSafeVehicleClearance = 1.2,
+  stuckMemorySec = 4.0,
+} = {}) {
+  if (!evalPoint) return { status: 'no-safe-point', reason: 'no-safe-point' };
+  const recentlyStuck = Number.isFinite(recentStuckAgeSec) && recentStuckAgeSec < stuckMemorySec;
+  if (hasActiveBlock) return { status: 'needs-recovery', reason: 'active-block' };
+  if (recentlyStuck && (onlyBackwardClear || (evalPoint.continuousExitCount ?? 0) < 2)) {
+    return { status: 'needs-recovery', reason: 'recent-corner-block' };
+  }
+  if ((evalPoint.continuousExitCount ?? 0) >= 2 &&
+      (evalPoint.maxExitMeters ?? 0) >= requiredExitMeters &&
+      (evalPoint.vehicleClearance ?? 0) >= minSafeVehicleClearance &&
+      !evalPoint.onCarriageway) {
+    return { status: 'already-safe', reason: 'already-safe' };
+  }
+  return { status: 'needs-recovery', reason: 'insufficient-clearance' };
+}
+
+/**
+ * Advance the world clock once per frame (used before the indoor early-return
+ * so indoor and outdoor time stay synchronized without double-ticking).
+ */
+export function advanceWorldClock(clock, dt, {
+  clockTransition = null,
+  advanceClock = true,
+  clockSuspended = false,
+  photoMode = false,
+  frame,
+  syncRealtimeClock,
+  applyClockLighting,
+  wrapHourFn,
+  advanceHourFn,
+} = {}) {
+  if (!clock) return { clockTransition, ticked: false };
+  if (clock.kind === 'realtime') {
+    syncRealtimeClock?.(frame);
+    return { clockTransition, ticked: true };
+  }
+  if (dt && clockTransition) {
+    const move = clockTransition;
+    move.elapsed = Math.min(1, move.elapsed + dt / 0.8);
+    const blend = move.elapsed ** 2 * (3 - 2 * move.elapsed);
+    clock.hour = move.elapsed === 1 ? move.to : wrapHourFn(move.from + move.delta * blend);
+    const nextTransition = move.elapsed === 1 ? null : move;
+    applyClockLighting?.();
+    return { clockTransition: nextTransition, ticked: true };
+  }
+  if (dt && advanceClock && !clockSuspended && !photoMode && clock.playing) {
+    clock.hour = advanceHourFn(clock.hour, dt);
+    applyClockLighting?.();
+    return { clockTransition, ticked: true };
+  }
+  return { clockTransition, ticked: false };
 }
 
 /**
@@ -6573,6 +6720,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     if(/^(restaurant|fast_food|food_court|pub|bar|biergarten|ice_cream)$/.test(amenity)||/^(bakery|pastry|deli|food|butcher|seafood|confectionery|pasta)$/.test(shop)||/粉馆|米粉|面馆|饭店|餐馆|餐厅|小吃|烧烤|龙虾|臭豆腐|糖油粑粑|火锅|湘菜|土菜|煲仔|酒家|酒楼|大排档|夜宵|noodle|restaurant/i.test(label))return 'shop-noodle-house';
     if(shop||/便利店|超市|商店|百货|小卖部|生鲜|零食|药房|药店|罗森|全家|7-?11|美宜佳|芙蓉兴盛|步步高|mart|store/i.test(label))return 'shop-convenience-mart';
     if(office)return 'office-tower-lobby';
+    if(isMedicalBuilding({building:bld,amenity,name}))return 'hospital-lobby';
     const isResidential=Boolean(residential)||/^(apartments|residential|house|detached|terrace|dormitory|semidetached_house|bungalow)$/.test(bld)
       ||(!/^(office|commercial|retail|hotel|public|civic|government|hospital|university|college|school|industrial|warehouse)$/.test(bld)
         &&/小区|家园|雅苑|公馆|花苑|花园|公寓|住宅|宿舍|新村|山庄|华府|御府|江湾|江畔|滨江|大平层|天玺|名邸|一品|家属院|老街/.test(name));
@@ -7215,6 +7363,26 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     const requestTravelVersion=travelVersion;
     const resolvedTargetId=targetId??anchorId??null;
     const isStillCurrent=()=>!disposed&&isCurrent();
+    const from=departure?.approach??{x:player.x,y:player.groundY,z:player.z};
+    const startKey=keyAt(from.x,from.z);
+    const startEntry=findEntry(from.x,from.z);
+    if(!startEntry&&chunkSources[startKey]){
+      return {
+        points:[],distance:0,reachable:false,reason:'start-chunk-unloaded',
+        pendingChunks:[startKey],lastReachablePoint:null,lastReachableDistance:null,
+        networkRevision:spatialRevision,targetId:resolvedTargetId,travelVersion:requestTravelVersion,
+      };
+    }
+    if(startEntry&&!departure&&!standingSupport(from,{maxVertical:.65})){
+      return {
+        points:[],distance:0,reachable:false,reason:'start-no-support',
+        lastReachablePoint:null,lastReachableDistance:null,
+        networkRevision:spatialRevision,targetId:resolvedTargetId,travelVersion:requestTravelVersion,
+      };
+    }
+    const activeAvoidance=Array.isArray(avoidBlockedSegments)&&avoidBlockedSegments.length
+      ?pruneDynamicBlockedZones(avoidBlockedSegments,autoWalkClockSec)
+      :null;
     const maxRevisionRetries=2;
     for(let attempt=0;attempt<=maxRevisionRetries;attempt++){
       let network;
@@ -7229,23 +7397,6 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         if(attempt<maxRevisionRetries)continue;
         throw new Error('navigation-environment-changed');
       }
-      const from=departure?.approach??{x:player.x,y:player.groundY,z:player.z};
-      const startKey=keyAt(from.x,from.z);
-      const startEntry=findEntry(from.x,from.z);
-      if(!startEntry&&chunkSources[startKey]){
-        return {
-          points:[],distance:0,reachable:false,reason:'start-chunk-unloaded',
-          pendingChunks:[startKey],lastReachablePoint:null,lastReachableDistance:null,
-          networkRevision:network.revision,targetId:resolvedTargetId,travelVersion:requestTravelVersion,
-        };
-      }
-      if(startEntry&&!departure&&!standingSupport(from,{maxVertical:.65})){
-        return {
-          points:[],distance:0,reachable:false,reason:'start-no-support',
-          lastReachablePoint:null,lastReachableDistance:null,
-          networkRevision:network.revision,targetId:resolvedTargetId,travelVersion:requestTravelVersion,
-        };
-      }
       const effectiveMaxTargetSnap=Number.isFinite(maxTargetSnapDistance)
         ?maxTargetSnapDistance
         :(verifyTargetReachable?Math.max(12,interactionRadius+4):Infinity);
@@ -7259,63 +7410,15 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         if(!cache.has(key))cache.set(key,check());
         return cache.get(key);
       };
-      const activeAvoidance=Array.isArray(avoidBlockedSegments)&&avoidBlockedSegments.length
-        ?avoidBlockedSegments.filter(e=>!(e.expiresAt<=autoWalkClockSec))
-        :null;
-      // Short-distance direct physical walk fast-path: avoids routing short
-      // plaza/waterfront walks (e.g. Dufu spawn -> riverside starter pickup)
-      // out onto adjacent motorized carriageways when a direct, clear path exists.
-      if(!roadNodeId&&!connectionId&&!departure&&startEntry&&findEntry(target.x,target.z)){
-        const directHoriz=Math.hypot(target.x-from.x,target.z-from.z);
-        if(directHoriz<=24){
-          const resolvedTargetY=Number.isFinite(target?.y)?Number(target.y):walkingSurface(findEntry(target.x,target.z),target.x,target.z,from.y);
-          const vLimit=routeTargetVerticalLimit(target,connectionId);
-          if(Number.isFinite(resolvedTargetY)&&Math.abs(resolvedTargetY-from.y)<=vLimit){
-            const directTarget={x:Number(target.x),y:resolvedTargetY,z:Number(target.z)};
-            if(!activeAvoidance||!segmentHitsBlockedZone(from,directTarget,activeAvoidance)){
-              const directTrace=bodyWalk(from,directTarget,{countProbes:false,checkVehicles:true});
-              if(directTrace.allowed&&directTrace.last){
-                const endPt={x:directTrace.last.x,y:directTrace.last.y,z:directTrace.last.z};
-                const endGap=Math.hypot(directTarget.x-endPt.x,directTarget.z-endPt.z);
-                if(endGap<=Math.max(interactionRadius,0.5)){
-                  const directDist=Math.hypot(endPt.x-from.x,endPt.y-from.y,endPt.z-from.z);
-                  const directPts=directDist>1e-6?[from,endPt]:[from];
-                  const directResult={
-                    points:directPts,
-                    segments:[],
-                    distance:directDist,
-                    reachable:true,
-                    reason:null,
-                    anchorId,
-                    rejectReason:null,
-                    lastReachablePoint:endPt,
-                    lastReachableDistance:endGap,
-                    targetGapMeters:endGap,
-                    exactTargetReached:endGap<=0.25,
-                    targetDirectAccess:true,
-                    pendingChunks:[],
-                    physicalValidation:{attempts:1,computed:1,reused:0,rejected:[],deferred:[],yieldCount:0},
-                    networkRevision:network.revision,
-                    targetId:resolvedTargetId,
-                    travelVersion:requestTravelVersion,
-                    accessBasis:'direct short-distance physical walk without motorized carriageway detour',
-                    targetKind:'direct-walk',
-                  };
-                  const planMeta={roads,target:{...target},options:{anchorId,targetId:resolvedTargetId,connectionId,roadNodeId,nearbyScenic,verifyTargetReachable,maxTargetSnapDistance,interactionRadius}};
-                  routePlanMeta.set(directResult,planMeta);
-                  routePlanMeta.set(directResult.points,planMeta);
-                  return directResult;
-                }
-              }
-            }
-          }
-        }
-      }
       let result;
       let targetEntry=findEntry(target.x,target.z);
       const targetChunkKey=keyAt(target.x,target.z);
       if(!targetEntry&&chunkSources[targetChunkKey]&&verifyTargetReachable&&Math.hypot(target.x-from.x,target.z-from.z)<=400){
-        await loadChunkKey(targetChunkKey,true);
+        requestNeighborhood();
+        await Promise.race([
+          loadChunkKey(targetChunkKey,true),
+          new Promise(resolve=>setTimeout(resolve,1500)),
+        ]);
         if(!isStillCurrent())throw new Error('navigation-cancelled');
         targetEntry=findEntry(target.x,target.z);
       }
@@ -7353,7 +7456,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
             targetEndTrace:(endPoint,targetPos)=>traceBody(endPoint,{x:targetPos.x,y:resolvedTargetY,z:targetPos.z}),
           }:{}),
           ...(roadNodeId==null&&!connectionId?{
-            edgeCost:(edge,dist)=>isWalkNetworkEdge(edge)?dist:dist*1.35,
+            edgeCost:(edge,dist)=>scoreWalkRouteEdge(edge,dist),
           }:{}),
           allStarts:!departure||nearbyScenic,
           compareByTotalDistance:roadNodeId==null&&!connectionId,
@@ -7635,8 +7738,28 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       remainingMeters+=(1-t)*Math.hypot(dx,end.y-start.y,dz);
     }else if(hasRoute&&end)remainingMeters+=Math.hypot(player.x-end.x,player.z-end.z);
     const stopReason=blocked&&hasRoute?{...blocked,recoverable:blocked.recoverable??true,recoveryActions:blocked.recoveryActions??['manual-steer','recover-nearby']}:null;
-    return {remainingMeters,estimatedSeconds:remainingMeters==null?null:remainingMeters/AUTO_WALK_SPEED,stopReason,targetId:routeTargetId,
-      phase:!hasRoute?'idle':!end?'arrived':stopReason?'blocked':autoWalk?'walking':'ready'};
+    const finalTarget=hasRoute?routePoints[routePoints.length-1]:null;
+    const finalChunkKey=finalTarget?keyAt(finalTarget.x,finalTarget.z):null;
+    const finalChunkLoaded=(!finalChunkKey||!chunkSources[finalChunkKey]||entries.has(finalChunkKey))&&!(activeRouteMeta?.pendingChunks?.length);
+    const endpointVerdict=hasRoute&&!end?resolveWalkEndpoint({
+      from:{x:player.x,y:player.y,z:player.z},
+      target:finalTarget?{x:finalTarget.x,y:finalTarget.y,z:finalTarget.z,id:routeTargetId}:null,
+      routeTargetId,
+      targetId:activeRouteMeta?.target?.id??routeTargetId,
+      interactionRadius:activeRouteMeta?.options?.interactionRadius??3,
+      verticalLimit:1.2,
+      finalChunkLoaded,
+      pendingFinalLeg:Boolean(activeRouteMeta?.pendingFinalLeg),
+      pathAllowed:!(blocked&&['vehicle-collision','actor-collision','wall-collision','chunk-unavailable'].includes(blocked.code)),
+      businessEligible:true,
+    }):null;
+    const arrived=Boolean(endpointVerdict?.arrived);
+    if(hasRoute&&!arrived&&Number.isFinite(remainingMeters)&&remainingMeters<1){
+      remainingMeters=1;
+    }
+    return {remainingMeters,estimatedSeconds:remainingMeters==null?null:remainingMeters/AUTO_WALK_SPEED,stopReason,targetId:routeTargetId,arrived,
+      endpointReason:endpointVerdict?.reason??null,
+      phase:!hasRoute?'idle':arrived?'arrived':stopReason?'blocked':autoWalk?'walking':'ready'};
   }
   function getTravelState() {
     return {...getJourney(),x:player.x,y:player.y,z:player.z,yaw:player.yaw,loading:inflight.size>0,
@@ -7859,18 +7982,19 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     return dirs[Math.round(angle/(Math.PI/4)+8)%8];
   }
 
-  function getNearestVehicle(maxRadius=250){
+  function getNearestVehicle(maxRadius=250,vehicleKind=null){
     const searchRadius=Math.max(Number.isFinite(maxRadius)?maxRadius:250,2000);
     const activeDocks=(streetLife.findNearbyStreetLife?.(player.x,player.z,searchRadius)??[])
-      .filter(spot=>streetKind(spot)==='scooter-dock'&&Math.abs((spot.y??player.groundY)-player.groundY)<12)
-      .map(spot=>({...spot,kind:'scooter-dock',name:spot.name??spot.label??'共享电驴停放点'}));
+      .filter(spot=>(streetKind(spot)==='scooter-dock'||streetKind(spot)==='bike-dock')&&Math.abs((spot.y??player.groundY)-player.groundY)<12)
+      .map(spot=>({...spot,kind:streetKind(spot),name:spot.name??spot.label??(streetKind(spot)==='bike-dock'?'共享单车停放点':'共享电驴停放点')}));
     const catalogDocks=(Array.isArray(streetLifeCatalog?.spots)?streetLifeCatalog.spots:[])
-      .filter(spot=>spot?.kind==='scooter-dock');
+      .filter(spot=>spot?.kind==='scooter-dock'||spot?.kind==='bike-dock');
     const nearest=findNearestSharedDock({
       from:player,
       activeDocks,
       catalogDocks,
       maxRadius:Infinity,
+      vehicleKind,
     });
     if(!nearest)return null;
     const dx=nearest.x-player.x;
@@ -10735,7 +10859,27 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       const gap=Math.hypot(knot.x-from.x,knot.z-from.z);
       const knotVerticalLimit=(next&&knot.network==='road')?0.72:0.35;
       if(gap>=.02){
-        if(!next)break;
+        if(!next){
+          const finalIr=Number.isFinite(activeRouteMeta?.options?.interactionRadius)?activeRouteMeta.options.interactionRadius:3;
+          if(gap<=finalIr){
+            const finalChunkKey=keyAt(knot.x,knot.z);
+            const finalChunkLoaded=(!finalChunkKey||!chunkSources[finalChunkKey]||entries.has(finalChunkKey))&&!(activeRouteMeta?.pendingChunks?.length);
+            const endVerdict=resolveWalkEndpoint({
+              from:{x:from.x,y:from.y,z:from.z},
+              target:{x:knot.x,y:pointHeight(knot),z:knot.z,id:routeTargetId},
+              routeTargetId,
+              targetId:activeRouteMeta?.target?.id??routeTargetId,
+              interactionRadius:finalIr,
+              verticalLimit:1.2,
+              finalChunkLoaded,
+              pendingFinalLeg:Boolean(activeRouteMeta?.pendingFinalLeg),
+              pathAllowed:true,
+              businessEligible:true,
+            });
+            if(endVerdict.arrived){routeIndex++;continue;}
+          }
+          break;
+        }
         if(isMandatoryRouteWaypoint(knot)&&gap>.22)break;
         const dx=next.x-knot.x,dz=next.z-knot.z,length2=dx*dx+dz*dz;
         const progress=length2?((from.x-knot.x)*dx+(from.z-knot.z)*dz)/length2:0;
@@ -11140,6 +11284,17 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     if (disposed || !Number.isFinite(player.x)) return;
     beginCameraRayFrame();
     const dt = clamp(Number(dtSeconds) || 0, 0, 0.1);
+    clockTransition = advanceWorldClock(clock, dt, {
+      clockTransition,
+      advanceClock,
+      clockSuspended,
+      photoMode,
+      frame,
+      syncRealtimeClock,
+      applyClockLighting,
+      wrapHourFn: wrapHour,
+      advanceHourFn: advanceHour,
+    }).clockTransition;
     if(venues.instance){
       venueYaw+=Number(input.yawDelta)||0;
       venuePitch=clamp(venuePitch+(Number(input.pitchDelta)||0),-.85,.7);
@@ -11159,18 +11314,6 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     }
     canopyFoliage?.update(dt);
     updateIndoorResidencyThrottled(typeof frame?.now === 'number' ? frame.now : performance.now());
-    if (clock.kind === 'realtime') syncRealtimeClock(frame);
-    else if (dt && clockTransition) {
-      const move = clockTransition;
-      move.elapsed = Math.min(1,move.elapsed+dt/.8);
-      const blend = move.elapsed ** 2 * (3-2*move.elapsed);
-      clock.hour = move.elapsed===1 ? move.to : wrapHour(move.from+move.delta*blend);
-      if (move.elapsed===1) clockTransition = null;
-      applyClockLighting();
-    } else if (dt && advanceClock && !clockSuspended && !photoMode && clock.playing) {
-      clock.hour = advanceHour(clock.hour, dt);
-      applyClockLighting();
-    }
     streetscapeKit.updateSignals(dt);
     riverBoats.update(dt);
     let command = {
@@ -12568,11 +12711,16 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     }
     const currentEval = evaluateRecoveryPoint(player.x, player.z, refY, maxRadius, requiredExitMeters);
     const hasActiveBlock = Boolean(blocked);
-    if (!hasActiveBlock && currentEval &&
-        currentEval.continuousExitCount >= 2 &&
-        currentEval.maxExitMeters >= requiredExitMeters &&
-        currentEval.vehicleClearance >= minSafeVehicleClearance &&
-        !currentEval.onCarriageway) {
+    const lastStuck = recoveryStuckHistory.at(-1);
+    const recentStuckAgeSec = lastStuck ? (nowSec - lastStuck.t) : Infinity;
+    const safety = evaluateRecoverySafety(currentEval, {
+      hasActiveBlock,
+      recentStuckAgeSec,
+      onlyBackwardClear: currentEval ? currentEval.continuousExitCount <= 1 : false,
+      requiredExitMeters,
+      minSafeVehicleClearance,
+    });
+    if (safety.status === 'already-safe') {
       setAutoWalk(false);
       blocked = null;
       return {

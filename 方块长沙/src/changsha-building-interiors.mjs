@@ -957,6 +957,102 @@ const RAW_ARCHETYPES = {
       { from: 'turnstile-lanes', to: 'elevator-core', widthM: 4.2, kind: 'turnstile-lane' },
     ],
   },
+
+  'hospital-lobby': {
+    id: 'hospital-lobby',
+    category: 'hospital-public',
+    nameZh: '医院门诊大厅',
+    nameEn: 'Hospital Outpatient Lobby',
+    districtContextZh: '长沙医院/门诊/社区卫生服务中心首层门诊大厅，含分诊导诊台、候诊区、门诊药房与急诊通道',
+    districtContextEn: 'Ground-floor hospital outpatient lobby with triage desk, waiting benches, pharmacy & emergency access',
+    provenance: CHANGSHA_INTERIOR_PROVENANCE,
+    typicalFloors: { min: 1, max: 1, defaultFloor: 1 },
+    recommendedFootprintM: {
+      minWidth: 12,
+      maxWidth: 38,
+      defaultWidth: 20.0,
+      minDepth: 10,
+      maxDepth: 26,
+      defaultDepth: 14.4,
+    },
+    ceilingHeightM: 4.8,
+    entry: { roomId: 'atrium-foyer', edge: 'south', ratio: 0.5, widthM: 3.0, kind: 'sliding-glass-entry' },
+    rooms: [
+      makeRoomSpec({
+        id: 'department-core',
+        role: 'department-corridor',
+        nameZh: '医技与电梯导诊区',
+        nameEn: 'Medical Imaging & Elevator Core',
+        u0: 0, v0: 0, u1: 1, v1: 0.34,
+        floorHeightOverrideM: 3.6,
+        floorFinish: 'anti-slip-terrazzo-tile',
+        wallFinish: 'matte-offwhite-latex',
+        fixtureTemplates: [
+          { kind: 'outpatient-elevators', nameZh: '门诊医用客梯厅（1F-12F）', nameEn: 'Outpatient Elevator Bank (1F-12F)', fx: 0.26, fz: 0.22, width: 4.8, depth: 1.2, height: 2.6, facing: 'south' },
+          { kind: 'emergency-corridor', nameZh: '急诊/检查快捷通道', nameEn: 'Emergency & Lab Access', fx: 0.74, fz: 0.22, width: 4.6, depth: 1.2, height: 2.6, facing: 'south' },
+          { kind: 'department-directory-kiosk', nameZh: '科室楼层电子指引屏', nameEn: 'Department Directory Kiosk', fx: 0.5, fz: 0.56, width: 1.6, depth: 0.6, height: 1.65, facing: 'south' },
+        ],
+      }),
+      makeRoomSpec({
+        id: 'triage-desk',
+        role: 'reception',
+        nameZh: '分诊导诊台',
+        nameEn: 'Triage & Reception Desk',
+        u0: 0, v0: 0.34, u1: 0.38, v1: 0.64,
+        floorFinish: 'light-grey-porcelain',
+        wallFinish: 'matte-offwhite-latex',
+        fixtureTemplates: [
+          { kind: 'triage-counter', nameZh: '分诊导诊台与自助挂号机', nameEn: 'Triage Counter & Registration Kiosk', fx: 0.48, fz: 0.52, width: 3.6, depth: 1.0, height: 1.04, facing: 'south' },
+        ],
+      }),
+      makeRoomSpec({
+        id: 'waiting-hall',
+        role: 'waiting',
+        nameZh: '门诊候诊区',
+        nameEn: 'Outpatient Waiting Hall',
+        u0: 0.38, v0: 0.34, u1: 0.72, v1: 0.64,
+        floorFinish: 'light-grey-porcelain',
+        wallFinish: 'matte-offwhite-latex',
+        fixtureTemplates: [
+          { kind: 'waiting-bench-row', nameZh: '门诊候诊排椅', nameEn: 'Waiting Bench Row', fx: 0.5, fz: 0.52, width: 2.8, depth: 0.72, height: 0.85, facing: 'north' },
+        ],
+      }),
+      makeRoomSpec({
+        id: 'pharmacy-window',
+        role: 'pharmacy',
+        nameZh: '门诊药房',
+        nameEn: 'Outpatient Pharmacy',
+        u0: 0.72, v0: 0.34, u1: 1, v1: 0.64,
+        floorFinish: 'anti-slip-terrazzo-tile',
+        wallFinish: 'gloss-white-ceramic',
+        fixtureTemplates: [
+          { kind: 'pharmacy-counter', nameZh: '西药/中药取药窗口', nameEn: 'Pharmacy Pickup Window', fx: 0.54, fz: 0.32, width: 2.6, depth: 0.85, height: 1.05, facing: 'south' },
+        ],
+      }),
+      makeRoomSpec({
+        id: 'atrium-foyer',
+        role: 'atrium',
+        nameZh: '门诊大厅入口',
+        nameEn: 'Outpatient Entrance Foyer',
+        u0: 0, v0: 0.64, u1: 1, v1: 1,
+        floorFinish: 'light-grey-porcelain',
+        wallFinish: 'matte-offwhite-latex',
+        windowEdges: [
+          { edge: 'south', kind: 'floor-to-ceiling-curtain', sillHeightM: 0.0, heightM: 4.2, widthRatio: 0.86 },
+        ],
+        fixtureTemplates: [
+          { kind: 'registration-kiosk', nameZh: '自助挂号缴费机', nameEn: 'Self-Service Registration Kiosk', fx: 0.22, fz: 0.5, width: 1.4, depth: 0.65, height: 1.7, facing: 'east' },
+        ],
+      }),
+    ],
+    connections: [
+      { from: 'atrium-foyer', to: 'triage-desk', widthM: 3.2, kind: 'open-passage' },
+      { from: 'atrium-foyer', to: 'waiting-hall', widthM: 3.6, kind: 'open-passage' },
+      { from: 'atrium-foyer', to: 'pharmacy-window', widthM: 2.6, kind: 'open-passage' },
+      { from: 'triage-desk', to: 'waiting-hall', widthM: 2.2, kind: 'open-passage' },
+      { from: 'waiting-hall', to: 'department-core', widthM: 3.6, kind: 'open-passage' },
+    ],
+  },
 };
 
 export const CHANGSHA_INTERIOR_ARCHETYPES = deepFreeze(RAW_ARCHETYPES);
@@ -1491,6 +1587,58 @@ export function resolveOfficeLobbyDirectory({
     nearbyShops: Object.freeze(nearbyShops),
     noticeZh: `${cleanName}为写字楼首层大堂，不设零售茶铺；如需饮茶或简餐可前往周边真实营业门店。`,
     noticeEn: `${cleanName} is an office tower lobby (non-retail). Visit nearby real shops for tea or meals.`,
+    pointLightCount: 0,
+  });
+}
+
+export const HOSPITAL_LOBBY_DIRECTORY_SPEC = deepFreeze({
+  archetypeId: 'hospital-lobby',
+  isRetail: false,
+  isHospital: true,
+  usageZh: '医院门诊大厅（分诊导诊）',
+  usageEn: 'Hospital Outpatient Lobby (Triage)',
+  signboard: {
+    subtitleZh: '请按指引前往对应楼层候诊 · 急诊优先',
+    subtitleEn: 'Follow floor directory for departments · Emergency priority',
+    canvasTexture: true,
+  },
+  triage: {
+    roomId: 'triage-desk',
+    fixtureKind: 'triage-counter',
+    stationId: 'triage',
+    labelZh: '分诊导诊台',
+    labelEn: 'Triage Desk',
+    offsetFromCounterM: { x: 0, z: -0.78 },
+  },
+  departments: [
+    { id: 'triage', nameZh: '导诊分诊台 / 挂号缴费', floor: '1F 大厅' },
+    { id: 'emergency-pharmacy', nameZh: '急诊科 / 门诊药房', floor: '1F 东侧' },
+    { id: 'outpatient-clinics', nameZh: '内科 / 外科 / 专科门诊', floor: '2F' },
+    { id: 'lab-imaging', nameZh: '检验科 / 影像中心', floor: '3F' },
+  ],
+  pointLightCount: 0,
+});
+
+export function resolveHospitalLobbyDirectory({
+  buildingName = '',
+} = {}) {
+  const cleanName = sanitizeText(buildingName) || '门诊大厅';
+  return Object.freeze({
+    archetypeId: HOSPITAL_LOBBY_DIRECTORY_SPEC.archetypeId,
+    isRetail: false,
+    isHospital: true,
+    buildingName: cleanName,
+    usageZh: HOSPITAL_LOBBY_DIRECTORY_SPEC.usageZh,
+    usageEn: HOSPITAL_LOBBY_DIRECTORY_SPEC.usageEn,
+    departments: HOSPITAL_LOBBY_DIRECTORY_SPEC.departments,
+    facilities: HOSPITAL_LOBBY_DIRECTORY_SPEC.departments.map(d => Object.freeze({
+      id: d.id,
+      nameZh: `${d.nameZh}（${d.floor}）`,
+      nameEn: d.nameZh,
+    })),
+    nearbyShops: Object.freeze([]),
+    noticeZh: `${cleanName}为医院门诊大厅，请前往分诊导诊台咨询或按科室指引候诊。`,
+    noticeEn: `${cleanName} is a hospital outpatient lobby. Visit the triage desk for assistance.`,
     pointLightCount: 0,
   });
 }

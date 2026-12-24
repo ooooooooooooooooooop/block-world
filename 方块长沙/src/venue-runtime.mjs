@@ -1,4 +1,4 @@
-import { getVenue, VENUES } from './venue-registry.mjs';
+import { getVenue, isMedicalBuilding, VENUES } from './venue-registry.mjs';
 import { vehicleSpec } from './vehicle-contract.mjs';
 import { createVehicleModel as buildVehicleModel } from './vehicle-models.mjs';
 import {
@@ -10,7 +10,9 @@ import {
   resolveSurfaceForFloorFinish,
 } from './venue-interior-polish.mjs';
 import {
+  HOSPITAL_LOBBY_DIRECTORY_SPEC,
   OFFICE_LOBBY_DIRECTORY_SPEC,
+  resolveHospitalLobbyDirectory,
   resolveOfficeLobbyDirectory,
   YUEFANG_MILKTEA_DISPLAY_SPEC,
 } from './changsha-building-interiors.mjs';
@@ -206,9 +208,13 @@ export function createVenueInstance(THREE, {
   const venue = venueOverride ?? venueSpec ?? getVenue(venueId);
   if (!venue) throw new RangeError(`Unknown venue: ${venueId}`);
   const resolvedVenueId = venue.id ?? venueId;
-  const venueIdentityText = `${venue.id ?? ''} ${venue.name ?? ''} ${venue.buildingName ?? ''} ${venue.communityName ?? ''} ${venue.kind ?? ''}`;
   const isHospitalVenue = venue.kind === 'hospital'
-    || /医院|门诊|急诊|卫生院|诊所|保健院|医疗|hospital|clinic|medical/i.test(venueIdentityText);
+    || venue.archetypeId === HOSPITAL_LOBBY_DIRECTORY_SPEC.archetypeId
+    || isMedicalBuilding({
+      building: venue.building ?? '',
+      amenity: venue.amenity ?? '',
+      name: venue.buildingName || venue.name || '',
+    });
   const { width, depth, height, counterZ, entrance } = venue.interior;
   const [dark, light, accent] = (isHospitalVenue ? palettes.hospital : palettes[venue.kind]) ?? palettes.residential;
   const scene = new THREE.Scene();
@@ -926,20 +932,25 @@ export function createVenueInstance(THREE, {
       }
     } else if (isHospitalVenue || venue.archetypeId === OFFICE_LOBBY_DIRECTORY_SPEC.archetypeId || venue.kind === 'office') {
       const buildingLabel = venue.buildingName || venue.name || (isHospitalVenue ? '门诊大厅' : '写字楼首层大堂');
-      lobbyDirectory = resolveOfficeLobbyDirectory({
-        buildingName: buildingLabel,
-        buildingPos: venue.door ?? venue.world ?? null,
-        venues: VENUES,
-      });
-      const receptionRoom = layout.rooms.find(r => r.id === OFFICE_LOBBY_DIRECTORY_SPEC.concierge.roomId)
+      lobbyDirectory = isHospitalVenue
+        ? resolveHospitalLobbyDirectory({ buildingName: buildingLabel })
+        : resolveOfficeLobbyDirectory({
+            buildingName: buildingLabel,
+            buildingPos: venue.door ?? venue.world ?? null,
+            venues: VENUES,
+          });
+      const receptionRoom = layout.rooms.find(r => r.id === (isHospitalVenue ? HOSPITAL_LOBBY_DIRECTORY_SPEC.triage.roomId : OFFICE_LOBBY_DIRECTORY_SPEC.concierge.roomId))
         ?? layout.rooms.find(r => r.role === 'reception')
         ?? layout.rooms[0];
-      const conciergeFixture = (receptionRoom?.fixtures ?? []).find(f => /concierge|reception|counter/i.test(f.kind || '')) ?? null;
+      const conciergeFixture = (receptionRoom?.fixtures ?? []).find(f => /triage|concierge|reception|counter/i.test(f.kind || '')) ?? null;
       const cx = conciergeFixture ? toLocalX(conciergeFixture.x) : toLocalX(receptionRoom.bounds.x + receptionRoom.bounds.width / 2);
       const cz = conciergeFixture ? toLocalZ(conciergeFixture.z) : toLocalZ(receptionRoom.bounds.z + receptionRoom.bounds.depth * 0.52);
       const counterD = conciergeFixture ? conciergeFixture.depth : 1.05;
       const roomNorthWallZ = toLocalZ(receptionRoom.bounds.z);
-      const clerkZ = Math.max(roomNorthWallZ + 0.36, cz + OFFICE_LOBBY_DIRECTORY_SPEC.concierge.offsetFromCounterM.z);
+      const clerkOffsetZ = isHospitalVenue
+        ? HOSPITAL_LOBBY_DIRECTORY_SPEC.triage.offsetFromCounterM.z
+        : OFFICE_LOBBY_DIRECTORY_SPEC.concierge.offsetFromCounterM.z;
+      const clerkZ = Math.max(roomNorthWallZ + 0.36, cz + clerkOffsetZ);
 
       if (isHospitalVenue && !conciergeFixture) {
         piece('hospital-triage-desk', cx, 0.48, cz, Math.min(2.6, receptionRoom.bounds.width * 0.48), 0.96, counterD, accent, { solid: true, surface: 'wood' });
@@ -1039,7 +1050,9 @@ export function createVenueInstance(THREE, {
           }
         }
         resolvedStations.push(Object.freeze({
-          id: OFFICE_LOBBY_DIRECTORY_SPEC.concierge.stationId,
+          id: isHospitalVenue
+            ? HOSPITAL_LOBBY_DIRECTORY_SPEC.triage.stationId
+            : OFFICE_LOBBY_DIRECTORY_SPEC.concierge.stationId,
           position: Object.freeze({ x: quantizeCoord(cx), y: 0, z: quantizeCoord(stationZ) }),
           radius: 0.85,
         }));

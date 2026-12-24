@@ -143,11 +143,11 @@ export function createInteractionTargetLatch({
 const UNIFIED_INTERACTION_PRIORITY = Object.freeze({
   explicit: 100,
   delivery: 90,
+  'taxi-board': 88,
   'venue-station': 85,
   'fishing-spot': 82,
   'venue-enter': 75,
   'venue-exit': 70,
-  'taxi-board': 68,
   'street-stall': 60,
   'place-object': 50,
   npc: 40,
@@ -338,7 +338,8 @@ export function resolveUnifiedInteractionFrame({
     if (b.priority !== a.priority) return b.priority - a.priority;
     const scoreA = a.distance - (a.kind === 'npc' && npc ? facingScore(from, readInteractionPosition('npc', npc), yaw) * 1.2 : 0);
     const scoreB = b.distance - (b.kind === 'npc' && npc ? facingScore(from, readInteractionPosition('npc', npc), yaw) * 1.2 : 0);
-    return scoreA - scoreB;
+    if (scoreA !== scoreB) return scoreA - scoreB;
+    return a.targetId < b.targetId ? -1 : a.targetId > b.targetId ? 1 : 0;
   });
 
   const primary = sorted[0] ?? null;
