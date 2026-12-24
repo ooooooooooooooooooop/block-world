@@ -1,3 +1,4 @@
+import {resolvePrimary} from './r17-primary-action.mjs';
 import { getLocale, html, localizedPack, message, localizedText, preferredGuide, t } from './i18n.mjs';
 import {drawMapNavigation,mapProjection,visibleMapSegments} from './map-navigation.mjs';
 import {ITINERARIES} from './itineraries.mjs';
@@ -19,7 +20,7 @@ import {getFoodConsumeAction,NOODLE_STYLES} from './food-play.mjs';
 import {RIVER_CATCH_POOL} from './river-play.mjs';
 import {quoteCatch,quoteFishMarketV2} from './fish-market.mjs';
 import {CURRENCY} from './economy-catalog.mjs';
-import {DELIVERY_ROUTES,explainDeliveryPricing,getDeliveryRoute,quoteDeliveryRoute} from './delivery-routes.mjs';
+import {explainDeliveryPricing,getDeliveryRoute,quoteDeliveryRoute,resolveDeliveryRouteForRun} from './delivery-routes.mjs';
 import {NEAR_DIRECTION_DEADZONE_M} from './nearby-interaction.mjs';
 import {formatEconomyError} from './economy-ui.mjs';
 import {applyFishingFx,fishingFxState} from './fishing-meter-fx.mjs';
@@ -374,6 +375,11 @@ export function streetPlayControls(state){
       }else if(!station&&!atExit){
         line='';
       }
+    }
+    const primary=resolvePrimary(state.interactionFrame??state);
+    for(const button of buttons){
+      button.key=button.action===primary.action && (primary.value==null||primary.value===button.value);
+      if(button.key)button.targetId=primary.targetId;
     }
     return {line,buttons};
   }
@@ -2494,6 +2500,29 @@ export function createDeliveryPrimaryInteractQueue({
   };
 }
 
+export function resolveHudNavigation({state,inside,navFocus,route,deliveryTarget,tracked}) {
+  if(inside)return {inside:true,bearing:localizedPack('室内 · 第一人称','Indoors · First person')};
+  const active=navFocus?.activeTarget;
+  const delivery=navFocus?.activeSource==='delivery'||(!navFocus?.deliverySuppressed&&deliveryTarget&&navFocus?.activeSource!=='place');
+  const place=route?.reachable?route.requestPoi:null;
+  const navigating=delivery||navFocus?.activeSource==='place'||place;
+  if(!navigating){
+    const goal=tracked?.type==='photo'?null:tracked;
+    return {goal,bearing:goal?`${goal.done?t('✓ 已记录'):t(goal.label)} · ${t(goal.short)} · ${formatDistance(goal.distance)}`:''};
+  }
+  const matching=place&&(!active?.id||active.id===place.id)?place:null;
+  const world=delivery?(deliveryTarget?.point??active?.world??active?.point):(active?.world??matching?.world);
+  const id=active?.poiId??active?.id??(delivery?deliveryTarget?.point?.id:matching?.id);
+  const name=active?.name??(delivery?deliveryTarget?.secondaryLine:matching?.name);
+  const arrived=Boolean(state.arrived&&route?.reachable&&(!route.targetId||!state.targetId||state.targetId===route.targetId)
+    &&(!id||!route.poiId||id===route.poiId));
+  const goal=Number.isFinite(world?.x)&&Number.isFinite(world?.z)?{id,world}:null;
+  const direction=goal?bearingTo(state,world):null;
+  const bearing=[name&&t(name),arrived?localizedPack('已到达','Arrived'):direction&&
+    `${t(direction.label)} · ${localizedPack('直距','Direct')} ${formatDistance(direction.distance)}`].filter(Boolean).join(' · ');
+  return {id,bearing,arrived,goal:delivery&&deliveryTarget?null:goal,deliveryTarget:delivery?deliveryTarget:null};
+}
+
 export function createNavigationFocusController() {
   let activeSource = 'none'; // 'none' | 'place' | 'delivery'
   let deliverySuppressed = false;
@@ -2956,7 +2985,7 @@ export function createRideHud({
     visible(el('touch-brake'), Boolean(riding));
     visible(el('touch-wheelie'), Boolean(riding && state.mobility.vehicleKind === 'scooter'));
     const delivery = getDeliveryState();
-    const {run, route = getDeliveryRoute(run?.routeId)} = delivery ?? {};
+    const {run, route = resolveDeliveryRouteForRun(run?.routeId, run)} = delivery ?? {};
     const active = run?.status === 'active';
     const rawCompleted = delivery?.completed ?? null;
     const nowClockMs = globalThis.performance?.now?.() ?? Date.now();
@@ -3017,7 +3046,7 @@ export function createRideHud({
           return da - db;
         })
       : rawOffers;
-    const locatedRoute = !active && locatedRouteId ? getDeliveryRoute(locatedRouteId) : null;
+    const locatedRoute = !active && locatedRouteId ? resolveDeliveryRouteForRun(locatedRouteId) : null;
     const stageState = resolveDeliveryStageState(delivery, route);
     board?.toggleAttribute?.('data-delivery-idle', !active && !completed && !delivery?.errorCode && !locatedRoute);
     attribute(board, 'data-delivery-stage', stageState.stage);
@@ -3894,6 +3923,7 @@ function drawMinimapNextTurn(c, x, y, headingRad) {
 
 export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,onPostcard=()=>{},narratives=null,narrativesEn=null,audioGuides=null,audioGuidesV2=null,audioGuidesEn=null,pack6Art:initialPack6Art=null,onGuide=()=>{},onVoiceClip=()=>{},getGuideState=()=>({status:'idle'}),getRoute=()=>null,getTrail=()=>null,getTravelState,getDeliveryState,onDeliveryAction,getRideChallenge,onRideChallengeAction,getNavigationFocus=null,audio=null,audioStorage=undefined}) {
   let signature='',statsSignature='',poiVisuals=null,pack6Art=initialPack6Art,lastTime='day';
+  let outdoorMinimapDisplay=null;
   let buildingPlateSignature=null,buildingPlateMounted=false,buildingPlateNode=null;
   const selectedChapters=new Map();
   const listeners=new AbortController();
@@ -4200,14 +4230,22 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
       }).join('')||html`<p class="empty-note">这里会显示你去过的地点。</p>`;
     }
     const navFocus = getNavigationFocus?.() ?? null;
-    const deliveryOwnsHud = navFocus?.activeSource === 'delivery';
-    const bearing=!deliveryOwnsHud && trackedRow?
-      `${trackedRow.done?t('✓ 已记录'):t(trackedRow.label)} · ${t(trackedRow.short)} · ${formatDistance(trackedRow.distance)}`:'';
+    const inside=state.venue?.inside??world.getVenueSessionSnapshot?.()?.state==='inside';
+    const navigation=resolveHudNavigation({state,inside,navFocus,route:getRoute(),deliveryTarget,tracked:trackedRow});
+    const {bearing}=navigation;
     $('target-bearing').hidden=!bearing;
     if($('target-bearing').textContent!==bearing)$('target-bearing').textContent=bearing;
-    if (!document.hidden && !$("minimap-button").hidden) drawMinimap(state,data,deliveryTarget,navFocus);
+    const minimap=$('minimap-button');
+    if(inside&&outdoorMinimapDisplay===null){
+      outdoorMinimapDisplay=minimap.style.display;
+      minimap.style.display='none';
+    }else if(!inside&&outdoorMinimapDisplay!==null){
+      minimap.style.display=outdoorMinimapDisplay;
+      outdoorMinimapDisplay=null;
+    }
+    if (!inside&&!document.hidden&&!minimap.hidden) drawMinimap(state,data,navigation);
   }
-  function drawMinimap(state, data, deliveryTarget, navFocus = null) {
+  function drawMinimap(state, data, {deliveryTarget,goal,arrived}) {
     const canvas = $('mini-map'), size = canvas.clientWidth||196, dpr = Math.min(devicePixelRatio || 1, 2);
     const underground=typeof world.getWuyiUndergroundMap==='function'?world.getWuyiUndergroundMap():null;
     const undergroundActive=isUndergroundMapActive(underground);
@@ -4223,8 +4261,6 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
     const arrowMargin=12;
     const playerX=undergroundActive?Math.max(arrowMargin,Math.min(size-arrowMargin,rawPlayerX)):size/2;
     const playerY=undergroundActive?Math.max(arrowMargin,Math.min(size-arrowMargin,rawPlayerY)):size/2;
-    const trackedGoal=navFocus?.activeSource==='delivery'?null:experience.tracked(data);
-    const goal=trackedGoal&&trackedGoal.type!=='photo'?trackedGoal:null;
     let goalPoint=null;
     if(goal){const [gx,gy]=xy(goal.world.x,goal.world.z);const dx=gx-size/2,dy=gy-size/2;
       const ratio=Math.min(1,(size/2-12)/Math.max(Math.abs(dx),Math.abs(dy),1));
@@ -4251,7 +4287,7 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
     }
     const marker=layoutNextStop(route,getJourney().exploration?.current(),data.explorationV1?.active,xy,size,protectedRects);
     updateNextStopLabel($('mini-next-stop'),marker);
-    const nextTurn=!undergroundActive&&routePoints?.length>=3?computeMinimapNextTurn(routePoints,state):null;
+    const nextTurn=!arrived&&!undergroundActive&&routePoints?.length>=3?computeMinimapNextTurn(routePoints,state):null;
     const nextTurnPoint=nextTurn?xy(nextTurn.x,nextTurn.z):null;
     const nextTurnOnMap=Boolean(nextTurnPoint&&nextTurnPoint[0]>=10&&nextTurnPoint[1]>=10&&nextTurnPoint[0]<=size-10&&nextTurnPoint[1]<=size-10&&Math.hypot(nextTurnPoint[0]-playerX,nextTurnPoint[1]-playerY)>14);
     const frameKey=JSON.stringify([baseKey,viewCx,viewCz,state.x,state.z,state.yaw,trail?.revision,goalPoint,

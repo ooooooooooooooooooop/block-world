@@ -1,3 +1,4 @@
+import { formatCoins as defaultFormatCoins } from './r17-offers.mjs';
 import { localizedText } from './i18n.mjs';
 import { SHARED_MOBILITY_RATES, quoteSharedRideFee } from './economy-catalog.mjs';
 import { vehicleSpec } from './vehicle-contract.mjs';
@@ -50,10 +51,6 @@ function translateExisting(text, tFn) {
   if (text == null) return '';
   const str = String(text);
   return typeof tFn === 'function' ? tFn(str) : localizedText(str);
-}
-
-function defaultFormatCoins(amount) {
-  return `${amount} ${localizedText({ zh: '长沙币', en: 'coins' })}`;
 }
 
 function createEl(doc, tag, className, text) {
@@ -723,14 +720,14 @@ export function buildSharedRideSheet(doc, {
       ? null
       : (nearestRateKind ? quoteSharedRideFee(nearestRateKind, 1) : null);
     if (Number.isFinite(balance) && Number.isFinite(nearestMinFare) && balance < nearestMinFare) {
-      const gap = formatYuanGap(nearestMinFare - balance);
+      const gap = formatCoinGap(nearestMinFare - balance);
       meta.append(createEl(
         doc,
         'p',
         'v7-mobility-hint v7-mobility-num',
         tr(
-          `3 米外仅提供导航，抵达后将复核库存与余额（起步需 ${formatCoins(nearestMinFare)}，当前差 ¥${gap}）。`,
-          `Navigation only beyond 3 m; inventory and balance (${formatCoins(nearestMinFare)} start fare, short by ¥${gap}) are re-checked on arrival.`,
+          `3 米外仅提供导航，抵达后将复核库存与余额（起步需 ${formatCoins(nearestMinFare)}，当前差 ${formatCoins(gap)}）。`,
+          `Navigation only beyond 3 m; inventory and balance (${formatCoins(nearestMinFare)} start fare, short by ${formatCoins(gap)}) are re-checked on arrival.`,
           t
         )
       ));
@@ -746,8 +743,8 @@ export function buildSharedRideSheet(doc, {
       'p',
       'v7-mobility-hint',
       tr(
-        '当前半径 250 米内无可用共享车辆，可步行前往主街停放点或点击刷新。',
-        'No shared vehicles within 250 m. Walk to a main-street dock or tap refresh.',
+        '当前未找到所选车型的可用停放点，可切换车型或刷新。',
+        'No available dock found for this vehicle type. Switch types or refresh.',
         t
       )
     ));
@@ -1024,9 +1021,8 @@ export function buildSharedRideSheet(doc, {
   return card;
 }
 
-function formatYuanGap(amount) {
-  const safe = Math.max(0, Math.ceil(amount * 100) / 100);
-  return Number.isInteger(safe) ? String(safe) : safe.toFixed(2).replace(/\.?0+$/, '');
+function formatCoinGap(amount) {
+  return Math.max(0, Math.round(amount * 100) / 100);
 }
 
 function formatEtaDuration(seconds, t) {
@@ -1291,7 +1287,7 @@ function getTaxiRequestLabel(mode, t) {
 }
 
 function buildTaxiHintText(resolved, formatCoins, t) {
-  const deficitText = resolved.deficit > 0 ? formatYuanGap(resolved.deficit) : '';
+  const deficitText = resolved.deficit > 0 ? formatCoinGap(resolved.deficit) : '';
   if (resolved.mode === 'checking') {
     return resolved.reasonText
       ? translateExisting(resolved.reasonText, t)
@@ -1322,8 +1318,8 @@ function buildTaxiHintText(resolved, formatCoins, t) {
   if (resolved.mode === 'insufficient-balance') {
     const balanceDisplay = resolved.balance === null ? formatCoins(0) : formatCoins(resolved.balance);
     return tr(
-      `当前余额 ${balanceDisplay}，起步/预估需 ${formatCoins(resolved.requiredFare)}，还差 ¥${deficitText}。`,
-      `Balance ${balanceDisplay} is below the ${formatCoins(resolved.requiredFare)} fare (short ¥${deficitText}).`,
+      `当前余额 ${balanceDisplay}，起步/预估需 ${formatCoins(resolved.requiredFare)}，还差 ${formatCoins(deficitText)}。`,
+      `Balance ${balanceDisplay} is below the ${formatCoins(resolved.requiredFare)} fare (short ${formatCoins(deficitText)}).`,
       t
     );
   }

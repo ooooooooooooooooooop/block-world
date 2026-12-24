@@ -1,3 +1,4 @@
+import { planHospitalLayout } from './r17-hospital-layout.mjs';
 import { getVenue, isMedicalBuilding, VENUES } from './venue-registry.mjs';
 import { vehicleSpec } from './vehicle-contract.mjs';
 import { createVehicleModel as buildVehicleModel } from './vehicle-models.mjs';
@@ -229,6 +230,7 @@ export function createVenueInstance(THREE, {
   const resolvedStations = Array.isArray(venue.stations) && venue.stations.length > 0 ? [...venue.stations] : [];
   let counterShowcase = null;
   let lobbyDirectory = null;
+  let hospitalLayout = null;
   const materialPool = createSharedMaterialPool(THREE, { quality });
   const polish = createInteriorPolish(THREE, { root, quality, transitionDuration });
   const cube = new THREE.BoxGeometry(1, 1, 1);
@@ -330,7 +332,7 @@ export function createVenueInstance(THREE, {
     piece(`${name}-base`, x, 0.2, z, benchWidth * 0.9, 0.4, benchDepth * 0.72, 0x7c8f99, { solid, yaw, surface: 'metal' });
     piece(`${name}-seat`, x, seatY, z, benchWidth, 0.08, benchDepth, 0x3b8ea5, { yaw, surface: 'fabric' });
     const backOffset = Math.max(0.18, benchDepth * 0.38);
-    const bx = x + Math.sin(yaw) * backOffset;
+    const bx = x - Math.sin(yaw) * backOffset;
     const bz = z - Math.cos(yaw) * backOffset;
     piece(`${name}-back`, bx, seatY + 0.26, bz, benchWidth * 0.96, 0.44, 0.1, 0x2f758a, { yaw, surface: 'fabric' });
     polish.addContactShadow(`${name}-shadow`, x, z, benchWidth + 0.18, benchDepth + 0.18, { yaw, opacity: 0.18 });
@@ -961,10 +963,19 @@ export function createVenueInstance(THREE, {
         piece('hospital-triage-stand', cx + 0.48, 1.18, cz + 0.14, 0.44, 0.22, 0.12, 0x2f8799, { surface: 'metal' });
       }
 
+      if (isHospitalVenue) {
+        hospitalLayout = planHospitalLayout({
+          reception: { ...receptionRoom.bounds, x: toLocalX(receptionRoom.bounds.x), z: roomNorthWallZ },
+          entrance, colliders, doors: keepClearPoints, clerkZ, signZ: roomNorthWallZ + 0.22,
+          counter: { x: cx, z: cz, depth: counterD, width: conciergeFixture?.width ?? Math.min(2.6, receptionRoom.bounds.width * 0.48) },
+          rooms: layout.rooms.filter(r => ['waiting', 'atrium', 'lobby'].includes(r.role))
+            .map(({ bounds: b }) => ({ ...b, x: toLocalX(b.x), z: toLocalZ(b.z) })),
+        });
+      }
       const receptionistMesh = buildClerkNpcMesh(THREE, materialPool, {
-        x: cx,
+        x: hospitalLayout?.clerk.x ?? cx,
         y: 0,
-        z: clerkZ,
+        z: hospitalLayout?.clerk.z ?? clerkZ,
         yaw: 0,
       });
       if (receptionistMesh) {
@@ -979,9 +990,9 @@ export function createVenueInstance(THREE, {
       const signZ = roomNorthWallZ + 0.22;
       if (isHospitalVenue) {
         buildHospitalSignboard({
-          x: cx,
+          x: hospitalLayout.sign.x,
           y: signY,
-          z: signZ,
+          z: hospitalLayout.sign.z,
           signWidth,
           signHeight,
           title: buildingLabel,
@@ -1020,23 +1031,8 @@ export function createVenueInstance(THREE, {
       });
 
       if (isHospitalVenue) {
-        // 在大堂或接待厅靠墙净空位放置落地候诊椅，保留门口、通道与柜台碰撞净空
-        const waitingRoom = layout.rooms.find(r => r.role === 'atrium' || r.role === 'waiting' || r.role === 'lobby') ?? receptionRoom;
-        const rb = waitingRoom.bounds;
-        const candidates = [
-          { x: toLocalX(rb.x + rb.width - 0.72), z: toLocalZ(rb.z + rb.depth * 0.45), yaw: -Math.PI / 2 },
-          { x: toLocalX(rb.x + rb.width - 0.72), z: toLocalZ(rb.z + rb.depth * 0.72), yaw: -Math.PI / 2 },
-          { x: toLocalX(rb.x + 0.72), z: toLocalZ(rb.z + rb.depth * 0.62), yaw: Math.PI / 2 },
-        ];
-        let placedBenches = 0;
-        for (const [idx, cand] of candidates.entries()) {
-          if (placedBenches >= 2) break;
-          const clearsDoorways = !keepClearPoints.some(pt => Math.hypot(pt.x - cand.x, pt.z - cand.z) < 1.35);
-          const clearsCounter = Math.hypot(cand.x - cx, cand.z - cz) > 1.55;
-          if (clearsDoorways && clearsCounter && !isSolidBlocked(cand.x, cand.z, 0.34, 0.64)) {
-            buildHospitalWaitingBench(`hospital-waiting-bench-${idx}`, cand.x, cand.z, 0.54, 1.16, { yaw: cand.yaw, solid: true });
-            placedBenches++;
-          }
+        for (const [idx, cand] of hospitalLayout.benches.entries()) {
+          buildHospitalWaitingBench('hospital-waiting-bench-' + idx, cand.x, cand.z, 1.16, 0.54, { yaw: cand.yaw });
         }
       }
 
@@ -1206,7 +1202,7 @@ export function createVenueInstance(THREE, {
     venueId: resolvedVenueId, scene, root, entrance, colliders: Object.freeze(colliders),
     stations: Object.freeze(resolvedStations),
     counterShowcase,
-    lobbyDirectory,
+    lobbyDirectory, hospitalLayout,
     serviceBinding,
     roomLayout: venue.roomLayout ?? null,
     get quality() { return polish.quality; },

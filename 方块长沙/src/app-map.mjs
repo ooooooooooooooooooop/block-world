@@ -3,10 +3,20 @@ import {mapProjection,visibleMapSegments,drawMapNavigation} from './map-navigati
 import {COMPOUND_DRY_GROUND} from './scenic-compounds.mjs';
 import {canvasFont} from './typography.mjs';
 import {t,getLocale} from './i18n.mjs';
-import {hasMapPosition} from './city-experience.mjs';
+import {filterPlacesForVisit,hasMapPosition} from './city-experience.mjs';
 import {SURFACE_METRO_EXITS} from './wuyi-metro-exits.mjs';
 import {drawMetroMarkers,layoutMetroMarkers} from './metro-map-layer.mjs';
 import {toSimplifiedZh} from './changsha-commercial-districts.mjs';
+import {RENTAL_SHOPS} from './rental-shop.mjs';
+
+// A dealer and a shared dock can occupy the same authored anchor.
+export const dealerMapPlaces = RENTAL_SHOPS.map(shop => ({
+  id: `dealer:${shop.id}`, name: shop.name, district: shop.district,
+  category: '车行', mapCategory: 'shop', sourceKind: 'street-life',
+  streetAnchor: true, streetAnchorId: shop.anchorId, world: {x: shop.x, z: shop.z},
+  position: {coordinateMethod: 'curated-street-life-estimate'}, estimated: shop.estimated,
+  interactionRadius: shop.radiusMeters,
+}));
 
 export const MAP_TOUCH_HIT_SIZE = 44;
 
@@ -93,14 +103,33 @@ const SHOP_PATTERN = /商|店|百货|购物|车行|租车|超市|市场|步行�
 
 export function classifyMapPlaceCategory(place) {
   if (!place || typeof place !== 'object') return 'leisure';
+  if (place.deliveryTargetKind || String(place.id ?? '').startsWith('delivery:')) return 'work';
   const explicit = String(place.mapCategory ?? place.venueKind ?? '').toLowerCase();
   if (explicit && Object.hasOwn(MAP_CATEGORY_META, explicit)) return explicit;
+  if (place.category === 'work') return 'work';
+  if (/车行/.test(place.name ?? '')) return 'shop';
   const text = `${place.category ?? ''} ${place.name ?? ''} ${place.grade ?? ''}`;
   if (TRANSIT_PATTERN.test(text)) return 'transit';
   if (FOOD_PATTERN.test(text)) return 'food';
   if (SHOP_PATTERN.test(text)) return 'shop';
   if (WORK_PATTERN.test(text) && !/公园|景区|山|湖|洲|寺|故居|博物馆|纪念|遗址|美术馆/.test(text)) return 'work';
   return 'leisure';
+}
+
+// The caller retains its district, nearby and category filters while the
+// player explicitly previews citywide matches. Clearing the query restores them.
+export function mapSearchResults({places, scopedPlaces, query = '', district = '', origin,
+  localizedAliases, citywide = false, offers = [], activeOrder = false}) {
+  const term = query.trim();
+  const expanded = Boolean(term && citywide);
+  const search = (rows, area) => filterPlacesForVisit(rows, term, area, origin, localizedAliases);
+  const results = expanded ? search(places, '') : search(scopedPlaces, district);
+  const canExpand = !expanded && term && !results.length && search(places, '').length > 0;
+  return {
+    results, expanded, placeCount: results.length,
+    orderCount: activeOrder ? 0 : offers.length,
+    buttonLabel: canExpand ? (getLocale() === 'en' ? 'Search all categories citywide' : '全城跨类搜索') : null,
+  };
 }
 
 export function buildHitRect(cx, cy, minSize = MAP_TOUCH_HIT_SIZE) {
@@ -936,5 +965,5 @@ function paintMap(){
  $('map-scale').textContent=formatMapScaleText(mapView.scale,80,{underground:undergroundActive});
  setMapStatus('ready');
 }
-return {ensureMap,resetMap,locatePlayer,syncUndergroundMapFocus,focusUndergroundMap,stopMapDrawing,drawMap,setMapStatus,pickMarker:pickCityMapMarker,expandClusterView,isSameLocationCluster,classifyPlace:classifyMapPlaceCategory};
+return {ensureMap,resetMap,locatePlayer,syncUndergroundMapFocus,focusUndergroundMap,stopMapDrawing,drawMap,setMapStatus,pickMarker:pickCityMapMarker,expandClusterView,isSameLocationCluster,classifyPlace:classifyMapPlaceCategory,mapSearchResults,dealerMapPlaces};
 }

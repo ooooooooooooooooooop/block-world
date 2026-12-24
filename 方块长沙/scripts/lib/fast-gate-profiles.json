@@ -76,6 +76,56 @@
           "food_order": "food_order"
         }
       }
+    },
+    "r17": {
+      "description": "R17 v0.5.0 dual-device local/public gate (23 required stages)",
+      "required_stages": [
+        "dist_integrity",
+        "route_json_integrity",
+        "welcome_first_click",
+        "first_reveal_frame",
+        "gpu_d3d11",
+        "desktop_point_lights",
+        "mobile_point_lights",
+        "walk_delivery",
+        "endpoint_recovery",
+        "interaction_identity",
+        "food_order",
+        "map_layout",
+        "ride_kind",
+        "hospital_clock",
+        "spawn_tea",
+        "ultra_rain",
+        "ride_supply",
+        "delivery_progress",
+        "tea_identity",
+        "camera_clearance",
+        "hospital_map",
+        "zero_runtime_errors",
+        "dist_recheck"
+      ],
+      "required_dist_files": [
+        "index.html",
+        "styles.css",
+        "build-info.json"
+      ],
+      "rules": {
+        "require_hardware_gpu": true,
+        "require_zero_runtime_errors": true,
+        "max_point_lights": 0,
+        "forbid_partial_run": true,
+        "require_top_level_digests": true,
+        "require_stage_digest_match": true,
+        "evidence_version": "r17.v1",
+        "stage_evidence": {
+          "food_order": "food_order",
+          "ride_supply": "ride_supply",
+          "delivery_progress": "delivery_progress",
+          "tea_identity": "tea_identity",
+          "camera_clearance": "camera_clearance",
+          "hospital_map": "hospital_map"
+        }
+      }
     }
   }
 }

@@ -90,12 +90,15 @@ def _run_plugin_stages(
     only_stages: list[str],
     clock: Any,
     out_dir: Path | None = None,
+    target: str = "local",
 ) -> tuple[dict[str, Any], list[dict[str, str]], dict[str, Any]]:
     diag_mod = _load_diagnostics()
     diagnostics = diag_mod.FailureDiagnostics(out_dir=out_dir, clock=clock)
     runtime_errors: list[dict[str, str]] = []
     context: dict[str, Any] = {
         "profile": profile_id,
+        "target": target,
+        "base_url": "https://play.wurank.top/" if target == "public" else None,
         "repo_root": REPO_ROOT,
         "dist_dir": dist_dir,
         "out_dir": out_dir,
@@ -244,6 +247,7 @@ def _emit_ticket(
         "issued_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "profile": profile_id,
         "report_path": str(report_path.resolve()),
+        "target": audit_result["target"],
         "audit_exit_code": int(audit_result["exit_code"]),
         "dist_digest": audit_result.get("actual_dist_digest"),
         "route_digest": audit_result.get("actual_route_digest"),
@@ -259,6 +263,7 @@ def _parse_only(raw: str | None) -> list[str]:
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Shared fast-gate runner for 方块长沙.")
+    parser.add_argument("--target", choices=("local", "public"), default="local")
     parser.add_argument("--profile", default="r16", help="Gate profile id (default: r16)")
     parser.add_argument("--profiles", default=None, help="Optional path to fast-gate-profiles.json")
     parser.add_argument("--only", default=None, help="Comma-separated stage names (partial run, no ticket)")
@@ -276,8 +281,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
+    if args.target == "public" and args.profile != "r17":
+        print("[fast-gate] public requires r17", file=sys.stderr)
+        return 2
     core = _load_core()
     only_stages = _parse_only(args.only)
+    if args.only is not None and not only_stages:
+        print("[fast-gate] --only requires a stage name", file=sys.stderr)
+        return 2
     diagnostic_only = _is_custom_profiles(args.profiles)
     dist_dir = Path(args.dist).resolve()
     out_dir = Path(args.out_dir).resolve() if args.out_dir else (REPO_ROOT / ".gate-reports" / args.profile)
@@ -296,6 +307,7 @@ def main(argv: list[str] | None = None) -> int:
                 dist_dir,
                 args.profile,
                 profiles_path=args.profiles,
+                expected_target=args.target,
             )
             if diagnostic_only:
                 audit_result["diagnostic_only"] = True
@@ -335,7 +347,7 @@ def main(argv: list[str] | None = None) -> int:
         plugin = _load_plugin(args.profile)
 
     stages, runtime_errors, diagnostics_summary = _run_plugin_stages(
-        plugin, args.profile, dist_dir, only_stages, clock, out_dir=out_dir
+        plugin, args.profile, dist_dir, only_stages, clock, out_dir=out_dir, target=args.target
     )
     dist_digest = core.compute_dist_digest(dist_dir) if dist_dir.is_dir() else None
     route_digest = core.compute_route_digest(dist_dir) if dist_dir.is_dir() else None
@@ -352,12 +364,17 @@ def main(argv: list[str] | None = None) -> int:
         finished_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         elapsed_s=round(clock.elapsed_s(), 3),
     )
+    report["target"] = args.target
+    if args.profile == "r17":
+        report["build"] = core.r17_build(dist_dir)
+        report["evidence_version"] = "r17.v1"
     report["diagnostics"] = diagnostics_summary
     if diagnostic_only:
         report["diagnostic_only"] = True
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    report_path = out_dir / f"{args.profile}-fast-gate-report.json"
+    suffix = "-public" if args.target == "public" else ""
+    report_path = out_dir / f"{args.profile}{suffix}-fast-gate-report.json"
     report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
     # Partial run: never emit ticket, always exit non-zero when ticket requested or partial run fails gate.
@@ -385,6 +402,7 @@ def main(argv: list[str] | None = None) -> int:
             dist_dir,
             args.profile,
             profiles_path=args.profiles,
+            expected_target=args.target,
         )
     except Exception as exc:
         print(f"[fast-gate] audit_report failed: {exc}", file=sys.stderr)

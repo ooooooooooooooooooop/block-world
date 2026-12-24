@@ -202,7 +202,9 @@ export function resolveUnifiedInteractionFrame({
     }));
   };
 
-  if (delivery?.consume && delivery.action) {
+  const portal = String(venue?.venue?.portalId ?? venue?.venue?.id ?? venue?.venue?.name ?? "indoor");
+  const venueId = portal.startsWith("venue:") ? portal : "venue:" + portal;
+  if (!venue?.inside && delivery?.consume && delivery.action) {
     push({
       action: delivery.action === 'complete' ? 'delivery-complete' : 'delivery-begin',
       targetId: delivery.runId ?? delivery.routeId ?? 'delivery:active',
@@ -219,9 +221,9 @@ export function resolveUnifiedInteractionFrame({
     if (venue.station) {
       push({
         action: 'venue-service',
-        targetId: `venue:${venue.venue?.portalId ?? venue.venue?.id ?? 'indoor'}:station:${venue.station.id}`,
+        targetId: `${venueId}:station:${venue.station.id}`,
         label: venue.station.label ?? (venue.venue?.kind === 'tea' ? '点单' : '柜台服务'),
-        distance: Number.isFinite(venue.station.distance) ? venue.station.distance : (Number.isFinite(venue.counterDistance) ? venue.counterDistance : 0),
+        distance: Number.isFinite(venue.station.distance) ? venue.station.distance : venue.stationDist ?? (Number.isFinite(venue.counterDistance) ? venue.counterDistance : 0),
         reason: 'venue-counter-in-range',
         kind: 'venue-station',
         priority: UNIFIED_INTERACTION_PRIORITY['venue-station'],
@@ -231,21 +233,21 @@ export function resolveUnifiedInteractionFrame({
     if (venue.atExit || venue.allowIndependentExit !== false) {
       push({
         action: 'venue-exit',
-        targetId: `venue:${venue.venue?.portalId ?? venue.venue?.id ?? 'indoor'}:exit`,
+        targetId: `${venueId}:exit`,
         label: '出门',
-        distance: Number.isFinite(venue.exitDistance) ? venue.exitDistance : 0,
+        distance: venue.exitDist ?? venue.exitDistance ?? 0,
         reason: venue.atExit ? 'at-venue-exit' : 'independent-venue-exit',
         kind: 'venue-exit',
         priority: venue.atExit && !venue.station ? UNIFIED_INTERACTION_PRIORITY['venue-station'] : UNIFIED_INTERACTION_PRIORITY['venue-exit'],
         value: venue.venue?.portalId ?? null,
       });
     }
-  } else if (venue?.venue) {
+  } else if (venue?.venue && venue.visible !== false && venue.venue.visible !== false && venue.available !== false && venue.venue.available !== false) {
     push({
       action: 'venue-enter',
-      targetId: `venue:${venue.venue.portalId ?? venue.venue.id ?? venue.venue.name}`,
+      targetId: venueId,
       label: `进店 · ${venue.venue.name ?? ''}`.trim(),
-      distance: Number.isFinite(venue.distance) ? venue.distance : 0,
+      distance: finiteDistance3D(from, venue.venue.door, venue.distance),
       reason: 'at-venue-door',
       kind: 'venue-enter',
       priority: UNIFIED_INTERACTION_PRIORITY['venue-enter'],
@@ -253,7 +255,7 @@ export function resolveUnifiedInteractionFrame({
     });
   }
 
-  if (fishing && (fishing.active || fishing.inCircle || fishing.selected)) {
+  if (!venue?.inside && fishing && (fishing.active || fishing.inCircle || fishing.selected)) {
     const hasGear = fishing.hasPaidGear !== false;
     push({
       action: hasGear ? 'fishing-cast' : 'fishing-rent-gear',
@@ -267,7 +269,7 @@ export function resolveUnifiedInteractionFrame({
     });
   }
 
-  if (taxi?.status === 'boarding') {
+  if (!venue?.inside && taxi?.status === 'boarding') {
     push({
       action: 'taxi-board',
       targetId: `taxi:${taxi.rideId ?? 'boarding'}`,
@@ -280,7 +282,7 @@ export function resolveUnifiedInteractionFrame({
     });
   }
 
-  if (streetCandidate && streetCandidate.interactionKind !== 'river-fishing') {
+  if (!venue?.inside && streetCandidate && streetCandidate.visible !== false && streetCandidate.available !== false && streetCandidate.interactionKind !== 'river-fishing') {
     const pos = readInteractionPosition('place', streetCandidate);
     push({
       action: streetCandidate.vehicleKind ? 'vehicle-scan' : 'street-interact',
@@ -294,7 +296,7 @@ export function resolveUnifiedInteractionFrame({
     });
   }
 
-  if (placeCandidate?.place) {
+  if (!venue?.inside && placeCandidate?.place) {
     const pos = readInteractionPosition('place', placeCandidate);
     push({
       action: 'place-interact',
@@ -308,7 +310,7 @@ export function resolveUnifiedInteractionFrame({
     });
   }
 
-  if (npc) {
+  if (!venue?.inside && npc) {
     const npcPos = readInteractionPosition('npc', npc);
     const dist = finiteDistance3D(from, npcPos, npc.distance);
     const levelOk = !from || !npcPos || !Number.isFinite(from.y) || !Number.isFinite(npcPos.y)
@@ -331,20 +333,28 @@ export function resolveUnifiedInteractionFrame({
 
   const explicitTargetId = explicitSelection?.targetId ? String(explicitSelection.targetId) : null;
   const explicitAction = explicitSelection?.action ?? null;
-  const sorted = [...candidates].sort((a, b) => {
-    const aExplicit = Boolean(explicitTargetId && a.targetId === explicitTargetId && (!explicitAction || a.action === explicitAction));
-    const bExplicit = Boolean(explicitTargetId && b.targetId === explicitTargetId && (!explicitAction || b.action === explicitAction));
-    if (aExplicit !== bExplicit) return aExplicit ? -1 : 1;
-    if (b.priority !== a.priority) return b.priority - a.priority;
-    const scoreA = a.distance - (a.kind === 'npc' && npc ? facingScore(from, readInteractionPosition('npc', npc), yaw) * 1.2 : 0);
-    const scoreB = b.distance - (b.kind === 'npc' && npc ? facingScore(from, readInteractionPosition('npc', npc), yaw) * 1.2 : 0);
-    if (scoreA !== scoreB) return scoreA - scoreB;
-    return a.targetId < b.targetId ? -1 : a.targetId > b.targetId ? 1 : 0;
-  });
+  const matches = c => c.targetId === explicitTargetId && (!explicitAction || c.action === explicitAction);
+  const competing = candidates.some(c => c.action === 'venue-enter')
+    && candidates.some(c => c.action === 'street-interact');
+  const rank = c => competing && c.action === 'street-interact'
+    ? UNIFIED_INTERACTION_PRIORITY['venue-enter'] : c.priority;
+  const facing = c => {
+    if (!competing) return 0;
+    const pos = c.action === 'venue-enter' ? venue.venue.door : readInteractionPosition('place', streetCandidate);
+    return Math.round(facingScore(from, pos, yaw) * 1000);
+  };
+  const sorted = [...candidates].sort((a, b) =>
+    Number(matches(b)) - Number(matches(a)) || rank(b) - rank(a)
+    || facing(b) - facing(a) || a.distance - b.distance
+    || (a.targetId < b.targetId ? -1 : a.targetId > b.targetId ? 1 : 0));
 
-  const primary = sorted[0] ?? null;
+  // A separate exit button remains available anywhere. Only the world knows the physical threshold.
+  const first = sorted[0];
+  const primary = (explicitTargetId && (!first || !matches(first) || nowSec > explicitSelection.expiresAtSec))
+    || first?.reason === 'independent-venue-exit' ? null : first ?? null;
   const hasConflict = sorted.length > 1;
   return Object.freeze({
+    nowSec,
     primary,
     candidates: Object.freeze(sorted),
     hasConflict,

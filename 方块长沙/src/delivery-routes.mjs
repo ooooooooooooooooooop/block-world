@@ -381,12 +381,28 @@ export function getDeliveryRoute(routeId) {
   return DELIVERY_ROUTES.find(route => route.routeId === routeId) ?? null;
 }
 
+// Keep the graph catalogue intact for v1 saves and source audits. The curb
+// point is local scene geometry on road 308723459, not a surveyed OSM node.
+const wuyiSource = getDeliveryRoute('wuyi-walk-starter');
+const curb = Object.freeze({...wuyiSource.pickup, x:-2777, y:62.91983634321111, z:120.4,
+  sourceAnchor:wuyiSource.pickup, surface:'sidewalk', positioning:'scene-derived'});
+const [mid, end] = wuyiSource.checkpoints;
+const leg = (a,b) => Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z);
+const curbLength = Math.round((leg(curb,mid)+leg(mid,end))*10)/10;
+const wuyiCurb = Object.freeze({...wuyiSource, version:2, anchorRevision:'r17', pickup:curb,
+  length:curbLength, minRideDistance:Math.floor(curbLength*.72),
+  pricingMeta:buildPricingMeta({...wuyiSource,length:curbLength}),
+  pickupDistanceFromSpawnMeters:30.3, verifiedAt:'2026-12-24'});
+
 export function resolveDeliveryRouteForRun(routeId, run = null) {
-  if (run?.anchorRevision === 'r12' && routeId === 'wuyi-walk-starter') {
-    return LEGACY_DELIVERY_ROUTE_SNAPSHOTS['wuyi-walk-starter:r12'];
-  }
-  return getDeliveryRoute(routeId);
+  if (routeId !== wuyiSource.routeId) return getDeliveryRoute(routeId);
+  if (run?.anchorRevision === 'r12') return LEGACY_DELIVERY_ROUTE_SNAPSHOTS['wuyi-walk-starter:r12'];
+  if (!run || run.routeVersion === 2 || (run.routeVersion == null && run.anchorRevision === 'r17')) return wuyiCurb;
+  return (run.routeVersion ?? 1) === 1 ? wuyiSource : null;
 }
+
+export const DELIVERY_INTERACTION_ROUTES = Object.freeze(
+  DELIVERY_ROUTES.map(item => resolveDeliveryRouteForRun(item.routeId)));
 
 export function quoteDeliveryOffer(routeId, options) {
   return quoteDeliveryRoute(getDeliveryRoute(routeId), options);

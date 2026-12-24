@@ -1,7 +1,6 @@
 import {ECONOMY_CODES as C,economyResult} from './economy-core.mjs';
-import {normalizeDeliveryRun} from './delivery-contract.mjs';
-import {createDeliveryProgress,qualifyDeliveryPickup} from './delivery.mjs';
-import {getDeliveryRoute} from './delivery-routes.mjs';
+import {createDeliveryProgress,normalizeDeliveryOrder,qualifyDeliveryPickup} from './delivery.mjs';
+import {getDeliveryRoute,resolveDeliveryRouteForRun} from './delivery-routes.mjs';
 import {RIDE_INVITE_MS,sanitizeRideDisplay} from './scooter-contract.mjs';
 import {resolveUniversalVehicleEntitlement,vehicleSpec} from './vehicle-contract.mjs';
 
@@ -19,7 +18,7 @@ export function createScooterSession({world,openStore,newOperationId,onCommit=()
   const travel=()=>world.getTravelState?.()??world.getState();
   const mobility=()=>travel().mobility;
   const ride=()=>sanitizeRideDisplay(world.getRideDisplay?.());
-  const delivery=()=>normalizeDeliveryRun(snapshot?.delivery);
+  const delivery=()=>normalizeDeliveryOrder(snapshot?.delivery);
   const atDealer=()=>!getLocationContext||getLocationContext().atDealer===true;
 
   function syncLoadout(){
@@ -36,7 +35,7 @@ export function createScooterSession({world,openStore,newOperationId,onCommit=()
       if(initial||result.effects.some(effect=>effect.type.startsWith('delivery-')||
           (effect.type==='reward-settled'&&effect.runId))){
         const advanced=result.effects.some(effect=>effect.type==='delivery-advanced');
-        if(!advanced||!workflow?.acknowledge(run))workflow=createDeliveryProgress(getDeliveryRoute(run.routeId),run);
+        if(!advanced||!workflow?.acknowledge(run))workflow=createDeliveryProgress(resolveDeliveryRouteForRun(run.routeId,run),run);
         attemptedCheckpoint=undefined;
       }
       if(entitlement().kind!==selected)selected='bike';
@@ -56,7 +55,10 @@ export function createScooterSession({world,openStore,newOperationId,onCommit=()
     store=openStore({
       canMountVehicle:({kind,loadout})=>canMove()&&mountRevision===sceneRevision&&
         accepted(world.canMountVehicle?.(kind,loadout)),
-      deliveryWorld:{getRoute:getDeliveryRoute,
+      deliveryWorld:{getRoute:routeId=>{
+        const run=delivery();
+        return resolveDeliveryRouteForRun(routeId,run?.status==='active'&&run.routeId===routeId?run:null);
+      },
         verifyCheckpoint:(run,action)=>workflow?.verifyCheckpoint(run,action)===true,
         canComplete:run=>canMove()&&workflow?.canComplete(run)===true},
     });
@@ -186,7 +188,7 @@ export function createScooterSession({world,openStore,newOperationId,onCommit=()
   function beginDelivery(routeId){
     const revision=sceneRevision;
     return serialize('begin-delivery',async()=>{
-      const route=getDeliveryRoute(routeId);
+      const route=resolveDeliveryRouteForRun(routeId);
       if(!route)return economyResult(C.UNKNOWN_DELIVERY_ROUTE);
       if(!canMove()||revision!==sceneRevision)return economyResult(C.INVALID_DELIVERY_ENDPOINT);
       const input=qualifyDeliveryPickup(route,travel(),newOperationId());

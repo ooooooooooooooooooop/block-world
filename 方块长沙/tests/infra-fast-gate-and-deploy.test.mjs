@@ -123,6 +123,25 @@ test('fast-gate-core.py --audit-report rejects historical R15 v6 (exit 2) and v7
   assert.ok(v7Out.defects.some((d) => d.code === 'DIST_DIGEST_DRIFT' || d.code === 'ROUTE_DIGEST_DRIFT'));
 });
 
+function makeFoodOrderSample() {
+  return {
+    balance_before: 8,
+    balance_after: 2,
+    dist_before_walk: 25,
+    dist_after_walk: 4,
+    auto_walk_started: true,
+    action_source: 'locator',
+    far_check: {
+      nav_target_id: 'commerce:pozi-tofu',
+      buy_disabled: true,
+      has_far_reason: true,
+      has_guide_btn: true,
+      nav_clicked: true,
+    },
+    near_check: { baba_selected: true, buy_enabled: true },
+  };
+}
+
 test('fast-gate-core.py --audit-report accepts matching live dist report (exit 0) and rejects boundary failures', () => {
   const distDir = path.join(REPO_ROOT, 'dist');
   const profilesPath = path.join(REPO_ROOT, 'scripts', 'lib', 'fast-gate-profiles.json');
@@ -146,6 +165,8 @@ test('fast-gate-core.py --audit-report accepts matching live dist report (exit 0
     for (const key of profiles.r16.required_stages) {
       stages[key] = { passed: true };
     }
+    stages.food_order.sample = makeFoodOrderSample();
+    stages.food_order.elapsed_ms = 0;
     stages.gpu_d3d11.renderer = 'ANGLE (NVIDIA, RTX 5080 Direct3D11)';
     stages.desktop_point_lights.pointLights = 0;
     stages.mobile_point_lights.pointLights = 0;
@@ -268,6 +289,8 @@ test('fast-gate-core.py --audit-report rejects Codex 6-in-1 malformed report and
       for (const key of profiles.r16.required_stages) {
         stages[key] = { passed: true };
       }
+      stages.food_order.sample = makeFoodOrderSample();
+      stages.food_order.elapsed_ms = 1;
       stages.gpu_d3d11.renderer = 'ANGLE (NVIDIA, RTX 5080 Direct3D11)';
       stages.desktop_point_lights.pointLights = 0;
       stages.mobile_point_lights.pointLights = 0;
@@ -315,6 +338,20 @@ test('fast-gate-core.py --audit-report rejects Codex 6-in-1 malformed report and
     assert.ok(codes.has('STAGE_DIGEST_MISSING'));
 
     // Individual checks
+    for (const [name, mutate, status, code, suffix] of [
+      ['missing-sample', stage => delete stage.sample, 2, 'NEEDS_RERUN', ''],
+      ['bad-source', stage => { stage.sample.action_source = 1; }, 2, 'EVIDENCE_TYPE_ERROR', '.action_source'],
+      ['no-charge', stage => { stage.sample.balance_after = 8; }, 1, 'EVIDENCE_CHECK_FAILED', '.balance_after'],
+    ]) {
+      const report = makeValid();
+      mutate(report.stages.food_order);
+      const result = runAudit(name, report);
+      assert.equal(result.status, status, name);
+      assert.equal(result.out.ok, false, name);
+      assert.deepEqual(result.out.defects.map(d => [d.code, d.path]),
+        [[code, '$.stages.food_order.sample' + suffix], ['VERDICT_CONTRADICTION', '$.all_passed']], name);
+    }
+
     const rProfile = makeValid(); rProfile.profile = 'r15';
     assert.equal(runAudit('ind-profile', rProfile).status, 2);
 

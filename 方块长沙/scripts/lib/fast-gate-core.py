@@ -25,6 +25,8 @@ import hashlib
 import json
 import math
 import os
+import re
+from html.parser import HTMLParser
 import signal
 import subprocess
 import sys
@@ -704,6 +706,214 @@ def _validate_food_order_evidence(
                 })
 
 
+R17_PUBLIC = "https://play.wurank.top/"
+R17_ENTRIES = ("src/home-shell.mjs", "src/app.mjs")
+
+
+class _R17Page(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.entries = []
+
+    def handle_starttag(self, tag, attrs):
+        fields = dict(attrs)
+        if tag == "base" and "href" in fields:
+            raise ValueError("unexpected entry base")
+        if tag == "script" and "data-app-entry" in fields:
+            if len(fields) != len(attrs) or fields.get("type") != "module":
+                raise ValueError("ambiguous entry script")
+            self.entries.append((fields.get("src"), fields["data-app-entry"]))
+
+
+def _r17_manifest(dist: Path):
+    """Same keys for local files and L's observed browser response bodies."""
+    try:
+        info = _read_gate_json(dist / "build-info.json")
+        if not isinstance(info, dict) or info.get("version") != "0.5.0" or not _text(info.get("commit")):
+            return {}, {}
+        bundled = info.get("bundled", False)
+        if type(bundled) is not bool:
+            return {}, {}
+        page = _R17Page()
+        page.feed((dist / "index.html").read_text(encoding="utf-8"))
+        page.close()
+        pair, = page.entries
+        paths = {}
+        for name, url in zip(R17_ENTRIES, pair):
+            if not url:
+                return {}, {}
+            path = re.sub(r"^(?:\./|/)", "", url)
+            if bundled:
+                if not re.fullmatch(r"assets/bundles/[A-Za-z0-9_][A-Za-z0-9_.-]*\.js", path):
+                    return {}, {}
+            elif path != name:
+                return {}, {}
+            if (dist / path).resolve(strict=True) != dist.resolve() / path:
+                return {}, {}
+            paths[name] = path
+        if len(set(paths.values())) != 2:
+            return {}, {}
+        return {"version": info["version"], "commit": info["commit"],
+                "entries": {name: hashlib.sha256((dist / path).read_bytes()).hexdigest()
+                            for name, path in paths.items()}}, paths
+    except (OSError, ValueError, RuntimeError):
+        return {}, {}
+
+
+def r17_build(dist: Path) -> dict:
+    return _r17_manifest(dist)[0]
+
+
+def _text(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _numbers(*values):
+    return all(_is_strict_finite_number(v) and v >= 0 for v in values)
+
+
+def _ride(a, b, target):
+    return (a["dockId"] == b["dockId"] == target and a["canScan"] is True
+            and a["vehicleKind"] == b["vehicleKind"] and b["mounted"] is True
+            and a["mounted"] is False and _numbers(a["balance"], b["balance"], b["fee"])
+            and b["fee"] > 0 and abs(a["balance"] - b["balance"] - b["fee"]) < 1e-6)
+
+
+def _delivery(a, b, target):
+    version = a["routeVersion"]
+    return ((_text(version) or type(version) is int and version >= 0)
+            and type(version) is type(b["routeVersion"]) and version == b["routeVersion"]
+            and a["targetId"] == b["targetId"] == target
+            and _numbers(a["remainingMeters"], b["remainingMeters"], a["balance"], b["balance"], b["reward"])
+            and a["remainingMeters"] > b["remainingMeters"] == 0
+            and a["pickedUp"] is False and b["pickedUp"] is True and b["arrived"] is True
+            and b["reward"] > 0 and abs(b["balance"] - a["balance"] - b["reward"]) < 1e-6)
+
+
+def _tea(a, b, target):
+    if not (a["promptId"] == b["panelId"] == target and _numbers(a["balance"], b["balance"], a["price"])
+            and a["price"] > 0):
+        return False
+    affordable = a["balance"] >= a["price"]
+    return (a["enabled"] is affordable and b["purchased"] is affordable
+            and abs(a["balance"] - b["balance"] - (a["price"] if affordable else 0)) < 1e-6)
+
+
+def _camera(a, b, target):
+    return (a["sceneId"] == b["sceneId"] == target and a["sweepHit"] is True
+            and b["sweepHit"] is False and _numbers(a["distance"], b["distance"], b["desiredDistance"])
+            and 0 < a["distance"] < b["distance"] and abs(b["distance"] - b["desiredDistance"]) < 1e-6
+            and all(type(frame["clearCorners"]) is int and frame["clearCorners"] == 4 for frame in (a, b)))
+
+
+def _hospital(a, b, target):
+    return (b["hospitalId"] == target and a["indoors"] is False and b["entered"] is True
+            and b["mapClosedInside"] is True and b["indoors"] is False
+            and _text(a["filter"]) and a["filter"] == b["filter"]
+            and all(isinstance(a[k], list) and all(_text(v) for v in a[k])
+                    and type(a[count]) is int and len(set(a[k])) == len(a[k]) == a[count]
+                    for k, count in (("placeIds", "placeCount"), ("orderIds", "orderCount")))
+            and a["placeCount"] == 0 and a["orderCount"] > 0)
+
+
+_R17_CHECKS = {"ride_supply": _ride, "delivery_progress": _delivery, "tea_identity": _tea,
+               "camera_clearance": _camera, "hospital_map": _hospital}
+
+
+def _origin(url, target):
+    from urllib.parse import urlsplit
+    if not _text(url):
+        return False
+    if target == "public":
+        return url.startswith(R17_PUBLIC)
+    parts = urlsplit(url)
+    return parts.scheme == "http" and parts.hostname in ("127.0.0.1", "localhost", "::1")
+
+
+def _frame(frame, root):
+    path = (root / frame["path"]).resolve()
+    if not path.is_relative_to(root) or path.suffix.lower() != ".png" or not path.is_file():
+        return False
+    data = path.read_bytes()
+    return data.startswith(b"\x89PNG\r\n\x1a\n") and hashlib.sha256(data).hexdigest() == frame["sha256"]
+
+
+def _device_evidence(key, device, sample, target, build, root):
+    source = sample["input"]
+    if not (source in (("keyboard", "mouse") if device == "desktop" else ("touch",))
+            and type(sample["emulated"]) is bool and all(_text(sample[k]) for k in ("gpu", "browser", "device"))
+            and _numbers(sample["dpr"]) and sample["dpr"] > 0
+            and all(type(sample["viewport"][k]) is int and sample["viewport"][k] > 0 for k in ("width", "height"))
+            and sample["target"] == target and sample["build"] == build and _origin(sample["url"], target)
+            and isinstance(sample["actions"], list) and sample["actions"]):
+        return False
+    seen = set()
+    cases = set()
+    previous = -1
+    for action in sample["actions"]:
+        start, end = action["tMs"], action["endMs"]
+        if not (_numbers(start, end) and previous < start < end and _text(action["id"])
+                and action["id"] not in seen and _text(action["targetId"])
+                and action["action_source"] in ("locator", source)
+                and _R17_CHECKS[key](action["before"], action["after"], action["targetId"])
+                and _frame(action["beforeFrame"], root) and _frame(action["afterFrame"], root)
+                and action["beforeFrame"]["sha256"] != action["afterFrame"]["sha256"]):
+            return False
+        previous = end
+        seen.add(action["id"])
+        if key == "tea_identity":
+            cases.add(action["before"]["enabled"])
+        if key == "ride_supply":
+            cases.add(action["before"]["vehicleKind"])
+    if key == "ride_supply":
+        return cases == {"bike", "ebike"}
+    if key == "tea_identity":
+        return cases == {False, True}
+    return True
+
+
+def _audit_r17(report, rules, dist, root, defects):
+    stages = report["stages"]
+    target = report.get("target")
+    build, paths = _r17_manifest(dist)
+
+    def matches_paths(record):
+        return isinstance(record, dict) and record.get("entry_paths", dict(zip(R17_ENTRIES, R17_ENTRIES))) == paths
+
+    def check(path, predicate):
+        try:
+            if predicate():
+                return
+        except (KeyError, TypeError, ValueError, OSError, OverflowError, RuntimeError):
+            pass
+        defects.append({"code": "R17_EVIDENCE_INVALID", "path": path,
+                        "detail": "missing, inconsistent or invalid r17.v1 evidence", "severity_exit": 2})
+
+    check("$.target", lambda: target in ("local", "public"))
+    check("$.build", lambda: build and report["build"] == build)
+    check("$.evidence_version", lambda: report["evidence_version"] == rules["evidence_version"] == "r17.v1"
+          and all(rules["stage_evidence"][k] == k for k in ("food_order", *_R17_CHECKS)))
+    check("$.runtime_errors", lambda: report["runtime_errors"] == [])
+    for phase in ("dist_integrity", "dist_recheck"):
+        check(f"$.stages.{phase}", lambda: stages[phase]["passed"] is True
+              and matches_paths(stages[phase]) and stages[phase]["observed_build"] == build
+              and _origin(stages[phase]["url"], target))
+    for key in _R17_CHECKS:
+        for device in ("desktop", "mobile"):
+            check(f"$.stages.{key}.sample.{device}", lambda: stages[key]["passed"] is True
+                  and matches_paths(stages[key]["sample"][device])
+                  and _device_evidence(key, device, stages[key]["sample"][device], target, build, root))
+
+    def rain():
+        r = stages["ultra_rain"]["sample"]
+        return (stages["ultra_rain"]["passed"] is True and r["weather"] == "rain"
+                and type(r["rain_instances"]) is int and r["rain_instances"] > 0
+                and type(r["frame_count"]) is int and r["frame_count"] >= 60
+                and _numbers(r["p50_ms"], r["p95_ms"]) and 0 < r["p50_ms"] <= 33.3
+                and r["p50_ms"] <= r["p95_ms"] <= 50)
+    check("$.stages.ultra_rain.sample", rain)
+
+
 _STAGE_EVIDENCE_VALIDATORS = {
     "food_order": _validate_food_order_evidence,
 }
@@ -714,6 +924,7 @@ def audit_report(
     dist_dir: Path | str,
     profile_id: str,
     profiles_path: Path | str | None = None,
+    expected_target: str | None = None,
 ) -> dict[str, Any]:
     """Independently audit a fast-gate report against a live dist directory and repo profile.
 
@@ -791,6 +1002,11 @@ def audit_report(
         actual_dist_sum = _digest_summary(compute_dist_digest(dist_path))
         actual_route_sum = _digest_summary(compute_route_digest(dist_path))
 
+    target = report.get("target", "local") if report else None
+    if report is not None and ((expected_target is not None and target != expected_target)
+                               or (profile_id != "r17" and target != "local")):
+        defects.append({"code": "TARGET_MISMATCH", "path": "$.target",
+                        "detail": "requested target differs from report or unsupported profile", "severity_exit": 2})
     if report is not None and profile is not None:
         rules = profile.get("rules") if isinstance(profile.get("rules"), dict) else {}
         max_point_lights = int(rules.get("max_point_lights", 0))
@@ -1059,6 +1275,9 @@ def audit_report(
                                     "severity_exit": 3,
                                 })
 
+            if profile_id == "r17":
+                _audit_r17(report, rules, dist_path, report_file.resolve().parent, defects)
+
             # Stage independent evidence recomputation (fixed Python validators only; no eval/exec).
             # Never allow report self-reported version to downgrade or bypass trusted profile rules.
             evidence_version = rules.get("evidence_version")
@@ -1073,6 +1292,8 @@ def audit_report(
                     })
                 else:
                     for stage_key, validator_name in stage_evidence.items():
+                        if profile_id == "r17" and stage_key in _R17_CHECKS and validator_name == stage_key:
+                            continue  # already recomputed with build, device and screenshot context
                         validator = (
                             _STAGE_EVIDENCE_VALIDATORS.get(validator_name)
                             if isinstance(validator_name, str)
@@ -1111,6 +1332,7 @@ def audit_report(
     elapsed_ms = round((time.monotonic() - t0) * 1000.0, 2)
     return {
         "ok": final_exit == 0,
+        "target": target,
         "exit_code": final_exit,
         "profile": profile_id,
         "report_path": str(report_file),

@@ -345,6 +345,29 @@ export function createThirdPersonRig(camera) {
   const candAnchor = new THREE.Vector3(), candDesired = new THREE.Vector3(), candDir = new THREE.Vector3();
   const candOrigin = new THREE.Vector3(), candCamPos = new THREE.Vector3();
   const lastAnchor = new THREE.Vector3();
+  const corners = Array.from({length: 5}, () => new THREE.Vector3());
+  const previous = corners.map(p => p.clone());
+  const bounds = new THREE.Box3(), meshBounds = new THREE.Box3();
+  const local = [];
+  let hasPrevious = false;
+
+  function placeCorners() {
+    corners[0].copy(camera.position);
+    for (let i = 0; i < 4; i++) {
+      corners[i + 1].set(i & 1 ? 1 : -1, i & 2 ? 1 : -1, -1)
+        .applyMatrix4(camera.projectionMatrixInverse).applyQuaternion(camera.quaternion).add(camera.position);
+    }
+  }
+
+  function segmentHit(from, to) {
+    probeDir.subVectors(to, from);
+    const length = probeDir.length();
+    if (length < 1e-6) return null;
+    ray.set(from, probeDir.divideScalar(length));
+    ray.near = 0;
+    ray.far = length;
+    return firstOpaqueHit(ray, local, {doubleSided: true});
+  }
   const ray = new THREE.Raycaster();
   ray.layers.enable(SCENIC_QUERY_LAYER);
   let distance = null, evidence = null, lastQuery = null, smoothedFovDelta = 0;
@@ -639,16 +662,11 @@ export function createThirdPersonRig(camera) {
       if (Math.abs(targetShoulder - smoothedShoulder) < 1e-4) smoothedShoulder = targetShoulder;
       if (Math.abs(targetLift - smoothedLift) < 1e-4) smoothedLift = targetLift;
     }
-    const solvedDistance=Math.min(distance,limit);
-    const blocked = limit < idealDistance - 1e-5;
-    const safeCloseView = !photo && solvedDistance < 0.45 && (blocked || nearClipProtected);
+    let solvedDistance=Math.min(distance,limit);
+    let blocked = limit < idealDistance - 1e-5;
     const feel = livingFeel ? evaluateCameraLivingFeel(livingFeel) : null;
     camera.position.copy(anchor).addScaledVector(direction,solvedDistance).addScaledVector(right,smoothedShoulder);
     camera.position.y += smoothedLift;
-    const planarDistance = Math.hypot(camera.position.x - x, camera.position.z - z);
-    const crowded = !photo && planarDistance < 0.85;
-    const passageTight = !photo && passage && solvedDistance < 1.05;
-    const hideAvatar = !photo && (solvedDistance < 0.85 || crowded || passageTight || safeCloseView);
     // When the boom gets close, follow the torso to keep the feet in the frustum.
     const closeFraming=photo?0:1-THREE.MathUtils.smoothstep(solvedDistance,1.4,2.7);
     const aimAhead=lookAhead*(1-.7*closeFraming);
@@ -698,7 +716,53 @@ export function createThirdPersonRig(camera) {
       );
     }
     camera.lookAt(target);
+    // Use the actual projection after sway, shoulder smoothing and FOV changes.
+    // Never connect two unrelated coordinate frames across a portal or teleport.
+    const sweep = hasPrevious && !cacheCleared && dt > 0;
+    let frameSweepHits = 0, finalCornerHits = 0, obstruction = null;
+    for (let attempt = 0; ; attempt++) {
+      placeCorners();
+      if (!meshes.length) break;
+      bounds.setFromPoints(corners);
+      if (sweep && !attempt) for (const p of previous) bounds.expandByPoint(p);
+      local.length = 0;
+      for (const mesh of meshes) {
+        const shape = mesh.isInstancedMesh ? mesh : mesh.geometry;
+        if (!shape.boundingBox) shape.computeBoundingBox();
+        if (meshBounds.copy(shape.boundingBox).applyMatrix4(mesh.matrixWorld).intersectsBox(bounds)) local.push(mesh);
+      }
+      if (!local.length) break;
+      let hit = null;
+      for (let i = 1; i < corners.length && !hit; i++) hit = segmentHit(camera.position, corners[i]);
+      if (hit) finalCornerHits++;
+      else if (sweep && !attempt) {
+        for (let i = 0; i < corners.length && !hit; i++) hit = segmentHit(previous[i], corners[i]);
+        if (hit) frameSweepHits++;
+      }
+      if (!hit) break;
+      obstruction = hit.object?.name || hit.object?.uuid;
+      nearPlaneSweepHits++;
+      hitCount++;
+      nearClipProtected = blocked = true;
+      const minDistance = passage ? 0 : .05;
+      if (solvedDistance <= minDistance) break;
+      // Retreat inside the hit radius. Recheck the new plane, without replaying
+      // the same historical crossing on every retry.
+      distance = solvedDistance = attempt >= 2 ? minDistance :
+        Math.max(minDistance, Math.min(solvedDistance, anchor.distanceTo(hit.point)) - .25);
+      smoothedShoulder = smoothedLift = 0;
+      camera.position.copy(anchor).addScaledVector(direction, solvedDistance);
+      camera.lookAt(target);
+    }
+    for (let i = 0; i < corners.length; i++) previous[i].copy(corners[i]);
+    hasPrevious = true;
+    const safeCloseView = !photo && solvedDistance < .45 && (blocked || nearClipProtected);
+    const planarDistance = Math.hypot(camera.position.x - x, camera.position.z - z);
+    const crowded = !photo && planarDistance < .85;
+    const passageTight = !photo && passage && solvedDistance < 1.05;
+    const hideAvatar = !photo && (solvedDistance < .85 || crowded || passageTight || safeCloseView);
     evidence = { orbitMeters: orbit, idealDistance, solvedDistance,
+      frameSweepHits, finalCornerHits, obstruction,
       blocked, hideAvatar, crowded, planarDistance, shoulderOffset: smoothedShoulder, liftOffset: smoothedLift,
       nearPlaneSweepHits, hitRays: hitCount, candidateMeshes: meshes.length, rayCount: 5, performedRayCount:queryReused?0:5,queryReused:Boolean(queryReused),
       nearClipProtected, safeCloseView, cacheCleared, underOverhead, overheadCeilingY,
@@ -706,6 +770,6 @@ export function createThirdPersonRig(camera) {
     return evidence;
   }
 
-  return { update, reset() { distance = null; evidence = null; lastQuery = null; smoothedFovDelta = 0; smoothedShoulder = 0; smoothedLift = 0; lastPassage = null; lastZoneKey = null; hasLastAnchor = false; },
+  return { update, reset() { distance = null; evidence = null; lastQuery = null; smoothedFovDelta = 0; smoothedShoulder = 0; smoothedLift = 0; lastPassage = null; lastZoneKey = null; hasLastAnchor = hasPrevious = false; },
     getEvidence: () => evidence ? { ...evidence } : null };
 }

@@ -142,6 +142,13 @@
       "sourceEdge": {"nodeIds":[14082732707,14144940697],"along":2,"offset":-2.3},
       "estimated": true, "source": "curated-street-life-estimate",
       "evidenceNote": "按 OSM 江阁南段公共铺装边段内插后退入步行面，观江长椅为游戏布景。"
+    },
+    {
+      "id": "wuyi-bike-dock", "kind": "bike-dock", "district": "五一广场", "label": "共享单车",
+      "x": -2765, "z": -41, "yaw": 0, "width": 2.1, "depth": 0.95,
+      "surface": "wuyi-central-court", "interactionKind": "bike-dock", "glbSlot": "wuyi-bikes",
+      "estimated": true, "source": "curated-street-life-estimate",
+      "evidenceNote": "沿项目五一中央铺装北缘，在既有电单车点以西七米估放单车位，属游戏布景，非实测车位。"
     }
   ]
 }

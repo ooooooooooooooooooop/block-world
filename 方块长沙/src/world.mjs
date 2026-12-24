@@ -1,3 +1,5 @@
+import {matchProgress} from './r17-route-progress.mjs';
+import {resolveHospitalEntryYaw} from './r17-hospital-layout.mjs';
 import {createWorldClock} from './world-clock.mjs';
 import {SERVICE_COUNTER_MAX_DIST,selectNearestServiceStation,isReplanWithinLimit,evaluateThresholdExit,evaluateRideCandidateClearance,selectClearRidePose,verifyRidePrepToken,verifyCommittedLandingPose} from './walk-safety.mjs';
 import {createFrameContext} from './frame-context.mjs';
@@ -1257,6 +1259,25 @@ export async function planTaxiRoadTrip(chunks, start, destination, {tier,checkpo
 
 const WALL_SLIDE_ALLOWED_CODES = new Set(['building-collision', 'street-furniture', 'actor-collision']);
 const WALL_SLIDE_HEAD_ON_RATIO = 0.08;
+
+export function sharedDockKind(spot){
+  const kind=spot?.interactionKind??spot?.kind;
+  return kind==='bike-dock'?'shared-bike':kind==='scooter-dock'?'shared-ebike':null;
+}
+
+export function scanSharedDock(spots,groundY,mode=null,id=null){
+  const dock=spots.find(spot=>sharedDockKind(spot)&&(!mode||sharedDockKind(spot)===mode)
+    &&(!id||id===spot.id)&&spot.distance<=3&&Math.abs(spot.y-groundY)<1.2);
+  if(!dock)return null;
+  return {...dock,dockId:dock.id,interactionKind:dock.interactionKind??dock.kind,
+    vehicleKind:sharedDockKind(dock),shared:true,canScan:true,reason:null};
+}
+
+export function stableVenueDoor(venues,at,previous){
+  const distance=v=>Math.hypot(v.door.x-at.x,v.door.z-at.z);
+  const nearest=venues.slice().sort((a,b)=>distance(a)-distance(b)||a.id.localeCompare(b.id))[0];
+  return previous&&venues.includes(previous)&&distance(previous)<=distance(nearest)+.12?previous:nearest??null;
+}
 
 export function isMandatoryRouteWaypoint(knot) {
   if (!knot || typeof knot !== 'object') return false;
@@ -3522,6 +3543,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   let weather = 'clear', cameraShelter = 'outdoor', playerUnderBridge = false, lastShelterAt = -Infinity;
   let routeSuffix=[],travelVersion=0,stallTime=0,bestKnotDistance=Infinity,trackedKnot=-1,autoStallStage=0,autoRecoveryAttempts=0;
   let routeTargetId=null,autoBestRemainingMeters=Infinity,autoProgressResetMeters=Infinity,autoNoProgressSec=0,autoVehicleYieldSec=0;
+  let manualProgress=null,manualRequest=null,manualRetryAt=0,routeVersion=0;
   let routeGoalGeneration=0,activeRouteMeta=null,autoWalkClockSec=0,replanInFlight=false,autoReplanCount=0,autoReplanAttempts=0;
   let autoDetourSide=1,autoDetourSideLockUntil=-Infinity;
   let lastRouteDiagnostics=null,venueEntryDiagnostics=null,passageCameraEvidence=null,passageArmDist=null,passageExitYaw=null;
@@ -3627,6 +3649,10 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     piece.scale.set(width,height,depth);
     venueFront.add(piece);
   }
+  // Join the lintel to the authored stall above pedestrian clearance.
+  const doorAwning=new THREE.Mesh(doorGeometry,doorFrame);
+  doorAwning.name='venue-stall-awning';
+  venueFront.add(doorAwning);
   venueFront.traverse(node=>{node.userData.renderDomain='mutable-slot';});
   scene.add(venueFront);
   let shownVenue=null,activeVenueSpec=null;
@@ -4925,7 +4951,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         const singleTierTop=Math.max(roofSlabTop+.14,2.50);
         const collider={
           id:spot.id,kind:'street-life',x:spot.x,z:spot.z,minY:y-.2,
-          maxY:y+({tea:roofSlabTop+.24,tofu:singleTierTop,noodles:singleTierTop,neon:2.95,river:1.2,'scooter-dock':.87}[spot.kind]),
+          maxY:y+({tea:roofSlabTop+.24,tofu:singleTierTop,noodles:singleTierTop,neon:2.95,river:1.2,'scooter-dock':.87,'bike-dock':1.025}[spot.kind]),
           halfAlong:spot.width/2,halfAcross:spot.depth/2,alongX:Math.cos(spot.yaw),alongZ:-Math.sin(spot.yaw),
         };
         entry.furniture.push(collider);priorFurniture.push(collider);
@@ -6692,14 +6718,14 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   }
 
   function findNearbyStaticVenue(at={x:player.x,y:player.groundY,z:player.z}){
-    return VENUES.map(entry=>{
+    const candidates=VENUES.map(entry=>{
       const {x,z,yaw}=entry.door;
       const dx=at.x-x,dz=at.z-z;
       const outward=dx*Math.sin(yaw)+dz*Math.cos(yaw);
       return {entry,distance:Math.hypot(dx,dz),near:outward>=0&&outward<=2.8&&
         Math.abs(dx*Math.cos(yaw)-dz*Math.sin(yaw))<=1.3};
-    }).filter(item=>item.near).sort((a,b)=>a.distance-b.distance)
-      .find(({entry})=>canUseVenuePortal(entry,at))?.entry??null;
+    }).filter(item=>item.near&&canUseVenuePortal(item.entry,at)).map(item=>item.entry);
+    return stableVenueDoor(candidates,at,shownVenue);
   }
 
   function resolveOsmBuildingArchetype(building){
@@ -6939,13 +6965,29 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
 
   function syncVenueFront(){
     const distance=venue=>Math.hypot(venue.door.x-player.x,venue.door.z-player.z);
-    const nearby=VENUES.filter(venue=>distance(venue)<=24).sort((a,b)=>distance(a)-distance(b))[0];
+    const nearby=stableVenueDoor(VENUES.filter(venue=>distance(venue)<=24),player,shownVenue);
     const venue=nearby??(shownVenue&&distance(shownVenue)<=36?shownVenue:null);
     shownVenue=venue;
     const door=venue?.door;
     const y=door&&walkingSurface(findEntry(door.x,door.z),door.x,door.z);
     venueFront.visible=Number.isFinite(y)&&Math.abs(y-player.groundY)<1.7;
     if(venueFront.visible){
+      const behindX=door.x-.18*Math.sin(door.yaw),behindZ=door.z-.18*Math.cos(door.yaw);
+      const supported=buildingAt(findEntry(behindX,behindZ),behindX,behindZ,y+1);
+      const stall=!supported&&streetLife.findNearbyStreetLife(door.x,door.z,12)
+        .find(s=>s.id===venue.anchorId&&Math.abs(s.y-y)<.6&&['tea','tofu','noodles'].includes(s.kind));
+      if(!supported&&!stall){venueFront.visible=false;return;}
+      doorAwning.visible=Boolean(stall);
+      if(stall){
+        const dx=stall.x-door.x,dz=stall.z-door.z;
+        const along=dx*Math.cos(door.yaw)-dz*Math.sin(door.yaw);
+        const across=dx*Math.sin(door.yaw)+dz*Math.cos(door.yaw);
+        const canopyY=stall.y-y+2.30+stall.depth*.13;
+        const rise=canopyY-2.53;
+        doorAwning.position.set(along/2,2.53+rise/2,across/2);
+        doorAwning.rotation.z=Math.atan(rise/(along||1));
+        doorAwning.scale.set(Math.hypot(along,rise)+1.65,.12,Math.abs(across)+.65);
+      }
       venueFront.position.set(door.x-renderOriginX,y,door.z-renderOriginZ);
       venueFront.rotation.y=door.yaw;
     }
@@ -7174,6 +7216,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         if(Math.hypot(cdx,cdz)>0.1)venueYaw=Math.atan2(cdx,-cdz);
       }
     }
+    venueYaw=resolveHospitalEntryYaw(venues.instance,venueYaw);
     const finalCounterDist=primaryCounter?.position
       ?Math.hypot(primaryCounter.position.x-venues.position.x,primaryCounter.position.z-venues.position.z)
       :null;
@@ -7361,6 +7404,13 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   }
   async function planWalkingRoute(roads,target,{anchorId=null,targetId=null,connectionId=null,roadNodeId=null,departure=null,nearbyScenic=false,verifyTargetReachable=false,maxTargetSnapDistance=Infinity,interactionRadius=3,avoidBlockedSegments=null,isCurrent=()=>true}={}){
     const requestTravelVersion=travelVersion;
+    // Scene-derived curb coordinates are already the interaction point. A graph
+    // node inherited from the original OSM source must not snap it back.
+    if(target?.positioning==='scene-derived'&&target.surface==='sidewalk'){
+      roadNodeId=null;
+      connectionId=null;
+      verifyTargetReachable=true;
+    }
     const resolvedTargetId=targetId??anchorId??null;
     const isStillCurrent=()=>!disposed&&isCurrent();
     const from=departure?.approach??{x:player.x,y:player.groundY,z:player.z};
@@ -7727,6 +7777,41 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     },{isCurrent:()=>!disposed&&isCurrent()});
   }
 
+  function interactionEndpoint(fallback){
+    const target=activeRouteMeta?.target;
+    return target?.positioning==='scene-derived'&&target.surface==='sidewalk'?target:fallback;
+  }
+
+  function updateManualProgress(nowMs){
+    if(autoWalk||!routePoints.length||venues.instance){
+      manualProgress=null;
+      manualRequest=null;
+      return;
+    }
+    const pose={x:player.x,y:player.groundY,z:player.z};
+    manualProgress=matchProgress({points:routePoints,suffix:routeSuffix,index:routeIndex,
+      version:routeVersion,targetId:routeTargetId},pose,manualProgress,nowMs);
+    if(!manualProgress.replan){
+      manualRequest=null;
+      routeIndex=manualProgress.index;
+      return;
+    }
+    const meta=activeRouteMeta;
+    if(manualRequest||nowMs<manualRetryAt||!meta?.roads||!meta.target)return;
+    if(routePoints.some((p,i)=>i>=routeIndex&&i<routePoints.length-1&&p.required&&!p.confirmed)){
+      manualRetryAt=nowMs+1500;
+      return;
+    }
+    const request=manualRequest={version:routeVersion,travel:travelVersion,points:routePoints};
+    const isCurrent=()=>!disposed&&!autoWalk&&!venues.instance&&manualRequest===request&&
+      request.version===routeVersion&&request.travel===travelVersion&&request.points===routePoints;
+    manualRetryAt=nowMs+1500;
+    planWalkingRoute(meta.roads,meta.target,{...meta.options,isCurrent}).then(next=>{
+      if(isCurrent()&&next?.reachable&&next.points?.length>=2&&next.targetId===routeTargetId)setRoute(next);
+    }).catch(()=>{/* Keep the existing route available for the next retry. */})
+      .finally(()=>{if(manualRequest===request)manualRequest=null;});
+  }
+
   // Movement consumers can sample a frame without recomputing nearby visits.
   function getJourney(){
     const hasRoute=routePoints.length>0;
@@ -7737,11 +7822,14 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       const t=clamp(((player.x-start.x)*dx+(player.z-start.z)*dz)/(dx*dx+dz*dz||1),0,1);
       remainingMeters+=(1-t)*Math.hypot(dx,end.y-start.y,dz);
     }else if(hasRoute&&end)remainingMeters+=Math.hypot(player.x-end.x,player.z-end.z);
+    const progress=!autoWalk&&manualProgress?.points===routePoints?manualProgress:null;
+    if(progress)remainingMeters=progress.remainingMeters;
+    else if(manualProgress?.replan)remainingMeters=null;
     const stopReason=blocked&&hasRoute?{...blocked,recoverable:blocked.recoverable??true,recoveryActions:blocked.recoveryActions??['manual-steer','recover-nearby']}:null;
-    const finalTarget=hasRoute?routePoints[routePoints.length-1]:null;
+    const finalTarget=hasRoute?interactionEndpoint(routePoints.at(-1)):null;
     const finalChunkKey=finalTarget?keyAt(finalTarget.x,finalTarget.z):null;
     const finalChunkLoaded=(!finalChunkKey||!chunkSources[finalChunkKey]||entries.has(finalChunkKey))&&!(activeRouteMeta?.pendingChunks?.length);
-    const endpointVerdict=hasRoute&&!end?resolveWalkEndpoint({
+    const endpointVerdict=hasRoute&&(!end||progress&&!progress.replan&&routeIndex===routePoints.length-1)?resolveWalkEndpoint({
       from:{x:player.x,y:player.y,z:player.z},
       target:finalTarget?{x:finalTarget.x,y:finalTarget.y,z:finalTarget.z,id:routeTargetId}:null,
       routeTargetId,
@@ -7754,12 +7842,18 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       businessEligible:true,
     }):null;
     const arrived=Boolean(endpointVerdict?.arrived);
+    if(arrived)remainingMeters=0;
     if(hasRoute&&!arrived&&Number.isFinite(remainingMeters)&&remainingMeters<1){
       remainingMeters=1;
     }
-    return {remainingMeters,estimatedSeconds:remainingMeters==null?null:remainingMeters/AUTO_WALK_SPEED,stopReason,targetId:routeTargetId,arrived,
+    const phase=!hasRoute?'idle':arrived?'arrived':stopReason?'blocked':autoWalk?'walking':'ready';
+    return {routeVersion,index:routeIndex,projection:progress?.projection?{...progress.projection}:null,
+      offset:progress?.offsetMeters??null,offsetMeters:progress?.offsetMeters??null,
+      replan:Boolean(manualProgress?.replan),status:manualProgress?.replan?'off-route':phase,
+      directMeters:finalTarget?Math.hypot(player.x-finalTarget.x,player.z-finalTarget.z):null,
+      remainingMeters,estimatedSeconds:remainingMeters==null?null:remainingMeters/AUTO_WALK_SPEED,stopReason,targetId:routeTargetId,arrived,
       endpointReason:endpointVerdict?.reason??null,
-      phase:!hasRoute?'idle':arrived?'arrived':stopReason?'blocked':autoWalk?'walking':'ready'};
+      phase};
   }
   function getTravelState() {
     return {...getJourney(),x:player.x,y:player.y,z:player.z,yaw:player.yaw,loading:inflight.size>0,
@@ -7964,16 +8058,15 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     return spot?.interactionKind??(spot?.kind==='tea'?'tea-kiosk':null);
   }
 
-  function vehicleCandidate(){
+  function vehicleCandidate(mode=null,id=null){
     if(riding()||photoMode||player.jumpOffset>0)return null;
     const parked=mobility.parked;
-    if(parked&&Math.abs(parked.y-player.groundY)<1.2&&Math.hypot(parked.x-player.x,parked.z-player.z)<=3){
+    if(parked&&!mode&&!id&&Math.abs(parked.y-player.groundY)<1.2&&Math.hypot(parked.x-player.x,parked.z-player.z)<=3){
       return {...parked,id:'parked-vehicle',label:'停放的车辆',interactionKind:'parked-vehicle',
         vehicleKind:parked.vehicleKind??'bike',shared:sharedScooter,prompt:'按 E 扫码骑走'};
     }
-    const dock=streetLife.findNearbyStreetLife(player.x,player.z,3)
-      .find(spot=>streetKind(spot)==='scooter-dock'&&Math.abs(spot.y-player.groundY)<1.2);
-    return dock?{...dock,vehicleKind:'scooter',shared:true,prompt:'按 E 扫码骑走'}:null;
+    const dock=scanSharedDock(streetLife.findNearbyStreetLife(player.x,player.z,3),player.groundY,mode,id);
+    return dock?{...dock,prompt:'按 E 扫码骑走'}:null;
   }
 
   function compassDirection(dx,dz){
@@ -7997,12 +8090,13 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       vehicleKind,
     });
     if(!nearest)return null;
+    const canScan=Boolean(vehicleCandidate(nearest.vehicleKind,nearest.id));
     const dx=nearest.x-player.x;
     const dz=nearest.z-player.z;
     const hasRelative=Number.isFinite(dx)&&Number.isFinite(dz)&&Number.isFinite(player.yaw)&&Math.hypot(dx,dz)>1e-6;
     const relativeDirection=hasRelative?classifyRelativeDirection(dx,dz,player.yaw):'';
     return {
-      id:nearest.id,
+      id:nearest.id,dockId:nearest.id,canScan,reason:canScan?null:nearest.distance>3?'too-far':'unavailable',
       label:nearest.name,
       distance:nearest.distance,
       direction:nearest.direction,
@@ -8021,7 +8115,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     const vehicle=vehicleCandidate();
     if(vehicle)return vehicle;
     return streetLife.findNearbyStreetLife(player.x,player.z,RIVER_FISHING_RANGE_M)
-      .find(spot=>streetKind(spot)&&streetKind(spot)!=='scooter-dock'
+      .find(spot=>streetKind(spot)&&!sharedDockKind(spot)
         &&Math.abs(spot.y-player.groundY)<1.2
         &&(spot.x-player.x)*Math.sin(player.yaw)-(spot.z-player.z)*Math.cos(player.yaw)>-.35
         &&(!streetKind(spot).startsWith('food-')||spot.distance<=FOOD_PLAY_RADIUS))??null;
@@ -8162,7 +8256,9 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   function requestVehicleMount(kind,{fromDock=false,shopId}={}){
     if(blocksVehicleOrTravel())
       return {accepted:false,mode:mobility.mode,reason:'activity_busy'};
-    const target=fromDock?null:vehicleCandidate();
+    const candidate=fromDock?null:vehicleCandidate();
+    const target=sharedDockKind(candidate)?{...candidate,vehicleKind:resolveRidePhysicsKind(candidate.vehicleKind)}:candidate;
+    if(kind==='shared-bike'||kind==='shared-ebike')kind=resolveRidePhysicsKind(kind);
     const reason=vehicleMountRestriction(kind,vehicleLoadout,target?.shared&&target.vehicleKind===kind);
     if(!fromDock&&(!target||target.vehicleKind!==kind)&&(!reason||reason==='vehicle-unavailable')){
       emitNotice('请前往附近的停放点或车行',{code:'bike-mount-denied'});
@@ -8173,7 +8269,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     const departure=shopId?findDealerDeparture(shopId,kind):null;
     let sites=shopId?(departure?[departure]:[]):[{x:player.x,y:player.groundY,z:player.z,heading:player.yaw}];
     if(target?.interactionKind==='parked-vehicle')sites=[target];
-    if(target?.interactionKind==='scooter-dock'){
+    if(sharedDockKind(target)){
       // Board from the nearest clear departure space beside the static rack.
       const {x,y,z,yaw,width,depth}=target;
       const end=width/2+1.15,side=depth/2+.85;
@@ -8206,7 +8302,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       Object.assign(player,previous);
       mobility.vehicleKind=previousKind;
     }
-    const road=target?.kind==='scooter-dock'&&findEntry(target.x,target.z)?.roads
+    const road=sharedDockKind(target)&&findEntry(target.x,target.z)?.roads
       .find(road=>(road.sourceKey??'way/'+road.id)===target.surface);
     emitNotice(road?.sourceTags?.bicycle==='dismount'
       ?'该路段需下车推行，请前往其他停放点':'这里没有安全的上车位置',{code:'bike-mount-denied'});
@@ -8621,8 +8717,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   let activeRidePrep=null;
   let ridePrepTokenSeq=0;
   function resolveRidePhysicsKind(kind,mode){
-    if(kind==='ebike'||kind==='scooter')return 'scooter';
-    if(kind==='bike')return 'bike';
+    if(kind==='shared-ebike'||kind==='ebike'||kind==='scooter')return 'scooter';
+    if(kind==='shared-bike'||kind==='bike')return 'bike';
     if(kind&&vehicleSpec(kind))return kind;
     return mode==='shared-bike'?'bike':'scooter';
   }
@@ -8656,7 +8752,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   function rideCandidateDepartureSites(target,fallbackOrigin,fallbackHeading){
     const frameId=target?.id??null;
     const baseSites=[];
-    if(target?.interactionKind==='scooter-dock'){
+    if(sharedDockKind(target)){
       const {x,y,z,yaw,width,depth}=target;
       const end=(width??2)/2+1.15,side=(depth??1)/2+.85;
       const offsets=[[0,side],[0,-side],[0,2.2],[0,-2.2],
@@ -8690,7 +8786,14 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     if(blocksVehicleOrTravel()){
       return {ok:false,reason:'activity_busy',message:'当前无法上车，请先结束手头操作。'};
     }
-    const target=candidate??vehicleCandidate();
+    const rack=sharedDockKind(candidate);
+    const target=candidate?.interactionKind==='parked-vehicle'?vehicleCandidate():
+      vehicleCandidate(mode,candidate?.dockId??candidate?.id);
+    if(!target||(rack&&rack!==mode)||(candidate?.id&&candidate.id!==target.id)||
+      (target.shared&&resolveRidePhysicsKind(target.vehicleKind)!==resolveRidePhysicsKind(null,mode))){
+      activeRidePrep=null;
+      return {ok:false,reason:'vehicle-not-nearby'};
+    }
     const origin=target?.position??(finite(target?.x)&&finite(target?.z)
       ?{x:target.x,y:finite(target.y)?target.y:player.groundY,z:target.z}
       :{x:player.x,y:player.groundY,z:player.z});
@@ -8751,6 +8854,11 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       return {accepted:false,mode:mobility.mode,reason:'missing-token'};
     }
     const physicsKind=resolveRidePhysicsKind(expectedPrep.vehicleKind,'shared-ebike');
+    if(expectedPrep.shared&&expectedPrep.frameId!=='parked-vehicle'&&
+      !vehicleCandidate(physicsKind==='bike'?'shared-bike':'shared-ebike',expectedPrep.frameId)){
+      activeRidePrep=null;
+      return {accepted:false,mode:mobility.mode,reason:'vehicle-not-nearby'};
+    }
     const {probe,dismountCheck}=createRideClearanceChecks(physicsKind);
     const verified=verifyRidePrepToken(token,{
       expectedToken:expectedPrep,
@@ -9988,6 +10096,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       // current floor, pull in immediately on obstruction, smooth-recover when clear,
       // preserve exit heading and keep the avatar visible in third-person.
       if(passage){
+        thirdPersonCameraEvidence=null;
         const isPortal6CD=support?.spaceId==='wuyi-portal-6C'||support?.spaceId==='wuyi-portal-6D'||support?.spaceId==='wuyi-station-ne';
         if(passageExitYaw===null)passageExitYaw=aim.yaw;
         const shoulderY=anchor.y+(anchorMetrics.shoulderY??1.42);
@@ -10038,7 +10147,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         passageArmDist=null;
         passageExitYaw=null;
         passageCameraEvidence=null;
-        if(!photoMode&&mode==='third'){
+        if(!photoMode&&mode==='third'&&!rigState.nearClipProtected){
           const shoulderY=anchor.y+(anchorMetrics.shoulderY??1.42);
           const shoulderVec=taxiTmpVecA.set(x,shoulderY,z);
           const camDir=taxiTmpVecB.subVectors(camera.position,shoulderVec);
@@ -10755,6 +10864,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     if(disposed||goalGen!==routeGoalGeneration||!autoWalk)return false;
     if(!newRoute?.reachable||!Array.isArray(newRoute.points)||newRoute.points.length<2)return false;
     if(routeLine){worldRoot.remove(routeLine);disposeTree(routeLine);routeLine=null;}
+    routeVersion++;manualProgress=null;manualRequest=null;
     routePoints=newRoute.points.map(point3).filter(p=>[p.x,p.y,p.z].every(Number.isFinite));
     routeSuffix=new Array(routePoints.length).fill(0);
     for(let i=routePoints.length-2;i>=0;i--){
@@ -10776,7 +10886,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
 
   function triggerAsyncRouteReplan(){
     if(replanInFlight||!activeRouteMeta?.roads||!activeRouteMeta?.target)return false;
-    const goalGen=routeGoalGeneration;
+    const goalGen=routeGoalGeneration,version=routeVersion;
     const meta=activeRouteMeta;
     pruneExpiredBlockedSegments();
     const avoidList=[...blockedSegments.values()];
@@ -10784,10 +10894,11 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     planWalkingRoute(meta.roads,meta.target,{
       ...meta.options,
       avoidBlockedSegments:avoidList,
-      isCurrent:()=>!disposed&&goalGen===routeGoalGeneration&&autoWalk,
+      isCurrent:()=>!disposed&&goalGen===routeGoalGeneration&&version===routeVersion&&autoWalk,
     }).then(newRoute=>{
+      if(disposed||goalGen!==routeGoalGeneration)return;
       replanInFlight=false;
-      if(disposed||goalGen!==routeGoalGeneration||!autoWalk)return;
+      if(!autoWalk||version!==routeVersion)return;
       const curRem=getJourney().remainingMeters;
       const frozenRem=Number.isFinite(meta.frozenRemainingMeters)?meta.frozenRemainingMeters:curRem;
       if(!Number.isFinite(meta.frozenRemainingMeters)&&Number.isFinite(curRem)&&curRem>0){
@@ -10815,7 +10926,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         stopAutoWalkStalled(newRoute?.reason??'route-no-path');
       }
     }).catch(()=>{
-      replanInFlight=false;
+      if(goalGen===routeGoalGeneration)replanInFlight=false;
     });
     return true;
   }
@@ -10860,13 +10971,14 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       const knotVerticalLimit=(next&&knot.network==='road')?0.72:0.35;
       if(gap>=.02){
         if(!next){
+          const endpoint=interactionEndpoint(knot);
           const finalIr=Number.isFinite(activeRouteMeta?.options?.interactionRadius)?activeRouteMeta.options.interactionRadius:3;
           if(gap<=finalIr){
             const finalChunkKey=keyAt(knot.x,knot.z);
             const finalChunkLoaded=(!finalChunkKey||!chunkSources[finalChunkKey]||entries.has(finalChunkKey))&&!(activeRouteMeta?.pendingChunks?.length);
             const endVerdict=resolveWalkEndpoint({
               from:{x:from.x,y:from.y,z:from.z},
-              target:{x:knot.x,y:pointHeight(knot),z:knot.z,id:routeTargetId},
+              target:{x:endpoint.x,y:pointHeight(endpoint),z:endpoint.z,id:routeTargetId},
               routeTargetId,
               targetId:activeRouteMeta?.target?.id??routeTargetId,
               interactionRadius:finalIr,
@@ -10925,6 +11037,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
             activeRouteMeta.pendingFinalLeg=false;
             const legDist=Math.hypot(reachedPt.x-from.x,reachedPt.y-from.y,reachedPt.z-from.z);
             if(legDist>0.15){
+              routeVersion++;
               routePoints.push({x:reachedPt.x,y:reachedPt.y,z:reachedPt.z});
               routeSuffix=new Array(routePoints.length).fill(0);
               for(let i=routePoints.length-2;i>=0;i--){
@@ -10980,6 +11093,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         }
       }
       if(approachPrefix){
+        routeVersion++;
         routePoints.unshift(...approachPrefix);
         routeSuffix=new Array(routePoints.length).fill(0);
         for(let i=routePoints.length-2;i>=0;i--){
@@ -11560,6 +11674,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       presentationDt=0;
     }
     evictChunks();
+    updateManualProgress(performance.now());
     if(present)notifyState();
     if (performance.now() - lastNpcRefresh > 1200) {
       lastNpcRefresh = performance.now();
@@ -12504,10 +12619,15 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     if (routeLine) { worldRoot.remove(routeLine); disposeTree(routeLine); routeLine = null; }
     disposeDeliveryPickupMarker();
     routeGoalGeneration++;
+    routeVersion++;manualProgress=null;manualRequest=null;manualRetryAt=0;
     replanInFlight=false;
     blockedSegments.clear();
     activeRouteMeta=route?(routePlanMeta.get(route)??(Array.isArray(route.points)?routePlanMeta.get(route.points):null)??null):null;
     routePoints = route?.reachable && Array.isArray(route.points) ? route.points.map(point3).filter((p) => [p.x, p.y, p.z].every(Number.isFinite)) : [];
+    for(const [i,p] of routePoints.entries()){
+      if(isMandatoryRouteWaypoint(p)||route.requiredIndices?.includes(i))p.required=true;
+      if(route.confirmedIndices?.includes(i))p.confirmed=true;
+    }
     routeTargetId = route ? (route.targetId ?? route.destination?.id ?? route.anchorId ?? null) : null;
     spawnChunkHydrated=true;
     spawnChunkHydratePromise=null;
@@ -12561,6 +12681,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     trackedKnot=-1; stallTime=0; autoStallStage=0; autoRecoveryAttempts=0;
     autoBestRemainingMeters=Infinity; autoProgressResetMeters=Infinity; autoNoProgressSec=0; autoVehicleYieldSec=0; autoReplanAttempts=0; autoDetourSideLockUntil=-Infinity;
     autoWalk = Boolean(!riding() && enabled && routePoints.length > 1 && routeIndex < routePoints.length);
+    if(autoWalk){manualProgress=null;manualRequest=null;}
     if(!autoWalk){autoBypass=null;autoRetry=0;}
     if (!autoWalk && blocked?.code === 'route-start-off-road') blocked = null;
     notifyState(true);
@@ -12796,6 +12917,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         }
       }
       const rebuilt = [{ x: best.x, y: best.y, z: best.z }, ...routePoints.slice(safeKnotIndex)];
+      routeVersion++;manualProgress=null;manualRequest=null;
       routePoints = rebuilt;
       routeSuffix = new Array(routePoints.length).fill(0);
       for (let i = routePoints.length - 2; i >= 0; i--) {
@@ -13982,6 +14104,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     applyBrandSlot:{value:streetLife.applyBrandSlot},
     getStreetPlayState:{value:getStreetPlayState},
     getNearestVehicle:{value:getNearestVehicle},
+    getSharedRideCandidate:{value:(mode,id)=>vehicleCandidate(mode,id)},
     foodPlay:{value:foodPlay},
     getFoodPlay:{value:()=>foodPlay},
     actStreetPlay:{value:actStreetPlay},
@@ -14015,7 +14138,12 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     getBlockedSegmentsEvidence:{value:()=>({goalGeneration:routeGoalGeneration,replanCount:autoReplanCount,replanInFlight,entries:[...blockedSegments.values()].map(e=>({...e}))})},
     getRouteDiagnostics:{value:()=>lastRouteDiagnostics?{...lastRouteDiagnostics}:null},
     getPassageCameraEvidence:{value:()=>passageCameraEvidence?{...passageCameraEvidence}:null},
-    getThirdPersonCameraEvidence:{value:()=>thirdPersonCameraEvidence?{...thirdPersonCameraEvidence}:null},
+    getThirdPersonCameraEvidence:{value:()=>{
+      const rig=cameraRig.getEvidence();
+      if(!rig||cameraMode!=='third'||venues.instance||photoMode)return null;
+      return {...structuredClone(rig),...thirdPersonCameraEvidence,
+        matrixWorld:camera.matrixWorld.toArray(),projectionMatrix:camera.projectionMatrix.toArray()};
+    }},
     getAutoWalkDiagnostics:{value:()=>({trace:autoWalkTrace.slice(),recoveryAttempts:autoRecoveryAttempts,stallTime,noProgressSec:Number(autoNoProgressSec.toFixed(2)),vehicleYieldSec:Number(autoVehicleYieldSec.toFixed(2))})},
     getVenueEntryDiagnostics:{value:()=>venueEntryDiagnostics?{...venueEntryDiagnostics}:null},
   });

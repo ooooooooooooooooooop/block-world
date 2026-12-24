@@ -11,7 +11,7 @@ const PALETTE = {
   cream: '#f4ddab', brass: '#dda859', iron: '#282832', silver: '#8c9299',
   white: '#faf4db', mint: '#51c9a2', red: '#eb583a', violet: '#bf55e0',
 };
-const KINDS = new Set(['tea','tofu','noodles','neon','river','scooter-dock']);
+const KINDS = new Set(['tea','tofu','noodles','neon','river','scooter-dock','bike-dock']);
 const SIGN_ROWS = {tea:1,tofu:1,noodles:1,neon:3};
 const NEON_LABELS = ['解放西','夜长沙','街巷有光'];
 const signColors = {
@@ -197,6 +197,29 @@ function paintSign(ctx,index,label,colors,image) {
 }
 
 function emitSpot(spot,box,wheel,sign,placeAnchor,stools=[],baseY=0) {
+  if(spot.kind==='bike-dock'){
+    for(const z of [-.44,.44])box('white',0,.018,z,spot.width,.018,.045);
+    for(const x of [-1,1])box('white',x,.018,0,.045,.018,.88);
+    for(const x of [-.53,.53]){
+      wheel(x,.32,0,true);
+      for(let i=0;i<4;i++)box('silver',x,.32,0,.56,.012,.012,{roll:i*Math.PI/4});
+    }
+    function tube(x,y,u,v,paint='brass'){
+      box(paint,(x+u)/2,(y+v)/2,0,Math.hypot(u-x,v-y),.048,.05,{roll:Math.atan2(v-y,u-x)});
+    }
+    tube(-.53,.32,-.17,.72);tube(-.53,.32,-.06,.32);
+    tube(-.06,.32,-.21,.85);tube(-.17,.72,.35,.76);
+    tube(-.06,.32,.35,.76);tube(.53,.32,.29,.99,'silver');
+    box('dark',-.23,.87,0,.25,.07,.17);
+    box('dark',.29,1,0,.055,.05,.57);
+    box('red',-.53,.67,0,.055,.06,.09);
+    for(const side of [-1,1]){
+      box('silver',-.06,.32+side*.075,side*.055,.03,.18,.03);
+      box('iron',-.06,.32+side*.16,side*.12,.1,.03,.15);
+    }
+    if(spot.glbSlot)placeAnchor(spot.glbSlot,0,0,0,{glbSlot:spot.glbSlot});
+    return;
+  }
   if(spot.kind==='scooter-dock'){
     const outlineY=.018,edge=spot.width/2-.045,spacing=(spot.width-.09)/3;
     for(const z of [-.44,.44])box('white',0,outlineY,z,spot.width-.045,.018,.045);
@@ -294,7 +317,8 @@ function emitSpot(spot,box,wheel,sign,placeAnchor,stools=[],baseY=0) {
 }
 
 export function createStreetLife(catalog,{createCanvas=()=>document.createElement('canvas')}={}) {
-  const spots=Object.freeze((catalog?.schemaVersion===1?catalog.spots:[]).map(spot=>Object.freeze({...spot})));
+  const rows=catalog?.schemaVersion===1?catalog.spots:[];
+  const spots=Object.freeze([...new Map(rows.map(spot=>[spot.id,Object.freeze({...spot})])).values()]);
   if(spots.some(s=>!KINDS.has(s.kind)||![s.x,s.z,s.yaw,s.width,s.depth].every(Number.isFinite)
     ||s.width<=0||s.depth<=0||!s.estimated||s.source!=='curated-street-life-estimate'||!s.evidenceNote))
     throw new TypeError('Invalid street life spot');
@@ -336,6 +360,7 @@ export function createStreetLife(catalog,{createCanvas=()=>document.createElemen
     };
     geometry={
       box:new THREE.BoxGeometry(1,1,1),
+      rim:new THREE.TorusGeometry(.30,.025,6,20),
       wheel:new THREE.CylinderGeometry(.15,.15,.09,8),
     };
 
@@ -353,8 +378,12 @@ export function createStreetLife(catalog,{createCanvas=()=>document.createElemen
     return true;
   }
 
+  const mounted=new WeakMap();
   function mountChunk(entry,placements) {
     if(disposed||!placements.length)return null;
+    const previous=mounted.get(entry);
+    if(previous?.parent===entry.group&&active.has(entry.key))return previous;
+    placements=[...new Map(placements.map(p=>[p.spot.id,p])).values()];
     createResources();
     const root=new THREE.Group();
     root.name='street-life';
@@ -389,15 +418,15 @@ export function createStreetLife(catalog,{createCanvas=()=>document.createElemen
         const [x,z]=worldPoint(spot,u,v);
         return [x-entry.originX,y+h,z-entry.originZ];
       }
-      function box(paint,u,h,v,w,t,d,{glow=false,tilt=0}={}){
-        dummy.position.set(...local(u,h,v));dummy.rotation.set(tilt,spot.yaw,0,'YXZ');
+      function box(paint,u,h,v,w,t,d,{glow=false,tilt=0,roll=0}={}){
+        dummy.position.set(...local(u,h,v));dummy.rotation.set(tilt,spot.yaw,roll,'YXZ');
         dummy.scale.set(w,t,d);dummy.updateMatrix();
         appendPart(geometry.box,dummy.matrix,PALETTE[paint],glow);
       }
-      function wheel(u,h,v){
-        dummy.position.set(...local(u,h,v));dummy.rotation.set(Math.PI/2,spot.yaw,0,'YXZ');
+      function wheel(u,h,v,bike=false){
+        dummy.position.set(...local(u,h,v));dummy.rotation.set(bike?0:Math.PI/2,spot.yaw,0,'YXZ');
         dummy.scale.setScalar(1);dummy.updateMatrix();
-        appendPart(geometry.wheel,dummy.matrix,PALETTE.iron);
+        appendPart(bike?geometry.rim:geometry.wheel,dummy.matrix,PALETTE.iron);
       }
       function sign(row,u,h,v,w,t){
         const index=signs.get(spot.id)[row].index,base=positions.length/3;
@@ -429,6 +458,7 @@ export function createStreetLife(catalog,{createCanvas=()=>document.createElemen
     merged.setIndex(indices);
     root.add(new THREE.Mesh(merged,material));
     entry.group.add(root);
+    mounted.set(entry,root);
     active.set(entry.key,placements.map(({spot,y})=>Object.freeze({...spot,y})));
     activeStools.set(entry.key,Object.freeze(chunkStools));
     entry.streetLifeStools=activeStools.get(entry.key);

@@ -11,6 +11,7 @@ import { getMarketSpecies, quoteFishSale } from './fish-market.mjs';
 import { FISHING_CATCH_POOL_V2 } from './fishing-catalog.mjs';
 import { getNightMarketRushWave, NIGHT_MARKET_MENU, NIGHT_MARKET_STALL, quoteNightMarketOrder } from './night-market.mjs';
 import { FURNITURE_CATALOG } from './home-furniture.mjs';
+import { formatCoins } from './r17-offers.mjs';
 import { getLocale, localizedPack, localizedText, message, t } from './i18n.mjs';
 import { requiresRentalShop } from './rental-shop.mjs';
 import { compareVehicles } from './phone-app-features.mjs';
@@ -279,10 +280,7 @@ export function describeVehiclePriceDelta(basePrice, quotedPrice, context = {}) 
   });
 }
 
-export function formatCoins(amount) {
-  const safe = Number.isFinite(amount) ? amount : 0;
-  return message`${safe} ${CURRENCY.name}`;
-}
+export { formatCoins };
 
 const comparisonRows = [
   ['购车价', 'priceYuan', '¥'], ['日租价', 'dayRentYuan', '¥'],
@@ -555,6 +553,23 @@ export function createEconomyUi({
     });
   }
 
+  function teaAvailability(quote, usable) {
+    if (pending) return { code: C.DUPLICATE_OPERATION, text: localizedText({ zh: '订单处理中', en: 'Order in progress' }) };
+    if (!usable || !Number.isFinite(snapshot?.balance)) return { code: C.DB_UNAVAILABLE, text: formatEconomyError(C.DB_UNAVAILABLE) };
+    if (!quote.ok) return { code: quote.code, text: formatEconomyError(quote.code) };
+    if (!getLocationContext().foodShops?.includes(teaOrder.shopId)) {
+      return { code: 'OUT_OF_SHOP_RANGE', text: localizedText({ zh: '请靠近所选茶铺柜台', en: 'Move closer to the selected tea counter' }) };
+    }
+    const balance = formatCoins(snapshot.balance);
+    if (snapshot.balance < quote.amount) {
+      const gap = formatCoins(Math.round((quote.amount - snapshot.balance) * 100) / 100);
+      return { code: C.INSUFFICIENT_FUNDS, text: localizedText({
+        zh: `余额不足，当前余额 ${balance}，还差 ${gap}`, en: `Balance ${balance}, short by ${gap}`,
+      }) };
+    }
+    return { text: localizedText({ zh: `当前余额 ${balance}，可点单`, en: `Balance ${balance}, ready to order` }) };
+  }
+
   function renderFoodCounter(usable) {
     if (!onFoodOrder) return '';
     const action = (type, id, label, disabled = false) =>
@@ -625,11 +640,13 @@ export function createEconomyUi({
           `<option value="${id}">${escape(t(name))}</option>`).join('')}</select></label>` : ''}
       ${action('noodle-shift', 'lan-step-'+lanStation, stations[lanStation], pending || lan.locks[lanStation]!==lan.selfId)}
       </div>` : ''}` : '';
+    const availability = tea && teaAvailability(quote, usable);
     const cardHtml = renderOrderCardShell({
       title: `${t(shop.name)} · ${t(shop.district)}`,
       subtitle: tea ? t(brand.category) : '',
       bodyHtml: fields + receiptHtml + shiftActions + lanActions,
-      actionsHtml: action('buy-food', foodTab, tea ? '点单并饮用' : '下单堂食', !quote.ok || !usable || pending)
+      actionsHtml: action('buy-food', foodTab, tea ? '点单并饮用' : '下单堂食', tea ? Boolean(availability.code) : !quote.ok || !usable || pending)
+        + (tea ? `<p role="status">${escape(availability.text)}</p>` : '')
         + action('locate-shop', shop.id, '定位门店'),
       cupSize: tea ? order.size : undefined,
       t: value => value,
@@ -1396,9 +1413,18 @@ export function createEconomyUi({
     }
     if ((action === 'buy-food' && onFoodOrder) || (action === 'noodle-shift' && onNoodleShift)) {
       if (pending) return economyResult(C.DUPLICATE_OPERATION);
+      const buyingTea = action === 'buy-food' && targetId === 'milk-tea';
+      if (buyingTea) {
+        const { code } = teaAvailability(quoteMilkTeaOrder(teaOrder), available && snapshot);
+        if (code) {
+          render();
+          return { ok: false, code };
+        }
+      }
       pending = true;
       let result;
       try {
+        if (buyingTea) render();
         result = action === 'buy-food'
           ? await onFoodOrder(targetId, structuredClone(targetId === 'milk-tea' ? teaOrder :
             targetId === 'night-market' ? nightOrder : noodleOrder))
