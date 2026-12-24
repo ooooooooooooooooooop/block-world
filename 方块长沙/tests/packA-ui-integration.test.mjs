@@ -328,7 +328,7 @@ test('app.mjs 为命中 stopsById 的游线子站渲染 textContent 防 XSS 的�
 test('game-hud.mjs 图鉴卡片在播放/加载指定章节时自动同步并高亮对应章节按钮', () => {
   const noop = () => {};
   const fakeCtx = {
-    setTransform: noop, clearRect: noop, fillRect: noop, beginPath: noop,
+    setTransform: noop, clearRect: noop, fillRect: noop, arc: noop, beginPath: noop,
     moveTo: noop, lineTo: noop, closePath: noop, fill: noop, stroke: noop,
     strokeRect: noop, save: noop, translate: noop, rotate: noop, restore: noop,
     fillText: noop, drawImage: noop, setLineDash: noop,
@@ -471,7 +471,7 @@ test('drawMinimap renders underground 6C-hall-6D layer and badge only when activ
   let strokeCalls = 0;
   const noop = () => {};
   const fakeCtx = {
-    setTransform: noop, clearRect: noop, fillRect: noop, beginPath: noop,
+    setTransform: noop, clearRect: noop, fillRect: noop, arc: noop, beginPath: noop,
     moveTo: noop, lineTo: noop, closePath: noop, fill: noop,
     stroke() { strokeCalls += 1; },
     strokeRect: noop, save: noop, translate: noop, rotate: noop, restore: noop,
@@ -575,7 +575,7 @@ test('drawMinimap renders underground 6C-hall-6D layer and badge only when activ
 test('app.mjs openPlace and paintMap wire underground return-to-surface navigation and preserve modal focus trap', async () => {
   const app = (await Promise.all(['app-map','app'].map(name=>readFile(path.join(ROOT, 'src/'+name+'.mjs'), 'utf8')))).join('\n');
   assert.match(app, /drawUndergroundMapLayer\(c,underground,\{[^}]*exits:false\}/);
-  assert.match(app, /fillText\(t\('我在这里'\),px\+11,py\+4\);[\s\S]*?drawUndergroundMapLayer\(c,underground,\{[^}]*passages:false,[\s\S]*?drawUndergroundMapBadge\(c,underground,/);
+  assert.match(app, /drawUndergroundMapLayer\(c,underground,\{[^}]*passages:false,[\s\S]*?fillText\(playerLabel,px\+12,py\+4\);[\s\S]*?drawUndergroundMapBadge\(c,underground,/);
   const openPlaceBlock = app.match(/function openPlace\(\{place\}\)\{[\s\S]*?\n\}/)?.[0] ?? '';
   assert.ok(openPlaceBlock, 'openPlace should exist');
   assert.match(openPlaceBlock, /const places=foyer\?\[\]:world\.getMapPlaces\(\)/);
@@ -1021,7 +1021,7 @@ test('computeUndergroundMapView focuses 800x500 full map on real COURT_TRANSIT/C
   assert.match(app, /if\(id==='map-navigation-legend'&&box\.height>0\)legendBottom=Math\.max\(legendBottom,local\.y\+local\.height\)/);
   assert.match(app, /const undergroundBadgeY=Math\.max\(48,Math\.ceil\(legendBottom\+8\)\)/);
   assert.match(app, /measureUndergroundMapBadge\(c,underground,\{x:12,y:undergroundBadgeY,width:w/);
-  assert.match(app, /if\(undergroundBadgeRect\)protectedRects\.push\(undergroundBadgeRect\)/);
+  assert.match(app, /if\(undergroundBadgeRect\)\{\s*protectedRects\.push\(undergroundBadgeRect\)/);
   assert.match(app, /drawUndergroundMapBadge\(c,underground,\{x:12,y:undergroundBadgeY,width:w/);
   assert.match(app, /focusUndergroundMap\(underground\)/);
 });
@@ -1675,7 +1675,7 @@ test('underground map focus saves surface mapView before focusing and restores i
   assert.match(app, /if\(restored&&visible\('map-panel'\)\)drawMap\(\);/);
 });
 
-test('boot shows #welcome immediately, parallelizes fonts/environment loading, and lazy-loads graph.json on demand', async () => {
+test('boot shows #welcome immediately, preloads environment data and defers fonts, and lazy-loads graph.json on demand', async () => {
   const app = (await Promise.all(['app-map','app'].map(name=>readFile(path.join(ROOT, 'src/'+name+'.mjs'), 'utf8')))).join('\n');
   const bootStart = app.indexOf('async function boot()');
   assert.ok(bootStart > 0);
@@ -1684,12 +1684,12 @@ test('boot shows #welcome immediately, parallelizes fonts/environment loading, a
     bootBody.indexOf("$('welcome').hidden=false;") < bootBody.indexOf('await Promise.all('),
     '#welcome should be shown before awaiting heavy JSON payloads',
   );
-  assert.match(bootBody, /const environmentObjectsPromise=manifestPromise\.then\(loadEnvironmentObjects\);/);
-  assert.match(bootBody, /const fontsPromise=loadCityFonts\(\);/);
+  assert.match(bootBody, /const environmentObjectsPromise=fetch\('\.\/data\/environment-objects\.json'\)[\s\S]*?Promise\.all\(\[manifestPromise,environmentObjectsPromise\]\)[\s\S]*?loadEnvironmentObjects\(worldManifest,environmentObjectsPreload\)/);
+  assert.match(bootBody, /void loadCityFonts\(\)\.catch/);
   assert.doesNotMatch(bootBody, /ensureGraph\(/, 'boot() must not eagerly prefetch 13MB graph.json');
   const openMapMatch = app.match(/async function openMap\([^)]*\)\{[\s\S]*?\n\}/);
   assert.ok(openMapMatch, 'openMap should exist');
-  assert.match(openMapMatch[0], /ensureGraph\(\)/, 'openMap should trigger on-demand ensureGraph()');
+  assert.doesNotMatch(openMapMatch[0], /ensureGraph\(\)/, 'opening a map without navigation must leave the graph unloaded');
 });
 
 test('styles.css positions #guide-player on the left map canvas safe area on desktop and keeps narrow screens within bounds', async () => {

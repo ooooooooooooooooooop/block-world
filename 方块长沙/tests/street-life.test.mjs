@@ -36,7 +36,7 @@ test('estimated street life preserves legacy spots and covers the expanded distr
     assert.ok(!('gps' in spot||'lat' in spot||'lon' in spot));
     counts[spot.kind]=(counts[spot.kind]??0)+1;
   }
-  assert.deepEqual(counts,{tea:2,tofu:2,noodles:2,neon:1,river:6,'scooter-dock':6});
+  assert.deepEqual(counts,{tea:2,tofu:2,noodles:2,neon:1,river:6,'scooter-dock':6,'bike-dock':1});
   assert.deepEqual(catalog.spots.filter(s=>s.kind==='river').map(s=>s.interactionKind).sort(),[
     'river-bench','river-bench','river-bench','river-fishing','river-fishing','river-fishing',
   ]);

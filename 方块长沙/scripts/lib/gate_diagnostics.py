@@ -14,6 +14,7 @@ Guarantees:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import re
@@ -256,6 +257,7 @@ class FailureDiagnostics:
             existing["idempotent"] = True
             return existing
 
+        failure_ns = time.perf_counter_ns()
         deadline = time.monotonic() + self.timeout_s
         self._seq += 1
         seq = self._seq
@@ -264,9 +266,11 @@ class FailureDiagnostics:
         prev = prev_stage if prev_stage is not None else self._last_stage
         elapsed = self._elapsed_s(elapsed_s)
 
+        timing = dict(prev_stage=prev, elapsed_s=elapsed, failure_ns=failure_ns)
         rejected = page is not None and not _is_game_page(page, self.allowed_origins)
         if rejected or (page is None and state is None):
             receipt: dict[str, Any] = {
+                **timing,
                 "status": "rejected_non_game_page" if rejected else "unavailable",
                 "run_id": self.run_id,
                 "seq": seq,
@@ -343,6 +347,8 @@ class FailureDiagnostics:
                                 raise TimeoutError
                             if png_path.is_file():
                                 rel_png_path = png_path.relative_to(self.out_dir).as_posix()
+                            else:
+                                capture_errors.append("SCREENSHOT_FAILED")
                     except Exception as exc:
                         capture_errors.append("SCREENSHOT_TIMEOUT" if _sanitize_error_category(exc)
                                               == "TimeoutError" else "SCREENSHOT_FAILED")
@@ -352,9 +358,8 @@ class FailureDiagnostics:
                 "run_id": self.run_id,
                 "seq": seq,
                 "stage": stage,
-                "prev_stage": prev,
+                **timing,
                 "device": dev,
-                "elapsed_s": elapsed,
                 **safe_state,
                 "error_category": err_cat,
                 "screenshot_path": rel_png_path,
@@ -375,6 +380,7 @@ class FailureDiagnostics:
             status = "error" if rel_json_path is None else "partial"
 
         receipt = {
+            **timing,
             "status": status,
             "run_id": self.run_id,
             "seq": seq,
@@ -394,3 +400,131 @@ class FailureDiagnostics:
             "run_id": self.run_id,
             "captures": [dict(item) for item in self._records],
         }
+
+
+def _component(name):
+    if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*", name) or name.endswith("."):
+        raise ValueError("invalid evidence name")
+    return name
+
+
+def create_task_dir(run_dir, task_id):
+    """Reserve once in the parent before dispatch. Workers receive the returned path."""
+    root = Path(run_dir).resolve(strict=True)
+    target = root / _component(task_id)
+    target.mkdir(exist_ok=False)
+    return target
+
+
+def _source(root, name, suffix, *, absolute=False):
+    if not isinstance(name, str) or not name or "\\" in name and not absolute:
+        raise ValueError("invalid evidence path")
+    path = Path(name)
+    if (path.anchor and not absolute) or ".." in path.parts or ":" in name[len(path.drive):]:
+        raise ValueError("unsafe evidence path")
+    source = (root / path).resolve(strict=True)
+    if not source.is_relative_to(root) or not source.is_file() or source.suffix.lower() != suffix:
+        raise ValueError("invalid evidence source")
+    return source
+
+
+def merge_diagnostics(out_dir, run_id, tasks):
+    """Merge closed workers. Each packet has order, out_dir, diagnostics and
+    optional device, case, evidence (r17 stage result). order is registration
+    index. failure_ns uses the system-wide monotonic clock at capture entry.
+    Supply a fresh publication directory for each replay. No inputs are edited.
+    """
+    root = Path(out_dir).resolve(strict=True)
+    prefix = Path("diagnostics") / _component(run_id)
+    dest = root / prefix
+    if dest.resolve() != dest or dest.exists():
+        raise ValueError("unsafe or occupied publication directory")
+    rows, evidence, images, sources, keys, roots = [], [], {}, set(), set(), set()
+
+    def image(source, filename, expected=None, size=None):
+        if source in sources or filename in images:
+            raise ValueError("duplicate screenshot")
+        sources.add(source)
+        data = source.read_bytes()
+        digest = hashlib.sha256(data).hexdigest()
+        if (not data.startswith(b"\x89PNG\r\n\x1a\n")
+                or (expected is not None and digest != expected)
+                or (size is not None and len(data) != size)):
+            raise ValueError("invalid screenshot")
+        images[filename] = data
+        return (prefix / filename).as_posix(), digest
+
+    def rewrite(value, folder, index):
+        if isinstance(value, list):
+            return [rewrite(v, folder, index) for v in value]
+        if not isinstance(value, dict):
+            return value
+        result = {k: rewrite(value[k], folder, index) for k in sorted(value)}
+        if "path" in value and "sha256" in value:
+            src = _source(folder, value["path"], ".png")
+            result["path"], result["sha256"] = image(src, f"frame-{index}-{len(images)}.png", value["sha256"])
+        if "screenshot_path" in value:
+            src = _source(folder, value["screenshot_path"], ".png", absolute=True)
+            result["screenshot_path"], result["screenshot_sha256"] = image(
+                src, f"shot-{index}-{len(images)}.png", value.get("screenshot_sha256"), value.get("screenshot_bytes"))
+        return result
+
+    def task_key(task):
+        return task["order"], task.get("device", ""), task.get("case", "")
+
+    for index, task in enumerate(sorted(tasks, key=task_key)):
+        key = task_key(task)
+        folder = Path(task["out_dir"]).resolve(strict=True)
+        if (type(key[0]) is not int or key[0] < 0 or key in keys or not folder.is_dir()
+                or any(folder.is_relative_to(r) or r.is_relative_to(folder) for r in roots)):
+            raise ValueError("invalid or duplicate task")
+        roots.add(folder)
+        keys.add(key)
+        summary = task["diagnostics"]
+        local_run = _component(summary["run_id"])
+        if "evidence" in task:
+            evidence.append(rewrite(task["evidence"], folder, index))
+        seen = set()
+        for item in summary["captures"]:
+            seq = item["seq"]
+            if (type(seq) is not int or seq <= 0 or seq in seen or item["run_id"] != local_run
+                    or type(item["failure_ns"]) is not int or item["failure_ns"] < 0):
+                raise ValueError("invalid capture identity or clock")
+            seen.add(seq)
+            rows.append(((key[0], key[1] or item["device"], key[2], seq), folder, item))
+
+    captures, documents = [], {}
+    seen_keys = set()
+    for number, (key, folder, item) in enumerate(sorted(rows, key=lambda row: row[0]), 1):
+        if key in seen_keys:
+            raise ValueError("ambiguous capture order")
+        seen_keys.add(key)
+        record = dict(item, run_id=run_id, seq=number, local_seq=item["seq"], case=key[2], order=key[0])
+        stem = f"{number:03d}"
+        if item["screenshot_path"] is not None:
+            src = _source(folder, item["screenshot_path"], ".png")
+            record["screenshot_path"], record["screenshot_sha256"] = image(
+                src, stem + ".png", item.get("screenshot_sha256"))
+        if item["path"] is not None:
+            src = _source(folder, item["path"], ".json")
+            payload = json.loads(src.read_text(encoding="utf-8"))
+            if payload["schema"] != SCHEMA_VERSION or any(payload[k] != item[k] for k in (
+                    "run_id", "seq", "stage", "device", "prev_stage", "failure_ns",
+                    "elapsed_s", "error_category", "capture_error", "screenshot_path")):
+                raise ValueError("diagnostic receipt mismatch")
+            record["path"] = (prefix / (stem + ".json")).as_posix()
+            documents[stem + ".json"] = json.dumps(
+                {**payload, **record}, ensure_ascii=False, sort_keys=True, allow_nan=False, indent=2) + "\n"
+        elif item["status"] not in ("unavailable", "rejected_non_game_page", "error"):
+            raise ValueError("missing diagnostic document")
+        captures.append(record)
+
+    dest.mkdir(parents=True, exist_ok=False)
+    for name, data in images.items():
+        with (dest / name).open("xb") as stream:
+            stream.write(data)
+    for name, document in documents.items():
+        with (dest / name).open("x", encoding="utf-8") as stream:
+            stream.write(document)
+    first = min(captures, key=lambda c: (c["failure_ns"], c["seq"]), default=None)
+    return dict(run_id=run_id, captures=captures, first_failure=first, evidence=evidence)

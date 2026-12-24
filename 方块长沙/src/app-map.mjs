@@ -488,6 +488,7 @@ export function drawCategoryVectorGlyph(ctx, category, cx, cy, size = 5) {
 export function createMapController(ui){
 const {mapView,undergroundMapFocus,visible,$}=ui;
 let needsResetOnPaint=false,zeroRectRetries=0,mapLoadState='idle';
+let pendingBase=null;
 
 function getStatusEl(){
  const canvas=$('city-map');
@@ -583,7 +584,7 @@ function focusUndergroundMap(underground=typeof ui.world?.getWuyiUndergroundMap=
 
 function stopMapDrawing(){
  if(ui.mapFrame)cancelAnimationFrame(ui.mapFrame);
- ui.mapFrame=0;mapView.drag=false;
+ ui.mapFrame=0;mapView.drag=false;pendingBase=null;zeroRectRetries=0;
 }
 
 function drawMap(){
@@ -607,7 +608,7 @@ function paintPlaceholderMap(canvas,w,h,dpr){
  c.stroke();
 }
 
-function paintBaseLayer(c,w,h,xy,elevatedAreas){
+function paintBaseLayer(c,w,h,xy,elevatedAreas,preview){
  const path=(ctx,points)=>{if(!points?.length)return;ctx.beginPath();points.forEach((p,i)=>{const q=xy(Array.isArray(p)?p[0]:p.x,Array.isArray(p)?p[1]:p.z);i?ctx.lineTo(...q):ctx.moveTo(...q);});};
  // Modern real city map palette: warm gray blocks, muted green parks, cyan-blue Xiangjiang
  c.fillStyle='#e9e6de';
@@ -661,22 +662,37 @@ function paintBaseLayer(c,w,h,xy,elevatedAreas){
   visibleRoads.push({road,style:roadStyleForScale(road.kind,mapView.scale)});
  }
  visibleRoads.sort((a,b)=>a.style.rank-b.style.rank);
- c.lineCap='round';
- c.lineJoin='round';
- // Pass 1: casing & continuous bridge borders
- for(const {road,style} of visibleRoads){
-  const isBridge=Boolean(road.bridge)||/桥|bridge/i.test(String(road.name??''));
-  if(!style.casingWidth&&!isBridge)continue;
-  c.strokeStyle=isBridge?'#9b9485':style.casing;
-  c.lineWidth=isBridge?Math.max(style.casingWidth||style.width+1.6,style.width+1.8):style.casingWidth;
-  path(c,road.points);c.stroke();
+ // Preview on the display only. Keep the terrain pristine for the two ordered
+ // road passes so a minor road never covers a primary road at an intersection.
+ function finishRoads(){
+  c.lineCap='round';
+  c.lineJoin='round';
+  // Pass 1: casing & continuous bridge borders
+  for(const {road,style} of visibleRoads){
+   const isBridge=Boolean(road.bridge)||/桥|bridge/i.test(String(road.name??''));
+   if(!style.casingWidth&&!isBridge)continue;
+   c.strokeStyle=isBridge?'#9b9485':style.casing;
+   c.lineWidth=isBridge?Math.max(style.casingWidth||style.width+1.6,style.width+1.8):style.casingWidth;
+   path(c,road.points);c.stroke();
+  }
+  // Pass 2: road fills
+  for(const {road,style} of visibleRoads){
+   c.strokeStyle=style.fill;
+   c.lineWidth=style.width;
+   path(c,road.points);c.stroke();
+  }
  }
- // Pass 2: road fills
+ if(visibleRoads.length<1000){finishRoads();return null;}
+ preview.drawImage(c.canvas,0,0,w,h);
+ preview.save();
+ preview.lineCap='round';preview.lineJoin='round';
  for(const {road,style} of visibleRoads){
-  c.strokeStyle=style.fill;
-  c.lineWidth=style.width;
-  path(c,road.points);c.stroke();
+  if(style.rank<3)continue;
+  preview.strokeStyle=style.fill;preview.lineWidth=style.width;
+  path(preview,road.points);preview.stroke();
  }
+ preview.restore();
+ return finishRoads;
 }
 
 function paintDistrictLabels(c,places,xy,w,h,labelGrid,occupiedRects,locale){
@@ -716,12 +732,14 @@ function paintMap(){
  if(!visible('map-panel')||document.hidden||ui.appSuspended)return;
  const canvas=$('city-map'),rect=canvas.getBoundingClientRect(),dpr=Math.min(typeof devicePixelRatio==='number'?devicePixelRatio:1,2),w=rect.width,h=rect.height;
  if(!w||!h){
+  pendingBase=null;
   if(zeroRectRetries<8){zeroRectRetries++;drawMap();}
   return;
  }
  zeroRectRetries=0;
  if(canvas.width!==Math.round(w*dpr)||canvas.height!==Math.round(h*dpr)){canvas.width=Math.round(w*dpr);canvas.height=Math.round(h*dpr);}
  if(!ui.mapData){
+  pendingBase=null;
   paintPlaceholderMap(canvas,w,h,dpr);
   if(mapLoadState!=='error')setMapStatus('loading');
   return;
@@ -735,13 +753,26 @@ function paintMap(){
  const xy=mapProjection(mapView.cx,mapView.cz,mapView.scale,w,h);
  const path=(ctx,points)=>{if(!points?.length)return;ctx.beginPath();points.forEach((p,i)=>{const q=xy(Array.isArray(p)?p[0]:p.x,Array.isArray(p)?p[1]:p.z);i?ctx.lineTo(...q):ctx.moveTo(...q);});};
  const elevatedAreas=ui.world.getPublicElevatedAreaMap(),signature=[w,h,dpr,mapView.cx,mapView.cz,mapView.scale,...elevatedAreas.map(a=>a.sourceKey).sort()].join('/');
+ const c=canvas.getContext('2d');c.setTransform(dpr,0,0,dpr,0,0);
+ const job=pendingBase;
+ pendingBase=null;
  if(!ui.mapBase||signature!==ui.mapBaseSignature){
-  ui.mapBaseSignature=signature;ui.mapBase=document.createElement('canvas');ui.mapBase.width=canvas.width;ui.mapBase.height=canvas.height;
-  const bc=ui.mapBase.getContext('2d');bc.setTransform(dpr,0,0,dpr,0,0);
-  paintBaseLayer(bc,w,h,xy,elevatedAreas);
+  if(job?.signature===signature&&job.data===ui.mapData&&job.catalog===ui.publicAreaCatalog){
+   job.finish();
+   ui.mapBase=job.base;ui.mapBaseSignature=signature;
+  }else{
+   const base=document.createElement('canvas');base.width=canvas.width;base.height=canvas.height;
+   const bc=base.getContext('2d');bc.setTransform(dpr,0,0,dpr,0,0);
+   const finish=paintBaseLayer(bc,w,h,xy,elevatedAreas,c);
+   if(finish){
+    pendingBase={signature,base,finish,data:ui.mapData,catalog:ui.publicAreaCatalog};
+    drawMap();
+   }else{
+    ui.mapBase=base;ui.mapBaseSignature=signature;
+   }
+  }
  }
- const {mapBase}=ui;
- const c=canvas.getContext('2d');c.setTransform(dpr,0,0,dpr,0,0);c.drawImage(mapBase,0,0,w,h);
+ if(!pendingBase)c.drawImage(ui.mapBase,0,0,w,h);
  const scenic=ui.world.getScenicRoutes().find(a=>a.poiId===ui.selectedPoi?.id||a.objectId===ui.selectedPoi?.objectId);
  const state=ui.world.getMapPose(),[px,py]=xy(state.x,state.z);
  const locale=typeof getLocale==='function'?getLocale():'zh-CN';

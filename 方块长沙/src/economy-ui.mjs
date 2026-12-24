@@ -486,6 +486,33 @@ export function createEconomyUi({
   const nightOrder = { itemId: 'stinky-tofu', portionId: undefined, spiceId: undefined,
     flavorId: undefined, extras: [] };
 
+  let teaDefaultPending = false;
+
+  function teaChoices() {
+    const brand = MILK_TEA_BRANDS.find(({ id }) => id === teaOrder.shopId);
+    return Object.keys(brand.drinks).map(drinkId => ({
+      drinkId, ...quoteMilkTeaOrder({ ...teaOrder, drinkId }),
+    })).filter(quote => quote.ok);
+  }
+
+  function enterTeaShop(brand) {
+    if (brand) teaOrder.shopId = brand.id;
+    teaDefaultPending = true;
+  }
+
+  function selectTeaDefault() {
+    let choices = teaChoices();
+    if (!choices.length) {
+      teaOrder.ice = 'normal';
+      choices = teaChoices();
+    }
+    if (!choices.length) return;
+    const cheapest = choices.reduce((a, b) => a.amount <= b.amount ? a : b);
+    const choice = choices.find(({ amount }) => amount <= snapshot.balance) ?? cheapest;
+    teaOrder.drinkId = choice.drinkId;
+    teaDefaultPending = false;
+  }
+
   function nightMarketLabel(order) {
     if (getLocale() === 'zh') return order.mealLabel;
     return [t(NIGHT_MARKET_MENU[order.itemId].name), ...[order.portion, order.spice, order.flavor, ...order.extras]
@@ -517,7 +544,12 @@ export function createEconomyUi({
     const rushHtml = rush?.active
       ? `<p class="economy-note">${escape(t(`🌙 夜市爆单时段（约剩 ${Math.ceil(rush.remainingSec)} 秒）：双拼/三拼小单享 2%–3% 现做加奖，不强推不锁单。`))}</p>`
       : '';
-    const fieldsHtml = chips('itemId', '小吃', menuItems, { selected: nightOrder.itemId })
+    const smallPlates = [['sugar-oil-baba', 'three'], ['stinky-tofu', 'small']].map(([id, portionId]) => {
+      const dish = NIGHT_MARKET_MENU[id];
+      const portion = dish.portions[portionId];
+      return `${t(dish.name)} ${t(portion.name)} ${formatCoins(portion.price)}`;
+    }).join(' / ');
+    const fieldsHtml = `<p class="economy-note">${escape(smallPlates)}</p>` + chips('itemId', '小吃', menuItems, { selected: nightOrder.itemId })
       + chips('portionId', '份量', portionOptions, { selected: nightOrder.portionId ?? quote.portion?.id ?? portionOptions[0]?.id })
       + chips('spiceId', '辣度', spiceOptions, { selected: nightOrder.spiceId ?? quote.spice?.id ?? spiceOptions[0]?.id })
       + chips('flavorId', '口味', flavorOptions, { selected: nightOrder.flavorId ?? quote.flavor?.id ?? flavorOptions[0]?.id })
@@ -563,8 +595,10 @@ export function createEconomyUi({
     const balance = formatCoins(snapshot.balance);
     if (snapshot.balance < quote.amount) {
       const gap = formatCoins(Math.round((quote.amount - snapshot.balance) * 100) / 100);
+      const minimum = formatCoins(Math.min(...teaChoices().map(({ amount }) => amount)));
       return { code: C.INSUFFICIENT_FUNDS, text: localizedText({
-        zh: `余额不足，当前余额 ${balance}，还差 ${gap}`, en: `Balance ${balance}, short by ${gap}`,
+        zh: `余额不足，当前余额 ${balance}，所选饮品还差 ${gap}。本店当前配置最低价 ${minimum}`,
+        en: `Balance ${balance}, short by ${gap} for this drink. From ${minimum} with these options.`,
       }) };
     }
     return { text: localizedText({ zh: `当前余额 ${balance}，可点单`, en: `Balance ${balance}, ready to order` }) };
@@ -579,6 +613,7 @@ export function createEconomyUi({
     if (foodTab === 'night-market') return `<section id="city-food-counter" class="economy-section"><div class="economy-actions">${tabs}</div>${renderNightMarket(usable, action)}</section>`;
     if (!foodTab) return `<section id="city-food-counter" class="economy-section"><div class="economy-actions">${tabs}</div></section>`;
     const tea = foodTab === 'milk-tea';
+    if (tea && teaDefaultPending && usable && Number.isFinite(snapshot?.balance)) selectTeaDefault();
     const order = tea ? teaOrder : noodleOrder;
     const brand = MILK_TEA_BRANDS.find(({ id }) => id === teaOrder.shopId);
     const shop = tea ? brand : NOODLE_SHOPS.find(({ id }) => id === order.shopId);
@@ -662,13 +697,14 @@ export function createEconomyUi({
     const order = foodTab === 'milk-tea' ? teaOrder : foodTab === 'night-market' ? nightOrder : noodleOrder;
     if (!Object.hasOwn(order, field)) return;
     const { value, checked } = event.target;
+    if (order === teaOrder && field === 'shopId' && !MILK_TEA_BRANDS.some(brand => brand.id === value)) return;
     if (Array.isArray(order[field])) {
       if (checked && !order[field].includes(value) && (field !== 'toppings' || order[field].length < 3)) order[field].push(value);
       if (!checked) order[field] = order[field].filter(id => id !== value);
     } else order[field] = value;
     if (order === teaOrder) {
-      if (field === 'shopId') teaOrder.drinkId = Object.keys(MILK_TEA_BRANDS.find(brand => brand.id === value).drinks)[0];
-      if (!milkTeaIceChoices(teaOrder.drinkId).includes(teaOrder.ice)) teaOrder.ice = 'normal';
+      teaDefaultPending = field === 'shopId';
+      if (!teaDefaultPending && !milkTeaIceChoices(teaOrder.drinkId).includes(teaOrder.ice)) teaOrder.ice = 'normal';
     }
     if (order === nightOrder && field === 'itemId') {
       Object.assign(nightOrder, { portionId: undefined, spiceId: undefined, flavorId: undefined, extras: [] });
@@ -1353,11 +1389,7 @@ export function createEconomyUi({
       const nearby = getLocationContext().foodShops ?? [];
       if (foodTab === 'milk-tea') {
         const brand = MILK_TEA_BRANDS.find(({ id }) => nearby.includes(id));
-        if (brand && teaOrder.shopId !== brand.id) {
-          teaOrder.shopId = brand.id;
-          teaOrder.drinkId = Object.keys(brand.drinks)[0];
-          teaOrder.ice = 'normal';
-        }
+        enterTeaShop(brand);
       } else if (foodTab === 'noodles') {
         const counter = NOODLE_SHOPS.find(({ id }) => nearby.includes(id));
         if (counter) noodleOrder.shopId = counter.id;
@@ -1729,6 +1761,7 @@ export function createEconomyUi({
     serviceShopId = null;
     teaShopMode = true;
     teaAnchorId = anchorId || 'wuyi-tea';
+    enterTeaShop(MILK_TEA_BRANDS.find(brand => brand.anchorId === teaAnchorId));
     foodTab = 'milk-tea';
     lastTrigger = trigger ?? doc?.activeElement ?? lastTrigger;
     openPanel = 'shop';

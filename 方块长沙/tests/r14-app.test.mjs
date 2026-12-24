@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { runInNewContext } from 'node:vm';
 import { formatClockHour } from '../src/time-of-day.mjs';
-import { DELIVERY_ROUTES } from '../src/delivery-routes.mjs';
+import { DELIVERY_ROUTES, resolveDeliveryRouteForRun } from '../src/delivery-routes.mjs';
 import { appBody } from './helpers/app-vm.mjs';
 
 function extractFn(src, signature) {
@@ -219,7 +219,7 @@ test('R14 WP-A: delivery target snapshot, late async return, order switch, faile
   const ownedFn = extractFn(src, 'function isDeliveryPoiOwnedBy(');
   const cleanupFn = extractFn(src, 'function cleanupDeliveryNavigation(');
   const planFn = extractFn(src, 'async function planRoute(');
-  const syncRouteFn = extractFn(src, 'function syncRouteLocale(');
+  const syncRouteFn = [extractFn(src, 'function routeArrived('), extractFn(src, 'function syncRouteLocale(')].join('\n');
 
   const multiCpRoute = DELIVERY_ROUTES.find(r => Array.isArray(r.checkpoints) && r.checkpoints.length >= 2) ?? DELIVERY_ROUTES[0];
   const otherRoute = DELIVERY_ROUTES.find(r => r.routeId !== multiCpRoute.routeId) ?? DELIVERY_ROUTES[1];
@@ -247,6 +247,7 @@ test('R14 WP-A: delivery target snapshot, late async return, order switch, faile
     localizedText: o => o.zh,
     message: (s, ...v) => s.reduce((a, p, i) => a + p + (v[i] ?? ''), ''),
     MOVE_SPEED: 1.5,
+    resolveDeliveryRouteForRun,
     getDeliveryRoute: id => DELIVERY_ROUTES.find(r => r.routeId === id) ?? null,
     hasMapPosition: p => Boolean(p?.world && Number.isFinite(p.world.x) && Number.isFinite(p.world.z)),
     hasItineraryRoute: () => false,
@@ -285,6 +286,7 @@ test('R14 WP-A: delivery target snapshot, late async return, order switch, faile
     clearDeliveryAutoAdvance() { sandbox.deliveryAutoAdvance = null; },
     dismissDeliveryCompletedBanner() { sandbox.deliveryFeedback = undefined; },
     navigationFocus: {
+      snapshot: () => ({ activeSource: null }),
       selectDelivery(t) { navFocusSelected.push(t); },
       selectPlace(t) { navFocusSelected.push(t); },
       clearDelivery() { navFocusCleared++; },

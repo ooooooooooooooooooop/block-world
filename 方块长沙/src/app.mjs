@@ -549,7 +549,7 @@ function cleanupDeliveryNavigation({runId=null,routeId=null,reason='completed',c
   }
   return {cleaned:true,activeRouteOwned,deliveryNavGen};
 }
-function planDeliveryTargetSnapshot(snapshot,{walk=true}={}){
+function planDeliveryTargetSnapshot(snapshot,{walk=true,fromMap=false}={}){
   if(!snapshot?.world)return null;
   navigationFocus.selectDelivery({...snapshot,kind:snapshot.stage});
   suppressNonDeliveryRouteForDeliveryFocus();
@@ -566,12 +566,13 @@ function planDeliveryTargetSnapshot(snapshot,{walk=true}={}){
     world:snapshot.world,
     interactionRadius:snapshot.interactionRadius,
     streetAnchor:true,
+    fromOrderCard:fromMap,
     deliveryTargetKind:snapshot.stage,
     deliveryStage:snapshot.stage,
     checkpointIndex:snapshot.checkpointIndex,
     routeId:snapshot.routeId,
     runId:snapshot.runId,
-  },{track:false,closePanel:false,walk,streetAnchor:true,forceWalk:walk});
+  },{track:false,closePanel:fromMap,walk,streetAnchor:true,forceWalk:walk&&!fromMap});
 }
 function formatDeliverySettlementNotice(rewardAmount,balance){
   const safeReward=Math.max(0,Number(rewardAmount)||0);
@@ -603,16 +604,6 @@ function stepDeliveryAutoAdvance(){
     }
   }
   if(!deliveryAutoAdvance||deliveryAutoAdvance.triggered)return;
-  if(deliveryAutoAdvance.kind==='pickup'){
-    if(dState.run?.status==='active'){clearDeliveryAutoAdvance();return;}
-    if(locatedDeliveryRouteId!==deliveryAutoAdvance.routeId)return;
-    const resolved=resolvePrimaryDeliveryInteractForCurrentFrame();
-    if(resolved?.action==='begin'&&resolved.routeId===deliveryAutoAdvance.routeId){
-      deliveryAutoAdvance.triggered=true;
-      void deliveryAction('begin',deliveryAutoAdvance.routeId);
-    }
-    return;
-  }
   if(deliveryAutoAdvance.kind==='active'){
     if(dState.run?.status!=='active'){clearDeliveryAutoAdvance();return;}
     if(dState.canComplete&&dState.run.runId){
@@ -1123,8 +1114,8 @@ function showDesktopKeyHint(){
   if(!el)return;
   hideDesktopKeyHint();
   el.textContent=localizedText({
-    zh:'WASD 移动 · Shift 快走 · 空格 跳跃 · 点击转视角 · E 互动 · U 手机 · Esc 帮助',
-    en:'WASD Move · Shift Run · Space Jump · Click Look · E Interact · U Phone · Esc Help',
+    zh:'WASD 移动 · Shift 快走 · 空格 跳跃 · 点击转视角 · E 互动 · U 手机 · H 帮助 · Esc 返回',
+    en:'WASD Move · Shift Run · Space Jump · Click Look · E Interact · U Phone · H Help · Esc Back',
   });
   el.hidden=false;
   syncDesktopKeyHintLayout();
@@ -2913,6 +2904,7 @@ function closeToolsMenu(trigger=document.activeElement){
 }
 function closePanels(nextPanel=null){
   clearToast();
+  if(session.panel==='map-panel'&&planningPoi?.fromOrderCard)cancelOrderPlan();
   if((session.panel??welcomePanel)==='server-panel'&&nextPanel!=='server-panel')cancelPendingServerEntry?.();
   quickTravelRequest?.abort();quickTravelRequest=null;
   const wasOpen=Boolean(session.panel??welcomePanel);
@@ -2979,6 +2971,7 @@ function showPanel(id,trigger=document.activeElement){
 }
 function dismissPanel(){
   clearToast();
+  if(session.panel==='map-panel'&&planningPoi?.fromOrderCard)cancelOrderPlan();
   if((session.panel??welcomePanel)==='server-panel')cancelPendingServerEntry?.();
   if(!parentModal){
     closePanels();
@@ -3567,11 +3560,20 @@ function markEnterPhase(phase,elapsedMs){
 }
 function yieldNextRenderSlice(){
   return new Promise(resolve=>{
-    if(typeof requestAnimationFrame==='function'){
-      requestAnimationFrame(()=>setTimeout(resolve,0));
-    }else{
+    if(typeof requestAnimationFrame!=='function'){setTimeout(resolve,0);return;}
+    // Hidden tabs can pause animation frames indefinitely. Keep the normal
+    // post-paint task, but release the pending frame if the timeout wins.
+    let expired=false;
+    const timeout=setTimeout(()=>{
+      expired=true;
+      if(typeof cancelAnimationFrame==='function')cancelAnimationFrame(frame);
+      resolve();
+    },100);
+    const frame=requestAnimationFrame(()=>{
+      if(expired)return;
+      clearTimeout(timeout);
       setTimeout(resolve,0);
-    }
+    });
   });
 }
 function scheduleDeferredEnterWork(tasks){
@@ -4422,17 +4424,7 @@ async function openMap(district=null,trigger){
    selectedPoi=null;selectedMetro=null;$('poi-detail').hidden=true;
  }
  showPanel('map-panel',trigger);
- void ensureGraph().catch(()=>{});
  const openRevision=panelRevision;
- if(selectedMetro)selectMetroExit(selectedMetro);else if(selectedPoi)selectPoi(selectedPoi);else renderPoiList();
- clearMapClusterPicker();
- syncMapRouteBanner();
- const undergroundNow=typeof world?.getWuyiUndergroundMap==='function'?world.getWuyiUndergroundMap():null;
- syncUndergroundMapFocus(undergroundNow);
- if(typeof district==='string'&&mapData&&!isUndergroundMapActive(undergroundNow))resetMap();
- else if(mapData&&!isUndergroundMapActive(undergroundNow)&&!mapInitialFocusApplied){
-  if(mapController?.locatePlayer?.(0.055))mapInitialFocusApplied=true;
- }
  const renderMapStatusOverlay=(state,errorMessage='')=>{
   const host=$('city-map')?.parentElement;
   if(!host)return;
@@ -4470,10 +4462,12 @@ async function openMap(district=null,trigger){
   if(mapController?.setMapStatus)mapController.setMapStatus('loading');
   else renderMapStatusOverlay('loading');
  }
- try{
+ let usedFallbackSearch=false;
+ const loadBaseMap=async()=>{
   await ensureMap();
   if(panelRevision!==openRevision||!visible('map-panel'))return;
-  renderPoiList();
+  // A late controller adds dealer locations and the full search provider.
+  if(usedFallbackSearch)renderPoiList();
   const underground=typeof world?.getWuyiUndergroundMap==='function'?world.getWuyiUndergroundMap():null;
   syncUndergroundMapFocus(underground);
   if(undergroundMapFocus.shouldAutoFocus(underground))focusUndergroundMap(underground);
@@ -4481,12 +4475,27 @@ async function openMap(district=null,trigger){
    if(mapController?.locatePlayer?.(0.055))mapInitialFocusApplied=true;
   }
   drawMap();
+ };
+ try{
+  const mapReady=loadBaseMap();
+  // A failed import may settle before the first paint. Consume it below.
+  mapReady.catch(()=>{});
+  const undergroundNow=typeof world?.getWuyiUndergroundMap==='function'?world.getWuyiUndergroundMap():null;
+  syncUndergroundMapFocus(undergroundNow);
+  if(typeof district==='string'&&mapData&&!isUndergroundMapActive(undergroundNow))resetMap();
+  await yieldNextRenderSlice();
+  if(panelRevision!==openRevision||!visible('map-panel'))return;
+  usedFallbackSearch=!mapController;
+  if(selectedMetro)selectMetroExit(selectedMetro);else if(selectedPoi)selectPoi(selectedPoi);else renderPoiList();
+  clearMapClusterPicker();
+  syncMapRouteBanner();
+  await mapReady;
  }catch(e){
   if(panelRevision===openRevision&&visible('map-panel')){
    if(mapController?.setMapStatus)mapController.setMapStatus('error',e?.message||'');
    else renderMapStatusOverlay('error',e?.message||'');
+   toast(e.message,{safety:true});
   }
-  toast(e.message,{safety:true});
  }
 }
 let mapNearestOnly=false,mapNearestIds=null,mapCategoryFilter='all',lastMapRouteError='',lastReachableAlternative=null;
@@ -4616,7 +4625,7 @@ function renderMapClusterPicker(places){
   btn.className='poi-row';
   const cat=classifyPlaceForMap(p);
   const dist=formatPlaceDistance(p,pose);
-  btn.innerHTML=`<span class="poi-symbol map-cat-badge map-cat-${cat}">${MAP_CAT_META[cat]?.glyph??'🌿'}</span><span><strong>${escapeHtml(t(p.name))}</strong><small>${escapeHtml(t(MAP_CAT_META[cat]?.label??'休闲'))}${dist?' · '+escapeHtml(dist):''}</small></span><span class="loc-state">${t('查看')}</span>`;
+  btn.innerHTML=`<span class="poi-symbol map-cat-badge map-cat-${cat}">${mapPlaceGlyph(p,MAP_CAT_META[cat]?.glyph??'🌿')}</span><span><strong>${escapeHtml(t(p.name))}</strong><small>${escapeHtml(t(MAP_CAT_META[cat]?.label??'休闲'))}${dist?' · '+escapeHtml(dist):''}</small></span><span class="loc-state">${t('查看')}</span>`;
   btn.onclick=()=>{clearMapClusterPicker();selectPoi(p);};
   list.append(btn);
  }
@@ -4917,10 +4926,93 @@ function clearMapSearchFilters(query=''){
  renderPoiList();
  drawMap();
 }
+function blockRepeatedEscape(event){
+ if(event.repeat&&(event.key==='Escape'||event.code==='Escape')){
+  event.preventDefault();
+  event.stopImmediatePropagation();
+ }
+}
+const dockKinds=new Map([['bike-dock','shared-bike'],['scooter-dock','shared-ebike']]);
+const dockByAnchor=new Map(streetLifeCatalog.spots.filter(s=>dockKinds.has(s.kind)).map(s=>[s.id,dockKinds.get(s.kind)]));
+function mapPlaceGlyph(place,fallback){
+ const kind=dockByAnchor.get(place.streetAnchorId);
+ return kind==='shared-bike'?'🚲':kind==='shared-ebike'?'🛵':fallback;
+}
+function deliveryEndpoint(offer){
+ const end=offer.checkpoints?.at(-1),start=offer.pickup;
+ if(![start?.x,start?.z,end?.x,end?.z].every(Number.isFinite))return null;
+ const dx=end.x-start.x,dz=end.z-start.z;
+ const bearing=Math.round(Math.atan2(dz,dx)*4/Math.PI+8)%8;
+ return {end,meters:Math.hypot(dx,dz),bearing};
+}
+function deliveryChoices(offer,balance,pricingContext,activeRide=false){
+ const endpoint=deliveryEndpoint(offer);
+ if(!endpoint)return null;
+ const {end}=endpoint;
+ const distance=p=>Math.hypot(p.x-end.x,p.z-end.z);
+ const nearby=[];
+ // These street counters and docks have no time gate. Exclude scheduled markets
+ // and venues without a verified offer. Actual interaction still requires arrival.
+ const add=(spot,price)=>{
+  const meters=distance(spot);
+  if(meters<=400&&Number.isFinite(balance)&&Number.isFinite(price)&&price>0&&price<=balance)
+   nearby.push({name:spot.name??spot.label,district:spot.district,meters,price});
+ };
+ for(const spot of streetLifeCatalog.spots){
+  const kind=dockByAnchor.get(spot.id);
+  if(kind&&!activeRide)add(spot,quoteSharedRideFee(kind,1));
+ }
+ const minimum=quotes=>Math.min(...quotes.filter(q=>q?.ok).map(q=>q.amount));
+ for(const shop of MILK_TEA_BRANDS)add(shop,minimum(Object.keys(shop.drinks).map(drinkId=>
+  _milkTeaMod.quoteMilkTeaOrder({drinkId,pricingContext}))));
+ for(const shop of NOODLE_SHOPS)add(shop,minimum(Object.keys(_noodleShopMod.NOODLE_MAINS).map(main=>
+  _noodleShopMod.quoteNoodleBowl({shopId:shop.id,main,pricingContext}))));
+ return {...endpoint,nearby:nearby.sort((a,b)=>a.meters-b.meters)};
+}
+function appendDeliveryDetails(meta,offer){
+ const choice=deliveryEndpoint(offer);
+ if(!choice)return;
+ const details=document.createElement('details'),summary=document.createElement('summary');
+ const m=Math.round(choice.meters),i=choice.bearing;
+ summary.textContent=localizedText({
+  zh:`送达点 · 取货点往${['东','东南','南','西南','西','西北','北','东北'][i]}直线 ${m} 米 · 看附近`,
+  en:`Drop-off · ${m} m ${['E','SE','S','SW','W','NW','N','NE'][i]} of pickup (straight line) · Nearby`,
+ });
+ details.append(summary);
+ details.ontoggle=()=>{
+  if(!details.open||!details.isConnected)return;
+  void ensureGraph().catch(()=>{}); // Foreground planning retries a failed warm-up.
+  const wallet=scooterSession?.view?.()?.snapshot??phoneEconomy;
+  const {nearby}=deliveryChoices(offer,wallet?.balance,economyPricingContext(),wallet?.sharedRide);
+  const note=document.createElement('small');
+  note.textContent=localizedText({zh:'按当前余额 · 距送达点直线 400 米内 · 到场办理',en:'Within budget now · 400 m straight-line radius · On site only'});
+  details.replaceChildren(summary,note);
+  for(const item of nearby){
+   const line=document.createElement('div'),price=formatCoins(item.price);
+   line.textContent=`${t(item.district)} · ${t(item.name)} · ${Math.round(item.meters)} m · ${localizedText({zh:price+'起',en:'from '+price})}`;
+   details.append(line);
+  }
+  if(!nearby.length)note.textContent+=localizedText({zh:' · 暂无匹配',en:' · No matches'});
+ };
+ meta.append(details);
+}
+function cancelMapPlan(){
+ if(planningPoi?.fromOrderCard)cancelOrderPlan();
+ else if(planningPoi)cancelRoute({renderSelection:false});
+}
+function cancelOrderPlan(){
+ const id=planningPoi.routeId;
+ cancelRoute({renderSelection:false});
+ void deliveryAction('clear-locate',id);
+}
+function planningLabel(){
+ return localizedText(graph?{zh:'正在寻路 · 取消规划',en:'Finding route · Cancel'}:{zh:'加载路网 · 取消规划',en:'Loading roads · Cancel'});
+}
 function renderMapWorkOrders(){
  const host=$('r13-work-orders');
  if(!host)return;
  if(mapCategoryFilter!=='work'){
+  if(planningPoi?.fromOrderCard)cancelOrderPlan();
   host.hidden=true;
   host.replaceChildren();
   return;
@@ -4980,16 +5072,18 @@ function renderMapWorkOrders(){
   const reward=offer.quotedReward??offer.reward;
   const meta=document.createElement('span');
   meta.className='r13-work-order-meta';
-  meta.innerHTML=`<strong>${escapeHtml(t(offer.name))}</strong><small>${escapeHtml(localizedText({zh:`取货 ${distText} · ${formatCoins(reward)}${offer.walkable?' · 徒步可接':''}`,en:`Pickup ${distText} · ${formatCoins(reward)}`}))}</small>`;
+  meta.innerHTML=`<strong>${escapeHtml(t(offer.name))}</strong><small>${escapeHtml(localizedText({zh:`距取货点直线 ${distText} · ${formatCoins(reward)}${offer.walkable?' · 徒步可接':''}`,en:`Pickup (straight line) ${distText} · ${formatCoins(reward)}`}))}</small>`;
   const btn=document.createElement('button');
   btn.type='button';
   btn.className='primary r13-work-order-btn';
   btn.dataset.deliveryOrderRoute=offer.routeId;
+  appendDeliveryDetails(meta,offer);
   btn.textContent=offer.canPickup||offer.pickupState==='ready'?t('立即接单'):t('导航到取货点，到达后接单');
+  if(planningPoi?.routeId===offer.routeId)btn.textContent=planningLabel();
   btn.onclick=()=>{
-   closePanels();
-   if(offer.canPickup||offer.pickupState==='ready')void deliveryAction('begin',offer.routeId);
-   else void deliveryAction('locate',offer.routeId);
+   if(planningPoi?.routeId===offer.routeId){cancelOrderPlan();renderMapWorkOrders();return;}
+   if(offer.canPickup||offer.pickupState==='ready'){closePanels();void deliveryAction('begin',offer.routeId);}
+   else void deliveryAction('locate',offer.routeId,{fromMap:true});
   };
   row.append(meta,btn);
   host.append(row);
@@ -5054,7 +5148,7 @@ function renderPoiList(){
   row.type='button';
   row.className='poi-row'+(selectedPoi?.id===p.id?' selected':'');
   row.dataset.poiId=String(p.streetAnchorId??p.anchorId??(String(p.id??'').startsWith('street:')?String(p.id).slice(7):p.id??''));
-  row.innerHTML=`<span class="poi-symbol map-cat-badge map-cat-${cat}">${meta.glyph}</span><span><strong>${favMark}${escapeHtml(t(p.name))}</strong><small>${escapeHtml(districtLabel(p))} · ${escapeHtml(t(meta.label))}${dist?' · '+escapeHtml(dist):''}</small></span><span class="loc-state">${hasMapPosition(p)?'↗':placeComponents(p,pois).length?t('查看分区'):t('仅资料')}</span>`;
+  row.innerHTML=`<span class="poi-symbol map-cat-badge map-cat-${cat}">${mapPlaceGlyph(p,meta.glyph)}</span><span><strong>${favMark}${escapeHtml(t(p.name))}</strong><small>${escapeHtml(districtLabel(p))} · ${escapeHtml(t(meta.label))}${dist?' · '+escapeHtml(dist):''}</small></span><span class="loc-state">${hasMapPosition(p)?'↗':placeComponents(p,pois).length?t('查看分区'):t('仅资料')}</span>`;
   row.onclick=()=>{clearMapClusterPicker();selectPoi(p);};
   $('poi-list').append(row);
  }
@@ -5064,7 +5158,7 @@ function selectPoi(p){
  if(changed){
   quickTravelRequest?.abort();quickTravelRequest=null;
   syncMapRouteBanner('');
-  if(planningPoi&&visible('map-panel'))cancelRoute({renderSelection:false});
+  if(visible('map-panel'))cancelMapPlan();
  }
  clearMapClusterPicker();
  selectedMetro=null;selectedPoi=p;renderPoiList();$('poi-detail').hidden=false;
@@ -5103,7 +5197,7 @@ function selectPoi(p){
   const planningHere=planningPoi?.id===p.id&&!planningPoi.itineraryStopKey;
   actions.insertAdjacentHTML('afterbegin',html`<button type="button" class="primary detail-action poi-route-button">规划步行路线 ↗</button>`);
   const routeButton=actions.firstElementChild;
-  if(planningHere)routeButton.textContent=t('取消规划');
+  if(planningHere)routeButton.textContent=planningLabel();
   routeButton.onclick=planningHere?()=>cancelRoute():()=>planRoute(p);
   const quickTarget=quickTravelTarget(p);
   if(quickTarget){
@@ -5246,7 +5340,7 @@ function selectPoi(p){
  drawMap();
 }
 function selectMetroExit(marker){
- if(planningPoi)cancelRoute({renderSelection:false});
+ if(planningPoi)cancelMapPlan();
  quickTravelRequest?.abort();quickTravelRequest=null;
  selectedPoi=null;selectedMetro=marker;renderPoiList();
  const d=$('poi-detail'),{exit,underground}=marker;
@@ -5265,7 +5359,7 @@ function selectMetroExit(marker){
 }
 function selectMapStop({stop,itinerary}){
  quickTravelRequest?.abort();quickTravelRequest=null;
- if(planningPoi)cancelRoute({renderSelection:false});
+ if(planningPoi)cancelMapPlan();
  selectedMetro=null;
  const d=$('poi-detail');
  d.hidden=false;
@@ -5422,6 +5516,7 @@ function startRouteWalk(){
 }
 async function planRoute(p,{track=true,closePanel=true,walk=false,streetAnchor=false,forceWalk=false}={}){
   if(!hasMapPosition(p))return null;
+  if(planningPoi?.fromOrderCard&&!p.fromOrderCard)cancelOrderPlan();
   quickTravelRequest?.abort();quickTravelRequest=null;toast(t('正在沿真实道路规划路线…'));
   const hadItinerary=hasItineraryRoute();
   const isDeliveryPoi=Boolean(p?.deliveryTargetKind||p?.deliveryStage);
@@ -5436,6 +5531,7 @@ async function planRoute(p,{track=true,closePanel=true,walk=false,streetAnchor=f
   if(selectedPoi&&visible('map-panel'))selectPoi(selectedPoi);
   saveProgress();
   const originPanel=session.panel,originRevision=panelRevision;
+  if(isDeliveryPoi&&closePanel&&visible('map-panel'))renderMapWorkOrders();
   const closeOriginPanel=()=>{if(closePanel&&isCurrent()&&panelRevision===originRevision&&session.panel===originPanel)closePanels();};
   try{
   const useStreetAnchor=Boolean(streetAnchor||p.streetAnchor);
@@ -5444,9 +5540,16 @@ async function planRoute(p,{track=true,closePanel=true,walk=false,streetAnchor=f
   const maxTargetSnapDistance=useStreetAnchor?Math.max(68,interactionRadius+4):Math.max(12,interactionRadius+4);
   const reachabilityOptions={verifyTargetReachable:true,interactionRadius,maxTargetSnapDistance,targetId:p.id};
   syncMapRouteBanner('');
-  const result=await planCurrentRoute({prepare:ensureGraph,plan:current=>useStreetAnchor
+  const result=await planCurrentRoute({prepare:ensureGraph,plan:current=>{
+    if(current()&&p.id&&visible('map-panel')){
+      const button=isDeliveryPoi
+        ?Array.from($('r13-work-orders').querySelectorAll('[data-delivery-order-route]')).find(el=>el.dataset.deliveryOrderRoute===p.routeId)
+        :selectedPoi?.id===p.id?$('poi-detail').querySelector('.poi-route-button'):null;
+      if(button)button.textContent=planningLabel();
+    }
+    return useStreetAnchor
     ?world.planWalkingRoute(graph,p.world,{...reachabilityOptions,isCurrent:current})
-    :world.planPlaceRoute(graph,p,{...reachabilityOptions,isCurrent:current}),isCurrent});
+    :world.planPlaceRoute(graph,p,{...reachabilityOptions,isCurrent:current});},isCurrent});
   if(!isCurrent()||!result)return null;
   planningPoi=null;
   if(!result.reachable){
@@ -5520,6 +5623,7 @@ async function planRoute(p,{track=true,closePanel=true,walk=false,streetAnchor=f
   finally{
     if(isCurrent()){
       planningPoi=null;$('auto-walk').disabled=false;
+      if(isDeliveryPoi&&visible('map-panel'))renderMapWorkOrders();
       if(selectedPoi&&visible('map-panel'))selectPoi(selectedPoi);
       if(!route&&!pendingRoute){$('route-card').hidden=true;saveProgress();}
     }
@@ -6451,7 +6555,7 @@ function bind(){
   const clearUnfilteredSelectedPoi=()=>{
     if(selectedPoi&&!filteredPois().some(p=>p.id===selectedPoi.id)){
       quickTravelRequest?.abort();quickTravelRequest=null;
-      if(planningPoi)cancelRoute({renderSelection:false});
+      if(planningPoi)cancelMapPlan();
       selectedPoi=null;$('poi-detail').hidden=true;
     }
   };
@@ -6703,7 +6807,7 @@ function bind(){
     try{bootOrchestrator?.dispose?.();}catch{}
     bootOrchestrator=null;
     disposeHudMotionAndA11y();
-    routePlanRequest++;appListeners.abort();unsubscribeSession();unsubscribeGuide?.();unsubscribeRadio?.();input.dispose();hud?.dispose();
+    routePlanRequest++;window.removeEventListener('keydown',blockRepeatedEscape,true);appListeners.abort();unsubscribeSession();unsubscribeGuide?.();unsubscribeRadio?.();input.dispose();hud?.dispose();
     $('journey-panel').onclick=null;
     canvas.onpointerdown=canvas.onpointermove=canvas.onpointerup=canvas.onwheel=canvas.onpointercancel=canvas.onlostpointercapture=null;
     audioControls?.dispose?.();audioControls=null;
@@ -7567,7 +7671,7 @@ function deliveryHudState({map=false}={}){
   };
 }
 
-async function deliveryAction(action,value){
+async function deliveryAction(action,value,{fromMap=false}={}){
   if(action==='resume-nav'){
     navigationFocus.resumeDelivery();
     suppressNonDeliveryRouteForDeliveryFocus();
@@ -7591,8 +7695,8 @@ async function deliveryAction(action,value){
     deliveryFeedback={notice};
     if(!economyDisposed&&!document.hidden)toast(notice);
     if(snap){
-      deliveryAutoAdvance={kind:'pickup',routeId:delRoute.routeId,runId:null,triggered:false};
-      void planDeliveryTargetSnapshot(snap,{walk:true});
+      clearDeliveryAutoAdvance(); // Navigation never accepts an order on arrival.
+      void planDeliveryTargetSnapshot(snap,{walk:true,fromMap});
     }else{
       navigationFocus.selectDelivery({kind:'pickup',routeId:delRoute.routeId,name:delRoute.name});
       suppressNonDeliveryRouteForDeliveryFocus();
@@ -7779,8 +7883,7 @@ function handleAction(action,value){
     if(currentCompletion){dismissCompletion();return;}
     if(streetAction('exit'))return;
     if(session.photography){release();exitPhoto();return;}
-    if(session.started&&explorationVisible()){showPanel('help-panel');return;}
-    release();
+    // Empty exploration has no layer to close. Keep auto-walk untouched.
     return;
   }
   if(!session.started)return;
@@ -8728,6 +8831,8 @@ async function boot(){try{
  }).catch(()=>null);
  for(const p of [manifestPromise,environmentObjectsReady,poisPromise,buildingAssetsPromise,heightEvidencePromise,exteriorCatalogPromise,publicAreasPromise])p.catch(()=>{});
  const currentCityId=buildInfo?.cityDescriptors?.find(item=>!item.demo)?.id??'changsha';
+ const entryCityPromise=readEntryCity(currentCityId);
+ entryCityPromise.catch(()=>{});
  const launchUrl=new URL(location.href);
  const legacyLanInvite=location.protocol==='http:' && launchUrl.searchParams.getAll('room').length===1 &&
    /^[a-z0-9]{4,12}$/i.test(launchUrl.searchParams.get('room')) &&
@@ -8794,7 +8899,7 @@ async function boot(){try{
   }else initialAppearance=normalizePlayerAppearance(undefined);
  }
  playerAppearance=normalizeCharacterIdentityV2(initialAppearance);
- const city=await readEntryCity(currentCityId);
+ const city=await entryCityPromise;
  const spawnPresets=resolveSpawnPresets(city);
  const initialSpawnPresetId=pendingResident?.spawnPresetId||city.defaultSpawnPresetId;
  const ensureCharacterCreator=()=>{
@@ -8838,6 +8943,7 @@ async function boot(){try{
  const localHost=/^(localhost|127(?:\.\d{1,3}){3}|\[::1\])$/i.test(location.hostname);
  const requireBetaSession=Boolean(onlineEnabled&&buildInfo?.apiBaseUrl&&buildInfo.target!=='local'&&!localHost&&
    !offline);
+ window.addEventListener('keydown',blockRepeatedEscape,true);
  overlays=createOverlayManager({window,document,worldEl:$('world')});
  document.querySelectorAll('[data-close]').forEach(button=>{
    if(!economyPanels[button.dataset.close])button.onclick=dismissPanel;
@@ -9256,7 +9362,7 @@ async function boot(){try{
  syncEntryButton();
  let debug=new URLSearchParams(location.search).get('debug')==='1';
  try{debug ||= ['1','true'].includes(localStorage.getItem('debug'));}catch{}
- if(debug)window.__game={world,get audio(){return audio;},get bootSnapshot(){return bootOrchestrator?.getSnapshot?.()??null;},get hudPresenterSnapshot(){return hudPresenter?.getSnapshot?.()??null;},getJourney(){return journey??null;},getActiveInteraction(){const state=world?.getStreetPlayState?.();if(!state)return null;const rawVenue=world?.getVenueInteraction?.();state.venue=rawVenue?.inside?{...rawVenue,allowIndependentExit:true}:rawVenue;const {buttons}=streetControls(state);const first=buttons[0]||null;if(!first)return null;return {action:String(first.action||''),targetId:String(first.targetId||first.action||''),label:String(first.label||''),source:'street-controls'};},getActiveRental(){const s=world?.getState?.()||{};const mode=s.mobility?.mode||'walk';const ride=phoneEconomy?.sharedRide||null;const nv=world?.getNearestVehicle?.()||null;return {active:Boolean(ride)||mode!=='walk',mounted:mode!=='walk',frameId:s.mobility?.frameId||nv?.id||'',rentalId:ride?.rideId||'',vehicleType:ride?.kind||(mode!=='walk'?mode:''),mobilityMode:mode,balance:Number(phoneEconomy?.balance??0)};},manifest,pois,get frameMetrics(){return frameMetrics.snapshot();},setTestTime,resetRealtimeClock,get narratives(){return poiNarratives;},get narrativesEn(){return poiNarrativesEn;},get dialogues(){return npcDialogues;},get dialoguesV2(){return npcDialoguesV2;},audioGuides,get audioGuidesV2(){return audioGuidesV2;},get audioGuidesEn(){return audioGuidesEn;},get poiVisuals(){return poiVisuals;},get pack6Art(){return pack6Art;},get walkStories(){return walkStories;},get walkStoriesEn(){return walkStoriesEn;},get poiChronicles(){return poiChronicles;},setManualSimulation(enabled){manualSimulation=Boolean(enabled);world.setClockSuspended(manualSimulation);},get graph(){return graph;},ensureGraph,planRoute,start,get route(){return route;},get pendingRoute(){return pendingRoute?{poiId:pendingRoute.poi.id,name:pendingRoute.poi.name,roadStart:{...pendingRoute.roadStart}}:null;},takePhoto,get photo(){return previewBlob;},get report(){return report;}};
+ if(debug)window.__game={world,get audio(){return audio;},get bootSnapshot(){return bootOrchestrator?.getSnapshot?.()??null;},get hudPresenterSnapshot(){return hudPresenter?.getSnapshot?.()??null;},getJourney(){return journey??null;},getActiveInteraction(){const state=world?.getStreetPlayState?.();if(!state)return null;const rawVenue=world?.getVenueInteraction?.();state.venue=rawVenue?.inside?{...rawVenue,allowIndependentExit:true}:rawVenue;const {buttons}=streetControls(state);const first=pickPrimaryStreetAction(buttons);if(!first)return null;return {action:String(first.action||''),targetId:String(first.targetId||first.value||first.action||''),label:String(first.label||''),source:'street-controls'};},getActiveRental(){const s=world?.getState?.()||{};const mode=s.mobility?.mode||'walk';const ride=phoneEconomy?.sharedRide||null;const nv=world?.getNearestVehicle?.()||null;return {active:Boolean(ride)||mode!=='walk',mounted:mode!=='walk',frameId:s.mobility?.frameId||nv?.id||'',rentalId:ride?.rideId||'',vehicleType:ride?.kind||(mode!=='walk'?mode:''),mobilityMode:mode,balance:Number(phoneEconomy?.balance??0)};},manifest,pois,get frameMetrics(){return frameMetrics.snapshot();},setTestTime,resetRealtimeClock,get narratives(){return poiNarratives;},get narrativesEn(){return poiNarrativesEn;},get dialogues(){return npcDialogues;},get dialoguesV2(){return npcDialoguesV2;},audioGuides,get audioGuidesV2(){return audioGuidesV2;},get audioGuidesEn(){return audioGuidesEn;},get poiVisuals(){return poiVisuals;},get pack6Art(){return pack6Art;},get walkStories(){return walkStories;},get walkStoriesEn(){return walkStoriesEn;},get poiChronicles(){return poiChronicles;},setManualSimulation(enabled){manualSimulation=Boolean(enabled);world.setClockSuspended(manualSimulation);},get graph(){return graph;},ensureGraph,planRoute,start,get route(){return route;},get pendingRoute(){return pendingRoute?{poiId:pendingRoute.poi.id,name:pendingRoute.poi.name,roadStart:{...pendingRoute.roadStart}}:null;},takePhoto,get photo(){return previewBlob;},get report(){return report;}};
  const runAfterWelcomeReady=(fn)=>{
   const welcomeEl=$('welcome');
   if(!welcomeEl||welcomeEl.hidden||welcomeEl.dataset.sceneReady==='true'||session.started){fn();return;}

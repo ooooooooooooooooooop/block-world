@@ -408,6 +408,22 @@ export function quoteDeliveryOffer(routeId, options) {
   return quoteDeliveryRoute(getDeliveryRoute(routeId), options);
 }
 
+// 仅用于核查，不能交给 route() 生成已核价、已测绘节点的正式订单。
+// 起点距原交单点尚有一段未核实的路口接驳。路径编号取自 wuyi-site，
+// 控制点沿 OSM 公园与廊架轮廓按照片估放，绝对误差未知。
+export const WUYI_RETURN_CANDIDATE = Object.freeze({
+  routeId: 'wuyi-garden-return',
+  positioning: 'scene-derived',
+  source: 'src/wuyi-site.mjs + data/street-life.json#wuyi-tea',
+  // 沿南侧步道向西，转花园主径至中央铺装西缘。索引为含首尾的控制点。
+  legs: Object.freeze([
+    Object.freeze({pathId:'south-promenade', from:7, to:3}),
+    Object.freeze({pathId:'garden-spine', from:0, to:7}),
+  ]),
+  handoff: Object.freeze({x:-2781, z:-28, surface:'wuyi-central-court'}),
+  pending: Object.freeze(['junction-access', 'runtime-clearance', 'rider-pay-evidence']),
+});
+
 const SPAWN_ZERO_COST_STARTER_BINDINGS = Object.freeze({
   wuyi: Object.freeze({ routeId: 'wuyi-walk-starter', pickupDistanceMeters: 36.8 }),
   pozi: Object.freeze({ routeId: 'pozi-walk-starter', pickupDistanceMeters: 79 }),

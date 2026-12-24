@@ -2992,7 +2992,7 @@ export function createRideHud({
     const completed = rawCompleted && (!Number.isFinite(rawCompleted.expiresAtMs) || nowClockMs < rawCompleted.expiresAtMs)
       ? rawCompleted
       : null;
-    const navigationSuppressed = Boolean(delivery?.navigationSuppressed);
+    const navigationSuppressed = Boolean(delivery?.navigationSuppressed || delivery?.activeNavSource === 'place');
     const insidePhone = Boolean(board?.closest?.('#smartphone-shell') || board?.parentElement?.id === 'phone-app-content');
     const nextRunId = active ? run.runId : null;
     if (active) locatedRouteId = null;
@@ -3057,10 +3057,16 @@ export function createRideHud({
       : (locatedRoute?.pickup ?? null);
     const boardTargetId = boardTargetNode?.sourceNodeId ?? boardTargetNode?.nodeId ?? '';
     attribute(board, 'data-target-id', boardTargetId !== '' ? String(boardTargetId) : '');
-    visible(board, Boolean(insidePhone || active || availableOffers.length || delivery?.errorCode || completed || delivery?.notice || localDeliveryFeedback?.text || locatedRoute));
+    const background = navigationSuppressed && Boolean(active || locatedRoute);
+    const stowed = background && !insidePhone;
+    const showAlert = stowed && Boolean(delivery?.errorCode || localDeliveryFeedback?.state === 'error' || retryCompleteFailed);
+    visible(board, stowed ? showAlert : Boolean(insidePhone || active || availableOffers.length || delivery?.errorCode || completed || delivery?.notice || localDeliveryFeedback?.text || locatedRoute));
+    visible(toggle, !stowed);
+    visible(offers, !stowed);
     const handoffPanelVisible = Boolean(active && (stageState.autoRevealDetails || submittingAction || retryCompleteFailed));
-    visible(el('delivery-details'), insidePhone || expanded || handoffPanelVisible);
-    attribute(toggle, 'aria-expanded', String(insidePhone || expanded || handoffPanelVisible));
+    const showDetails = stowed ? showAlert : insidePhone || expanded || handoffPanelVisible;
+    visible(el('delivery-details'), showDetails);
+    attribute(toggle, 'aria-expanded', String(showDetails));
     const playerLocation = locatedRoute && !active && state ? getPlayerLocation(state) : null;
     const travel = getTravelState(state);
     const stageSnapshot = delivery?.stageSnapshot ?? delivery?.targetSnapshot ?? null;
@@ -3103,21 +3109,22 @@ export function createRideHud({
       syncDeliveryMarker(null);
     }
     const status = el('delivery-status');
-    const line = target?.line ?? (navigationSuppressed && (active || locatedRoute)
+    // Touch layout keys off the status node itself, even when its parent is hidden.
+    const line = stowed ? '' : target?.line ?? (background
       ? t('配送任务在后台静默进行，可随时恢复指引')
       : active && !directionHidden ? t('配送进行中') : completed
         ? message`配送完成，获得 ${completed.reward} ${t(CURRENCY.name)}。` : '');
     const primaryLine = target?.primaryLine ?? line;
     const secondaryLine = target?.secondaryLine ?? '';
     syncStatusNode(status, line, primaryLine, secondaryLine);
-    visible(cancel, active);
+    visible(cancel, active && !stowed);
     attribute(cancel, 'data-delivery-priority', 'secondary');
-    visible(direction, active);
+    visible(direction, active && !stowed);
     attribute(direction, 'aria-pressed', String(directionHidden));
     write(direction, t(directionHidden ? '显示配送方向' : '隐藏配送方向'));
     deliveryAction = active ? stageState.actionKind : null;
     const showActionButton = Boolean(active && (stageState.showPrimaryButton || submittingAction || retryCompleteFailed));
-    visible(action, showActionButton);
+    visible(action, showActionButton && !stowed);
     if (action) {
       attribute(action, 'data-delivery-priority', 'primary');
       attribute(action, 'data-delivery-stage', stageState.stage);
@@ -3158,7 +3165,7 @@ export function createRideHud({
     visible(feedback, Boolean(feedbackText));
     write(feedback, feedbackText);
     attribute(feedback, 'data-delivery-feedback-state', feedbackState);
-    const resumeNavMarkup = navigationSuppressed && (active || locatedRoute)
+    const resumeNavMarkup = background
       ? `<button type="button" data-delivery-action="resume-nav">${escape(t('恢复配送指引'))}</button>`
       : '';
     const clearLocateMarkup = !active && locatedRoute

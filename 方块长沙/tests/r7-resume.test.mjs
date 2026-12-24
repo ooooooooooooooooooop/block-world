@@ -247,8 +247,11 @@ function buildContinueHarness({
       let appSuspended = false;
       let graphicsPaused = false;
       let resumingJourney = false;
+      const input = null;
+      const showDesktopKeyHint = () => {};
       let pendingStart = null;
       let hud = __initState.hudInitiallyReady ? { update() {} } : null;
+      let bootOrchestrator = null;
       let journey = __initState.hudInitiallyReady ? { snapshot: () => ({ discoveries: {} }), exploration: {} } : null;
       let hudReadyPromise = __initState.hudReadyPromise;
       let backgroundSystemsPromise = null;
@@ -384,7 +387,7 @@ function buildContinueHarness({
   };
 }
 
-test('WP1 R7 #1: continueJourney reveals #loading synchronously before first await, updates stages, and blocks concurrent re-entry', async () => {
+test('WP1 R7 #1: continueJourney reveals #loading synchronously before first await, updates stages, and blocks concurrent re-entry', { timeout: 3000 }, async () => {
   let resolveRestore;
   const harness = buildContinueHarness({
     initialTickFrame: 17,
@@ -431,7 +434,7 @@ test('WP1 R7 #1: continueJourney reveals #loading synchronously before first awa
   assert.equal(harness.elements.get('start-button').disabled, false);
 });
 
-test('WP1 R7 #2: stalled rAF + static cover (tickFrame=0) advances world.restore via 28ms fallback timer and starts main tick loop on entry', async () => {
+test('WP1 R7 #2: stalled rAF + static cover (tickFrame=0) advances world.restore via 28ms fallback timer and starts main tick loop on entry', { timeout: 3000 }, async () => {
   const harness = buildContinueHarness({
     initialTickFrame: 0, // static cover (prefers-reduced-motion: reduce) has no active tickFrame
     rafFires: false,     // rAF never fires (background tab / throttled)
@@ -454,10 +457,10 @@ test('WP1 R7 #2: stalled rAF + static cover (tickFrame=0) advances world.restore
   assert.equal(harness.api.getState().sessionStarted, true);
   assert.equal(harness.api.getState().spawnHydrationAbort, null);
   assert.ok(harness.api.getState().tickFrame >= 100, 'main tick loop must be scheduled after entering world from static cover');
-  assert.equal(harness.scheduledTicks.at(-1)?.name, 'tick');
+  assert.equal(harness.scheduledTicks.find(frame => frame.id === harness.api.getState().tickFrame)?.name, 'tick');
 });
 
-test('WP1 R7 #3: rejected world.restore cleans up timers/state, preserves save, never calls enterWorld, and retry button re-runs continueJourney', async () => {
+test('WP1 R7 #3: rejected world.restore cleans up timers/state, preserves save, never calls enterWorld, and retry button re-runs continueJourney', { timeout: 3000 }, async () => {
   let attempt = 0;
   const harness = buildContinueHarness({
     initialTickFrame: 0,
@@ -494,7 +497,7 @@ test('WP1 R7 #3: rejected world.restore cleans up timers/state, preserves save, 
 
   // Trigger retry via the button onclick and wait for completion
   retryBtn.onclick();
-  for (let i = 0; i < 40 && !harness.api.getState().sessionStarted; i++) {
+  for (let i = 0; i < 40 && !harness.elements.get('loading').hidden; i++) {
     await new Promise((r) => setTimeout(r, 15));
   }
 
@@ -505,7 +508,7 @@ test('WP1 R7 #3: rejected world.restore cleans up timers/state, preserves save, 
   assert.equal(harness.$('loading-retry'), null, 'retry button must be removed after retry starts');
 });
 
-test('WP1 R7 #4: version-changed save falls back to safeStart with 28ms driver and preserves progress', async () => {
+test('WP1 R7 #4: version-changed save falls back to safeStart with 28ms driver and preserves progress', { timeout: 3000 }, async () => {
   let restoreAttempt = 0;
   const harness = buildContinueHarness({
     currentWorldVersion: 'v2-new',
@@ -537,7 +540,7 @@ test('WP1 R7 #4: version-changed save falls back to safeStart with 28ms driver a
   assert.equal(harness.getMetrics().albumRestoreCalls, 1, 'album progress must still be restored');
 });
 
-test('WP1 R7 #5: missing save falls back to start() and new-save path hydrates via 28ms driver', async () => {
+test('WP1 R7 #5: missing save falls back to start() and new-save path hydrates via 28ms driver', { timeout: 3000 }, async () => {
   const harness = buildContinueHarness({
     savedState: null,
     initialTickFrame: 0,
@@ -563,13 +566,13 @@ test('WP1 R7 #5: missing save falls back to start() and new-save path hydrates v
 test('WP1 R7 #6: app.mjs shared-ride onRefresh passes incrementing refreshSeq only on explicit user refresh', () => {
   const block = extractSlice("if(appId==='shared-ride'){", "if(appId==='taxi'){");
   assert.match(block, /let sharedRideRefreshSeq=0;/);
-  assert.match(block, /const renderSharedRide=\(refreshSeq=0\)=>\{/);
+  assert.match(block, /const renderSharedRide=\(refreshSeq=0,expectedToken=\+\+sharedRideQueryToken\)=>\{/);
   assert.match(block, /\brefreshSeq,/);
-  assert.match(block, /onRefresh:\(\)=>\{clearSharedRideMeterTimer\(\);renderSharedRide\(\+\+sharedRideRefreshSeq\);\}/);
+  assert.match(block, /onRefresh:\(\)=>\{if\(!current\(\)\)return;clearSharedRideMeterTimer\(\);renderSharedRide\(\+\+sharedRideRefreshSeq,\+\+sharedRideQueryToken\);\}/);
   assert.match(block, /renderSharedRide\(\);\s*return;/);
 });
 
-test('WP1 R7 #7: version-changed save with both manifest.start and safeStart returning false blocks enterWorld, keeps save, and retries cleanly', async () => {
+test('WP1 R7 #7: version-changed save with both manifest.start and safeStart returning false blocks enterWorld, keeps save, and retries cleanly', { timeout: 3000 }, async () => {
   let restoreAttempt = 0;
   const harness = buildContinueHarness({
     currentWorldVersion: 'v2-new',
@@ -607,7 +610,7 @@ test('WP1 R7 #7: version-changed save with both manifest.start and safeStart ret
   assert.ok(retryBtn, 'actionable #loading-retry button must be shown');
 
   retryBtn.onclick();
-  for (let i = 0; i < 40 && !harness.api.getState().sessionStarted; i++) {
+  for (let i = 0; i < 40 && !harness.elements.get('loading').hidden; i++) {
     await new Promise((r) => setTimeout(r, 15));
   }
 

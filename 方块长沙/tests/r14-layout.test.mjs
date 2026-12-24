@@ -46,11 +46,11 @@ test('R14 WP-D: taxi destination input uses dark glassmorphism theme and bottom 
   );
 });
 
-test('R14 WP-D: help panel aligns Esc copy with idle-open behavior and places recovery CTA above key table on first screen', () => {
+test('R19 help describes idle Esc and H and keeps recovery above the key table', () => {
   const helpMatch = indexHtml.match(/<section id="help-panel"[\s\S]*?<\/section>/);
   assert.ok(helpMatch, '#help-panel must exist in index.html');
   const helpHtml = helpMatch[0];
-  assert.match(helpHtml, /<dt>Esc<\/dt><dd>有面板时关闭当前面板；空闲时打开帮助<\/dd>/);
+  assert.match(helpHtml, /<dt>Esc<\/dt><dd>关闭当前面板；街头漫游时不打断自动行走。按 H 打开帮助/);
   const recoveryIdx = helpHtml.indexOf('id="help-recover-button"');
   const keysIdx = helpHtml.indexOf('class="help-keys"');
   assert.ok(recoveryIdx > 0 && keysIdx > 0, 'both help-recover-button and help-keys must exist');

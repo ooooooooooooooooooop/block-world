@@ -15,6 +15,12 @@ CLI examples:
 from __future__ import annotations
 
 import argparse
+import hashlib
+import tempfile
+import threading
+from contextlib import contextmanager
+from functools import partial
+from uuid import uuid4
 import importlib.util
 import json
 import os
@@ -91,6 +97,7 @@ def _run_plugin_stages(
     clock: Any,
     out_dir: Path | None = None,
     target: str = "local",
+    *, shared=None, close=True, base_url=None, device=None,
 ) -> tuple[dict[str, Any], list[dict[str, str]], dict[str, Any]]:
     diag_mod = _load_diagnostics()
     diagnostics = diag_mod.FailureDiagnostics(out_dir=out_dir, clock=clock)
@@ -109,6 +116,17 @@ def _run_plugin_stages(
         "capture_failure": diagnostics.capture_failure,
         "diagnostics": diagnostics,
     }
+    if shared is not None:
+        if not shared:
+            shared.update(context)
+            shared["only"] = []  # Parent stages are not a legacy --only run.
+        context = shared
+        diagnostics = context["diagnostics"]
+        runtime_errors = context["runtime_errors"]
+    if base_url:
+        context["base_url"] = base_url
+    if device:
+        context["device"] = device
     raw_stages: dict[str, Any] = {}
     category = diag_mod._sanitize_error_category
 
@@ -196,7 +214,7 @@ def _run_plugin_stages(
         else:
             raise ValueError(f"Gate plugin '{profile_id}' must expose STAGES dict or run_stages(context)")
     finally:
-        if callable(close_sessions):
+        if close and callable(close_sessions):
             try:
                 close_sessions(context)
             except Exception as exc:
@@ -211,6 +229,8 @@ def _run_plugin_stages(
                                             "run_stages", "close_sessions") else "probe",
                 "error_category": category(row.get("error_category"))}
 
+    if close and profile_id == "r17":
+        runtime_errors.extend(context.get("_r16_session", {}).get("page_errors", []))
     runtime_errors = [safe_error(item) for item in runtime_errors]
     for obs in raw_stages.values():
         for key in ("runtime_errors", "page_errors"):
@@ -252,7 +272,9 @@ def _emit_ticket(
         "dist_digest": audit_result.get("actual_dist_digest"),
         "route_digest": audit_result.get("actual_route_digest"),
     }
-    ticket_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    if profile_id == "r17":
+        payload.update(run_id=audit_result["run_id"], report_sha256=audit_result["report_sha256"])
+    _atomic_json(ticket_path, payload)
 
 
 def _parse_only(raw: str | None) -> list[str]:
@@ -263,6 +285,7 @@ def _parse_only(raw: str | None) -> list[str]:
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Shared fast-gate runner for 方块长沙.")
+    parser.add_argument("--workers", type=int, default=1)
     parser.add_argument("--target", choices=("local", "public"), default="local")
     parser.add_argument("--profile", default="r16", help="Gate profile id (default: r16)")
     parser.add_argument("--profiles", default=None, help="Optional path to fast-gate-profiles.json")
@@ -279,8 +302,307 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+
+@contextmanager
+def _exclusive_run():
+    # Lock the checkout, independent of --dist, --out-dir and the ticket alias.
+    key = hashlib.sha256(os.fsencode(os.path.normcase(str(REPO_ROOT)))).hexdigest()
+    with (Path(tempfile.gettempdir()) / f"gate-{key}.lock").open("a+b") as lock:
+        try:
+            if os.name == "nt":
+                import msvcrt
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            raise RuntimeError("another r17 run owns this checkout") from exc
+        yield
+
+
+def _atomic_json(path, obj):
+    tmp = path.with_name(f".{path.name}.{uuid4().hex}.tmp")
+    tmp.write_text(json.dumps(obj, ensure_ascii=False, allow_nan=False, indent=2) + "\n", encoding="utf8")
+    tmp.replace(path)
+
+
+def _pool_module():
+    # Spawn must be able to import the same qualified module as the CLI.
+    if str(REPO_ROOT / "scripts") not in sys.path:
+        sys.path.insert(0, str(REPO_ROOT / "scripts"))
+    from lib import r18_pool
+    return r18_pool
+
+
+def _check_children():
+    import psutil
+    children = psutil.Process().children(recursive=True)
+    if children:
+        for child in reversed(children):
+            try:
+                child.kill()
+            except psutil.NoSuchProcess:
+                pass
+        _, alive = psutil.wait_procs(children, timeout=5)
+        raise RuntimeError(f"orphan process after close: {len(children)}, remaining={len(alive)}")
+
+
+def _worker(task):
+    plugin = _load_plugin("r17")
+    try:
+        return plugin.run_task(task)
+    finally:
+        _check_children()
+
+
+def _task_key(task):
+    return task["order"], task["stage"], task["device"]
+
+
+def _ordered(tasks, packets):
+    expected = {_task_key(t): t for t in tasks}
+    if len(expected) != len(tasks):
+        raise ValueError("duplicate task")
+    found = {}
+    for packet in packets:
+        key = _task_key(packet)
+        if (type(packet["order"]) is not int or key in found or key not in expected
+                or any(packet[k] != expected[key][k] for k in ("run_id", "target", "dist_digest", "base_url"))
+                or Path(packet["out_dir"]).resolve() != Path(expected[key]["task_dir"]).resolve()):
+            raise ValueError("duplicate or mismatched worker packet")
+        if (not isinstance(packet["runtime_errors"], list) or not isinstance(packet["page_errors"], list)
+                or not isinstance(packet["evidence"], dict)):
+            raise ValueError("malformed worker packet")
+        found[key] = packet
+    if found.keys() != expected.keys():
+        raise ValueError("missing worker packet")
+    return [found[key] for key in expected]
+
+
+@contextmanager
+def _origin_server(plugin, dist, target):
+    url = plugin.core.R17_PUBLIC
+    server = None
+    if target == "local":
+        server = plugin.legacy._HighBacklogHTTPServer(
+            ("127.0.0.1", 0), partial(plugin.legacy._QuietHandler, directory=str(dist)))
+        url = f"http://127.0.0.1:{server.server_port}/?debug=1"
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+
+    try:
+        yield url
+    finally:
+        if server:
+            server.shutdown()
+            server.server_close()
+            thread.join()
+
+
+def _parallel(plugin, dist, target, clock, scratch, publication, run_id, workers):
+    pool = _pool_module()
+    diag = _load_diagnostics()
+    parent = diag.create_task_dir(scratch, "parent")
+    shared = {}
+    stages = {}
+
+    def parent_stage(ctx, name):
+        result, _, _ = _run_plugin_stages(plugin, "r17", dist, [name], clock, parent,
+                                           target, shared=ctx, close=False, base_url=url)
+        stages.update(result)
+        return result[name]
+
+    with _origin_server(plugin, dist, target) as url:
+        try:
+            pool.preflight(shared, parent_stage)
+            build = stages["dist_integrity"]["observed_build"]
+            if not build or build != plugin.core.r17_build(dist):
+                raise ValueError("preflight build mismatch")
+            tasks = []
+            digest = plugin.core.compute_dist_digest(dist)["combined_sha256"]
+            origin = time.monotonic()
+            for order, name in enumerate(plugin.STAGES):
+                if name in pool.FIRST + pool.LAST:
+                    continue
+                for device in (("desktop", "mobile") if name in plugin.CASES else (None,)):
+                    key = f"{order}-{device or 'stage'}"
+                    tasks.append(dict(order=order, stage=name, device=device, run_id=run_id,
+                                      dist_digest=digest, dist_dir=str(dist), target=target,
+                                      parent_clock_origin=origin, base_url=url,
+                                      task_dir=str(diag.create_task_dir(scratch, key))))
+            packets = _ordered(tasks, pool.run_pool(tasks, _worker, workers))
+            for packet in packets:
+                shared["runtime_errors"].extend(packet["runtime_errors"])
+                shared["runtime_errors"].extend(packet["page_errors"])
+                if packet["passed"] is not True or packet["cleanup_ok"] is not True:
+                    shared["runtime_errors"].append(dict(stage=packet["stage"], error_category="RuntimeError"))
+            for name in pool.LAST:
+                parent_stage(shared, name)
+        finally:
+            try:
+                plugin.close_sessions(shared)
+            finally:
+                _check_children()
+    errors = shared["runtime_errors"] + shared.get("_r16_session", {}).get("page_errors", [])
+    errors = [dict(stage=diag._safe_slug(e.get("stage") if isinstance(e, dict) else None),
+                   error_category=diag._sanitize_error_category(e.get("error_category") if isinstance(e, dict) else None))
+              for e in errors]
+    # Carry identity through diagnostic sorting and recursive path rewriting.
+    tagged = [dict(p, evidence=dict(key=_task_key(p), result=p["evidence"])) for p in packets]
+    summary = diag.merge_diagnostics(publication, run_id, [
+        dict(order=0, out_dir=parent, diagnostics=shared["diagnostics"].summary()), *tagged])
+    summary["timings_s"] = {f"{p['order']}-{p['device'] or 'stage'}": p["timings_s"] for p in packets}
+    rewritten = summary.pop("evidence")
+    results = {tuple(row["key"]): row["result"] for row in rewritten}
+    if len(results) != len(rewritten) or results.keys() != {_task_key(p) for p in packets}:
+        raise ValueError("mismatched rewritten evidence")
+    devices = {}
+    for packet in packets:
+        name = packet["stage"]
+        packet["evidence"] = results[_task_key(packet)]
+        if packet["device"] is None:
+            stages[name] = packet["evidence"]
+        else:
+            devices.setdefault(name, []).append(packet)
+    for name, pair in devices.items():
+        stages[name] = plugin.merge_devices(pair)
+    return {name: stages[name] for name in plugin.STAGES}, errors, summary
+
+
+def _sha(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _audit_current(path, dist, target, marker, ticket, previous=None):
+    report = json.loads(path.read_bytes())
+    digest = _sha(path)
+    proc = subprocess.run([sys.executable, "-B", "-X", "utf8", str(CORE_PATH),
+                           "--audit-report", str(path), "--dist", str(dist), "--profile", "r17"],
+                          stdout=subprocess.PIPE, check=False)
+    audit = json.loads(proc.stdout)
+    rc = proc.returncode
+    if rc or audit["exit_code"] != 0 or audit["ok"] is not True:
+        print(json.dumps(audit, ensure_ascii=False))
+        return rc or 2
+    if (audit["target"] != target or report["all_passed"] is not True
+            or report["partial_run"] is not False or report["runtime_errors"] != []
+            or report.get("diagnostic_only") or _sha(path) != digest):
+        raise ValueError("report changed or ineligible")
+    emitted = False
+    if ticket:
+        current = json.loads(marker.read_bytes())
+        identity = dict(run_id=report["run_id"], report_sha256=digest, report_path=str(path))
+        if path.parent.name != report["run_id"]:
+            raise ValueError("not the current report")
+        if current == dict(identity, issued=True) and previous:
+            receipt = json.loads(previous.read_bytes())
+            expected = dict(identity, profile="r17", target=target, audit_exit_code=0,
+                            schema="fast-gate-review-ticket/v1", dist_digest=audit["actual_dist_digest"],
+                            route_digest=audit["actual_route_digest"])
+            if any(receipt.get(k) != v for k, v in expected.items()):
+                raise ValueError("ticket does not match current report")
+            previous.replace(ticket)
+        elif current == identity:
+            # Reserve issuance before publication. A crash cannot issue a second ticket.
+            _atomic_json(marker, dict(current, issued=True))
+            audit.update(run_id=report["run_id"], report_sha256=digest)
+            _emit_ticket(ticket, "r17", path, audit)
+            emitted = True
+        else:
+            raise ValueError("not the current report or ticket already issued")
+    print(json.dumps(dict(ok=True, report_path=str(path), ticket_emitted=emitted,
+                          ticket_path=str(ticket) if ticket else None, audit=audit), ensure_ascii=False))
+    return 0
+
+
+def _full_r17(args):
+    core = _load_core()
+    dist = Path(args.dist).resolve()
+    out = Path(args.out_dir).resolve() if args.out_dir else REPO_ROOT / ".gate-reports" / "r17"
+    ticket = Path(args.emit_ticket).resolve() if args.emit_ticket else None
+    if args.report and not args.review_ready:
+        raise ValueError("--report requires --review-ready")
+    path = Path(args.report).resolve() if args.report else None
+    if path and not args.out_dir:
+        out = path.parent.parent
+    marker = out / "current.json"
+    if ticket and (ticket == marker or ticket == path or ticket.is_relative_to(dist)):
+        raise ValueError("ticket conflicts with gate inputs")
+    previous = None
+    if ticket and ticket.exists():
+        if not ticket.is_file():
+            raise ValueError("invalid ticket path")
+        previous = ticket.rename(ticket.with_name(f"{ticket.name}.{uuid4().hex}.previous"))
+    if args.review_ready and _run_arch_guard():
+        return 2
+    if path:
+        return _audit_current(path, dist, args.target, marker, ticket, previous)
+
+    run_id = uuid4().hex
+    out.mkdir(parents=True, exist_ok=True)
+    _atomic_json(marker, dict(run_id=run_id))
+    diag = _load_diagnostics()
+    scratch = diag.create_task_dir(out, "work-" + run_id)
+    publication = diag.create_task_dir(scratch, "publish")
+    clock = core.BudgetClock()
+    started = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    plugin = _load_plugin("r17")
+    required = core.load_gate_profile("r17")["required_stages"]
+    if list(plugin.STAGES) != required:
+        raise ValueError("r17 registry mismatch")
+    if args.workers > 1 and not all(callable(getattr(plugin, k, None)) for k in ("run_task", "merge_devices")):
+        raise ValueError("--workers > 1 requires run_task and merge_devices")
+    if args.workers > 1:
+        stages, errors, summary = _parallel(plugin, dist, args.target, clock, scratch,
+                                            publication, run_id, args.workers)
+    else:
+        with _origin_server(plugin, dist, args.target) as url:
+            folder = diag.create_task_dir(scratch, "serial")
+            try:
+                stages, errors, raw = _run_plugin_stages(
+                    plugin, "r17", dist, [], clock, folder, args.target, base_url=url)
+            finally:
+                _check_children()
+            summary = diag.merge_diagnostics(publication, run_id, [
+                dict(order=0, out_dir=folder, diagnostics=raw, evidence=stages)])
+            stages, = summary.pop("evidence")
+    report = core.build_final_report(
+        stages=stages, required_keys=required, dist_digest=core.compute_dist_digest(dist),
+        route_digest=core.compute_route_digest(dist), profile="r17", runtime_errors=errors,
+        started_at=started, finished_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        elapsed_s=round(clock.elapsed_s(), 3))
+    report.update(target=args.target, build=core.r17_build(dist), evidence_version="r17.v1",
+                  diagnostics=summary, run_id=run_id, workers=args.workers)
+    name = "r17" + ("-public" if args.target == "public" else "") + "-fast-gate-report.json"
+    _atomic_json(publication / name, report)
+    publication.rename(out / run_id)
+    path = out / run_id / name
+    _atomic_json(marker, dict(run_id=run_id, report_sha256=_sha(path), report_path=str(path)))
+    return _audit_current(path, dist, args.target, marker, ticket)
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
+    builtin = args.profile == "r17" and not _is_custom_profiles(args.profiles)
+    if args.workers < 1 or (args.workers > 1 and (
+            not builtin or args.only is not None or args.report is not None)):
+        print("[fast-gate] --workers must be positive, >1 requires full built-in r17 without --only or --report",
+              file=sys.stderr)
+        return 2
+    if not builtin or args.only is not None:
+        if args.report and args.only is not None:
+            return 2
+        return _main(args)
+    try:
+        with _exclusive_run():
+            return _full_r17(args)
+    except Exception as exc:
+        print(f"[fast-gate] r17 failed: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return 2
+
+
+def _main(args):
     if args.target == "public" and args.profile != "r17":
         print("[fast-gate] public requires r17", file=sys.stderr)
         return 2

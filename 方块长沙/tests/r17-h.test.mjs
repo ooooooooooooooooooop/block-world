@@ -175,6 +175,22 @@ test('world manual progress, stale replies, rig snapshot and unsupported door',a
   assert.equal(world.getVenueInteraction()?.inside,false);
 });
 
+test('dock arrival compares the real rack with the player, not the road endpoint',async t=>{
+  const {world}=await fixture(t,{x:40,z:40});
+  const roads=buildGraph({nodes:[[1,40,10,40],[2,40,10,80]],edges:[[1,2,40]],snapRadius:24});
+  const route=await world.planWalkingRoute(roads,{x:40,z:80},{
+    targetId:'shared-dock:test',verifyTargetReachable:true,interactionRadius:3,
+  });
+  assert.ok(route.reachable,route.reason);
+  // Simulate a provisional route that ends at the player's current road node.
+  route.points.splice(1);
+  world.setRoute(route);
+  world.setAutoWalk(true);
+  world.update(.016,{});
+  assert.equal(world.getTravelState().arrived,false);
+  assert.ok(world.getTravelState().directMeters>39);
+});
+
 test('manual departure triggers a versioned replan without taking control',async t=>{
   const {world,setNow}=await fixture(t,{x:40,z:40});
   const roads=buildGraph({nodes:[[1,40,10,40],[2,40,10,80],[3,55,10,40],[4,55,10,80]],

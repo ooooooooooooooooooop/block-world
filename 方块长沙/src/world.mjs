@@ -7433,6 +7433,16 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     const activeAvoidance=Array.isArray(avoidBlockedSegments)&&avoidBlockedSegments.length
       ?pruneDynamicBlockedZones(avoidBlockedSegments,autoWalkClockSec)
       :null;
+    // A catalog dock is not scannable until its physical rack is loaded.
+    // Build the local walk graph after loading it, never against a provisional road end.
+    if(verifyTargetReachable&&String(resolvedTargetId).startsWith('shared-dock:')){
+      const dockKey=keyAt(target.x,target.z);
+      if(chunkSources[dockKey]&&!findEntry(target.x,target.z)){
+        await loadChunkKey(dockKey,true);
+        if(!isStillCurrent())throw new Error('navigation-cancelled');
+        if(!findEntry(target.x,target.z))throw new Error('navigation-destination-unavailable');
+      }
+    }
     const maxRevisionRetries=2;
     for(let attempt=0;attempt<=maxRevisionRetries;attempt++){
       let network;
@@ -7779,6 +7789,9 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
 
   function interactionEndpoint(fallback){
     const target=activeRouteMeta?.target;
+    if(target&&String(routeTargetId).startsWith('shared-dock:')){
+      return {...target,y:target.y??fallback.y};
+    }
     return target?.positioning==='scene-derived'&&target.surface==='sidewalk'?target:fallback;
   }
 

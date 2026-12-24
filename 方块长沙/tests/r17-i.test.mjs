@@ -11,7 +11,7 @@ import {createVenueEntryInputGuard,resolveUnifiedInteractionFrame} from '../src/
 import {buildDeliveryTemporaryMapPlaces} from '../src/game-hud.mjs';
 import {dealerMapPlaces,mapSearchResults} from '../src/app-map.mjs';
 
-const app=readFileSync(new URL('../src/app.mjs',import.meta.url),'utf8');
+const app=readFileSync(new URL('../src/app.mjs',import.meta.url),'utf8').replaceAll('\r\n','\n');
 // Run the application handlers with injected DOM/world edges, without booting WebGL.
 function code(start,end){
   const i=app.indexOf(start),j=app.indexOf(end,i+1);

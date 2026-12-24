@@ -1,3 +1,13 @@
+import { applyStreetActionPriority, pickPrimaryStreetAction } from '../src/street-action-priority.mjs';
+
+test('tea candidate keeps E in an overlapping service radius without hiding the shop', () => {
+  const shop = {action:'service-shop', value:'wuyi-fashion', key:true};
+  const tea = {action:'tea-menu', value:'wuyi-tea', key:true};
+  const controls = applyStreetActionPriority([shop, tea]);
+  assert.deepEqual(controls.filter(b => b.key), [tea]);
+  assert.equal(controls[0].value, shop.value);
+  assert.equal(pickPrimaryStreetAction(applyStreetActionPriority([shop])).value, shop.value);
+});
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';

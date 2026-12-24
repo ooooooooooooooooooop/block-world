@@ -102,7 +102,7 @@ test('WP-C: counterDirection vector object, missing, and malformed values never 
   }
 });
 
-test('WP-C: indoor counter service owns unique [E] key while exit stays independently clickable, and far-from-counter gives [E] to exit', () => {
+test('WP-C: indoor counter service owns unique [E] key while exit stays independently clickable, and a distant exit has no [E]', () => {
   const teaShop = { id: 'tea-1', name: '湘韵茶铺', kind: 'tea', archetypeId: 'shop-milktea-bar', portalId: 'p-tea' };
   const controls = streetPlayControls({
     venue: {
@@ -134,7 +134,7 @@ test('WP-C: indoor counter service owns unique [E] key while exit stays independ
   assert.equal(nearCounterOnly.buttons.find(b => b.action === 'venue-service')?.key, true);
   assert.equal(nearCounterOnly.buttons.find(b => b.action === 'venue-exit')?.key, false);
 
-  // Away from counter (no station) gives venue-exit [E]
+  // Away from both counter and door, no action owns [E]
   const noStation = streetPlayControls({
     venue: {
       venue: teaShop,
@@ -144,8 +144,8 @@ test('WP-C: indoor counter service owns unique [E] key while exit stays independ
       allowIndependentExit: true,
     },
   });
-  assert.equal(noStation.buttons.find(b => b.action === 'venue-exit')?.key, true);
-  assert.equal(noStation.buttons.filter(b => b.key === true).length, 1);
+  assert.equal(noStation.buttons.find(b => b.action === 'venue-exit')?.key, false);
+  assert.equal(noStation.buttons.filter(b => b.key === true).length, 0);
 });
 
 test('WP-C: deliveryHudTarget consumes WP-A stageSnapshot and createDeliveryRunCleaner preserves failed/unrelated runs', () => {

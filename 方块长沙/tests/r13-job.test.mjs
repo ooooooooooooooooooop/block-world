@@ -1,9 +1,11 @@
+import { settlementOffer, formatCoins } from '../src/r17-offers.mjs';
+import { message } from '../src/i18n.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import {
-  DELIVERY_ROUTES,
+  DELIVERY_INTERACTION_ROUTES,
   LEGACY_DELIVERY_ROUTE_SNAPSHOTS,
   auditSpawnZeroCostCoverage,
   getDeliveryRoute,
@@ -17,7 +19,7 @@ import {
   completeDelivery,
   createEconomyState,
 } from '../src/economy-core.mjs';
-import { PRODUCTS, SHARED_MOBILITY_RATES } from '../src/economy-catalog.mjs';
+import { quoteSharedRideFee } from '../src/economy-catalog.mjs';
 import { MOVE_SPEED } from '../src/motion.mjs';
 import { wuyiStart } from '../src/wuyi-bounds.mjs';
 import { appBody } from './helpers/app-vm.mjs';
@@ -240,7 +242,7 @@ test('toast enforces absolute 4400ms deadline without same-text renewal and clea
   const ctx = runInNewContext(
     `
     const TOAST_MAX_TTL_MS = 4400;
-    let toastTimer = null, toastText = '', toastExpiresAt = 0, activeHudToastId = null;
+    let toastEpoch = 0, toastTimer = null, toastText = '', toastExpiresAt = 0, activeHudToastId = null;
     ${expireSrc}
     ${toastSrc}
     ${clearSrc}
@@ -248,6 +250,7 @@ test('toast enforces absolute 4400ms deadline without same-text renewal and clea
     `,
     {
       t: s => String(s ?? ''),
+      isModalOrShopOpen: () => false,
       monotonicNowMs: () => now,
       $: id => (id === 'toast' && useToastEl ? toastEl : null),
       setTimeout: (fn, ms) => {
@@ -299,20 +302,21 @@ test('formatDeliverySettlementNotice reports balance and 1:1 affordable catalog 
   const src = appBody();
   const fnSrc = extractFunction(src, 'function formatDeliverySettlementNotice(');
   const format = runInNewContext(`${fnSrc}; formatDeliverySettlementNotice;`, {
-    PRODUCTS,
-    SHARED_MOBILITY_RATES,
+    settlementOffer, formatCoins, quoteSharedRideFee,
+    economyPricingContext: () => ({ hour: 12, weather: 'clear' }),
+    message, t: s => s,
     localizedText: ({ zh }) => zh,
   });
 
   const msg8 = format(8, 8);
-  assert.match(msg8, /\+¥8/);
-  assert.match(msg8, /余额 ¥8/);
-  assert.match(msg8, /共享单车/);
+  assert.match(msg8, /\+8 长沙币/);
+  assert.match(msg8, /余额 8 长沙币/);
+  assert.match(msg8, /共享单车（2 长沙币起）/);
   assert.doesNotMatch(msg8, /免费|赠送|白给|券/);
 
   const msg15 = format(8, 15);
-  assert.match(msg15, /余额 ¥15/);
-  assert.match(msg15, /¥10/);
+  assert.match(msg15, /余额 15 长沙币/);
+  assert.match(msg15, /快口饵（10 长沙币）/);
 });
 
 test('renderMapWorkOrders populates #r13-work-orders only in work filter and degrades safely when absent', () => {
@@ -341,6 +345,7 @@ test('renderMapWorkOrders populates #r13-work-orders only in work filter and deg
 
   const route = getDeliveryRoute('wuyi-walk-starter');
   const render = runInNewContext(`${fnSrc}; renderMapWorkOrders;`, {
+    planningPoi: null, appendDeliveryDetails() {},
     $: id => (id === 'r13-work-orders' ? host : null),
     get mapCategoryFilter() { return mapCategoryFilter; },
     deliveryHudState: () => ({
@@ -349,7 +354,7 @@ test('renderMapWorkOrders populates #r13-work-orders only in work filter and deg
     }),
     world: { getTravelState: () => route.pickup },
     economyPricingContext: () => ({ hour: 12, weather: 'clear' }),
-    DELIVERY_ROUTES,
+    DELIVERY_INTERACTION_ROUTES, resolveDeliveryRouteForRun, formatCoins,
     _deliveryMod: { qualifyDeliveryPickup },
     quoteDeliveryRoute: r => ({ reward: r.reward }),
     getDeliveryRoute,
@@ -366,7 +371,7 @@ test('renderMapWorkOrders populates #r13-work-orders only in work filter and deg
   assert.equal(host.children.length, 2); // heading + 1 offer row
   const btn = host.children[1].children[1];
   assert.equal(btn.textContent, '立即接单');
-  assert.match(host.children[1].children[0].innerHTML, /¥8/);
+  assert.match(host.children[1].children[0].innerHTML, /8 长沙币/);
   btn.onclick();
   assert.equal(closed, 1);
   assert.deepEqual(actions, [['begin', 'wuyi-walk-starter']]);
@@ -402,6 +407,7 @@ test('desktop key hint #r13-keys shows non-intrusive keys, hides on first input 
     ({ showDesktopKeyHint, hideDesktopKeyHint });
     `,
     {
+      syncDesktopKeyHintLayout: () => {},
       get isMobileDevice() { return mobile; },
       $: id => (id === 'r13-keys' ? el : null),
       localizedText: ({ zh }) => zh,
@@ -438,9 +444,12 @@ test('desktop key hint #r13-keys shows non-intrusive keys, hides on first input 
 
 test('app.mjs source wires Esc hierarchy, unconsumed E feedback, and enterWorld cold-start phase breakdown', () => {
   const src = appBody();
-  // Esc exits pointer lock first, then closes top modals, and opens help-panel when idle
+  // Idle Esc preserves exploration. Help remains a separate action.
   assert.match(src, /if\(typeof document!=='undefined'&&document\.pointerLockElement\)/);
-  assert.match(src, /if\(session\.started&&explorationVisible\(\)\)\{showPanel\('help-panel'\);return;\}/);
+  const back = src.split("if(action==='back'){").at(-1).split('if(!session.started)return;')[0];
+  assert.ok(back.includes('if(session.panel){dismissPanel();return;}'));
+  assert.doesNotMatch(back, /help-panel/);
+  assert.match(src, /help:'help'/);
   // E key unconsumed fallback never stays silent
   assert.match(src, /describeNearestInteractableHint\(/);
   assert.match(src, /附近暂无可互动对象。/);

@@ -1,7 +1,9 @@
 """R17 gate. Each probe owns fresh browser contexts, including each supply case."""
 from __future__ import annotations
 
+from contextlib import contextmanager
 import hashlib
+import json
 import importlib.util
 import math
 from pathlib import Path
@@ -57,13 +59,50 @@ def before_stage(context, name):
         state["playwright"] = sync_playwright().start()
         state["browser"] = core.launch_hardware_edge_d3d11(state["playwright"])
     state["mobile_emulated"] = True
-    for device in ("desktop", "mobile"):
-        _new_page(context, device)
+    context["_page_factory"] = _new_page
+    # Legacy --only exercises partial initialization and teardown of both contexts.
+    legacy_only = context.get("only") and "device" not in context
+    if name == "map_layout" or legacy_only:
+        devices = ("desktop", "mobile")
+    elif name in CASES:
+        devices = _devices(context)
+    else:
+        devices = ("mobile" if name == "mobile_point_lights" else "desktop",)
+    _ensure_browser_sessions(context, devices)
     if name == "mobile_point_lights":
         context["active_page"] = state["mobile_page"]
 
 
+def _devices(context):
+    device = context.get("device")
+    return ("desktop", "mobile") if device is None else (device,)
+
+
+@contextmanager
+def _timed(context, phase):
+    timings = context.get("timings_s")
+    if timings is None:
+        yield
+        return
+    outer = context.get("_phase")
+    context["_phase"] = phase
+    start = time.perf_counter()
+    try:
+        yield
+    finally:
+        elapsed = time.perf_counter() - start
+        timings[phase] += elapsed
+        if outer:
+            timings[outer] -= elapsed
+        context["_phase"] = outer
+
+
 def _new_page(context, device):
+    with _timed(context, "build_page"):
+        return _create_page(context, device)
+
+
+def _create_page(context, device):
     state = context["_r16_session"]
     mobile = device == "mobile"
     old = state.get(device + "_ctx")
@@ -76,10 +115,15 @@ def _new_page(context, device):
     state[device + "_ctx"] = ctx
     page = ctx.new_page()
     state[device + "_page"] = page
-    if device == "desktop":
-        context["active_page"] = page
+    context["active_page"] = page
     core.attach_error_listeners(page, state.setdefault("page_errors", []), device)
     page.set_default_timeout(8000)
+    if "timings_s" in context:
+        page._r18_timings = context
+        # Instrument this page only. Implicit Playwright auto-waits remain operation time.
+        for method in ("wait_for_function", "wait_for_timeout", "wait_for_selector", "goto", "screenshot"):
+            phase = "capture" if method == "screenshot" else "wait"
+            setattr(page, method, _timed(context, phase)(getattr(page, method)))
     expected = urlsplit(state["base_url"])
     def guard(route):
         u = urlsplit(route.request.url)
@@ -168,6 +212,11 @@ def _build(context, name):
     return result
 
 
+def _wait_for(locator, **options):
+    with _timed(getattr(locator.page, "_r18_timings", {}), "wait"):
+        locator.wait_for(**options)
+
+
 def _press(page, selector):
     button = page.locator(selector).first
     if page.evaluate("navigator.maxTouchPoints > 0"):
@@ -185,13 +234,13 @@ def _ready(page, url):
         page.wait_for_function("() => Boolean(window.__game?.world)")
         return True
     _press(page, "#start-button")
-    page.locator("#character-next:visible, #character-nickname:visible, #minimap-button:visible").first.wait_for(timeout=35000)
+    _wait_for(page.locator("#character-next:visible, #character-nickname:visible, #minimap-button:visible").first, timeout=35000)
     if page.locator("#character-next").is_visible():
         _press(page, "#character-next")
     if not page.locator("#minimap-button").is_visible():
         page.locator("#character-nickname").fill("R17Gate", timeout=10000)
         _press(page, "#character-confirm")
-    page.locator("#minimap-button").wait_for(timeout=35000)
+    _wait_for(page.locator("#minimap-button"), timeout=35000)
     page.wait_for_function("() => Boolean(window.__game?.world)", timeout=10000)
     return True
 
@@ -210,18 +259,26 @@ def _reset_probe_state(page):
     }""", timeout=4000)
 
 
-def _plan(page, hospital=False):
+def _plan(page):
     _press(page, "#minimap-button")
     if page.locator("#map-sheet-toggle[aria-expanded=false]").is_visible():
         _press(page, "#map-sheet-toggle")
-    page.locator("#poi-search").fill("口腔医院" if hospital else "湘韵茶铺")
-    _press(page, '#poi-list [data-poi-id]:has-text("口腔医院")' if hospital else '#poi-list [data-poi-id="wuyi-tea"]')
+    page.locator("#poi-search").fill("湘韵茶铺")
+    _press(page, '#poi-list [data-poi-id="wuyi-tea"]')
     _press(page, "#poi-detail .poi-route-button")
-    page.locator("#auto-walk").wait_for(timeout=15000)
+    _wait_for(page.locator("#auto-walk"), timeout=15000)
 
 
 def _walk(page, hospital=False):
-    _plan(page, hospital)
+    if hospital:
+        # The actual starter handoff is alongside the dental hospital.
+        _delivery(page)
+        page.wait_for_function("""() => {
+          const v=window.__game.world.getVenueInteraction();
+          return v && !v.inside && v.venue.name.includes('口腔医院');
+        }""")
+        return
+    _plan(page)
     _press(page, "#auto-walk")
     page.wait_for_function("() => window.__game.world.getTravelState().arrived === true", timeout=120000)
 
@@ -231,7 +288,7 @@ def probe_welcome_first_click(context):
     page = state["desktop_page"]
     page.goto(state["base_url"], wait_until="domcontentloaded")
     start = time.monotonic()
-    page.locator("#start-button:enabled").wait_for()
+    _wait_for(page.locator("#start-button:enabled"))
     preload = page.evaluate("() => document.querySelector('#welcome').dataset.bootState === 'ready'")
     _press(page, "#start-button")
     queued = page.evaluate("""() => new Promise(resolve => requestAnimationFrame(()=>resolve(
@@ -239,13 +296,13 @@ def probe_welcome_first_click(context):
         document.querySelector('#start-button')?.innerText.includes('自动进入') ||
         document.querySelector('#welcome-boot-status')?.textContent.includes('准备') ||
         document.querySelector('#start-button')?.getAttribute('aria-busy')==='true'))))""")
-    page.locator("#character-editor:visible, #minimap-button:visible").first.wait_for(timeout=30000)
+    _wait_for(page.locator("#character-editor:visible, #minimap-button:visible").first, timeout=30000)
     sample = dict(click_count=1, enter_count=1, preload_done_at_click=preload, next_raf_queued_or_entered=queued,
                   creator_reached_at_ms=int((time.monotonic()-start)*1000))
     return {**legacy._load_r15_helpers(context).evaluate_welcome_first_click(sample), "sample": sample}
 
 
-def _delivery(page, evidence=None):
+def _delivery(page, evidence=None, *, expected_initial=0):
     start = time.monotonic()
     initial = _read_wallet_balance(page)
     _press(page, "#phone-toggle")
@@ -258,14 +315,16 @@ def _delivery(page, evidence=None):
     started = False
     run = None
     arrival = None
+    idle_since = None
     while time.monotonic() - start <= 90:
         snap = page.evaluate("""() => {
           const t=window.__game.world.getTravelState(), b=document.querySelector('#delivery-board').dataset;
           return {...b, routeVersion:t.routeVersion,targetId:t.targetId,remainingMeters:t.remainingMeters,
             arrived:t.arrived,autoWalk:t.autoWalk,balance:window.__game.getActiveRental().balance};
         }""")
-        if snap["deliveryStage"] == "completed":
-            if not run or not started or initial != 0 or snap["balance"] != reward or reward != 8:
+        # A previous receipt can remain visible while walking to the next pickup.
+        if snap["deliveryStage"] == "completed" and run:
+            if not started or initial != expected_initial or snap["balance"] != initial + reward or reward != 8:
                 raise ValueError(f"delivery closure inconsistent: {snap}")
             if evidence is not None:
                 if not arrival:
@@ -283,19 +342,30 @@ def _delivery(page, evidence=None):
             if snap["targetId"] == evidence.actions[0]["targetId"]:
                 arrival = {k:snap[k] for k in ("routeVersion","targetId","remainingMeters","arrived")}
         started |= snap["autoWalk"] is True
-        if not run and snap["arrived"] and not page.locator("#delivery-action:visible:enabled").count():
-            if not page.locator("#smartphone-shell").is_visible():
+        # The locate action already accepts and settles the run automatically.
+        # Reopening the phone at arrival races the transition and pauses walking.
+        if snap["autoWalk"] or not snap["targetId"]:
+            idle_since = None
+        elif idle_since is None:
+            idle_since = time.monotonic()
+        elif time.monotonic() - idle_since >= 1:
+            # A paused route may have cancelled automatic acceptance. Only act
+            # after the same stage remains stationary across multiple frames.
+            if (not run and snap["arrived"]) or (run and snap["deliveryStage"] == "ready"):
+                # A delayed generic interact can enter the adjacent hospital
+                # after auto-settlement. Bind the fallback to this delivery.
                 _press(page, "#phone-toggle")
-            if not card.is_visible():
                 _press(page, '[data-phone-app="delivery"]')
-            _press(page, '.delivery-offer-card[data-delivery-route="wuyi-walk-starter"][data-delivery-pickup="ready"]')
-            if page.locator("#phone-close-button").is_visible():
-                _press(page, "#phone-close-button")
-        elif page.locator("#delivery-action:visible:enabled").count() and re.search("取货|接单|交货|送达|完成", page.locator("#delivery-action").inner_text()):
-            _press(page, "#delivery-action")
-        elif not snap["autoWalk"] and not snap["arrived"] and page.locator("#auto-walk:visible:enabled").count():
-            _press(page, "#auto-walk")
-        page.wait_for_timeout(150)
+                action = ('#delivery-board[data-delivery-stage="ready"] #delivery-action'
+                          if run else '.delivery-offer-card[data-delivery-route="wuyi-walk-starter"][data-delivery-pickup="ready"]')
+                if page.locator(action).first.is_visible():
+                    _press(page, action)
+                if page.locator("#phone-close-button").is_visible():
+                    _press(page, "#phone-close-button")
+            elif snap["targetId"] and not snap["arrived"] and page.locator("#auto-walk:visible:enabled").count():
+                _press(page, "#auto-walk")
+            idle_since = None
+        page.wait_for_timeout(50)
     raise TimeoutError("starter delivery exceeded 90s")
 
 
@@ -325,7 +395,7 @@ def probe_endpoint_recovery(context):
     _press(p, "#phone-toggle")
     _press(p, '[data-phone-app="settings"]')
     _press(p, '#smartphone-shell button:has-text("安全脱困")')
-    p.get_by_text("当前位置已处于开阔安全处", exact=False).first.wait_for()
+    _wait_for(p.get_by_text("当前位置已处于开阔安全处", exact=False).first)
     b = read_pos()
     delta = math.hypot(a["x"]-b["x"], a["z"]-b["z"])
     return dict(passed=before["remainingMeters"]>=1 and not before["arrived"] and not a["blocked"] and delta<=.05,
@@ -338,6 +408,9 @@ def probe_interaction_identity(context):
     _ready(page, state["base_url"])
     samples = []
     for hospital in (False, True):
+        if hospital:
+            page = _new_page(context, "desktop")
+            _ready(page, state["base_url"])
         _walk(page, hospital)
         active = page.evaluate("() => window.__game.getActiveInteraction()")
         selector = '#street-life-actions button[aria-keyshortcuts="E"]:visible'
@@ -349,6 +422,8 @@ def probe_interaction_identity(context):
             venue = page.evaluate("() => window.__game.world.getVenueInteraction().venue")
             if target == venue.get("portalId") and target:
                 target = venue["id"]
+                if active and active["targetId"] == venue["portalId"]:
+                    active = dict(active, targetId=target, portalId=venue["portalId"])
         _press(page, selector)
         if hospital:
             page.wait_for_function("() => window.__game.world.getVenueInteraction()?.inside")
@@ -359,7 +434,7 @@ def probe_interaction_identity(context):
         samples.append(dict(active=active, text=text, action=action, targetId=target, opened=opened))
     return dict(passed=all(s["active"] and s["targetId"] and s["targetId"] == s["opened"]
                            and s["action"] == s["active"]["action"]
-                           and s["active"]["targetId"] in (s["targetId"], s["action"])
+                           and s["active"]["targetId"] == s["targetId"]
                            for s in samples), sample=samples)
 
 
@@ -389,6 +464,45 @@ def probe_food_order(context: dict[str, Any]) -> dict[str, Any]:
 
         # Start outside the ordering radius with enough room for a multi-point route.
         target = {"tx": float(tofu_spot["x"]), "tz": float(tofu_spot["z"])}
+        # Reach the neighborhood with ordinary map controls before the timed
+        # near/far check. The shop guide still has to plan a separate route.
+        _press(page, "#minimap-button")
+        page.locator("#poi-search").fill("坡子街炸豆腐")
+        _press(page, '#poi-list [data-poi-id="pozi-tofu"]')
+        _press(page, "#poi-detail .poi-route-button")
+        _press(page, "#auto-walk")
+        approach_deadline = time.monotonic() + 420
+        last_stop = None
+        detours = 0
+        while time.monotonic() < approach_deadline:
+            approach = page.evaluate("""({tx,tz}) => {
+              const s=window.__game.world.getTravelState();
+              return {walking:s.autoWalk, gap:Math.hypot(tx-s.x,tz-s.z),
+                      target:s.targetId, blocked:s.blocked, remaining:s.remainingMeters};
+            }""", target)
+            if approach["gap"] < 18:
+                if approach["walking"]:
+                    _press(page, "#auto-walk")
+                break
+            if not approach["walking"] and page.locator("#auto-walk:visible:enabled").count():
+                # Replanning at the same blocked crossing can select the same
+                # road again. Step sideways before requesting another route.
+                if approach["blocked"]:
+                    if last_stop is not None and abs(last_stop - approach["gap"]) < 2:
+                        direction = ("a", "d", "d", "a")[detours % 4]
+                        detours += 1
+                        page.keyboard.down(direction)
+                        try:
+                            page.wait_for_timeout(1500)
+                        finally:
+                            page.keyboard.up(direction)
+                    last_stop = approach["gap"]
+                _press(page, "#auto-walk")
+                page.wait_for_timeout(1000)
+            page.wait_for_timeout(300)
+        else:
+            raise TimeoutError(f"unable to reach the market neighborhood: {approach}")
+        _reset_probe_state(page)
         dist_before_walk = page.evaluate(
             """({tx, tz}) => {
               const s = window.__game.world.getState();
@@ -410,7 +524,7 @@ def probe_food_order(context: dict[str, Any]) -> dict[str, Any]:
                 ? (panel.querySelector('button[data-economy-action="buy-food"][data-sku="night-market"]')
                    || Array.from(panel.querySelectorAll('button')).find(b => /下单取票/.test(b.textContent || '')))
                 : null;
-              const guideBtn = panel ? panel.querySelector('button[data-economy-action="locate-shop"][data-sku="pozi-tofu"]') : null;
+              const guideBtn = panel ? panel.querySelector('#city-food-counter button[data-economy-action="locate-shop"][data-sku="pozi-tofu"]') : null;
               const guideVisible = Boolean(guideBtn && guideBtn.offsetParent !== null);
               const panelOpenBeforeGuide = Boolean(panel && !panel.hidden && getComputedStyle(panel).display !== 'none');
               const reasonEl = panel ? panel.querySelector('.economy-disabled-reason') : null;
@@ -427,7 +541,7 @@ def probe_food_order(context: dict[str, Any]) -> dict[str, Any]:
         nav_clicked = False
         nav_target_id = None
         if far_state.get("has_guide_btn"):
-            guide_btn = page.locator('#shop-panel button[data-economy-action="locate-shop"][data-sku="pozi-tofu"]')
+            guide_btn = page.locator('#city-food-counter button[data-economy-action="locate-shop"][data-sku="pozi-tofu"]')
             guide_btn.first.click(timeout=3_000)
             nav_clicked = True
             nav_target_id = page.evaluate(
@@ -463,7 +577,7 @@ def probe_food_order(context: dict[str, Any]) -> dict[str, Any]:
         far_check["route_point_count"] = page.evaluate("() => window.__game.world.getState().routePointCount")
         far_check["dist_before_walk"] = dist_before_walk
         _close_open_overlays(page)
-        page.locator("#shop-panel").wait_for(state="hidden", timeout=3_000)
+        _wait_for(page.locator("#shop-panel"), state="hidden", timeout=3_000)
         auto_btn.click(timeout=2_000)
         try:
             page.wait_for_function("() => window.__game.world.getTravelState().autoWalk", timeout=3_000)
@@ -992,9 +1106,33 @@ def _ride(e, kind):
     dock = read_nearest()
     if not dock["canScan"]:
         _press(p, '[data-mobility-action="track-nearest"]')
-        _press(p, "#auto-walk")
-        p.wait_for_function("kind => window.__game.world.getNearestVehicle(250,'shared-'+kind)?.canScan",
-                            arg=kind, timeout=120000)
+        # Tracking starts walking itself. A second click would pause the route.
+        deadline = time.monotonic() + 120
+        stationary = None
+        while time.monotonic() < deadline:
+            dock = read_nearest()
+            if dock["canScan"]:
+                break
+            travel = p.evaluate("""() => {
+              const {targetId,autoWalk,arrived,blocked,phase,remainingMeters}=window.__game.world.getTravelState();
+              return {targetId,autoWalk,arrived,blocked,phase,remainingMeters};
+            }""")
+            if travel["arrived"]:
+                raise ValueError(f"arrived outside scan range: {dock}")
+            if travel["autoWalk"] or not travel["targetId"]:
+                stationary = None
+            elif stationary is None:
+                stationary = time.monotonic()
+            elif time.monotonic() - stationary >= 1:
+                if travel["targetId"] != "shared-dock:" + dock["dockId"]:
+                    raise ValueError("dock changed while tracking")
+                # Replan from the loaded neighborhood using the selected dock.
+                _mobility(p, kind)
+                _press(p, '[data-mobility-action="track-nearest"]')
+                stationary = None
+            p.wait_for_timeout(150)
+        else:
+            raise TimeoutError(f"not scannable within 120s: {dock}, {travel}")
         rate = _mobility(p, kind)
         dock = read_nearest()
     def read_rental():
@@ -1009,25 +1147,53 @@ def _ride(e, kind):
     p.wait_for_function("() => window.__game.getActiveRental().mounted")
     after = read_rental()
     frame_id = p.evaluate("() => window.__game.world.getState().mobility.frameId")
-    e.finish(dict(after, dockId=frame_id, vehicleKind=normalized.get(after["vehicleType"], after["vehicleType"]),
-                  fee=rate["fee"], billing=rate["billing"]))
+    if not after["rentalId"] or after["balance"] != before["balance"] or frame_id != dock["dockId"]:
+        raise ValueError("rental start inconsistent")
+    # The tariff is collected on return. Retain both observations explicitly.
+    mounted_frame = e.frame()
+    _press(p, "#phone-toggle")
+    _press(p, '[data-phone-app="shared-ride"]')
+    _press(p, '[data-mobility-action="park"]')
+    p.wait_for_function("() => !window.__game.getActiveRental().mounted")
+    p.wait_for_function("() => !window.__game.getActiveRental().active")
+    settled = read_rental()
+    e.finish(dict(mounted=after["mounted"], dockId=frame_id,
+                  vehicleKind=normalized.get(after["vehicleType"], after["vehicleType"]),
+                  mountedObservation=after, mountedFrame=mounted_frame, settlement=settled,
+                  balance=settled["balance"], fee=rate["fee"], billing=rate["billing"]))
 
 
 def _tea(e, funded):
     p = e.page
     if funded:
         _delivery(p)
+        # Return from the hospital to the pickup neighborhood first. Stop
+        # before accepting anything so the second timed run starts on foot.
+        _press(p, "#phone-toggle")
+        _press(p, '[data-phone-app="delivery"]')
+        _press(p, '.delivery-offer-card[data-delivery-route="wuyi-walk-starter"][data-delivery-pickup="far"]')
+        if p.locator("#phone-close-button").is_visible():
+            _press(p, "#phone-close-button")
+        p.wait_for_function("""() => {
+          const s=window.__game.world.getTravelState();
+          return s.targetId==='delivery:wuyi-walk-starter:pickup' &&
+            s.remainingMeters>10 && s.remainingMeters<34 && s.autoWalk;
+        }""",timeout=90000)
+        _press(p, "#cancel-route")
+        _delivery(p, expected_initial=8)
     _walk(p)
     selector = '#street-life-actions [data-street-action="tea-menu"]:visible'
     button = p.locator(selector)
     prompt_id = button.get_attribute("data-target-id") or button.get_attribute("data-value")
     prompt = p.evaluate("() => window.__game.getActiveInteraction()")
-    if not prompt_id or not prompt or prompt["action"] != "tea-menu" or prompt["targetId"] not in (prompt_id, "tea-menu"):
+    if not prompt_id or not prompt or prompt["action"] != "tea-menu" or prompt["targetId"] != prompt_id:
         raise ValueError(f"tea prompt and dispatcher disagree: {prompt_id}, {prompt}")
     _press(p, selector)
     panel = p.locator("#shop-panel [data-tea-anchor]")
     panel_id = panel.get_attribute("data-tea-anchor")
     buy = '#shop-panel [data-economy-action="buy-food"][data-sku="milk-tea"]'
+    # Two 8-yuan jobs fund the 16-yuan oolong.
+    _press(p, '#shop-panel label.v7-chip:has(input[data-food-field="drinkId"][value="oolong-milk"])')
     price = _amount(panel.locator(".v7-receipt-amount").inner_text())
     balance = _read_wallet_balance(p)
     enabled = p.locator(buy).is_enabled()
@@ -1043,35 +1209,68 @@ def _tea(e, funded):
 
 def _camera(e, _):
     p = e.page
-    _plan(p, True)
+    _plan(p)
     p.wait_for_function("() => Boolean(window.__game.world.getTravelState().targetId)")
     scene = p.evaluate("() => window.__game.world.getTravelState().targetId")
-    def read_camera():
-        return p.evaluate(r"""() => {
-      const w=window.__game.world, r=w.getThirdPersonCameraEvidence();
-      if(!r || !Number.isInteger(r.frameSweepHits) || !Number.isInteger(r.finalCornerHits)) return null;
-      return {...r,sceneId:w.getTravelState().targetId,sweepHit:r.frameSweepHits>0,
-        distance:r.solvedDistance,desiredDistance:r.idealDistance,clearCorners:r.finalCornerHits===0?4:null};
-    }""")
+    # Observe the rendered frame, including one-frame sweeps between Python calls.
+    observer = p.evaluate_handle("""scene => {
+      const w=window.__game.world, o={hit:null, clear:null, frames:0, blocked:0, sweeps:0};
+      const until=performance.now()+90000;
+      function read() {
+        const r=w.getThirdPersonCameraEvidence(), id=w.getTravelState().targetId;
+        if(r && id===scene && Number.isInteger(r.frameSweepHits) && Number.isInteger(r.finalCornerHits)){
+          o.frames++; o.last=[r.candidateMeshes,r.solvedDistance,r.idealDistance,w.getState().yaw];
+          if(r.blocked)o.blocked++;
+          if(r.frameSweepHits)o.sweeps++;
+          const frame={...r, sceneId:id, sweepHit:r.frameSweepHits>0, distance:r.solvedDistance,
+            desiredDistance:r.idealDistance, clearCorners:r.finalCornerHits===0?4:null};
+          if(frame.clearCorners===4 && frame.sweepHit && frame.distance>0 && frame.distance<frame.desiredDistance && !o.hit)
+            o.hit=frame;
+          if(o.hit && o.captured && !frame.sweepHit && frame.clearCorners===4 &&
+             frame.distance>o.hit.distance && Math.abs(frame.distance-frame.desiredDistance)<1e-6)o.clear=frame;
+        }
+        if(!o.clear && performance.now()<until)requestAnimationFrame(read);
+      }
+      requestAnimationFrame(read);
+      return o;
+    }""",scene)
     _press(p, "#auto-walk")
-    deadline = time.monotonic()+90
-    while time.monotonic() < deadline:
-        frame = read_camera()
-        if frame and frame["sweepHit"] and frame["clearCorners"] == 4:
-            e.begin(scene, frame)
+    deadline=time.monotonic()+90
+    width,height=p.viewport_size["width"],p.viewport_size["height"]
+    touch=p.context.new_cdp_session(p) if p.evaluate("navigator.maxTouchPoints>0") else None
+    if not touch:
+        p.mouse.move(width//2,height//2)
+        for _ in range(3):
+            p.mouse.wheel(0,220)
+            p.wait_for_timeout(120)
+    def turn():
+        y=round(height*.47)
+        x1,x2=round(width*.19),round(width*.81 if touch else width*.51)
+        if touch:
+            for event,x in (("touchStart",x1),("touchMove",x2),("touchEnd",None)):
+                touch.send("Input.dispatchTouchEvent",dict(type=event,touchPoints=[] if x is None else [dict(x=x,y=y)]))
+        else:
+            p.mouse.move(x1,y)
+            p.mouse.down()
+            p.mouse.move(x2,y)
+            p.mouse.up()
+    while time.monotonic()<deadline:
+        frame=observer.evaluate("o=>o.hit")
+        if frame:
+            e.begin(scene,frame)
+            observer.evaluate("o=>{o.captured=true}")
             break
-        p.wait_for_timeout(16)
+        turn()
+        p.wait_for_timeout(100)
     else:
-        raise TimeoutError("no clear near-plane sweep on hospital approach")
-    if p.evaluate("() => window.__game.world.getTravelState().autoWalk"):
-        _press(p, "#auto-walk")
-    _press(p, "#auto-walk")
-    while time.monotonic() < deadline:
-        frame = read_camera()
-        if frame and not frame["sweepHit"] and abs(frame["distance"]-frame["desiredDistance"]) < 1e-6:
+        raise TimeoutError("no clear near-plane sweep on approach")
+    while time.monotonic()<deadline:
+        frame=observer.evaluate("o=>o.clear")
+        if frame:
             e.finish(frame)
             return
-        p.wait_for_timeout(16)
+        turn()
+        p.wait_for_timeout(1800)
     raise TimeoutError("camera failed to recover")
 
 
@@ -1087,7 +1286,7 @@ def _hospital(e, _):
         _press(p, "#map-sheet-toggle")
     _press(p, work)
     p.locator("#poi-search").fill("R17-no-place-7391")
-    p.locator("#r13-work-orders [data-route-id]").first.wait_for()
+    _wait_for(p.locator("#r13-work-orders [data-route-id]").first)
     def read_map():
         return p.evaluate(r"""() => {
       const ids=(s,k)=>Array.from(document.querySelectorAll(s),el=>el.dataset[k]);
@@ -1131,11 +1330,12 @@ def _dual(context, name):
     expected = core.r17_build(Path(context["dist_dir"]))
     sample, errors = {}, []
     probe, cases = CASES[name]
-    for device in ("desktop", "mobile"):
+    for device in _devices(context):
         mobile = device == "mobile"
         record = sample[device] = dict(actions=[], device=device, emulated=mobile,
                                        target=context["target"], input="touch" if mobile else "mouse")
         for i, case in enumerate(cases):
+            context.setdefault("case_sequence", []).append(dict(device=device, case=case))
             page = None
             try:
                 page = _new_page(context, device) if i else state[device+"_page"]
@@ -1164,6 +1364,12 @@ def _dual(context, name):
                 errors.append(f"{device}: invalid {name} observations")
         except (KeyError, TypeError, ValueError, OSError) as exc:
             errors.append(f"{device}: incomplete evidence: {exc}")
+        if device == "desktop" and "mobile" in _devices(context):
+            # The desktop evidence has been sealed. Do not keep rendering
+            # another city in the background during the mobile measurement.
+            state["desktop_ctx"].close()
+            state["desktop_ctx"] = state["desktop_page"] = None
+            context["active_page"] = state["mobile_page"]
     result = dict(passed=not errors, sample=sample)
     if errors:
         result["error"] = " | ".join(errors)
@@ -1191,3 +1397,108 @@ STAGES = {
     "zero_runtime_errors": legacy.probe_zero_runtime_errors,
     "dist_recheck": lambda c: _build(c, "dist_recheck"),
 }
+
+
+def run_task(task):
+    """Spawn entry point. parent_clock_origin is in monotonic seconds, order is zero based."""
+    task = json.loads(json.dumps(task, allow_nan=False))
+    name, order, device = task["stage"], task["order"], task.get("device")
+    if (type(order) is not int or not 2 <= order < len(STAGES) - 2
+            or list(STAGES)[order] != name or device not in (None, "desktop", "mobile")
+            or (device is not None and name not in CASES)):
+        raise ValueError("invalid worker stage or device")
+    root = Path(task["task_dir"]).resolve(strict=True)
+    dist = Path(task.get("dist_dir", legacy._repo_root({}) / "dist")).resolve(strict=True)
+    if not root.is_dir() or any(root.iterdir()) or root.is_relative_to(dist):
+        raise ValueError("expected private empty task directory outside dist")
+    origin = task["parent_clock_origin"]
+    if not core._text(task["run_id"]) or not core._numbers(origin) or origin > time.monotonic() or not task["base_url"]:
+        raise ValueError("missing parent service or invalid clock")
+    target = task["target"]
+    _url(dict(target=target, base_url=task["base_url"]))
+    digest = task["dist_digest"]
+    actual = core.compute_dist_digest(dist)
+    if not actual["file_count"] or digest not in (actual["combined_sha256"], actual):
+        raise ValueError("worker dist digest mismatch")
+    diag = legacy._load_sibling_module("r18_diagnostics", Path(__file__).resolve().parents[1] / "lib/gate_diagnostics.py")
+    diagnostics = diag.FailureDiagnostics(root, run_id=task["run_id"],
+                                          device=device or ("mobile" if name == "mobile_point_lights" else "desktop"))
+    timings = dict.fromkeys(("queue", "build_page", "operation", "wait", "capture", "close"), 0.0)
+    failures = []
+
+    class ErrorLog(list):
+        def append(self, error):
+            failures.append(time.perf_counter_ns())
+            super().append(error)
+
+    errors, state = ErrorLog(), dict(page_errors=ErrorLog())
+    context = dict(profile="r17", target=target, base_url=task["base_url"], dist_dir=dist,
+                   out_dir=root, only=[name], runtime_errors=errors, active_page=None,
+                   diagnostics=diagnostics, device=device, timings_s=timings, _r16_session=state)
+
+    def capture(stage, reason, **kwargs):
+        failures.append(time.perf_counter_ns())
+        with _timed(context, "capture"):
+            return diagnostics.capture_failure(stage, reason, elapsed_s=time.monotonic()-origin, **kwargs)
+
+    context["capture_failure"] = capture
+    diagnostics.mark_stage_started(name)
+    phase = "before_stage"
+    try:
+        with _timed(context, "build_page"):
+            before_stage(context, name)
+        phase = "probe"
+        with _timed(context, "operation"):
+            result = STAGES[name](context)
+        if result.get("passed") is not True:
+            capture(name, result.get("error") or result.get("reason") or "STAGE_FAILED", page=context["active_page"])
+    except Exception as exc:
+        _record_error(context, name, exc)
+        receipt = capture(name, exc, page=context["active_page"])
+        result = dict(passed=False, phase=phase, error=str(exc), error_category=receipt["error_category"],
+                      capture_path=receipt["path"])
+    finally:
+        count = len(errors)
+        with _timed(context, "close"):
+            for hook, args in ((after_stage, (context, name)), (close_sessions, (context,))):
+                try:
+                    hook(*args)
+                except Exception as exc:
+                    _record_error(context, hook.__name__, exc)
+        diagnostics.mark_stage_finished(name)
+    cleanup_ok = len(errors) == count
+    page_errors = state.get("page_errors", [])
+    passed = result.get("passed") is True and not errors and not page_errors
+    return dict(run_id=task["run_id"], target=target, dist_digest=digest, base_url=task["base_url"],
+                order=order, stage=name, device=device, out_dir=str(root), passed=passed,
+                case_sequence=context.get("case_sequence", []), evidence=result,
+                failure_ns=failures[0] if failures else (None if passed else time.perf_counter_ns()),
+                diagnostics=diagnostics.summary(), page_errors=list(page_errors), runtime_errors=list(errors),
+                cleanup_ok=cleanup_ok, timings_s=timings)
+
+
+def merge_devices(packets):
+    """Reassemble already path-rewritten evidence without changing action clocks."""
+    packets = sorted(packets, key=lambda p: p["device"])
+    if [p["device"] for p in packets] != ["desktop", "mobile"]:
+        raise ValueError("expected both devices exactly once")
+    left, right = packets
+    name = left["stage"]
+    if name not in CASES or any(left[k] != right[k] for k in
+                                ("run_id", "target", "dist_digest", "base_url", "order", "stage")):
+        raise ValueError("mixed device identities")
+    sample, errors = {}, []
+    for packet in packets:
+        device, raw = packet["device"], packet["evidence"]
+        records = raw.get("sample", {})
+        expected = [dict(device=device, case=case) for case in CASES[name][1]]
+        if (packet["passed"] is not True or raw.get("passed") is not True or not packet["cleanup_ok"]
+                or packet["page_errors"] or packet["runtime_errors"] or list(records) != [device]
+                or packet["case_sequence"] != expected):
+            errors.append(raw.get("error") or f"{device}: failed or incomplete task")
+        if device in records:
+            sample[device] = records[device]
+    result = dict(passed=not errors, sample=sample)
+    if errors:
+        result["error"] = " | ".join(errors)
+    return result

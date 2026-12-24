@@ -55,6 +55,11 @@ export function applyStreetActionPriority(buttons = [], {
   }
   if (primaryIndex < 0) {
     primaryIndex = deduped.findIndex((btn) => Boolean(btn.key));
+    // A nearby service radius must not hijack the actual tea stall candidate.
+    if (deduped[primaryIndex]?.action === 'service-shop') {
+      const tea = deduped.findIndex(btn => btn.key && btn.action === 'tea-menu');
+      if (tea >= 0) primaryIndex = tea;
+    }
   }
   if (primaryIndex < 0) {
     const eatIndex = deduped.findIndex((btn) => btn.action === 'night-eat');

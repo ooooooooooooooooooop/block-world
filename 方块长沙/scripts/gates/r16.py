@@ -19,7 +19,6 @@ import functools
 import http.server
 import importlib.util
 import json
-import socket
 import subprocess
 import sys
 import threading
@@ -145,12 +144,6 @@ class _QuietHandler(http.server.SimpleHTTPRequestHandler):
         return
 
 
-def _pick_free_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        s.bind(("127.0.0.1", 0))
-        return int(s.getsockname()[1])
-
-
 class _HighBacklogHTTPServer(http.server.ThreadingHTTPServer):
     request_queue_size = 128
     allow_reuse_address = True
@@ -159,13 +152,17 @@ class _HighBacklogHTTPServer(http.server.ThreadingHTTPServer):
 
 def _ensure_static_server(context: dict[str, Any]) -> str:
     state = context.setdefault("_r16_session", {})
-    url = state.get("base_url")
+    url = state.get("base_url") or context.get("base_url")
     if isinstance(url, str) and url:
+        if not state.get("base_url"):
+            if not _load_core(context)._origin(url, "local"):
+                raise ValueError("unexpected borrowed origin")
+            state["base_url"] = url
         return url
     dist_dir = Path(context["dist_dir"]).resolve()
-    port = _pick_free_port()
     handler = functools.partial(_QuietHandler, directory=str(dist_dir))
-    httpd = _HighBacklogHTTPServer(("127.0.0.1", port), handler)
+    httpd = _HighBacklogHTTPServer(("127.0.0.1", 0), handler)
+    port = httpd.server_address[1]
     thread = threading.Thread(target=httpd.serve_forever, daemon=True, name="r16-static-server")
     thread.start()
     url = f"http://127.0.0.1:{port}/?debug=1"
@@ -175,48 +172,34 @@ def _ensure_static_server(context: dict[str, Any]) -> str:
     return url
 
 
-def _ensure_browser_sessions(context: dict[str, Any]) -> dict[str, Any]:
-    """Lazily launch a single headless Edge D3D11 browser with 1 desktop + 1 mobile page.
-
-    Registers each resource immediately upon creation so partial initialization is always cleaned up.
-    """
+def _ensure_browser_sessions(context: dict[str, Any], devices=("desktop",)) -> dict[str, Any]:
+    """Open only requested pages. R17 supplies its own guarded page factory."""
     state = context.setdefault("_r16_session", {})
-    if state.get("desktop_page") is not None and state.get("mobile_page") is not None:
-        return state
     if state.get("browser_error"):
         raise RuntimeError(str(state["browser_error"]))
-
-    core = _load_core(context)
-    base_url = _ensure_static_server(context)
-    page_errors: list[dict[str, str]] = state.setdefault("page_errors", [])
-
     try:
-        from playwright.sync_api import sync_playwright  # type: ignore
-
-        pw = sync_playwright().start()
-        state["playwright"] = pw
-        browser = core.launch_hardware_edge_d3d11(pw)
-        state["browser"] = browser
-        desktop_ctx = browser.new_context(viewport=DESKTOP_VIEWPORT)
-        state["desktop_ctx"] = desktop_ctx
-        desktop_page = desktop_ctx.new_page()
-        state["desktop_page"] = desktop_page
-        context["active_page"] = desktop_page
-        core.attach_error_listeners(desktop_page, page_errors, "desktop")
-
-        mobile_ctx = browser.new_context(
-            viewport=MOBILE_VIEWPORT,
-            device_scale_factor=2,
-            is_mobile=True,
-            has_touch=True,
-        )
-        state["mobile_ctx"] = mobile_ctx
-        mobile_page = mobile_ctx.new_page()
-        state["mobile_page"] = mobile_page
-        core.attach_error_listeners(mobile_page, page_errors, "mobile")
-
-        state["base_url"] = base_url
-        state["mobile_emulated"] = True
+        if "browser" not in state:
+            from playwright.sync_api import sync_playwright
+            state["base_url"] = _ensure_static_server(context)
+            state["playwright"] = sync_playwright().start()
+            state["browser"] = _load_core(context).launch_hardware_edge_d3d11(state["playwright"])
+        for device in devices:
+            if state.get(device + "_page") is None:
+                if context.get("_page_factory"):
+                    context["_page_factory"](context, device)
+                else:
+                    mobile = device == "mobile"
+                    options = dict(viewport=MOBILE_VIEWPORT, device_scale_factor=2,
+                                   is_mobile=True, has_touch=True) if mobile else dict(viewport=DESKTOP_VIEWPORT)
+                    ctx = state["browser"].new_context(**options)
+                    state[device + "_ctx"] = ctx
+                    page = ctx.new_page()
+                    state[device + "_page"] = page
+                    _load_core(context).attach_error_listeners(page, state.setdefault("page_errors", []), device)
+                    if mobile:
+                        state["mobile_emulated"] = True
+        if devices:
+            context["active_page"] = state[devices[0] + "_page"]
         return state
     except Exception as exc:
         state["browser_error"] = str(exc)
@@ -226,7 +209,7 @@ def _ensure_browser_sessions(context: dict[str, Any]) -> dict[str, Any]:
 
 def _open_isolated_context(context: dict[str, Any], stage_name: str) -> dict[str, Any]:
     """Create a fresh temporary BrowserContext for an isolated stage, sharing the same browser & error bucket."""
-    state = _ensure_browser_sessions(context)
+    state = _ensure_browser_sessions(context, ())
     core = _load_core(context)
     page_errors: list[dict[str, str]] = state.setdefault("page_errors", [])
     iso_ctx = state["browser"].new_context(viewport=DESKTOP_VIEWPORT)
@@ -258,11 +241,11 @@ def _close_isolated_context(context: dict[str, Any], stage_name: str) -> None:
 
 def _stage_page(context: dict[str, Any], stage_name: str) -> tuple[dict[str, Any], Any]:
     """Return (session_state, page) for the given stage, preferring its isolated page if active."""
-    state = _ensure_browser_sessions(context)
+    state = context.setdefault("_r16_session", {})
     if stage_name in ISOLATED_STAGES and state.get("isolated_page") is not None:
         page = state["isolated_page"]
     else:
-        page = state["desktop_page"]
+        page = _ensure_browser_sessions(context)["desktop_page"]
     context["active_page"] = page
     return state, page
 
@@ -597,7 +580,7 @@ def probe_gpu_d3d11(context: dict[str, Any]) -> dict[str, Any]:
 
 def _probe_point_lights(context: dict[str, Any], stage_key: str, page_key: str) -> dict[str, Any]:
     try:
-        state = _ensure_browser_sessions(context)
+        state = _ensure_browser_sessions(context, (page_key.removesuffix("_page"),))
         page = state[page_key]
         if not _ensure_game_ready(page, state["base_url"]):
             return {
@@ -1608,7 +1591,7 @@ def probe_food_order(context: dict[str, Any]) -> dict[str, Any]:
 def probe_map_layout(context: dict[str, Any]) -> dict[str, Any]:
     """Desktop 1280x720: click POI in #map-panel, verify .poi-detail-actions button in viewport. Mobile 390x844: legend vs zoom '+' zero overlap."""
     try:
-        state = _ensure_browser_sessions(context)
+        state = _ensure_browser_sessions(context, ("desktop", "mobile"))
         dpage = state["desktop_page"]
         mpage = state["mobile_page"]
         if not _ensure_game_ready(dpage, state["base_url"]):

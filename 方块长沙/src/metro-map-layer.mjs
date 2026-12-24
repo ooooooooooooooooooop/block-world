@@ -1,3 +1,5 @@
+import {canvasFont} from './typography.mjs';
+
 const overlaps=(a,b)=>a.x<b.x+b.width&&b.x<a.x+a.width&&a.y<b.y+b.height&&b.y<a.y+a.height;
 const overlapsWithGap=(a,b,gap=0)=>a.x<b.x+b.width+gap&&b.x<a.x+a.width+gap&&a.y<b.y+b.height+gap&&b.y<a.y+a.height+gap;
 
@@ -111,6 +113,33 @@ function measureMetroBadgeWidth(label, isCluster, measureText = null) {
   const asciiCount = Math.max(0, text.length - cjkCount - spaceCount);
   const estimated = Math.ceil(cjkCount * 11 + asciiCount * 7 + spaceCount * 4 + 12);
   return Math.max(isCluster ? 56 : 24, estimated);
+}
+
+let badgeContext;
+function metroTextMeasure() {
+  if (!globalThis.document?.createElement) return null;
+  badgeContext ??= document.createElement('canvas').getContext?.('2d');
+  if (!badgeContext?.measureText) return null;
+  badgeContext.font = canvasFont(10, 700);
+  return text => badgeContext.measureText(text).width;
+}
+
+// Resolve ties only after all merges. Reuse the exact drawing and picking bounds.
+function distinguishClusters(markers, exits, measureText) {
+  const clusters = markers.filter(m => m.exitIds.length > 1);
+  const conflicts = clusters.filter(m => clusters.some(other =>
+    other !== m && other.label === m.label && other.exitIds.length === m.exitIds.length));
+  if (!conflicts.length) return;
+  const measure = measureText ?? metroTextMeasure();
+  for (const marker of conflicts) {
+    const ids = marker.exitIds.map(String);
+    if (ids.some(id => !/^[1-9]\d*[A-Za-z]?$/.test(id)) || new Set(ids).size !== ids.length) continue;
+    const members = exits.filter(exit => ids.includes(String(exit.id)));
+    const station = members[0]?.stationName?.trim();
+    if (!station || members.length !== ids.length || members.some(exit => exit.stationName?.trim() !== station)) continue;
+    const label = ids.sort((a,b) => a.localeCompare(b, 'en', {numeric:true})).map(id => 'M' + id).join('·');
+    if (measureMetroBadgeWidth(label, true, measure) <= marker.rect.width) marker.label = label;
+  }
 }
 
 function groupAnchor(group) {
@@ -255,6 +284,7 @@ export function layoutMetroMarkers(exits,{project,width,height,protectedRects=[]
       }
     }
   }
+  if (typeof formatClusterLabel !== 'function') distinguishClusters(bestMarkers, exits, measureText);
   return bestMarkers;
 }
 

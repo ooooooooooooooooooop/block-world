@@ -10,12 +10,19 @@ import {
 } from '../src/mobility-sheet-ui.mjs';
 import { quoteTaxiFare } from '../src/taxi-service.mjs';
 
+function sharedRideActions(sheet) {
+  const buttons = sheet.queryAll(n => n.tagName === 'BUTTON');
+  assert.deepEqual(buttons.slice(0, 2).map(b => b.dataset.mobilitySelect), ['bike', 'ebike']);
+  return buttons.slice(2);
+}
+
 function createMockDocument() {
   function makeNode(tag) {
     let innerHtmlWriteCount = 0;
     const node = {
       tagName: tag.toUpperCase(),
       className: '',
+      classList: { add: (...names) => { node.className += ' ' + names.join(' '); } },
       children: [],
       attributes: new Map(),
       dataset: {},
@@ -89,7 +96,7 @@ test('buildSharedRideSheet: empty candidate disables primary button with in-worl
     t: s => s,
   });
 
-  const buttons = root.queryAll(n => n.tagName === 'BUTTON');
+  const buttons = sharedRideActions(root);
   assert.equal(buttons.length, 1);
   assert.equal(buttons[0].disabled, true);
   assert.equal(buttons[0].textContent, '走近停放点或已停放的车辆再扫码。');
@@ -121,7 +128,7 @@ test('buildSharedRideSheet: nearShop controls dealership pickup button and callb
     onDealerPickup: () => { pickedUp += 1; },
   });
 
-  const buttons = withDealer.queryAll(n => n.tagName === 'BUTTON');
+  const buttons = sharedRideActions(withDealer);
   assert.equal(buttons.length, 2);
   assert.equal(buttons[0].disabled, false);
   assert.equal(buttons[0].textContent, '扫码骑走');
@@ -137,7 +144,7 @@ test('buildSharedRideSheet: nearShop controls dealership pickup button and callb
     selected: 'scooter',
     t: s => s,
   });
-  assert.equal(withoutDealer.queryAll(n => n.tagName === 'BUTTON').length, 1);
+  assert.equal(sharedRideActions(withoutDealer).length, 1);
 
   const bikeSelected = buildSharedRideSheet(doc, {
     candidate,
@@ -145,7 +152,7 @@ test('buildSharedRideSheet: nearShop controls dealership pickup button and callb
     selected: 'bike',
     t: s => s,
   });
-  assert.equal(bikeSelected.queryAll(n => n.tagName === 'BUTTON').length, 1);
+  assert.equal(sharedRideActions(bikeSelected).length, 1);
 });
 
 test('buildTaxiSheet: renders quote billing, disables request when active, and toggles cancel', () => {
@@ -262,7 +269,7 @@ test('shared-ride sheet shows nearestVehicle when no vehicle is in range and tri
 
 test('getNearestVehicle delegates to findNearestSharedDock and excludes mobility.parked', () => {
   const worldSrc = readFileSync('src/world.mjs', 'utf8');
-  const start = worldSrc.indexOf('function getNearestVehicle(maxRadius=250)');
+  const start = worldSrc.indexOf('function getNearestVehicle(maxRadius=250,vehicleKind=null)');
   const end = worldSrc.indexOf('function streetCandidate()', start);
   assert.ok(start >= 0 && end > start, 'getNearestVehicle must exist in world.mjs');
   const fnBlock = worldSrc.slice(start, end);
@@ -291,7 +298,7 @@ test('buildSharedRideSheet distinguishes unloaded, empty, out-of-range with rate
     t: s => s,
   });
   assert.equal(zeroBalance.dataset.mode, 'insufficient-balance');
-  const zeroBtn = zeroBalance.queryAll(n => n.tagName === 'BUTTON')[0];
+  const zeroBtn = sharedRideActions(zeroBalance)[0];
   assert.equal(zeroBtn.disabled, true);
 
   const appSrc = readFileSync('src/app.mjs', 'utf8');
@@ -321,7 +328,7 @@ test('buildSharedRideSheet distinguishes unloaded, empty, out-of-range with rate
   const empty = buildSharedRideSheet(doc, { candidate: null, loaded: true, onRefresh: () => {}, t: s => s });
   assert.equal(empty.dataset.mode, 'empty');
   assert.equal(empty.queryAll(n => n.className.includes('v7-mobility-pill'))[0].dataset.status, 'empty');
-  assert.match(empty.queryAll(n => n.className.includes('v7-mobility-hint'))[0].textContent, /250 米/);
+  assert.equal(empty.queryAll(n => n.className.includes('v7-mobility-hint'))[0].textContent, '当前未找到所选车型的可用停放点，可切换车型或刷新。');
 
   const outOfRange = buildSharedRideSheet(doc, {
     candidate: { nearestVehicle: { label: '共享电单车', direction: '东北', distance: 38, vehicleKind: 'scooter', shared: true } },

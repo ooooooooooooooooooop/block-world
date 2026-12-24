@@ -53,7 +53,7 @@ function createFakeDoc() {
   };
 }
 
-test('R15 WP-D: single [E] badge prefers counter service on overlap and exit when no station', () => {
+test('R15 WP-D: single [E] badge prefers counter service on overlap and skips distant exits', () => {
   const venue = { id: 'hospital-1', name: '口腔医院', kind: 'civic', portalId: 'p-hosp' };
   const overlap = streetPlayControls({
     venue: { venue, inside: true, station: { id: 'concierge' }, atExit: true, allowIndependentExit: true },
@@ -66,8 +66,8 @@ test('R15 WP-D: single [E] badge prefers counter service on overlap and exit whe
   const far = streetPlayControls({
     venue: { venue, inside: true, station: null, atExit: false, allowIndependentExit: true },
   });
-  assert.equal(far.buttons.filter(b => b.key === true).length, 1);
-  assert.equal(far.buttons.find(b => b.action === 'venue-exit')?.key, true);
+  assert.equal(far.buttons.filter(b => b.key === true).length, 0);
+  assert.equal(far.buttons.find(b => b.action === 'venue-exit')?.key, false);
 });
 
 test('R15 WP-D: wuyi-tea candidate emits tea-menu action with wuyi-tea value', () => {
