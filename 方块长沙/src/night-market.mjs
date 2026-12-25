@@ -10,6 +10,20 @@ export const NIGHT_MARKET_STALL = Object.freeze({
   sourceEdge: Object.freeze({ ...sourceEdge, nodeIds: Object.freeze([...sourceEdge.nodeIds]) }),
 });
 
+// A service may share a menu, never the coordinates or pickup rights.
+export function getNightMarketStall(id = anchorId) {
+  if (id === anchorId) return NIGHT_MARKET_STALL;
+  const spot = streetLife.spots.find(entry => entry.id === id);
+  if (!spot || spot.kind !== 'tofu' || spot.interactionKind !== 'food-stinky-tofu') return null;
+  return Object.freeze({ id, ...foodCounter(id, spot.label || spot.district) });
+}
+
+function selectedId(input, fallback = anchorId) {
+  const { stallId, spotId } = input;
+  if (stallId !== undefined && spotId !== undefined && stallId !== spotId) return null;
+  return stallId !== undefined ? stallId : spotId !== undefined ? spotId : fallback;
+}
+
 const noOptions = menuOptions([]);
 // Wave 2-C brief prices, in whole yuan at one Changsha coin per yuan.
 export const NIGHT_MARKET_MENU = Object.freeze({
@@ -148,7 +162,7 @@ export function nightMarketRushReward(baseAmount, waveId, key = '') {
   return Object.freeze({ rewardYuan: cents / 100, rate: cents / baseCents });
 }
 
-function resolveMenuItem(itemId, { portionId, spiceId, flavorId, extras = [] } = {}) {
+function resolveMenuItem(itemId, { portionId, spiceId, flavorId, extras = [] }, stall) {
   if (typeof itemId !== 'string' || !Object.hasOwn(NIGHT_MARKET_MENU, itemId)) return null;
   const item = NIGHT_MARKET_MENU[itemId];
   const portion = menuSelection(item.portions, [portionId ?? Object.keys(item.portions)[0]])?.[0];
@@ -160,14 +174,14 @@ function resolveMenuItem(itemId, { portionId, spiceId, flavorId, extras = [] } =
   return {
     item, portion, spice: spices[0] ?? null, flavor: flavors[0] ?? null, extras: toppings,
     selections, unitPrice: selections.reduce((sum, choice) => sum + choice.price, 0),
-    mealLabel: menuLabel(`${NIGHT_MARKET_STALL.name}·${item.name}`, selections.map(choice => choice.name), []),
+    mealLabel: menuLabel(`${stall.name}·${item.name}`, selections.map(choice => choice.name), []),
   };
 }
 
 const selectionKey = (itemId, selections) => `${itemId}:${selections.map(choice => choice.id).join(',')}`;
 
 export function isNearNightMarketStall(playerPos, stallId = NIGHT_MARKET_STALL.id) {
-  return stallId === NIGHT_MARKET_STALL.id && isNearFoodCounter(playerPos, NIGHT_MARKET_STALL);
+  return isNearFoodCounter(playerPos, getNightMarketStall(stallId));
 }
 
 export function quoteNightMarketOrder(options = {}) {
@@ -178,9 +192,11 @@ export function quoteNightMarketOrder(options = {}) {
   if (typeof itemId !== 'string' || !Object.hasOwn(NIGHT_MARKET_MENU, itemId) ||
       typeof hour !== 'number' || !Number.isFinite(hour) || hour < 0 || hour >= 24) return fail('INVALID_FOOD_ORDER');
 
-  const resolved = resolveMenuItem(itemId, { portionId, spiceId, flavorId, extras });
+  const stall = getNightMarketStall(selectedId(options));
+  if (!stall) return fail('UNKNOWN_NIGHT_MARKET_STALL');
+  const resolved = resolveMenuItem(itemId, { portionId, spiceId, flavorId, extras }, stall);
   if (!resolved) return fail('INVALID_FOOD_ORDER');
-  if (!isNearNightMarketStall(playerPos)) return fail('OUT_OF_SHOP_RANGE');
+  if (!isNearFoodCounter(playerPos, stall)) return fail('OUT_OF_SHOP_RANGE');
 
   const { item, portion, spice, flavor, extras: toppings, selections, unitPrice, mealLabel } = resolved;
   const wave = getNightMarketRushWave({ hour, weather, rain });
@@ -189,7 +205,7 @@ export function quoteNightMarketOrder(options = {}) {
     ...nightMarketRushReward(unitPrice, wave.waveId, selectionKey(itemId, selections)),
   }) : null;
   const quote = Object.freeze({
-    ok: true, code: 'OK', kind: 'night-market', stallId: NIGHT_MARKET_STALL.id, itemId,
+    ok: true, code: 'OK', kind: 'night-market', stallId: stall.id, itemId,
     portion, spice, flavor, extras: Object.freeze(toppings),
     quantity: 1, unitPrice, amount: unitPrice, priceYuan: unitPrice, mealLabel,
     shellCount: itemId === 'spicy-crayfish' ? shellCounts[portion.id] : 0,
@@ -210,22 +226,25 @@ export function quoteNightMarketCombo(options = {}) {
   if (!Array.isArray(items) || items.length < NIGHT_MARKET_RUSH.minComboItems ||
       items.length > NIGHT_MARKET_RUSH.maxComboItems) return fail('INVALID_FOOD_ORDER');
   const seen = new Set();
+  const stall = getNightMarketStall(selectedId(options));
+  if (!stall) return fail('UNKNOWN_NIGHT_MARKET_STALL');
   const lines = [];
   for (const entry of items) {
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return fail('INVALID_FOOD_ORDER');
     const { itemId, portionId, spiceId, flavorId, extras } = entry;
     if (typeof itemId !== 'string' || seen.has(itemId)) return fail('INVALID_FOOD_ORDER');
-    const resolved = resolveMenuItem(itemId, { portionId, spiceId, flavorId, extras });
+    if (selectedId(entry, stall.id) !== stall.id) return fail('NIGHT_MARKET_STALL_MISMATCH');
+    const resolved = resolveMenuItem(itemId, { portionId, spiceId, flavorId, extras }, stall);
     if (!resolved) return fail('INVALID_FOOD_ORDER');
     seen.add(itemId);
     lines.push({ itemId, ...resolved });
   }
-  if (!isNearNightMarketStall(playerPos)) return fail('OUT_OF_SHOP_RANGE');
+  if (!isNearFoodCounter(playerPos, stall)) return fail('OUT_OF_SHOP_RANGE');
 
   const itemQuotes = Object.freeze(lines.map(line => Object.freeze({
     itemId: line.itemId, portion: line.portion, spice: line.spice, flavor: line.flavor,
     extras: Object.freeze([...line.extras]), unitPrice: line.unitPrice, priceYuan: line.unitPrice,
-    mealLabel: line.mealLabel,
+    mealLabel: line.mealLabel, stallId: stall.id, amount: line.unitPrice,
     shellCount: line.itemId === 'spicy-crayfish' ? shellCounts[line.portion.id] : 0,
   })));
   const baseAmount = lines.reduce((sum, line) => sum + line.unitPrice, 0);
@@ -237,9 +256,9 @@ export function quoteNightMarketCombo(options = {}) {
     ...nightMarketRushReward(baseAmount, wave.waveId, key),
   }) : null;
   const count = lines.length;
-  const mealLabel = `${NIGHT_MARKET_STALL.name}·爆单组合（${lines.map(line => line.mealLabel).join(' + ')}）`;
+  const mealLabel = `${stall.name}·爆单组合（${lines.map(line => line.mealLabel).join(' + ')}）`;
   const quote = Object.freeze({
-    ok: true, code: 'OK', kind: 'night-market-combo', stallId: NIGHT_MARKET_STALL.id,
+    ok: true, code: 'OK', kind: 'night-market-combo', stallId: stall.id,
     items: itemQuotes, itemIds: Object.freeze(lines.map(line => line.itemId)),
     quantity: count, unitPrice: baseAmount, baseAmount, amount: baseAmount, priceYuan: baseAmount,
     mealLabel, shellCount, ambiance: hour >= 18 || hour < 2 ? 'peak-night' : 'daytime',
@@ -253,7 +272,7 @@ export function quoteNightMarketCombo(options = {}) {
 
 export function createNightMarketPickupTicket(order, operationId) {
   if (!quotes.has(order) || !validId(operationId)) return fail('INVALID_FOOD_ORDER');
-  return Object.freeze({ id: `night-market:${operationId}`, operationId, status: 'pending', order });
+  return Object.freeze({ id: `night-market:${operationId}`, operationId, status: 'pending', steam: 0, order });
 }
 
 export function buildNightMarketFoodSpec(orderOrTicket, options = {}) {
@@ -263,6 +282,9 @@ export function buildNightMarketFoodSpec(orderOrTicket, options = {}) {
   const isTicket = isPlainObject(orderOrTicket.order) && typeof orderOrTicket.operationId === 'string';
   const sourceOrder = isTicket ? orderOrTicket.order : orderOrTicket;
   if (!isPlainObject(sourceOrder)) return fail('INVALID_FOOD_ORDER');
+  const stall = getNightMarketStall(selectedId(sourceOrder));
+  if (!stall) return fail('UNKNOWN_NIGHT_MARKET_STALL');
+  if (selectedId(options ?? {}, stall.id) !== stall.id) return fail('NIGHT_MARKET_STALL_MISMATCH');
 
   let targetOrder = sourceOrder;
   if (sourceOrder.kind === 'night-market-combo') {
@@ -273,6 +295,9 @@ export function buildNightMarketFoodSpec(orderOrTicket, options = {}) {
     targetOrder = sourceOrder.items[idx];
   }
 
+  if (!isPlainObject(targetOrder) || selectedId(targetOrder, stall.id) !== stall.id) {
+    return fail('INVALID_FOOD_ORDER');
+  }
   const itemId = targetOrder.itemId;
   if (typeof itemId !== 'string' || !Object.hasOwn(NIGHT_MARKET_FOOD_KINDS, itemId)) {
     return fail('INVALID_FOOD_ORDER');
@@ -283,7 +308,7 @@ export function buildNightMarketFoodSpec(orderOrTicket, options = {}) {
   const rawExtras = Array.isArray(targetOrder.extras)
     ? targetOrder.extras.map(extra => (typeof extra === 'string' ? extra : extra?.id))
     : [];
-  const resolved = resolveMenuItem(itemId, { portionId, spiceId, flavorId, extras: rawExtras });
+  const resolved = resolveMenuItem(itemId, { portionId, spiceId, flavorId, extras: rawExtras }, stall);
   if (!resolved) return fail('INVALID_FOOD_ORDER');
 
   const expectedAmount = resolved.unitPrice;
@@ -314,8 +339,8 @@ export function buildNightMarketFoodSpec(orderOrTicket, options = {}) {
     id: itemId,
     itemId,
     itemName: resolved.item.name,
-    stallId: NIGHT_MARKET_STALL.id,
-    stallName: NIGHT_MARKET_STALL.name,
+    stallId: stall.id,
+    stallName: stall.name,
     portionId: resolved.portion.id,
     portionName: resolved.portion.name,
     spiceId: resolved.spice?.id ?? null,
@@ -344,7 +369,15 @@ export function recordNightMarketPickup(state, order, operationId) {
   if (!isPlainObject(state) || !validId(operationId)) return fail('INVALID_FOOD_ORDER');
   const id = `night-market:${operationId}`;
   const existing = state.nightMarketTickets?.[id];
-  if (existing) return { ok: true, code: 'OK', replayed: true, ticket: existing, snapshot: state };
+  if (existing) {
+    if (!isPlainObject(existing.order) || !getNightMarketStall(selectedId(existing.order))) {
+      return fail('UNKNOWN_NIGHT_MARKET_STALL');
+    }
+    if (order !== undefined && (!quotes.has(order) || order.stallId !== selectedId(existing.order))) {
+      return fail('NIGHT_MARKET_STALL_MISMATCH');
+    }
+    return { ok: true, code: 'OK', replayed: true, ticket: existing, snapshot: state };
+  }
 
   const ticket = createNightMarketPickupTicket(order, operationId);
   return ticket.ok === false ? ticket : saveTicket(state, ticket);
@@ -366,13 +399,21 @@ export function advanceNightMarketPickup(state, options = {}) {
   if (!ticket) return fail('NIGHT_MARKET_TICKET_NOT_FOUND');
 
   const { status, order } = ticket;
+  if (!isPlainObject(order) || ticket.operationId !== operationId || ticket.id !== `night-market:${operationId}`) {
+    return fail('INVALID_FOOD_ORDER');
+  }
+  const stall = getNightMarketStall(selectedId(order));
+  if (!stall) return fail('UNKNOWN_NIGHT_MARKET_STALL');
+  if (selectedId(options, action === 'pickup' ? anchorId : stall.id) !== stall.id) {
+    return fail('NIGHT_MARKET_STALL_MISMATCH');
+  }
   if (status === 'eaten' || (status === 'picked_up' && action === 'pickup')) {
     return { ok: true, code: 'OK', replayed: true, ticket, snapshot: state };
   }
   if (status === 'pending' && action === 'pickup') {
-    if (!isNearNightMarketStall(playerPos, order.stallId)) return fail('OUT_OF_SHOP_RANGE');
+    if (!isNearFoodCounter(playerPos, stall)) return fail('OUT_OF_SHOP_RANGE');
     if (state.preparedFood != null || state.nightMarketHeldTicketId != null) return fail('HANDS_FULL');
-    return saveTicket({ ...state, nightMarketHeldTicketId: ticket.id }, { ...ticket, status: 'picked_up' });
+    return saveTicket({ ...state, nightMarketHeldTicketId: ticket.id }, { ...ticket, status: 'picked_up', steam: 1 });
   }
   if (status !== 'picked_up' || state.nightMarketHeldTicketId !== ticket.id) return fail('NIGHT_MARKET_NOT_HELD');
   let nextState = { ...state, nightMarketHeldTicketId: null };
@@ -386,7 +427,7 @@ export function advanceNightMarketPickup(state, options = {}) {
     });
     nextState = { ...nextState, nightMarketRushRewards: { ...nextState.nightMarketRushRewards, [ticket.id]: granted } };
   }
-  const result = saveTicket(nextState, { ...ticket, status: 'eaten' });
+  const result = saveTicket(nextState, { ...ticket, status: 'eaten', steam: 0 });
   const effect = { moodNote: order.moodNote, warmthBoost: order.warmthBoost, durationSec: order.durationSec };
   if (granted) effect.rushReward = granted;
   return { ...result, effect };

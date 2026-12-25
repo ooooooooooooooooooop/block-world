@@ -220,7 +220,7 @@ export function createEconomyCoreWallet(initialState = createEconomyState()) {
         snapshot: state,
       };
     },
-    advanceNightMarket({ operationId, action, playerPosition, handsFull }) {
+    advanceNightMarket({ operationId, action, playerPosition, handsFull, stallId, spotId, anchorId }) {
       const prevState = state;
       const ticketId = `night-market:${operationId}`;
       const hadTicketBefore = Boolean(Object.hasOwn(prevState.nightMarketTickets ?? {}, ticketId));
@@ -233,6 +233,9 @@ export function createEconomyCoreWallet(initialState = createEconomyState()) {
         action,
         playerPosition: () => resolvePosition(undefined, playerPosition),
         handsFull,
+        ...(stallId !== undefined ? { stallId } : {}),
+        ...(spotId !== undefined ? { spotId } : {}),
+        ...(anchorId !== undefined ? { anchorId } : {}),
       });
       if (!res.ok) {
         return { ok: false, code: res.code, replayed: false, snapshot: prevState, ticket: null, effects: [] };
@@ -803,7 +806,15 @@ export function createFoodPurchaseHandoff({ foodPlay, wallet, isHandsFull = null
     }
 
     const pos = resolvePosition(playerPos, playerPosition);
-    const quote = quoteNightMarketOrder({ ...order, hour, weather, rain, playerPos: pos });
+    const resolvedOrderStallId = order.stallId !== undefined ? order.stallId : order.anchorId;
+    const quote = quoteNightMarketOrder({
+      ...order,
+      ...(resolvedOrderStallId !== undefined ? { stallId: resolvedOrderStallId } : {}),
+      hour,
+      weather,
+      rain,
+      playerPos: pos,
+    });
     if (!quote.ok) {
       return failResult(quote.code, { operationId, kind: 'night-market' });
     }
@@ -815,6 +826,7 @@ export function createFoodPurchaseHandoff({ foodPlay, wallet, isHandsFull = null
     const fingerprint = canonicalFingerprint({
       kind: 'night-market',
       immediatePickup: Boolean(immediatePickup),
+      stallId: spec.stallId,
       itemId: spec.itemId,
       portionId: spec.portionId,
       spiceId: spec.spiceId,
@@ -834,7 +846,13 @@ export function createFoodPurchaseHandoff({ foodPlay, wallet, isHandsFull = null
       }
 
       const balanceBefore = readBalanceSafe(wallet);
-      const debitOrder = { ...order, hour, weather, rain };
+      const debitOrder = {
+        ...order,
+        ...(resolvedOrderStallId !== undefined ? { stallId: resolvedOrderStallId } : {}),
+        hour,
+        weather,
+        rain,
+      };
       const debitResult = await runDebit({
         operationId,
         kind: 'night-market',
@@ -948,6 +966,8 @@ export function createFoodPurchaseHandoff({ foodPlay, wallet, isHandsFull = null
         const adv = await wallet.advanceNightMarket({
           operationId,
           action: 'pickup',
+          stallId: spec.stallId,
+          anchorId: spec.stallId,
           playerPosition: () => resolvePosition(playerPos, playerPosition),
           handsFull: () => onHandsFull !== 'replace' && checkHandsOccupied(),
         });
@@ -1061,6 +1081,9 @@ export function createFoodPurchaseHandoff({ foodPlay, wallet, isHandsFull = null
     operationId,
     playerPos,
     playerPosition,
+    stallId,
+    spotId,
+    anchorId,
     cancelled = false,
     signal = null,
     onHandsFull = 'reject',
@@ -1181,9 +1204,13 @@ export function createFoodPurchaseHandoff({ foodPlay, wallet, isHandsFull = null
         return failResult(spec.code, { operationId, kind: 'night-market', ticket: existingTicket });
       }
 
+      const resolvedStallId = stallId !== undefined ? stallId : anchorId;
       const adv = await wallet.advanceNightMarket({
         operationId,
         action: 'pickup',
+        ...(resolvedStallId !== undefined ? { stallId: resolvedStallId } : {}),
+        ...(spotId !== undefined ? { spotId } : {}),
+        ...(anchorId !== undefined ? { anchorId } : {}),
         playerPosition: () => resolvePosition(playerPos, playerPosition),
         handsFull: () => onHandsFull !== 'replace' && checkHandsOccupied(),
       });

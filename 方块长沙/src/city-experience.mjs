@@ -1,6 +1,7 @@
 import { WUYI } from './wuyi-data.mjs';
 import {TAIPING_NORTH_GATE_CENTRE} from './scenic-compounds-loader.mjs';
 import {poiObjectId,connectionEntranceAnchors} from './place-bindings.mjs';
+import {dockVehicleKind,dockSearchAliases,dockSearchVehicleKind} from './shared-dock-locator.mjs';
 export const playerDistrict = name => !name || /待核/.test(name) ? '其他地点' : name;
 export const hasMapPosition = place => Number.isFinite(place?.world?.x) && Number.isFinite(place?.world?.z);
 export function canQuickTravel(place, destination) {
@@ -158,13 +159,14 @@ const STREET_SPOT_META={
     capabilities:['snack'],
     serviceNote:'街头风味小吃摊。',
   },
-  'scooter-dock':{
-    mapCategory:'transit',
-    category:'共享出行',
-    aliases:['共享电单车','共享单车','扫码骑车','停放点','scooter','bike dock'],
-    capabilities:['shared-ride'],
-    serviceNote:'共享出行停放点，3 米内扫码按时计费。',
-  },
+};
+
+const DOCK_META={
+  mapCategory:'transit',
+  category:'共享出行',
+  aliases:['扫码骑车','停放点'],
+  capabilities:['shared-ride'],
+  serviceNote:'共享出行停放点，3 米内扫码按时计费。',
 };
 
 export function streetLifePlacesForMap(streetLifeCatalog,{fishMarketSpotId='dufu-fishing'}={}){
@@ -172,12 +174,14 @@ export function streetLifePlacesForMap(streetLifeCatalog,{fishMarketSpotId='dufu
   const places=[];
   for(const spot of spots){
     if(!spot||!spot.id||!Number.isFinite(spot.x)||!Number.isFinite(spot.z))continue;
+    const vehicleKind=dockVehicleKind(spot.kind)??dockVehicleKind(spot.interactionKind);
     const key=spot.interactionKind==='river-fishing'?'river-fishing':spot.kind;
-    const meta=STREET_SPOT_META[key];
+    const meta=vehicleKind?DOCK_META:STREET_SPOT_META[key];
     if(!meta)continue;
     const isFishMarket=spot.id===fishMarketSpotId;
     const aliases=[
       ...meta.aliases,
+      ...(vehicleKind?dockSearchAliases(vehicleKind):[]),
       ...(spot.district?[spot.district]:[]),
       ...(isFishMarket?['鱼竿','饵料','鱼饵','渔具','收购','鱼获收购','收鱼','卖鱼','杜甫江阁钓鱼','rod','bait','tackle','fish market','sell fish']:[]),
     ];
@@ -189,6 +193,7 @@ export function streetLifePlacesForMap(streetLifeCatalog,{fishMarketSpotId='dufu
       id:`street:${spot.id}`,
       streetAnchorId:spot.id,
       streetAnchor:true,
+      ...(vehicleKind?{vehicleKind}:{}),
       sourceKind:'street-life',
       name,
       category:isFishMarket?'垂钓 · 钓具与鱼获收购':meta.category,
@@ -223,8 +228,13 @@ export function summarizeMapPlaces(records=[]){
 
 export function filterPlacesForVisit(records,query='',district='',origin=null,localizedAliases=()=>[]) {
   const text=query.trim().toLowerCase();
-  return orderPlacesForVisit(productionPlaces(records).filter(p=>(!district||p.district===district||p.districts?.includes(district))&&
-    (!text||[p.name,p.category,p.serviceNote,p.district,...(p.aliases??[]),...localizedAliases(p)].filter(Boolean).some(name=>String(name).toLowerCase().includes(text)))),text,origin);
+  const target=dockSearchVehicleKind(text);
+  return orderPlacesForVisit(productionPlaces(records).filter(p=>{
+    if(district&&p.district!==district&&!p.districts?.includes(district))return false;
+    // “单车” and “bike” are also substrings of the electric model's names.
+    if(target&&p.vehicleKind&&p.serviceCapabilities?.includes('shared-ride'))return p.vehicleKind===target;
+    return !text||[p.name,p.category,p.serviceNote,p.district,...(p.aliases??[]),...localizedAliases(p)].filter(Boolean).some(name=>String(name).toLowerCase().includes(text));
+  }),text,origin);
 }
 
 export function placeComponents(place,records) {

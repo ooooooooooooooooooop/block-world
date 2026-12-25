@@ -80,7 +80,7 @@ function createHudDoc() {
 
 function createSheetDoc() {
   function makeNode(tag) {
-    return {
+    const node = {
       tagName: tag.toUpperCase(),
       className: '',
       children: [],
@@ -104,6 +104,21 @@ function createSheetDoc() {
         return out;
       },
     };
+    const tokens = () => new Set(String(node.className || '').split(/\s+/).filter(Boolean));
+    const save = set => { node.className = [...set].join(' '); };
+    node.classList = {
+      add(...cls) { const s = tokens(); for (const c of cls) if (c) s.add(c); save(s); },
+      remove(...cls) { const s = tokens(); for (const c of cls) s.delete(c); save(s); },
+      contains(c) { return tokens().has(c); },
+      toggle(c, force) {
+        const s = tokens();
+        const next = force === undefined ? !s.has(c) : Boolean(force);
+        if (next) s.add(c); else s.delete(c);
+        save(s);
+        return next;
+      },
+    };
+    return node;
   }
   return {
     createElement: tag => makeNode(tag),
@@ -411,7 +426,7 @@ test('WP-F: taxi sheet never promises 可呼叫 on unknown quote or insufficient
   assert.equal(zeroPill.dataset.status, 'insufficient-balance');
   assert.equal(zeroPill.textContent, '余额不足');
   assert.equal(zeroBtn.textContent, '余额不足');
-  assert.equal((zeroAllText.match(/差 ¥8/g) ?? []).length, 1, 'taxi deficit should be shown exactly once');
+  assert.equal((zeroAllText.match(/还差 8 长沙币/g) ?? []).length, 1, 'taxi deficit should be shown exactly once');
   assert.equal(zeroBtn.disabled, true);
   zeroBtn.onclick?.();
   assert.equal(calls, 0);
@@ -429,7 +444,7 @@ test('WP-F: taxi sheet never promises 可呼叫 on unknown quote or insufficient
   const short1AllText = short1Sheet.queryAll(() => true).map(n => n.textContent).join(' ');
   assert.equal(short1Pill.textContent, '余额不足');
   assert.equal(short1Btn.textContent, '余额不足');
-  assert.equal((short1AllText.match(/差 ¥1/g) ?? []).length, 1, 'taxi deficit should be shown exactly once');
+  assert.equal((short1AllText.match(/还差 1 长沙币/g) ?? []).length, 1, 'taxi deficit should be shown exactly once');
   assert.equal(short1Btn.disabled, true);
   short1Btn.onclick?.();
   assert.equal(calls, 0);

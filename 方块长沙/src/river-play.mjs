@@ -8,6 +8,10 @@ const riverKinds = new Map(streetLife.spots
 export {FISHING_CATCH_POOL as RIVER_CATCH_POOL};
 export const RIVER_FISHING_RANGE_M = 5;
 
+export function canKeepCatch(item) {
+  return item?.kind === 'fish' || (item?.ruleVersion !== 2 && item?.kind === 'crustacean');
+}
+
 const STEP_SECONDS = 0.01;
 const CAST_TICKS = 70;
 const CHARGE_TICKS = 125;
@@ -346,7 +350,13 @@ export function createRiverPlay(options = {}) {
     if (action === 'stow') held = null;
     if (spot?.interactionKind !== 'river-fishing') return getState();
 
-    if (action === 'charge-start' && (phase === 'idle' || phase === 'escaped')) {
+    if (held && phase === 'idle' && (action === 'keep' || action === 'release')) {
+      if (action === 'keep' && !canKeepCatch(held)) return getState();
+      quip = action === 'release' ? RELEASE_LINES[held.kind] : null;
+      held = null;
+    } else if (held && (action === 'charge-start' || action === 'cast')) {
+      return getState();
+    } else if (action === 'charge-start' && (phase === 'idle' || phase === 'escaped')) {
       reset();
       setPhase('charging');
     } else if (action === 'reset') {
@@ -359,7 +369,7 @@ export function createRiverPlay(options = {}) {
     } else if (phase === 'fighting' && (action === 'reel-start' || action === 'reel-stop')) {
       cast.reeling = action === 'reel-start';
     } else if (phase === 'caught' && ['hold', 'release', 'keep'].includes(action)) {
-      if (action === 'keep' && (caught.kind === 'souvenir' || (caught.ruleVersion === 2 && caught.kind !== 'fish'))) return getState();
+      if (action === 'keep' && !canKeepCatch(caught)) return getState();
       const releaseLine = action === 'release' ? RELEASE_LINES[caught.kind] : null;
       if (action === 'hold') held = caught;
       reset();

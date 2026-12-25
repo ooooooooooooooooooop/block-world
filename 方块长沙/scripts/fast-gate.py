@@ -18,7 +18,7 @@ import argparse
 import hashlib
 import tempfile
 import threading
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from functools import partial
 from uuid import uuid4
 import importlib.util
@@ -299,6 +299,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Run architecture-guard + gate (or reuse --report) + independent audit_report",
     )
     parser.add_argument("--report", default=None, help="Existing report JSON path (with --review-ready)")
+    parser.add_argument(
+        "--diagnostic-reuse",
+        action="store_true",
+        help="Diagnostic-only R20 mode: local parallel r17 with persistent per-device browser lease slots (forbids tickets)",
+    )
+    parser.add_argument(
+        "--duration-medians",
+        default=None,
+        help="Optional JSON file mapping stage/device to median duration seconds for LPT scheduling",
+    )
     return parser.parse_args(argv)
 
 
@@ -335,6 +345,42 @@ def _pool_module():
     return r18_pool
 
 
+class _NoopTrace:
+    @staticmethod
+    @contextmanager
+    def span(_name, **_identity):
+        yield None
+
+
+def _trace_module(*, required: bool = False):
+    if str(REPO_ROOT / "scripts") not in sys.path:
+        sys.path.insert(0, str(REPO_ROOT / "scripts"))
+    try:
+        from lib import r20_trace
+        return r20_trace
+    except ImportError:
+        if required:
+            raise
+        return _NoopTrace
+
+
+def _slot_module():
+    if str(REPO_ROOT / "scripts") not in sys.path:
+        sys.path.insert(0, str(REPO_ROOT / "scripts"))
+    from lib import r20_slot
+    return r20_slot
+
+
+def _load_duration_medians(medians_arg: str | None) -> dict[Any, Any] | None:
+    if not medians_arg:
+        return None
+    try:
+        raw = json.loads(Path(medians_arg).read_text(encoding="utf-8"))
+        return raw if isinstance(raw, dict) else None
+    except (OSError, ValueError, TypeError):
+        return None
+
+
 def _check_children():
     import psutil
     children = psutil.Process().children(recursive=True)
@@ -368,10 +414,53 @@ def _check_children():
 
 def _worker(task):
     plugin = _load_plugin("r17")
-    try:
-        return plugin.run_task(task)
-    finally:
-        _check_children()
+    trace = _trace_module()
+    task_id = f"{task['order']}-{task.get('device') or 'stage'}"
+    with trace.span(
+        "worker",
+        work_dir=task["task_dir"],
+        run_id=task["run_id"],
+        task_id=task_id,
+        stage=task["stage"],
+        order=task["order"],
+        device=task.get("device"),
+    ):
+        try:
+            return plugin.run_task(task)
+        finally:
+            _check_children()
+
+
+def _slot_worker(task, lease=None):
+    plugin = _load_plugin("r17")
+    trace = _trace_module(required=True)
+    task_id = f"{task['order']}-{task.get('device') or 'stage'}"
+    with trace.span(
+        "worker",
+        work_dir=task["task_dir"],
+        run_id=task["run_id"],
+        task_id=task_id,
+        stage=task["stage"],
+        order=task["order"],
+        device=task.get("device"),
+    ):
+        try:
+            if lease is None:
+                return plugin.run_task(task)
+            return plugin.run_task(task, lease=lease)
+        finally:
+            if lease is None:
+                _check_children()
+
+
+def _make_slot_lease(slot_meta):
+    plugin = _load_plugin("r17")
+    return plugin.make_lease(slot_meta)
+
+
+def _close_slot_lease(lease):
+    plugin = _load_plugin("r17")
+    return plugin.close_lease(lease)
 
 
 def _task_key(task):
@@ -418,9 +507,11 @@ def _origin_server(plugin, dist, target):
             thread.join()
 
 
-def _parallel(plugin, dist, target, clock, scratch, publication, run_id, workers):
+def _parallel(plugin, dist, target, clock, scratch, publication, run_id, workers,
+              *, diagnostic_reuse=False, duration_medians=None, trace=None):
     pool = _pool_module()
     diag = _load_diagnostics()
+    trace = trace or _trace_module(required=diagnostic_reuse)
     parent = diag.create_task_dir(scratch, "parent")
     shared = {}
     stages = {}
@@ -431,9 +522,11 @@ def _parallel(plugin, dist, target, clock, scratch, publication, run_id, workers
         stages.update(result)
         return result[name]
 
+    slot_pool = None
     with _origin_server(plugin, dist, target) as url:
         try:
-            pool.preflight(shared, parent_stage)
+            with trace.span("preflight"):
+                pool.preflight(shared, parent_stage)
             build = stages["dist_integrity"]["observed_build"]
             if not build or build != plugin.core.r17_build(dist):
                 raise ValueError("preflight build mismatch")
@@ -449,14 +542,38 @@ def _parallel(plugin, dist, target, clock, scratch, publication, run_id, workers
                                       dist_digest=digest, dist_dir=str(dist), target=target,
                                       parent_clock_origin=origin, base_url=url,
                                       task_dir=str(diag.create_task_dir(scratch, key))))
-            packets = _ordered(tasks, pool.run_pool(tasks, _worker, workers))
+            with trace.span("pool_run"):
+                if diagnostic_reuse:
+                    slot_mod = _slot_module()
+                    slot_pool = slot_mod.SlotPool(
+                        _slot_worker,
+                        lease_factory=_make_slot_lease,
+                        lease_cleanup=_close_slot_lease,
+                        max_slots=workers,
+                    )
+                    raw_packets = pool.run_pool(
+                        tasks,
+                        _slot_worker,
+                        workers,
+                        slot_factory=slot_pool,
+                        duration_medians=duration_medians,
+                    )
+                elif duration_medians is not None:
+                    raw_packets = pool.run_pool(tasks, _worker, workers, duration_medians=duration_medians)
+                else:
+                    raw_packets = pool.run_pool(tasks, _worker, workers)
+            packets = _ordered(tasks, raw_packets)
+            if slot_pool is not None:
+                if any(rep.get("tree_zeroed") is not True for rep in slot_pool.close_reports):
+                    raise RuntimeError("slot tree not zeroed on close")
             for packet in packets:
                 shared["runtime_errors"].extend(packet["runtime_errors"])
                 shared["runtime_errors"].extend(packet["page_errors"])
                 if packet["passed"] is not True or packet["cleanup_ok"] is not True:
                     shared["runtime_errors"].append(dict(stage=packet["stage"], error_category="RuntimeError"))
-            for name in pool.LAST:
-                parent_stage(shared, name)
+            with trace.span("last_stages"):
+                for name in pool.LAST:
+                    parent_stage(shared, name)
         finally:
             try:
                 plugin.close_sessions(shared)
@@ -468,9 +585,12 @@ def _parallel(plugin, dist, target, clock, scratch, publication, run_id, workers
               for e in errors]
     # Carry identity through diagnostic sorting and recursive path rewriting.
     tagged = [dict(p, evidence=dict(key=_task_key(p), result=p["evidence"])) for p in packets]
-    summary = diag.merge_diagnostics(publication, run_id, [
-        dict(order=0, out_dir=parent, diagnostics=shared["diagnostics"].summary()), *tagged])
+    with trace.span("merge_diagnostics"):
+        summary = diag.merge_diagnostics(publication, run_id, [
+            dict(order=0, out_dir=parent, diagnostics=shared["diagnostics"].summary()), *tagged])
     summary["timings_s"] = {f"{p['order']}-{p['device'] or 'stage'}": p["timings_s"] for p in packets}
+    if slot_pool is not None:
+        summary["slot_close_reports"] = slot_pool.close_reports
     rewritten = summary.pop("evidence")
     results = {tuple(row["key"]): row["result"] for row in rewritten}
     if len(results) != len(rewritten) or results.keys() != {_task_key(p) for p in packets}:
@@ -492,7 +612,7 @@ def _sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def _audit_current(path, dist, target, marker, ticket, previous=None):
+def _audit_current(path, dist, target, marker, ticket, previous=None, *, diagnostic_reuse=False):
     report = json.loads(path.read_bytes())
     digest = _sha(path)
     proc = subprocess.run([sys.executable, "-B", "-X", "utf8", str(CORE_PATH),
@@ -505,8 +625,10 @@ def _audit_current(path, dist, target, marker, ticket, previous=None):
         return rc or 2
     if (audit["target"] != target or report["all_passed"] is not True
             or report["partial_run"] is not False or report["runtime_errors"] != []
-            or report.get("diagnostic_only") or _sha(path) != digest):
+            or (not diagnostic_reuse and report.get("diagnostic_only")) or _sha(path) != digest):
         raise ValueError("report changed or ineligible")
+    if diagnostic_reuse and ticket:
+        raise ValueError("diagnostic mode cannot emit ticket")
     emitted = False
     if ticket:
         current = json.loads(marker.read_bytes())
@@ -529,22 +651,27 @@ def _audit_current(path, dist, target, marker, ticket, previous=None):
             emitted = True
         else:
             raise ValueError("not the current report or ticket already issued")
-    print(json.dumps(dict(ok=True, report_path=str(path), ticket_emitted=emitted,
-                          ticket_path=str(ticket) if ticket else None, audit=audit), ensure_ascii=False))
+    payload = dict(ok=True, report_path=str(path), ticket_emitted=emitted,
+                   ticket_path=str(ticket) if ticket else None, audit=audit)
+    if diagnostic_reuse:
+        payload["diagnostic_only"] = True
+    print(json.dumps(payload, ensure_ascii=False))
     return 0
 
 
 def _full_r17(args):
     core = _load_core()
     dist = Path(args.dist).resolve()
-    out = Path(args.out_dir).resolve() if args.out_dir else REPO_ROOT / ".gate-reports" / "r17"
+    diagnostic_reuse = bool(getattr(args, "diagnostic_reuse", False))
+    default_out = REPO_ROOT / ".gate-reports" / ("r17-diagnostic" if diagnostic_reuse else "r17")
+    out = Path(args.out_dir).resolve() if args.out_dir else default_out
     ticket = Path(args.emit_ticket).resolve() if args.emit_ticket else None
     if args.report and not args.review_ready:
         raise ValueError("--report requires --review-ready")
     path = Path(args.report).resolve() if args.report else None
     if path and not args.out_dir:
         out = path.parent.parent
-    marker = out / "current.json"
+    marker = out / ("diagnostic-current.json" if diagnostic_reuse else "current.json")
     if ticket and (ticket == marker or ticket == path or ticket.is_relative_to(dist)):
         raise ValueError("ticket conflicts with gate inputs")
     previous = None
@@ -559,7 +686,7 @@ def _full_r17(args):
 
     run_id = uuid4().hex
     out.mkdir(parents=True, exist_ok=True)
-    _atomic_json(marker, dict(run_id=run_id))
+    _atomic_json(marker, dict(run_id=run_id, **({"diagnostic_only": True} if diagnostic_reuse else {})))
     diag = _load_diagnostics()
     scratch = diag.create_task_dir(out, "work-" + run_id)
     publication = diag.create_task_dir(scratch, "publish")
@@ -571,20 +698,27 @@ def _full_r17(args):
         raise ValueError("r17 registry mismatch")
     if args.workers > 1 and not all(callable(getattr(plugin, k, None)) for k in ("run_task", "merge_devices")):
         raise ValueError("--workers > 1 requires run_task and merge_devices")
-    if args.workers > 1:
-        stages, errors, summary = _parallel(plugin, dist, args.target, clock, scratch,
-                                            publication, run_id, args.workers)
-    else:
-        with _origin_server(plugin, dist, args.target) as url:
-            folder = diag.create_task_dir(scratch, "serial")
-            try:
-                stages, errors, raw = _run_plugin_stages(
-                    plugin, "r17", dist, [], clock, folder, args.target, base_url=url)
-            finally:
-                _check_children()
-            summary = diag.merge_diagnostics(publication, run_id, [
-                dict(order=0, out_dir=folder, diagnostics=raw, evidence=stages)])
-            stages, = summary.pop("evidence")
+    if diagnostic_reuse and not all(callable(getattr(plugin, k, None)) for k in ("make_lease", "close_lease")):
+        raise ValueError("--diagnostic-reuse requires make_lease and close_lease on r17 plugin")
+    trace = _trace_module(required=diagnostic_reuse)
+    duration_medians = _load_duration_medians(getattr(args, "duration_medians", None))
+    with trace.span("parent", work_dir=scratch, run_id=run_id, task_id="parent", generation=0):
+        if args.workers > 1:
+            stages, errors, summary = _parallel(
+                plugin, dist, args.target, clock, scratch, publication, run_id, args.workers,
+                diagnostic_reuse=diagnostic_reuse, duration_medians=duration_medians, trace=trace,
+            )
+        else:
+            with _origin_server(plugin, dist, args.target) as url:
+                folder = diag.create_task_dir(scratch, "serial")
+                try:
+                    stages, errors, raw = _run_plugin_stages(
+                        plugin, "r17", dist, [], clock, folder, args.target, base_url=url)
+                finally:
+                    _check_children()
+                summary = diag.merge_diagnostics(publication, run_id, [
+                    dict(order=0, out_dir=folder, diagnostics=raw, evidence=stages)])
+                stages, = summary.pop("evidence")
     report = core.build_final_report(
         stages=stages, required_keys=required, dist_digest=core.compute_dist_digest(dist),
         route_digest=core.compute_route_digest(dist), profile="r17", runtime_errors=errors,
@@ -592,17 +726,32 @@ def _full_r17(args):
         elapsed_s=round(clock.elapsed_s(), 3))
     report.update(target=args.target, build=core.r17_build(dist), evidence_version="r17.v1",
                   diagnostics=summary, run_id=run_id, workers=args.workers)
+    if diagnostic_reuse:
+        report.update(diagnostic_only=True, diagnostic_mode="r20_reuse")
     name = "r17" + ("-public" if args.target == "public" else "") + "-fast-gate-report.json"
     _atomic_json(publication / name, report)
     publication.rename(out / run_id)
     path = out / run_id / name
-    _atomic_json(marker, dict(run_id=run_id, report_sha256=_sha(path), report_path=str(path)))
-    return _audit_current(path, dist, args.target, marker, ticket)
+    marker_payload = dict(run_id=run_id, report_sha256=_sha(path), report_path=str(path))
+    if diagnostic_reuse:
+        marker_payload["diagnostic_only"] = True
+    _atomic_json(marker, marker_payload)
+    return _audit_current(path, dist, args.target, marker, ticket, diagnostic_reuse=diagnostic_reuse)
 
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     builtin = args.profile == "r17" and not _is_custom_profiles(args.profiles)
+    if args.diagnostic_reuse:
+        if (not builtin or args.target != "local" or args.workers < 2
+                or args.only is not None or args.report is not None
+                or args.emit_ticket is not None or args.review_ready):
+            print(
+                "[fast-gate] --diagnostic-reuse requires built-in r17, --target local, --workers > 1, "
+                "and forbids --only, --report, --profiles, --emit-ticket, and --review-ready",
+                file=sys.stderr,
+            )
+            return 2
     if args.workers < 1 or (args.workers > 1 and (
             not builtin or args.only is not None or args.report is not None)):
         print("[fast-gate] --workers must be positive, >1 requires full built-in r17 without --only or --report",

@@ -3,22 +3,41 @@ import { SHARED_MOBILITY_RATES } from './economy-catalog.mjs';
 const COMPASS_DIRS = ['东', '东南', '南', '西南', '西', '西北', '北', '东北'];
 const DEFAULT_DOCK_VEHICLE_KIND = 'shared-ebike';
 
+export function dockVehicleKind(kind) {
+  if (kind === 'bike-dock') return 'shared-bike';
+  if (kind === 'scooter-dock') return 'shared-ebike';
+  return null;
+}
+
+const dockAliases = new Map([
+  ['shared-bike', ['单车','共享单车','自行车','共享自行车','bike','bicycle','bike dock','bicycle dock','shared bike','shared bicycle']],
+  ['shared-ebike', ['电单车','共享电单车','电动车','共享电动车','电动自行车','共享电动自行车','ebike','e-bike','e bike','electric bike','electric bicycle','scooter','ebike dock','e-bike dock','scooter dock','shared ebike','shared e-bike','shared scooter']],
+]);
+
+export function dockSearchAliases(vehicleKind) {
+  return [...(dockAliases.get(vehicleKind) ?? [])];
+}
+
+export function dockSearchVehicleKind(raw) {
+  if (typeof raw !== 'string') return null;
+  const key = raw.trim().toLowerCase();
+  for (const [kind, aliases] of dockAliases) {
+    if (key === kind || aliases.includes(key)) return kind;
+  }
+  return dockVehicleKind(key);
+}
+
 function normalizeVehicleKind(raw) {
   if (typeof raw !== 'string') return null;
   const key = raw.trim().toLowerCase();
-  if (key === 'shared-bike' || key === 'bike' || key === 'bicycle' || key === 'bike-dock') return 'shared-bike';
-  if (key === 'shared-ebike' || key === 'ebike' || key === 'scooter' || key === 'scooter-dock') return 'shared-ebike';
   if (key === 'shared-car' || key === 'car') return 'shared-car';
-  return null;
+  return dockSearchVehicleKind(key);
 }
 
 function resolveSpotVehicleKind(spot) {
   if (!spot || typeof spot !== 'object') return null;
-  const explicit = normalizeVehicleKind(spot.vehicleKind ?? spot.sharedKind ?? spot.rateKind);
-  if (explicit) return explicit;
-  if (spot.kind === 'bike-dock') return 'shared-bike';
-  if (spot.kind === 'scooter-dock') return DEFAULT_DOCK_VEHICLE_KIND;
-  return null;
+  return dockVehicleKind(spot.kind) ?? dockVehicleKind(spot.interactionKind)
+    ?? normalizeVehicleKind(spot.vehicleKind ?? spot.sharedKind ?? spot.rateKind);
 }
 
 /**
@@ -48,11 +67,10 @@ function formatDockRateText(vehicleKind) {
   return '';
 }
 
-function collectDockCandidate(map, spot, source, from, targetVehicleKind) {
+function collectDockCandidate(map, spot, source, from) {
   if (!spot || typeof spot !== 'object') return;
   const resolvedKind = resolveSpotVehicleKind(spot);
   if (!resolvedKind) return;
-  if (targetVehicleKind && resolvedKind !== targetVehicleKind) return;
   if (!Number.isFinite(spot.x) || !Number.isFinite(spot.z)) return;
 
   const id = typeof spot.id === 'string' && spot.id.trim()
@@ -107,19 +125,21 @@ export function findNearestSharedDock({
   }
 
   const targetVehicleKind = normalizeVehicleKind(vehicleKind);
+  if (vehicleKind != null && !targetVehicleKind) return null;
   const byId = new Map();
   if (Array.isArray(activeDocks)) {
     for (const spot of activeDocks) {
-      collectDockCandidate(byId, spot, 'active', from, targetVehicleKind);
+      collectDockCandidate(byId, spot, 'active', from);
     }
   }
   if (Array.isArray(catalogDocks)) {
     for (const spot of catalogDocks) {
-      collectDockCandidate(byId, spot, 'catalog', from, targetVehicleKind);
+      collectDockCandidate(byId, spot, 'catalog', from);
     }
   }
 
-  const candidates = Array.from(byId.values());
+  // An active rack supersedes a stale catalog row even when its type changed.
+  const candidates = Array.from(byId.values()).filter(dock => !targetVehicleKind || dock.vehicleKind === targetVehicleKind);
   if (candidates.length === 0) return null;
 
   candidates.sort((a, b) => {

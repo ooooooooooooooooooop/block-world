@@ -225,6 +225,32 @@ function addAcademyGateDetails({group,entry,site,sign,heightAt,signs}){
  group.add(mesh);
 }
 
+function addTaipingGateTrim(site,gateRoot,entry,add){
+ const key=site.independentGate?.sourceKey,claim=site.claims?.gate;
+ if(!gateRoot||site.id!=='taiping-historic-street'||key!=='way/1382705166'||claim?.key!==key||!claim.frame?.centre)return;
+ const sign=site.signs.find(s=>s.sourceKey===key);
+ if(!sign?.normal||!sign.axis)return;
+ const [x,z]=claim.frame.centre,[nx,nz]=sign.normal;
+ const beam=site.shells.find(s=>s.sourceKey===key&&s.from<sign.y&&s.to>sign.y&&
+  s.regions.some(r=>regionContains(r,x,z)));
+ if(!beam)return;
+ // Use the fitted centre beam's front face and the existing sign plane, in metres.
+ const projection=([px,pz])=>(px-x)*nx+(pz-z)*nz;
+ const front=Math.max(...beam.regions.flatMap(r=>r.polygon.map(projection)));
+ const gap=projection(sign.point)-front,width=claim.centreClearWidthEstimated;
+ const height=sign.height??.75;
+ if(!(gap>0&&width>sign.width+.4&&sign.y-height/2>beam.from+.32&&sign.y+height/2<beam.to-.46))return;
+ const strip=(id,y,w,h,depth,offset,role,lightingRole=null)=>{
+  const mesh=add(new THREE.BoxGeometry(w,h,depth),role,'north-gate-'+id,{parent:gateRoot,solid:false,lightingRole});
+  mesh.position.set(x-entry.originX+nx*offset,y,z-entry.originZ+nz*offset);
+  mesh.rotation.y=-Math.atan2(sign.axis[1],sign.axis[0]);
+ };
+ strip('shadow',beam.from+.15,width-.08,.18,.09,front+.04,'dark');
+ strip('gilt',beam.from+.19,width-.24,.045,.04,front+.095,'gold');
+ strip('plaque-backing',sign.y,sign.width+.4,height+.28,gap+.02,front+gap/2,'dark');
+ strip('eave',beam.to-.31,width-.32,.055,.08,front+.035,'gold','eave');
+}
+
 export function* assembleSourceArchitectureSteps(site,entry,{material:siteMaterial,heightAt,profile,signs=true,lighting=null},{sliced=true}={}){
  const material=(site,role,lightRole=null)=>siteMaterial(site,role,role==='glass'&&lighting?.glassShells?'glass':lightRole);
  const terrainHeightAt=heightAt,publicPlanes=(site.groundApproaches??[]).filter(a=>a.grading);
@@ -455,6 +481,7 @@ export function* assembleSourceArchitectureSteps(site,entry,{material:siteMateri
  if(site.publicInterior===false)group.traverse(o=>{if(o.userData.walkSurface)o.userData.walkSurface.public=false;});
  entry.pedestrianPaths=entry.pedestrianPaths.filter(p=>!circulation.paths.includes(p));entry.navigationPaths??=[];entry.navigationPaths.push(...circulation.paths);
  if(academyGate)addAcademyGateDetails({group,entry,site,sign:academyGate,heightAt,signs});
+ addTaipingGateTrim(site,gateRoot,entry,add);
  for(const sign of site.signs){
   if(sign===academyGate)continue;
   const height=sign.height??.75;if(!(height>0))throw new RangeError('Invalid source sign height');

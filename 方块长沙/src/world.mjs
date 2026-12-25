@@ -45,7 +45,7 @@ import {createFacadeReliefChunk} from './facade-relief.mjs';
 import {roofHeightAt} from './building-roofs.mjs';
 import {actorReachability,ACTOR_INTERACTION_RULES,createInteractionTargetLatch,formatInteractionPrompt,INTERACTION_HINT_MAX_DISTANCE,INTERACTION_STABILITY_RULES,resolveInteractionTarget} from './actor-interaction.mjs';
 import {resolveSpawnOrientation,selectClearSpawnYaw} from './spawn-presets.mjs';
-import {classifyRelativeDirection,describeNearestInteractableHint} from './nearby-interaction.mjs';
+import {classifyRelativeDirection,collectStreetInteractionCandidates,describeNearestInteractableHint,selectPrimaryStreetCandidate} from './nearby-interaction.mjs';
 import {createSeatOccupancy,findPlaceInteraction,loadedInteractionPlaces,wuyiTransitRoomForPath,WUYI_TRANSIT_EXITS} from './place-interactions.mjs';
 // lazy-loaded via world-gameplay-loader.mjs: npc-dialogue.mjs
 import {LOCAL_PLACES,LOCAL_PLACE_SOURCES,wuyiUndergroundSoundscape} from './place-soundscapes.mjs';
@@ -1733,7 +1733,16 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   // queryable at the same publication boundary as the terrain and collision.
   for(const name of ['getStreetLifeSpots','findNearbyStreetLife','findNearbyStools']){
     const query=streetLife[name];
-    streetLife[name]=(...args)=>Object.freeze(query(...args).filter(p=>entries.has(p.chunkKey??keyAt(p.x,p.z))));
+    streetLife[name]=(...args)=>{
+      const seen=new Set(),out=[];
+      for(const item of query(...args)){
+        if(!item||!entries.has(item.chunkKey??keyAt(item.x,item.z)))continue;
+        const id=name==='findNearbyStools'?(item.seatId??item.id):item.id;
+        if(id!=null){if(seen.has(id))continue;seen.add(id);}
+        out.push(item);
+      }
+      return Object.freeze(out);
+    };
   }
   const environmentSource=validateEnvironmentCatalog(environmentObjects,manifest);
   const exteriorChunksSha256=exteriorCatalog?.chunksSha256??buildingExteriorResolver?.index?.chunksSha256??null;
@@ -8126,15 +8135,38 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     };
   }
 
+  let streetCandidateListCache={key:null,value:[]},lastStreetCandidateId=null;
+  function streetCandidateList(){
+    if(riding()||photoMode||player.jumpOffset>0)return [];
+    const key=`${stepClock}|${spatialRevision}|${player.x}|${player.z}|${player.groundY}|${player.yaw}`;
+    if(streetCandidateListCache.key===key)return streetCandidateListCache.value;
+    const from={x:player.x,y:player.groundY,z:player.z};
+    const value=collectStreetInteractionCandidates({
+      from,
+      streetSpots:streetLife.findNearbyStreetLife(player.x,player.z,RIVER_FISHING_RANGE_M),
+      yaw:player.yaw,
+      maxDistance:RIVER_FISHING_RANGE_M,
+      foodMaxDistance:FOOD_PLAY_RADIUS,
+      maxLevelDifference:1.2,
+      canReach:(_spot,approach)=>bodyWalk(from,approach,{countProbes:false}).allowed,
+    });
+    streetCandidateListCache={key,value};
+    return value;
+  }
+
   function streetCandidate(){
     if(riding()||photoMode||player.jumpOffset>0)return null;
     const vehicle=vehicleCandidate();
     if(vehicle)return vehicle;
-    return streetLife.findNearbyStreetLife(player.x,player.z,RIVER_FISHING_RANGE_M)
-      .find(spot=>streetKind(spot)&&!sharedDockKind(spot)
-        &&Math.abs(spot.y-player.groundY)<1.2
-        &&(spot.x-player.x)*Math.sin(player.yaw)-(spot.z-player.z)*Math.cos(player.yaw)>-.35
-        &&(!streetKind(spot).startsWith('food-')||spot.distance<=FOOD_PLAY_RADIUS))??null;
+    const chosen=selectPrimaryStreetCandidate(streetCandidateList(),{previousId:lastStreetCandidateId});
+    lastStreetCandidateId=chosen?.id??null;
+    return chosen;
+  }
+
+  function findStreetCandidateById(value){
+    if(typeof value!=='string'||!value.trim())return null;
+    const id=value.startsWith('street:')?value.slice(7):value;
+    return streetCandidateList().find(spot=>spot.id===id)??null;
   }
 
   function holdStreetItem(visual,kind,options){
@@ -9388,7 +9420,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       return changed;
     }
     if(action==='order-start'){
-      const spot=streetSpot&&streetKind(streetSpot).startsWith('food-')?streetSpot:streetCandidate();
+      const requested=findStreetCandidateById(value);
+      const spot=streetSpot&&streetKind(streetSpot).startsWith('food-')?streetSpot:requested??streetCandidate();
       if(!streetKind(spot)?.startsWith('food-')||streetOrders.getState().phase!=='idle')return false;
       exitStreetPlay();
       setAutoWalk(false);
@@ -9411,7 +9444,11 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     }
     if(action==='bite'&&streetHeld?.kind==='food')return foodPlay.bite();
     if(!streetSpot&&(action==='interact'||action==='charge-start'||action==='cast')){
-      const spot=streetCandidate();
+      const explicitStreet=action==='interact'&&typeof value==='string'&&value.trim()?value:null;
+      const spot=explicitStreet
+        ?(vehicleCandidate()?.id===explicitStreet?vehicleCandidate():findStreetCandidateById(explicitStreet))
+        :streetCandidate();
+      if(explicitStreet&&!spot)return false;
       if(action!=='interact'&&(streetSeat||streetKind(spot)!=='river-fishing'
         ||streetOrders.getState().phase!=='idle'))return false;
       if(!spot)return streetSeat?false:sitStreetSeat();
@@ -9456,7 +9493,9 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   function getStreetPlayState(){
     const river=riverPlay.getState();
     const trickState=streetTricks.getState();
-    return {spot:streetSpot,candidate:streetSpot?null:streetCandidate(),
+    const candidates=streetCandidateList();
+    const candidate=streetSpot?null:(streetCandidate()??null);
+    return {spot:streetSpot,candidate,candidates,
       food:foodPlay.getState(),river:{...river,castId:fishingCast?.id??river.castId,
         pending:fishingCast?.pending??null,water:fishingCast?{...fishingCast.water}:null},
       held:streetHeld,

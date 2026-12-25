@@ -49,6 +49,124 @@ function isInteractableSpot(spot) {
   return Boolean(readPosition(spot));
 }
 
+export const STREET_CANDIDATE_RULES = Object.freeze({
+  maxDistance: 5,
+  foodMaxDistance: 4.5,
+  maxLevelDifference: 1.2,
+  approachClearance: 0.7,
+  switchHysteresisMeters: 0.45,
+  facingBiasMeters: 1.2,
+  minForwardDot: -0.35,
+});
+
+export function streetSpotInteractionKind(spot) {
+  if (!spot || typeof spot !== 'object') return null;
+  return spot.interactionKind ?? (spot.kind === 'tea' ? 'tea-kiosk' : null);
+}
+
+function isSharedDockSpot(spot) {
+  const kind = spot?.interactionKind ?? spot?.kind;
+  return kind === 'bike-dock' || kind === 'scooter-dock';
+}
+
+/**
+ * Reachable standing point just outside a stall/bench footprint on the side facing
+ * `from`. Aiming at the counter centre itself would hit the stall's own collider.
+ */
+export function streetSpotApproachPoint(spot, from, clearance = STREET_CANDIDATE_RULES.approachClearance) {
+  if (!spot || !Number.isFinite(spot.x) || !Number.isFinite(spot.z)) return null;
+  const y = Number.isFinite(spot.y) ? spot.y : (Number.isFinite(from?.y) ? from.y : 0);
+  const yaw = Number.isFinite(spot.yaw) ? spot.yaw : 0;
+  const sin = Math.sin(yaw), cos = Math.cos(yaw);
+  const dx = Number.isFinite(from?.x) ? from.x - spot.x : 0;
+  const dz = Number.isFinite(from?.z) ? from.z - spot.z : 0;
+  const u = dx * cos - dz * sin;
+  const v = dx * sin + dz * cos;
+  const hu = Math.max(0, (Number.isFinite(spot.width) ? spot.width : 0) / 2) + clearance;
+  const hv = Math.max(0, (Number.isFinite(spot.depth) ? spot.depth : 0) / 2) + clearance;
+  let scale = 1;
+  if (Math.abs(u) > 1e-9) scale = Math.min(scale, hu / Math.abs(u));
+  if (Math.abs(v) > 1e-9) scale = Math.min(scale, hv / Math.abs(v));
+  const au = u * scale, av = v * scale;
+  return { x: spot.x + au * cos + av * sin, y, z: spot.z - au * sin + av * cos };
+}
+
+/**
+ * Single-source street interaction candidates: every entry keeps the catalog's
+ * original spot.id and optional serviceId, plus exact on-site planar distance.
+ * Candidates failing level, facing or reachability (canReach) checks are excluded
+ * so neither primary selection nor explicit switching crosses a wall or floor.
+ */
+export function collectStreetInteractionCandidates({
+  from,
+  streetSpots = [],
+  yaw = 0,
+  maxDistance = STREET_CANDIDATE_RULES.maxDistance,
+  foodMaxDistance = STREET_CANDIDATE_RULES.foodMaxDistance,
+  maxLevelDifference = STREET_CANDIDATE_RULES.maxLevelDifference,
+  approachClearance = STREET_CANDIDATE_RULES.approachClearance,
+  facingBiasMeters = STREET_CANDIDATE_RULES.facingBiasMeters,
+  minForwardDot = STREET_CANDIDATE_RULES.minForwardDot,
+  includeDocks = false,
+  canReach = null,
+} = {}) {
+  if (!from || !Number.isFinite(from.x) || !Number.isFinite(from.z)) return Object.freeze([]);
+  const fromY = Number.isFinite(from.y) ? from.y : 0;
+  const fx = Math.sin(yaw), fz = -Math.cos(yaw);
+  const out = [];
+  const seen = new Set();
+  for (const spot of streetSpots ?? []) {
+    if (!isInteractableSpot(spot) || typeof spot.id !== 'string' || !spot.id || seen.has(spot.id)) continue;
+    const interactionKind = streetSpotInteractionKind(spot);
+    if (!interactionKind) continue;
+    if (!includeDocks && isSharedDockSpot(spot)) continue;
+    const pos = readPosition(spot);
+    const spotY = Number.isFinite(spot.y) ? spot.y : pos.y;
+    if (!Number.isFinite(spotY) || Math.abs(spotY - fromY) > maxLevelDifference) continue;
+    const dx = spot.x - from.x, dz = spot.z - from.z;
+    const distance = Math.hypot(dx, dz);
+    if (!Number.isFinite(distance) || distance > maxDistance) continue;
+    if (interactionKind.startsWith('food-') && distance > foodMaxDistance) continue;
+    const forwardDot = dx * fx + dz * fz;
+    if (forwardDot < minForwardDot) continue;
+    const approach = streetSpotApproachPoint({ ...spot, y: spotY }, { x: from.x, y: fromY, z: from.z }, approachClearance);
+    if (typeof canReach === 'function' && !canReach(spot, approach, distance)) continue;
+    seen.add(spot.id);
+    const facingScore = distance < 1e-6 ? 1 : Math.max(-1, Math.min(1, forwardDot / distance));
+    const score = distance - facingScore * facingBiasMeters;
+    out.push(Object.freeze({
+      ...spot,
+      y: spotY,
+      id: spot.id,
+      spotId: spot.id,
+      serviceId: typeof spot.serviceId === 'string' && spot.serviceId ? spot.serviceId : null,
+      interactionKind,
+      distance,
+      distanceMeters: distance,
+      dx,
+      dz,
+      approach: Object.freeze(approach),
+      score,
+    }));
+  }
+  out.sort((a, b) => a.score - b.score || a.distance - b.distance || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  return Object.freeze(out);
+}
+
+export function selectPrimaryStreetCandidate(candidates, {
+  previousId = null,
+  switchHysteresisMeters = STREET_CANDIDATE_RULES.switchHysteresisMeters,
+} = {}) {
+  const list = Array.isArray(candidates) ? candidates : [];
+  if (!list.length) return null;
+  const best = list[0];
+  if (previousId != null && best.id !== previousId && Number.isFinite(switchHysteresisMeters)) {
+    const held = list.find(item => item?.id === previousId);
+    if (held && best.score + switchHysteresisMeters > held.score) return held;
+  }
+  return best;
+}
+
 function describeDeliveryTargetHint(delivery, player, touch, yaw) {
   const pos = readPosition(delivery?.point ?? delivery?.target ?? delivery);
   if (!pos) return null;

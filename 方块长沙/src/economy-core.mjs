@@ -292,9 +292,14 @@ export function debitCityLife(state, input) {
 export function debitFoodOrder(state, { operationId, order, playerPosition, kind }) {
   if (!['milk-tea', 'noodles', 'night-market'].includes(kind)) return economyResult(C.INVALID_ID);
   if (kind === 'night-market') {
-    const { itemId, portionId, spiceId, flavorId, extras, hour } = order ?? {};
-    const intent = { itemId: itemId ?? null, portionId: portionId ?? null,
-      spiceId: spiceId ?? null, flavorId: flavorId ?? null, extras: extras === undefined ? [] : extras };
+    const { itemId, portionId, spiceId, flavorId, extras, hour, stallId, spotId, anchorId } = order ?? {};
+    const resolvedStallId = stallId !== undefined ? stallId : anchorId;
+    const intent = {
+      itemId: itemId ?? null, portionId: portionId ?? null,
+      spiceId: spiceId ?? null, flavorId: flavorId ?? null, extras: extras === undefined ? [] : extras,
+      ...(resolvedStallId !== undefined ? { stallId: resolvedStallId } : {}),
+      ...(spotId !== undefined ? { spotId } : {}),
+    };
     let pickup;
     const result = cityLifeMovement(state, { operationId, kind, intent, direction: -1, quote: current => {
       const quote = quoteNightMarketOrder({ ...intent, hour, playerPos: playerPosition?.() });
@@ -318,10 +323,17 @@ export function debitFoodOrder(state, { operationId, order, playerPosition, kind
   } });
 }
 
-export function updateNightMarketPickup(state, { operationId, action, playerPosition, handsFull }) {
+export function updateNightMarketPickup(state, { operationId, action, playerPosition, handsFull, stallId, spotId, anchorId }) {
   state = normalizeState(state);
   if (!state) return economyResult(C.INVALID_STATE);
-  const next = advanceNightMarketPickup(state, { operationId, action, playerPos: playerPosition?.() });
+  const resolvedStallId = stallId !== undefined ? stallId : anchorId;
+  const next = advanceNightMarketPickup(state, {
+    operationId,
+    action,
+    playerPos: playerPosition?.(),
+    ...(resolvedStallId !== undefined ? { stallId: resolvedStallId } : {}),
+    ...(spotId !== undefined ? { spotId } : {}),
+  });
   if (!next.ok) return economyResult(next.code);
   if (!next.replayed && action === 'pickup' && handsFull?.()) return economyResult('HANDS_FULL');
   return { ...economyResult(C.OK, next.snapshot, next.effect ? [{ type: 'night-market-food', ...next.effect }] : []),
@@ -1009,7 +1021,7 @@ export function selectFishingGear(state, input) {
   if (!state) return economyResult(C.INVALID_STATE);
   if (!isId(operationId)) return economyResult(C.INVALID_ID, state);
   if (Object.hasOwn(state.operations, operationId)) return economyResult(C.DUPLICATE_OPERATION, state);
-  const code = checkFishingGear(state, rodSku, baitSku);
+  const code = checkFishingGear(state, rodSku, baitSku, input.requirePaidGear === true);
   if (code !== C.OK) return economyResult(code, state);
   const fishingLoadout = { rodSku, baitSku };
   return economyResult(C.OK, {
@@ -1041,7 +1053,8 @@ export function beginFishingCast(state, input) {
     ...state,
     inventory,
     fishReceipts: { ...state.fishReceipts, [castId]: receipt },
-  }, [{ type: 'fishing-cast-started', ...receipt, baitConsumed }]);
+  }, [{ type: 'fishing-cast-started', ...receipt, baitConsumed, rodRentalConsumed,
+    baitRemaining: inventory[baitSku] ?? 0 }]);
 }
 
 export function keepCatch(state, input) {
@@ -1105,6 +1118,7 @@ export function sellCatch(state, input, pricingContext) {
     return economyResult(C.CATCH_NOT_IN_BASKET, state);
   }
   const fish = state.fishBasket[catchId];
+  if (fish?.catchId !== catchId || receipt.catchId !== catchId) return economyResult(C.INVALID_CATCH, state);
   const amount = quoteFishSale(fish, pricingContext, { ruleVersion: receipt.ruleVersion });
   if (amount === null) return economyResult(C.INVALID_CATCH, state);
   if (expectedUnitPrice !== undefined && expectedUnitPrice !== amount) {

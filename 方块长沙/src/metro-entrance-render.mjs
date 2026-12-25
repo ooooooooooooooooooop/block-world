@@ -269,6 +269,21 @@ function addOneExit(group, entry, sample, m, sign, exit) {
   const header = addBox(group, entry, exit, heading, m.dark, 0, headerBottom,
     headerAlong, profile.width - 0.7, 0.82, 0.2);
   header.userData.metroGlowRole = 'totem-header';
+  // Keep the illuminated reveal below the lettering and behind its face.
+  const reveal = addBox(group, entry, exit, heading, m.totem ?? m.glow,
+    0, headerBottom + .045, headerAlong - .104, profile.width - .94, .025, .012);
+  reveal.userData.metroGlowRole = 'totem-reveal';
+  // Recessed runs start behind the sign and the existing pair of downlights.
+  const first = 1.55, gap = .36, run = (profile.length - .65 - first - 2 * gap) / 3;
+  if (run > 0) {
+    for (const lateral of [-profile.width * .32, profile.width * .32]) {
+      for (let i = 0; i < 3; i++) {
+        const strip = addBox(group, entry, exit, heading, m.glow, lateral,
+          roofBottom - .105, first + run / 2 + i * (run + gap), .075, .025, run);
+        strip.userData.metroGlowRole = 'soffit-segment';
+      }
+    }
+  }
   if (typeof sign === 'function') {
     const faceYaw = Math.atan2(-exit.dx, -exit.dz);
     const signY = headerBottom + 0.42;
@@ -308,14 +323,28 @@ function addOneExit(group, entry, sample, m, sign, exit) {
   // the modeled run. The full station beyond it is not reconstructed.
   const stairSlope = Math.atan2(totalDrop, stairRun);
   const meanFloor = baseY + (profile.topRise - profile.depth) / 2;
+  const railLength = Math.hypot(stairRun, totalDrop);
+  const railCenter = profile.landingLength + stairRun / 2;
+  // Keep the main rail at full railLength and wrap sleeve caps over both ends.
+  function cappedRail(lateral, rise, width, height) {
+    const cap = Math.min(.14, railLength / 4);
+    const sleeve = .004;
+    addSlopedBox(group, entry, exit, heading, m.dark, lateral,
+      meanFloor + rise, railCenter, width, height, railLength, stairSlope);
+    for (const side of [-1, 1]) {
+      const offset = side * (railLength - cap) / 2;
+      const tip = addSlopedBox(group, entry, exit, heading, m.trim, lateral,
+        meanFloor + rise - offset * Math.sin(stairSlope),
+        railCenter + offset * Math.cos(stairSlope), width + sleeve, height + sleeve, cap, stairSlope);
+      tip.userData.metroDetail = 'rail-cap';
+    }
+  }
   const stairLane = { lateral: -2.15*widthScale, width: 1.72*widthScale };
   for (const lateral of [
     stairLane.lateral - stairLane.width / 2,
     stairLane.lateral + stairLane.width / 2
   ]) {
-    addSlopedBox(group, entry, exit, heading, m.dark, lateral,
-      meanFloor + 1.12, profile.landingLength + stairRun / 2,
-      0.075, 0.075, Math.hypot(stairRun,totalDrop), stairSlope);
+    cappedRail(lateral, 1.12, .075, .075);
     addBoundary(entry,exit,lateral,profile.landingLength,profile.length,.12,baseY+profile.topRise,baseY+profile.topRise+1.2,baseY-profile.depth,baseY-profile.depth+1.2,'metro-stair-guard');
     for (let along = profile.landingLength; along <= profile.length; along += 1.8) {
       const y = baseY + localOffset(exit, lateral, along);
@@ -336,9 +365,10 @@ function addOneExit(group, entry, sample, m, sign, exit) {
       addSlopedBox(group, entry, exit, heading, m.clearGlass, railLateral,
         meanFloor + 0.52, profile.landingLength + stairRun / 2,
         0.055, 0.92, Math.hypot(stairRun,totalDrop), stairSlope);
-      addSlopedBox(group, entry, exit, heading, m.dark, railLateral,
-        meanFloor + 1.0, profile.landingLength + stairRun / 2,
-        0.12, 0.1, Math.hypot(stairRun,totalDrop), stairSlope);
+      cappedRail(railLateral, 1, .12, .1);
+      const channel = addSlopedBox(group, entry, exit, heading, m.trim, railLateral,
+        meanFloor + .125, railCenter, .095, .105, railLength, stairSlope);
+      channel.userData.metroDetail = 'glass-channel';
       addBoundary(entry,exit,railLateral,profile.landingLength,profile.length,.18,baseY+profile.topRise,baseY+profile.topRise+1.1,baseY-profile.depth,baseY-profile.depth+1.1,'metro-escalator-guard');
     }
   }
@@ -354,6 +384,11 @@ function addOneExit(group, entry, sample, m, sign, exit) {
       const glassHeight = Math.max(0.2, roofBottom - glassBottom - 0.18);
       addBox(group, entry, exit, heading, m.clearGlass, lateral,
         glassBottom, middle, 0.055, glassHeight, end - start - 0.04);
+      if (start % 4 !== 0 && end !== profile.length) {
+        const bead = addBox(group, entry, exit, heading, m.trim, lateral,
+          glassBottom, start, .076, glassHeight, .055);
+        bead.userData.metroDetail = 'glass-bead';
+      }
       addCollision(entry, exit, lateral, middle, 0.18, end - start,
         floorY, roofBottom);
       if (start % 4 === 0 || end === profile.length) {

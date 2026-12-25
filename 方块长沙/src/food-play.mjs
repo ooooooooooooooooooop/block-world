@@ -1164,6 +1164,15 @@ export function createFoodPlay(options = {}) {
       partiallyConsumed,
     };
     if (isMilkTea) itemData.milkTea = milkTea;
+    if (spec.kind === 'night-market') {
+      // Keep the paid portion and its origin through bites, delivery and save/load.
+      Object.assign(itemData, {
+        kind: spec.kind, stallId: spec.stallId === undefined ? 'pozi-tofu' : spec.stallId,
+        stallName: spec.stallName, portionId: spec.portionId, portionName: spec.portionName,
+        spiceId: spec.spiceId, spiceName: spec.spiceName, mealLabel: spec.mealLabel,
+        priceYuan: spec.priceYuan, ticketId: spec.ticketId, operationId: spec.operationId,
+      });
+    }
 
     return {
       ok: true,
@@ -1284,6 +1293,12 @@ export function createFoodPlay(options = {}) {
     const maxBites = heldMaxBites || heldRecipe.item.biteCount;
     if (!heldIntact || held.intact === false || held.partiallyConsumed || held.biteCount < maxBites) return false;
     const opts = deliverOptions && typeof deliverOptions === 'object' ? deliverOptions : {};
+    const recipientId = typeof recipient === 'string' ? recipient : recipient?.id ?? null;
+    if (recipient?.consent === false || opts.consent === false) return false;
+    if (held.kind === 'night-market' && (
+      typeof recipientId !== 'string' || !recipientId.trim() ||
+      (recipient?.consent !== true && opts.consent !== true)
+    )) return false;
     const player = opts.player ?? null;
     const maxDistance = opts.maxDistance === undefined ? FOOD_PLAY_RADIUS : opts.maxDistance;
     if (player && validPosition(recipient)) {
@@ -1292,7 +1307,6 @@ export function createFoodPlay(options = {}) {
     }
     const deliveredItem = held;
     const deliveredRecipe = heldRecipe;
-    const recipientId = typeof recipient === 'string' ? recipient : recipient?.id ?? null;
     clearHeldFields('delivered');
     return publish('deliver', {
       deliveredItem,

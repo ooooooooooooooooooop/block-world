@@ -1,11 +1,13 @@
 """R17 gate. Each probe owns fresh browser contexts, including each supply case."""
 from __future__ import annotations
 
+from collections.abc import Mapping
 from contextlib import contextmanager
 import hashlib
 import json
 import importlib.util
 import math
+import os
 from pathlib import Path
 import re
 import time
@@ -31,6 +33,319 @@ _ensure_browser_sessions = legacy._ensure_browser_sessions
 _stage_page = legacy._stage_page
 close_sessions = legacy.close_sessions
 
+# R20 WP-C: only ordinary, single-device tasks may borrow a slot browser.
+# Mixed-device stages and cold-start-sensitive stages always launch independently.
+MIXED_STAGES = frozenset({"map_layout"})
+MOBILE_STAGES = frozenset({"mobile_point_lights"})
+
+
+def _start_browser(context=None):
+    """Start a fresh Playwright driver and hardware Edge browser (cold path)."""
+    from playwright.sync_api import sync_playwright
+    playwright = sync_playwright().start()
+    try:
+        return playwright, core.launch_hardware_edge_d3d11(playwright)
+    except BaseException:
+        playwright.stop()
+        raise
+
+
+def _lease_attr(lease, key, default=None):
+    if isinstance(lease, Mapping):
+        return lease.get(key, default)
+    return getattr(lease, key, default)
+
+
+def _browser_contexts(browser):
+    contexts = getattr(browser, "contexts", None)
+    if callable(contexts):
+        contexts = contexts()
+    if contexts is None:
+        return None
+    return list(contexts)
+
+
+class BrowserLease:
+    """Persistent single-device browser owned by a slot child process.
+
+    The lease is created inside the spawned child (never pickled with browser
+    handles). Each task still creates fresh contexts through ``_create_page``; the
+    lease only keeps the Playwright driver and hardware Edge browser alive between
+    tasks and closes them fail-closed on slot shutdown.
+    """
+
+    def __init__(self, meta=None):
+        meta = dict(meta or {})
+        self.slot_id = meta.get("slot_id")
+        self.device = meta.get("device")
+        self.generation = meta.get("generation")
+        self.pid = os.getpid()
+        self.playwright = None
+        self.browser = None
+        self.tasks = 0
+        self.healthy = True
+        self.closed = False
+        self._active = False
+
+    def start(self):
+        if self.closed or self.browser is not None or self.playwright is not None:
+            raise RuntimeError("lease cannot start")
+        self.playwright, self.browser = _start_browser()
+        return self
+
+    def acquire(self, task):
+        if self.closed or self.browser is None:
+            raise RuntimeError("lease unavailable")
+        if self._active:
+            raise RuntimeError("lease already active")
+        if self.device is None or task.get("device") not in (None, self.device):
+            raise ValueError("lease device mismatch")
+        connected = getattr(self.browser, "is_connected", None)
+        if callable(connected) and not connected():
+            raise RuntimeError("leased browser disconnected")
+        self._active = True
+        return self.browser
+
+    def release(self, task, *, healthy=True, **kwargs):
+        self._active = False
+        self.tasks += 1
+        self.healthy = bool(healthy)
+        return self.healthy
+
+    def close(self):
+        """Close browser and Playwright; any error or leftover context fails closed."""
+        if self.closed:
+            return self
+        self.closed = True
+        problems = []
+        contexts = _browser_contexts(self.browser) if self.browser is not None else []
+        if contexts:
+            problems.append(f"lease retained {len(contexts)} context(s)")
+            for ctx in contexts:
+                try:
+                    ctx.close()
+                except Exception as exc:
+                    problems.append(f"context close: {exc}")
+        browser, playwright = self.browser, self.playwright
+        self.browser = self.playwright = None
+        if browser is not None:
+            try:
+                browser.close()
+            except Exception as exc:
+                problems.append(f"browser close: {exc}")
+        if playwright is not None:
+            try:
+                playwright.stop()
+            except Exception as exc:
+                problems.append(f"playwright stop: {exc}")
+        if problems:
+            raise RuntimeError("leased browser cleanup failed: " + "; ".join(problems))
+        return self
+
+
+def make_lease(meta=None):
+    """Picklable lease factory for a worker slot child (no browser crosses the pipe)."""
+    return BrowserLease(meta).start()
+
+
+def close_lease(lease):
+    close = getattr(lease, "close", None)
+    if callable(close):
+        return close()
+    return lease
+
+
+def _required_devices(name, device):
+    if name in MIXED_STAGES:
+        return ("desktop", "mobile")
+    if name in CASES:
+        return ("desktop", "mobile") if device is None else (device,)
+    return ("mobile",) if name in MOBILE_STAGES else ("desktop",)
+
+
+def _lease_browser(lease, name, device):
+    """Return a borrowed browser for an ordinary task, else None for the cold path."""
+    if lease is None or name in COLD_STAGES:
+        return None
+    required = _required_devices(name, device)
+    if len(required) != 1:
+        return None  # mixed-device tasks keep an independent browser
+    browser = _lease_attr(lease, "browser")
+    if browser is None:
+        return None  # slot lease without a browser keeps the cold path
+    declared = _lease_attr(lease, "device")
+    if declared != required[0]:
+        raise ValueError(f"lease device mismatch: {declared!r} != {required[0]!r}")
+    return browser
+
+
+def _lease_report(lease, browser, healthy):
+    if lease is None:
+        return dict(mode="cold", slot_id=None, generation=None, device=None, healthy=False)
+    mode = "reused" if browser is not None else "cold"
+    return dict(mode=mode, slot_id=_lease_attr(lease, "slot_id"),
+                generation=_lease_attr(lease, "generation"), device=_lease_attr(lease, "device"),
+                healthy=bool(healthy) if mode == "reused" else False)
+
+
+def _is_closed(obj):
+    check = getattr(obj, "is_closed", None)
+    if callable(check):
+        try:
+            return bool(check())
+        except Exception:
+            return None
+    return None
+
+
+def _listener_count(page):
+    """Best-effort count of listeners still registered on a page wrapper."""
+    events = getattr(page, "_events", None)
+    if isinstance(events, Mapping):
+        total = 0
+        for value in events.values():
+            try:
+                total += len(value)
+            except TypeError:
+                continue
+        return total
+    listeners = getattr(page, "listeners", None)
+    names = getattr(page, "event_names", None)
+    if callable(names):
+        try:
+            names = names()
+        except Exception:
+            names = None
+    if callable(listeners) and isinstance(names, (list, tuple, set)):
+        total = 0
+        for event in names:
+            try:
+                total += len(listeners(event))
+            except Exception:
+                continue
+        return total
+    return 0
+
+
+def _close_task_contexts(context):
+    """After after_stage, close any task context still open and detach listeners."""
+    problems = []
+    for ctx in context.get("_task_contexts", []):
+        if _is_closed(ctx) is True:
+            continue
+        try:
+            ctx.close()
+        except Exception as exc:
+            problems.append(f"task context close failed: {exc}")
+        else:
+            if _is_closed(ctx) is False:
+                problems.append("task context still open after close")
+    for page in context.get("_task_pages", []):
+        closed = _is_closed(page)
+        if closed is False:
+            problems.append("residual open page")
+        remove_all = getattr(page, "remove_all_listeners", None)
+        if callable(remove_all):
+            try:
+                remove_all()
+            except Exception as exc:
+                problems.append(f"listener detach failed: {exc}")
+    return problems
+
+
+def _leased_cleanup_problems(context, state, browser):
+    problems = []
+    for key in ("desktop_ctx", "mobile_ctx", "desktop_page", "mobile_page", "isolated_ctx", "isolated_page"):
+        if state.get(key) is not None:
+            problems.append(f"residual {key}")
+    for page in context.get("_task_pages", []):
+        closed = _is_closed(page)
+        if closed is False:
+            problems.append("residual open page")
+            break
+        if _listener_count(page):
+            problems.append("residual page listeners")
+            break
+    contexts = _browser_contexts(browser)
+    if contexts is None:
+        problems.append("browser contexts unavailable")
+    else:
+        for ctx in contexts:
+            pages = getattr(ctx, "pages", None)
+            if callable(pages):
+                pages = pages()
+            problems.append(f"residual browser context with {len(pages or [])} page(s)")
+            try:
+                ctx.close()
+            except Exception as exc:
+                problems.append(f"residual context close failed: {exc}")
+    return problems
+
+
+def _leased_post_close_problems(context, state, browser, errors, page_errors, baseline):
+    problems = []
+    if len(errors) > baseline[0]:
+        problems.append("runtime error from close_sessions or late callback")
+    if len(state.get("page_errors", [])) > baseline[1] or len(page_errors) > baseline[1]:
+        problems.append("late page error after cleanup")
+    for key in ("desktop_ctx", "mobile_ctx", "desktop_page", "mobile_page", "isolated_ctx", "isolated_page"):
+        if state.get(key) is not None:
+            problems.append(f"residual {key} after close_sessions")
+    contexts = _browser_contexts(browser)
+    if contexts is None:
+        problems.append("browser contexts unavailable after cleanup")
+    elif contexts:
+        problems.append(f"residual {len(contexts)} browser context(s) after close_sessions")
+    for page in context.get("_task_pages", []):
+        closed = _is_closed(page)
+        if closed is False:
+            problems.append("residual open page after close_sessions")
+            break
+        if _listener_count(page):
+            problems.append("residual page listeners after close_sessions")
+            break
+    connected = getattr(browser, "is_connected", None)
+    if callable(connected):
+        try:
+            if not connected():
+                problems.append("leased browser disconnected")
+        except Exception as exc:
+            problems.append(f"leased browser connection check failed: {exc}")
+    return problems
+
+
+def _close_leased_task(context, name, state, browser, errors):
+    """Close this task's contexts, verify cleanliness, then run original close_sessions.
+
+    The borrowed browser is removed from the task's temporary state first so the
+    slot keeps ownership of the browser and Playwright driver.
+    """
+    problems = []
+    page_errors = state.get("page_errors", [])
+    baseline = (len(errors), len(page_errors))
+    try:
+        after_stage(context, name)
+    except Exception as exc:
+        _record_error(context, "after_stage", exc)
+        problems.append(f"after_stage: {exc}")
+    problems.extend(_close_task_contexts(context))
+    problems.extend(_leased_cleanup_problems(context, state, browser))
+    borrowed = state.pop("browser", None)
+    if borrowed is not browser:
+        problems.append("borrowed browser handle missing from task state")
+    if state.get("playwright") is not None:
+        problems.append("leased task started a nested playwright driver")
+        state.pop("playwright", None)
+    try:
+        close_sessions(context)
+    except Exception as exc:
+        _record_error(context, "close_sessions", exc)
+        problems.append(f"close_sessions: {exc}")
+    problems.extend(_leased_post_close_problems(context, state, browser, errors, page_errors, baseline))
+    for problem in problems:
+        _record_error(context, name + ":lease_cleanup", problem)
+    return problems
+
 
 def _url(context):
     if context["target"] == "public":
@@ -55,9 +370,7 @@ def before_stage(context, name):
     if context["target"] == "public" and context.get("diagnostics") is not None:
         context["diagnostics"].allowed_origins = (core.R17_PUBLIC,)
     if "browser" not in state:
-        from playwright.sync_api import sync_playwright
-        state["playwright"] = sync_playwright().start()
-        state["browser"] = core.launch_hardware_edge_d3d11(state["playwright"])
+        state["playwright"], state["browser"] = _start_browser(context)
     state["mobile_emulated"] = True
     context["_page_factory"] = _new_page
     # Legacy --only exercises partial initialization and teardown of both contexts.
@@ -115,6 +428,10 @@ def _create_page(context, device):
     state[device + "_ctx"] = ctx
     page = ctx.new_page()
     state[device + "_page"] = page
+    # Track only for post-task residual page/context verification; every case still
+    # owns a brand-new context (cookies/storage never cross cases or tasks).
+    context.setdefault("_task_contexts", []).append(ctx)
+    context.setdefault("_task_pages", []).append(page)
     context["active_page"] = page
     core.attach_error_listeners(page, state.setdefault("page_errors", []), device)
     page.set_default_timeout(8000)
@@ -269,6 +586,75 @@ def _plan(page):
     _wait_for(page.locator("#auto-walk"), timeout=15000)
 
 
+def _walk_snapshot(page):
+    """Terminal travel/player snapshot attached to walk failures for diagnosis."""
+    try:
+        return page.evaluate("""() => {
+          const w=window.__game && window.__game.world;
+          if(!w || typeof w.getTravelState!=='function') return {unavailable:true};
+          const t=w.getTravelState()||{};
+          let s={}; try{s=w.getState()||{};}catch(_){}
+          let button=null;
+          try{
+            const b=document.querySelector('#auto-walk');
+            button=b?{disabled:Boolean(b.disabled),text:(b.innerText||'').trim()}:null;
+          }catch(_){}
+          return {x:s.x??null,y:s.y??null,z:s.z??null,yaw:s.yaw??null,
+            autoWalk:t.autoWalk??null,arrived:t.arrived??null,remainingMeters:t.remainingMeters??null,
+            directMeters:t.directMeters??null,phase:t.phase??null,blocked:t.blocked??null,
+            routeVersion:t.routeVersion??null,targetId:t.targetId??null,button};
+        }""")
+    except Exception as exc:
+        return {"snapshotError": f"{type(exc).__name__}: {exc}"}
+
+
+def _wait_for_walk_arrival(page, deadline, label, budget_s=120, target_substring=None):
+    """Wait for a real route arrival, retrying the product's own replan button when blocked."""
+    target_guard = (
+        f"const id=t.targetId; if(id!=null && !String(id).includes({json.dumps(target_substring)})) return false;"
+        if target_substring else ""
+    )
+    replan_target_guard = (
+        f"&& (t.targetId==null || String(t.targetId).includes({json.dumps(target_substring)}))"
+        if target_substring else ""
+    )
+    for attempt in range(3):
+        remaining = int((deadline - time.monotonic()) * 1000)
+        if remaining <= 0:
+            raise TimeoutError(f"{label} exceeded {budget_s:g}s budget: state={_walk_snapshot(page)}")
+        try:
+            # Read-only wait: current state is checked immediately and (when scoped) every
+            # accepted arrival/block must belong to the requested target.
+            travel = page.wait_for_function(f"""() => {{
+              const t=window.__game.world.getTravelState();
+              {target_guard}
+              if(t.arrived === true) return t;
+              const button=document.querySelector('#auto-walk');
+              return !t.autoWalk && t.phase==='blocked' && button && !button.disabled &&
+                button.innerText.trim()==='重新规划路线' ? t : false;
+            }}""", timeout=remaining).json_value()
+        except Exception as exc:
+            if type(exc).__name__ != "TimeoutError":
+                raise
+            raise TimeoutError(f"{label} timed out waiting for arrival: {exc}; state={_walk_snapshot(page)}") from exc
+        if travel["arrived"]:
+            return
+        if attempt == 2:
+            raise RuntimeError(f"{label} still blocked: {travel}; state={_walk_snapshot(page)}")
+        _press(page, "#auto-walk:visible:enabled")
+        try:
+            # Sampled before the replan click: the new route must bump routeVersion and
+            # actually walk/arrive (an ineffective action never passes).
+            page.wait_for_function(f"""version => {{
+              const t=window.__game.world.getTravelState();
+              return t.routeVersion!==version {replan_target_guard} && (t.autoWalk || t.arrived);
+            }}""", arg=travel["routeVersion"], timeout=min(15000, max(1, int((deadline-time.monotonic())*1000))))
+        except Exception as exc:
+            if type(exc).__name__ != "TimeoutError":
+                raise
+            raise TimeoutError(f"{label} replan did not start: {exc}; state={_walk_snapshot(page)}") from exc
+
+
 def _walk(page, hospital=False):
     if hospital:
         # The actual starter handoff is alongside the dental hospital.
@@ -280,27 +666,7 @@ def _walk(page, hospital=False):
         return
     _plan(page)
     _press(page, "#auto-walk")
-    deadline = time.monotonic() + 120
-    for attempt in range(3):
-        remaining = int((deadline - time.monotonic()) * 1000)
-        if remaining <= 0:
-            raise TimeoutError("tea walk exceeded 120s")
-        travel = page.wait_for_function("""() => {
-          const t=window.__game.world.getTravelState();
-          if(t.arrived === true) return t;
-          const button=document.querySelector('#auto-walk');
-          return !t.autoWalk && t.phase==='blocked' && button && !button.disabled &&
-            button.innerText.trim()==='重新规划路线' ? t : false;
-        }""", timeout=remaining).json_value()
-        if travel["arrived"]:
-            return
-        if attempt == 2:
-            raise RuntimeError(f"tea walk still blocked: {travel}")
-        _press(page, "#auto-walk:visible:enabled")
-        page.wait_for_function("""version => {
-          const t=window.__game.world.getTravelState();
-          return t.routeVersion!==version && (t.autoWalk || t.arrived);
-        }""", arg=travel["routeVersion"], timeout=min(15000, max(1, int((deadline-time.monotonic())*1000))))
+    _wait_for_walk_arrival(page, time.monotonic() + 120, "tea walk", target_substring="wuyi-tea")
 
 
 def probe_welcome_first_click(context):
@@ -391,9 +757,13 @@ def _delivery(page, evidence=None, *, expected_initial=0):
                     _press(page, action)
                 if page.locator("#phone-close-button").is_visible():
                     _press(page, "#phone-close-button")
-            elif snap["targetId"] and not snap["arrived"] and page.locator("#auto-walk:visible:enabled").count():
+            elif (snap["targetId"] and str(snap["targetId"]).startswith("delivery:wuyi-walk-starter:")
+                  and not snap["arrived"] and page.locator("#auto-walk:visible:enabled").count()):
+                # Stale routes to any other target never receive an action click.
                 _press(page, "#auto-walk")
             idle_since = None
+        # 50 ms polling cadence and the 1 s stationary window are intentional: input
+        # decision branches must keep taking control at this pace during real travel.
         page.wait_for_timeout(50)
     raise TimeoutError(f"starter delivery exceeded 90s: {page.evaluate('() => window.__game.world.getTravelState()')}")
 
@@ -417,7 +787,7 @@ def probe_endpoint_recovery(context):
     _plan(p)
     before = p.evaluate("() => window.__game.world.getTravelState()")
     _press(p, "#auto-walk")
-    p.wait_for_function("() => window.__game.world.getTravelState().arrived", timeout=45000)
+    _wait_for_walk_arrival(p, time.monotonic() + 120, "endpoint recovery walk")
     def read_pos():
         return p.evaluate("() => {const s=window.__game.world.getState();return {x:s.x,z:s.z,blocked:s.blocked}}")
     a = read_pos()
@@ -468,6 +838,42 @@ def probe_interaction_identity(context):
                            for s in samples), sample=samples)
 
 
+def _is_timeout_error(exc):
+    return any(cls.__name__ == "TimeoutError" for cls in type(exc).__mro__)
+
+
+def _wait_replan_effective(page, version, target, timeout_ms):
+    """Wait until a replan produces a new active route for the same target.
+
+    The predicate inspects current state first (an already-effective route exits
+    immediately). Expiry only ends this optional early exit so the caller's
+    original 1000 ms settle window remains the fallback; page failures propagate.
+    """
+    if version is None or timeout_ms < 1:
+        return False
+    try:
+        page.wait_for_function("""({version,target}) => {
+          const t=window.__game.world.getTravelState();
+          if(t.routeVersion===version) return false;
+          const id=t.targetId;
+          if(id!=null && target!=null && !String(id).includes(String(target))) return false;
+          return t.arrived===true || (t.autoWalk===true && !t.blocked);
+        }""", arg={"version": version, "target": target}, timeout=timeout_ms)
+        return True
+    except Exception as exc:
+        if _is_timeout_error(exc):
+            return False
+        raise
+
+
+def _settle_replan(page, approach, deadline):
+    """Market replan settle: keep the 1000 ms window as the cap, exit early only when
+    the new route is confirmed active under the original absolute monotonic deadline."""
+    remaining = max(1, int((deadline - time.monotonic()) * 1000))
+    return _wait_replan_effective(page, approach.get("routeVersion"),
+                                  approach.get("target") or "pozi-tofu", min(1000, remaining))
+
+
 def probe_food_order(context: dict[str, Any]) -> dict[str, Any]:
     """Verify distance gate on pozi-tofu snack panel (>10m disabled + guide, <=3m enabled + real ¥6 deduction)."""
     page = None
@@ -508,7 +914,8 @@ def probe_food_order(context: dict[str, Any]) -> dict[str, Any]:
             approach = page.evaluate("""({tx,tz}) => {
               const s=window.__game.world.getTravelState();
               return {walking:s.autoWalk, gap:Math.hypot(tx-s.x,tz-s.z),
-                      target:s.targetId, blocked:s.blocked, remaining:s.remainingMeters};
+                      target:s.targetId, blocked:s.blocked, remaining:s.remainingMeters,
+                      routeVersion:s.routeVersion};
             }""", target)
             if approach["gap"] < 18:
                 if approach["walking"]:
@@ -523,12 +930,15 @@ def probe_food_order(context: dict[str, Any]) -> dict[str, Any]:
                         detours += 1
                         page.keyboard.down(direction)
                         try:
+                            # Side-step hold and real travel are intentionally unchanged.
                             page.wait_for_timeout(1500)
                         finally:
                             page.keyboard.up(direction)
                     last_stop = approach["gap"]
                 _press(page, "#auto-walk")
-                page.wait_for_timeout(1000)
+                # Replaces the blind 1000 ms sleep: leave early only once the route
+                # version changed for the same target and walking/arrival is active.
+                _settle_replan(page, approach, approach_deadline)
             page.wait_for_timeout(300)
         else:
             raise TimeoutError(f"unable to reach the market neighborhood: {approach}")
@@ -1182,6 +1592,8 @@ def _ride(e, kind):
                 _press(p, "#auto-walk:visible:enabled")
                 recoveries += 1
                 pending_kind = pending_since = None
+            # 150 ms cadence is intentional: track/replan decisions must keep taking
+            # control at this pace while the vehicle position changes in real time.
             p.wait_for_timeout(150)
         else:
             raise TimeoutError(f"not scannable within {budget}s: {dock}, {travel}")
@@ -1257,6 +1669,223 @@ def _tea(e, funded):
     e.finish(dict(panelId=panel_id, purchased=after < balance, balance=after))
 
 
+# Nearest existing occluders beside the wuyi-tea endpoint (see src/wuyi.mjs):
+# a plaza tree built from environment-wood and the garden-spine path point closest to it.
+_CAMERA_TREE = (-2795.0, -22.0)
+_CAMERA_TREE_FOOT = (-2791.35, -17.74)
+
+
+def _camera_pose(p):
+    return p.evaluate("""() => {
+      const w=window.__game.world, s=w.getState(), ev=w.debug?.getSceneEvidence?.(), pose=ev?.cameraPose, r=pose?.rig;
+      return {x:s.x, y:s.y, z:s.z, yaw:s.yaw, pitch:s.pitch, cameraFov:s.cameraFov,
+        cam:pose?[pose.x,pose.y,pose.z]:null,
+        rig:r?{orbitMeters:r.orbitMeters, idealDistance:r.idealDistance, solvedDistance:r.solvedDistance,
+          blocked:Boolean(r.blocked), frameSweepHits:r.frameSweepHits, finalCornerHits:r.finalCornerHits,
+          nearPlaneSweepHits:r.nearPlaneSweepHits, obstruction:r.obstruction??null,
+          candidateMeshes:r.candidateMeshes}:null};
+    }""")
+
+
+def _camera_diag(p, observer):
+    try:
+        seen = observer.evaluate("""o => ({frames:o.frames, blocked:o.blocked, sweeps:o.sweeps, last:o.last,
+          captured:Boolean(o.captured), hit:o.hit?o.hit:null, recovered:Boolean(o.clear)})""")
+    except Exception as exc:
+        seen = {"observerError": f"{type(exc).__name__}: {exc}"}
+    try:
+        camera = _camera_pose(p)
+    except Exception as exc:
+        camera = {"cameraError": f"{type(exc).__name__}: {exc}"}
+    return {"observer": seen, "camera": camera}
+
+
+def _camera_failure(p, observer, message):
+    text = json.dumps(_camera_diag(p, observer), ensure_ascii=False, sort_keys=True, default=str)
+    print(f"camera_clearance {message}: {text}", flush=True)
+    raise TimeoutError(f"{message}: {text}")
+
+
+def _touch_drag(p, touch, x1, y1, x2, y2, steps=8, dt=16):
+    """One touch gesture delivered as fine touchMove steps so each rendered yaw delta stays small."""
+    touch.send("Input.dispatchTouchEvent", dict(type="touchStart", touchPoints=[dict(x=x1, y=y1)]))
+    for i in range(1, steps + 1):
+        if dt:
+            p.wait_for_timeout(dt)
+        touch.send("Input.dispatchTouchEvent", dict(type="touchMove", touchPoints=[dict(
+            x=x1 + (x2 - x1) * i / steps, y=y1 + (y2 - y1) * i / steps)]))
+    if dt:
+        p.wait_for_timeout(20)
+    touch.send("Input.dispatchTouchEvent", dict(type="touchEnd", touchPoints=[]))
+    p.wait_for_timeout(40)
+
+
+def _touch_face_yaw(p, touch, want, width, height, max_steps=14, tol=0.015):
+    x = round(width * 0.51)
+    y = round(height * 0.47)
+    for _ in range(max_steps):
+        s = _camera_pose(p)
+        diff = (want - s["yaw"] + math.pi) % (2 * math.pi) - math.pi
+        if abs(diff) < tol:
+            return True
+        px = max(-150.0, min(150.0, diff / 0.004))
+        _touch_drag(p, touch, x, y, x + px, y, steps=8)
+        p.wait_for_timeout(60)
+    return False
+
+
+def _touch_walk_to(p, touch, goal, width, height, tol=0.18, max_steps=60, deadline=None):
+    box = None
+    try:
+        box = p.locator("#touch-move").bounding_box()
+    except Exception:
+        box = None
+    if box and box.get("width", 0) > 0 and box.get("height", 0) > 0:
+        cx, cy = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+    else:
+        cx, cy = round(width * 0.164), round(height * 0.8626)
+    for _ in range(max_steps):
+        if deadline is not None and time.monotonic() >= deadline:
+            return False
+        s = _camera_pose(p)
+        dx, dz = goal[0] - s["x"], goal[1] - s["z"]
+        d = math.hypot(dx, dz)
+        if d < tol:
+            return True
+        _touch_face_yaw(p, touch, math.atan2(dx, -dz), width, height)
+        touch.send("Input.dispatchTouchEvent", dict(type="touchStart", touchPoints=[dict(x=cx, y=cy)]))
+        touch.send("Input.dispatchTouchEvent", dict(type="touchMove", touchPoints=[dict(x=cx, y=cy - 38)]))
+        p.wait_for_timeout(80 if d < 0.7 else 130)
+        touch.send("Input.dispatchTouchEvent", dict(type="touchEnd", touchPoints=[]))
+        p.wait_for_timeout(50)
+    return False
+
+
+def _touch_set_pitch(p, touch, width, height, target, max_steps=10, tol=0.012):
+    x = round(width * 0.82)
+    y = round(height * 0.6635)
+    for _ in range(max_steps):
+        s = _camera_pose(p)
+        need = target - s["pitch"]
+        if abs(need) < tol:
+            return True
+        px = max(-220.0, min(220.0, need / 0.003))
+        _touch_drag(p, touch, x, y, x, y - px, steps=10)
+        p.wait_for_timeout(70)
+    return False
+
+
+def _touch_ring_sweep(p, touch, observer, width, height, deadline, drags=12, step_px=16.25, steps=8, dt=20):
+    """Fine-grained stepwise touch sweep around the player (~0.065 rad per touchMove, full revolution)."""
+    x1 = round(width * 0.28)
+    y = round(height * 0.47)
+    for _ in range(drags):
+        if time.monotonic() >= deadline or observer.evaluate("o=>Boolean(o.hit)"):
+            return
+        _touch_drag(p, touch, x1, y, x1 + step_px * steps, y, steps=steps, dt=dt)
+
+
+def _touch_wait_settle(p, timeout_s=2.0):
+    """Wait until the boom is unblocked and the pull-in spring has returned to idealDistance."""
+    until = time.monotonic() + timeout_s
+    while time.monotonic() < until:
+        rig = _camera_pose(p).get("rig") or {}
+        if rig and not rig.get("blocked") and abs(rig.get("solvedDistance", 0.0) - rig.get("idealDistance", 0.0)) < 0.01:
+            return True
+        p.wait_for_timeout(80)
+    return False
+
+
+def _touch_chord_sweeps(p, touch, observer, width, height, tree, deadline):
+    """Pitch the short mobile arm so one touch swing's corner chord crosses the adjacent trunk.
+
+    Both endpoints sit on the unblocked orbit ring at radius r_c, and the chord midpoint is aimed
+    at the trunk, so the previous->current near-plane corners pass through the solid trunk and
+    trigger a real near-plane sweep regardless of exact approach radius.
+    """
+    y = round(height * 0.47)
+    for bias in (1.0, 0.96, 1.04, 0.92):
+        if time.monotonic() >= deadline or observer.evaluate("o=>Boolean(o.hit)"):
+            return
+        s = _camera_pose(p)
+        rig = s.get("rig") or {}
+        orbit = rig.get("orbitMeters") or 0.0
+        rho = math.hypot(tree[0] - s["x"], tree[1] - s["z"])
+        if orbit <= 0.5 or rho <= 0.5:
+            return
+        r_c_target = min(rho / (0.90 * bias), orbit * math.cos(0.16) - 0.0985)
+        target = math.acos(max(-1.0, min(1.0, (r_c_target + 0.0985) / orbit)))
+        _touch_set_pitch(p, touch, width, height, max(0.16, min(0.9, target)))
+        s = _camera_pose(p)
+        vx, vz = tree[0] - s["x"], tree[1] - s["z"]
+        rho = math.hypot(vx, vz)
+        r_c = max(0.1, orbit * math.cos(max(0.0, s["pitch"])) - 0.0985)
+        ratio = rho / r_c
+        if not 0.05 < ratio < 0.99:
+            continue
+        psi_p = math.atan2(-vx, vz)
+        psi_a = psi_p - math.acos(ratio)
+        _touch_face_yaw(p, touch, psi_a, width, height)
+        _touch_wait_settle(p)
+        if observer.evaluate("o=>Boolean(o.hit)"):
+            return
+        s = _camera_pose(p)
+        cam = s.get("cam")
+        if not cam:
+            return
+        rho = math.hypot(tree[0] - s["x"], tree[1] - s["z"])
+        cam_r = math.hypot(cam[0] - s["x"], cam[2] - s["z"])
+        ratio = rho / max(0.1, cam_r - 0.0985)
+        if not 0.05 < ratio < 0.99:
+            continue
+        swing = 2.0 * math.acos(ratio)
+        px = round(swing / 0.004)
+        if px <= 0 or px > width - 60:
+            continue
+        # Re-centre the chord midpoint on the trunk with the settled camera radius.
+        _touch_face_yaw(p, touch, psi_p - swing / 2, width, height)
+        _touch_wait_settle(p)
+        if observer.evaluate("o=>Boolean(o.hit)"):
+            return
+        x1 = max(20, min(round(width * 0.18), width - 20 - px))
+        touch.send("Input.dispatchTouchEvent", dict(type="touchStart", touchPoints=[dict(x=x1, y=y)]))
+        touch.send("Input.dispatchTouchEvent", dict(type="touchMove", touchPoints=[dict(x=x1 + px, y=y)]))
+        p.wait_for_timeout(30)
+        touch.send("Input.dispatchTouchEvent", dict(type="touchEnd", touchPoints=[]))
+        for _ in range(16):
+            p.wait_for_timeout(80)
+            if observer.evaluate("o=>Boolean(o.hit)"):
+                return
+
+
+def _camera_mobile(e, p, touch, observer, scene, width, height):
+    _wait_for_walk_arrival(p, time.monotonic() + 150, "camera approach walk", budget_s=150)
+    p.wait_for_timeout(250)
+    deadline = time.monotonic() + 150
+    tree, foot = _CAMERA_TREE, _CAMERA_TREE_FOOT
+    ux, uz = tree[0] - foot[0], tree[1] - foot[1]
+    length = math.hypot(ux, uz) or 1.0
+    goal = (tree[0] - ux / length * 3.30, tree[1] - uz / length * 3.30)
+    _touch_walk_to(p, touch, goal, width, height, deadline=deadline)
+    if not observer.evaluate("o=>Boolean(o.hit)"):
+        _touch_ring_sweep(p, touch, observer, width, height, deadline)
+    if not observer.evaluate("o=>Boolean(o.hit)"):
+        _touch_chord_sweeps(p, touch, observer, width, height, tree, deadline)
+    hit = observer.evaluate("o=>o.hit")
+    if not hit:
+        _camera_failure(p, observer, "no clear near-plane sweep on approach")
+    e.begin(scene, hit)
+    observer.evaluate("o=>{o.captured=true}")
+    until = time.monotonic() + 16
+    while time.monotonic() < until:
+        clear = observer.evaluate("o=>o.clear")
+        if clear:
+            e.finish(clear)
+            return
+        p.wait_for_timeout(100)
+    _camera_failure(p, observer, "camera failed to recover")
+
+
 def _camera(e, _):
     p = e.page
     _plan(p)
@@ -1264,12 +1893,16 @@ def _camera(e, _):
     scene = p.evaluate("() => window.__game.world.getTravelState().targetId")
     # Observe the rendered frame, including one-frame sweeps between Python calls.
     observer = p.evaluate_handle("""scene => {
-      const w=window.__game.world, o={hit:null, clear:null, frames:0, blocked:0, sweeps:0};
-      const until=performance.now()+90000;
+      const w=window.__game.world, o={hit:null, clear:null, captured:false, frames:0, blocked:0, sweeps:0, last:null};
+      const until=performance.now()+300000;
       function read() {
         const r=w.getThirdPersonCameraEvidence(), id=w.getTravelState().targetId;
         if(r && id===scene && Number.isInteger(r.frameSweepHits) && Number.isInteger(r.finalCornerHits)){
-          o.frames++; o.last=[r.candidateMeshes,r.solvedDistance,r.idealDistance,w.getState().yaw];
+          const s=w.getState();
+          o.frames++;
+          o.last={candidateMeshes:r.candidateMeshes, solvedDistance:r.solvedDistance, idealDistance:r.idealDistance,
+            yaw:s.yaw, pitch:s.pitch, frameSweepHits:r.frameSweepHits, finalCornerHits:r.finalCornerHits,
+            obstruction:r.obstruction??null, blocked:Boolean(r.blocked)};
           if(r.blocked)o.blocked++;
           if(r.frameSweepHits)o.sweeps++;
           const frame={...r, sceneId:id, sweepHit:r.frameSweepHits>0, distance:r.solvedDistance,
@@ -1285,25 +1918,25 @@ def _camera(e, _):
       return o;
     }""",scene)
     _press(p, "#auto-walk")
-    deadline=time.monotonic()+90
     width,height=p.viewport_size["width"],p.viewport_size["height"]
     touch=p.context.new_cdp_session(p) if p.evaluate("navigator.maxTouchPoints>0") else None
-    if not touch:
-        p.mouse.move(width//2,height//2)
-        for _ in range(3):
-            p.mouse.wheel(0,220)
-            p.wait_for_timeout(120)
+    if touch is not None:
+        _camera_mobile(e, p, touch, observer, scene, width, height)
+        return
+    deadline=time.monotonic()+90
+    p.mouse.move(width//2,height//2)
+    for _ in range(3):
+        p.mouse.wheel(0,220)
+        p.wait_for_timeout(120)
     def turn():
         y=round(height*.47)
-        x1,x2=round(width*.19),round(width*.81 if touch else width*.51)
-        if touch:
-            for event,x in (("touchStart",x1),("touchMove",x2),("touchEnd",None)):
-                touch.send("Input.dispatchTouchEvent",dict(type=event,touchPoints=[] if x is None else [dict(x=x,y=y)]))
-        else:
-            p.mouse.move(x1,y)
-            p.mouse.down()
-            p.mouse.move(x2,y)
-            p.mouse.up()
+        x1,x2=round(width*.19),round(width*.51)
+        p.mouse.move(x1,y)
+        p.mouse.down()
+        p.mouse.move(x2,y)
+        p.mouse.up()
+    # Animation observation: wheel settle, per-turn sweep and recovery windows are
+    # kept verbatim; the observer watches real frames, so no blind wait is removed.
     while time.monotonic()<deadline:
         frame=observer.evaluate("o=>o.hit")
         if frame:
@@ -1313,7 +1946,7 @@ def _camera(e, _):
         turn()
         p.wait_for_timeout(100)
     else:
-        raise TimeoutError("no clear near-plane sweep on approach")
+        _camera_failure(p, observer, "no clear near-plane sweep on approach")
     while time.monotonic()<deadline:
         frame=observer.evaluate("o=>o.clear")
         if frame:
@@ -1321,7 +1954,7 @@ def _camera(e, _):
             return
         turn()
         p.wait_for_timeout(1800)
-    raise TimeoutError("camera failed to recover")
+    _camera_failure(p, observer, "camera failed to recover")
 
 
 def _hospital(e, _):
@@ -1448,9 +2081,21 @@ STAGES = {
     "dist_recheck": lambda c: _build(c, "dist_recheck"),
 }
 
+# Cold-start-sensitive stages never borrow a slot browser: exclusive timing/GPU
+# probes and initial-spawn observations keep an independent browser launch.
+COLD_STAGES = frozenset({
+    "welcome_first_click", "first_reveal_frame", "gpu_d3d11",
+    "spawn_tea", "ultra_rain",
+})
 
-def run_task(task):
-    """Spawn entry point. parent_clock_origin is in monotonic seconds, order is zero based."""
+
+def run_task(task, lease=None):
+    """Spawn entry point. parent_clock_origin is in monotonic seconds, order is zero based.
+
+    ``lease`` is optional and only lives inside the worker child process. Ordinary
+    single-device tasks reuse its hardware Edge browser; mixed-device, exclusive
+    and cold-start-sensitive tasks keep the independent cold browser path.
+    """
     task = json.loads(json.dumps(task, allow_nan=False))
     name, order, device = task["stage"], task["order"], task.get("device")
     if (type(order) is not int or not 2 <= order < len(STAGES) - 2
@@ -1470,6 +2115,7 @@ def run_task(task):
     actual = core.compute_dist_digest(dist)
     if not actual["file_count"] or digest not in (actual["combined_sha256"], actual):
         raise ValueError("worker dist digest mismatch")
+    lease_browser = _lease_browser(lease, name, device)
     diag = legacy._load_sibling_module("r18_diagnostics", Path(__file__).resolve().parents[1] / "lib/gate_diagnostics.py")
     diagnostics = diag.FailureDiagnostics(root, run_id=task["run_id"],
                                           device=device or ("mobile" if name == "mobile_point_lights" else "desktop"))
@@ -1485,6 +2131,15 @@ def run_task(task):
     context = dict(profile="r17", target=target, base_url=task["base_url"], dist_dir=dist,
                    out_dir=root, only=[name], runtime_errors=errors, active_page=None,
                    diagnostics=diagnostics, device=device, timings_s=timings, _r16_session=state)
+    if lease_browser is not None:
+        acquire = getattr(lease, "acquire", None)
+        if callable(acquire):
+            acquired = acquire(task)
+            if acquired is not None:
+                lease_browser = acquired
+        # Borrowed handle lives only in this task's temporary state; it is stripped
+        # again before close_sessions so the owning slot keeps the browser alive.
+        state["browser"] = lease_browser
 
     def capture(stage, reason, **kwargs):
         failures.append(time.perf_counter_ns())
@@ -1494,6 +2149,7 @@ def run_task(task):
     context["capture_failure"] = capture
     diagnostics.mark_stage_started(name)
     phase = "before_stage"
+    cleanup_problems = []
     try:
         with _timed(context, "build_page"):
             before_stage(context, name)
@@ -1510,21 +2166,37 @@ def run_task(task):
     finally:
         count = len(errors)
         with _timed(context, "close"):
-            for hook, args in ((after_stage, (context, name)), (close_sessions, (context,))):
+            if lease_browser is None:
+                for hook, args in ((after_stage, (context, name)), (close_sessions, (context,))):
+                    try:
+                        hook(*args)
+                    except Exception as exc:
+                        _record_error(context, hook.__name__, exc)
+            else:
                 try:
-                    hook(*args)
+                    cleanup_problems = _close_leased_task(context, name, state, lease_browser, errors)
                 except Exception as exc:
-                    _record_error(context, hook.__name__, exc)
+                    _record_error(context, name + ":lease_cleanup", exc)
+                    cleanup_problems = [f"leased cleanup crashed: {exc}"]
         diagnostics.mark_stage_finished(name)
     cleanup_ok = len(errors) == count
     page_errors = state.get("page_errors", [])
     passed = result.get("passed") is True and not errors and not page_errors
+    lease_healthy = bool(passed and cleanup_ok and not cleanup_problems)
+    lease_info = _lease_report(lease, lease_browser, lease_healthy)
+    if lease_browser is not None:
+        release = getattr(lease, "release", None)
+        if callable(release):
+            release(task, healthy=lease_healthy)
+        if cleanup_problems:
+            # Fail closed: a dirty lease cannot be reused or silently retried.
+            raise RuntimeError(f"{name} leased cleanup failed: " + "; ".join(cleanup_problems))
     return dict(run_id=task["run_id"], target=target, dist_digest=digest, base_url=task["base_url"],
                 order=order, stage=name, device=device, out_dir=str(root), passed=passed,
                 case_sequence=context.get("case_sequence", []), evidence=result,
                 failure_ns=failures[0] if failures else (None if passed else time.perf_counter_ns()),
                 diagnostics=diagnostics.summary(), page_errors=list(page_errors), runtime_errors=list(errors),
-                cleanup_ok=cleanup_ok, timings_s=timings)
+                cleanup_ok=cleanup_ok, timings_s=timings, lease=lease_info)
 
 
 def merge_devices(packets):

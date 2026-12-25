@@ -1,5 +1,6 @@
 import {resolvePrimary} from './r17-primary-action.mjs';
-import { getLocale, html, localizedPack, message, localizedText, preferredGuide, t } from './i18n.mjs';
+import { getLocale, html, localizedPack, message, localizedText, preferredGuide, t, PROGRESS_KEY } from './i18n.mjs';
+import {selectStreetLife} from './street-life-selector.mjs';
 import {drawMapNavigation,mapProjection,visibleMapSegments} from './map-navigation.mjs';
 import {ITINERARIES} from './itineraries.mjs';
 import * as storyContent from './story-quests.mjs';
@@ -14,12 +15,13 @@ import {guideSubjects} from './journey.mjs';
 import {guideDurationSeconds,pickDefaultGuideChapter,resolvePoiGuideChapters} from './audio-guide-v2.mjs';
 import {resolveNpcPortrait} from './city-stories.mjs';
 import {centeredMapRect,drawMetroMarkers,layoutMetroMarkers} from './metro-map-layer.mjs';
+import {mergeMiniPois,paintMiniIcon} from './r20-mini-icons.mjs';
 import {SURFACE_METRO_EXITS} from './wuyi-metro-exits.mjs';
 import { formatClockHour } from './time-of-day.mjs';
 import {getFoodConsumeAction,NOODLE_STYLES} from './food-play.mjs';
-import {RIVER_CATCH_POOL} from './river-play.mjs';
+import {canKeepCatch,RIVER_CATCH_POOL} from './river-play.mjs';
 import {quoteCatch,quoteFishMarketV2} from './fish-market.mjs';
-import {CURRENCY} from './economy-catalog.mjs';
+import {CURRENCY,FISHING_RODS,FISHING_BAITS,FISHING_ROD_RENTAL_SKU} from './economy-catalog.mjs';
 import {explainDeliveryPricing,getDeliveryRoute,quoteDeliveryRoute,resolveDeliveryRouteForRun} from './delivery-routes.mjs';
 import {NEAR_DIRECTION_DEADZONE_M} from './nearby-interaction.mjs';
 import {formatEconomyError} from './economy-ui.mjs';
@@ -34,10 +36,33 @@ const FISHING_RARITY_LABELS = Object.freeze({
 });
 
 const FISHING_ESCAPE_LINES = Object.freeze({
-  'line-break': '鱼线绷得太紧断了，松手泄力再试一竿。',
-  'hook-slip': '鱼线松了脱钩了，保持张力在安全区再试。',
-  'missed-bite': '慢了一拍，鱼跑了，再甩一竿吧。',
+  'line-break': ['线绷断了', 'Line snapped'],
+  'line-snap': ['线绷断了', 'Line snapped'],
+  'hook-slip': ['线太松，鱼脱钩了', 'Slack line · hook slipped'],
+  'missed-bite': ['浮漂回正，鱼跑了', 'Float upright · missed bite'],
 });
+
+function fishingGearLine() {
+  const rent = FISHING_RODS[FISHING_ROD_RENTAL_SKU].price;
+  const buy = FISHING_RODS['bamboo-rod'].price;
+  const {price, unitsPerPurchase: count} = FISHING_BAITS['plain-bait-pack'];
+  const each = (price / count).toFixed(2);
+  return localizedPack(
+    `标价 · 租竿 ${rent} 元/次或竹竿 ${buy} 元买断 · 普通饵 ${price} 元/${count} 份（折合 ${each} 元/份）· 租竿加整包共 ${rent + price} 元`,
+    `List prices · Rent ${rent}/cast or own bamboo rod ${buy} · ${count} baits for ${price} (${each} each) · Rental + pack ${rent + price}`);
+}
+
+function fishingLineStatus(river) {
+  const {tensionZone, surgeWarning} = fishingMeterState(river);
+  const line = tensionZone === 'slack' ? localizedPack('线松 · 快脱钩了','Slack · hook slipping')
+    : tensionZone === 'danger' ? localizedPack('线绷紧 · 快断了','Tight · near breaking')
+      : localizedPack('线稳','Steady line');
+  if (!surgeWarning) return line;
+  const beat = river.hudCue.surgeBeat;
+  const surge = beat === 'windup' ? localizedPack('鱼尾沉水','Tail dips')
+    : beat === 'brace' ? localizedPack('竿梢下弯','Rod tip bends') : localizedPack('即将急冲','Surge imminent');
+  return `⚠ ${surge} · ${line}`;
+}
 
 const clamp01 = value => (Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0);
 
@@ -53,6 +78,8 @@ export function formatCaughtSummary(caught, quip = null) {
   const parts = [localizedPack(caught.name, caught.nameEn)];
   const weightText = formatCatchWeight(caught.weightG);
   if (weightText) parts.push(weightText);
+  if (caught.sizeTier === 'king') parts.push(localizedPack('鱼王','Record size'));
+  if (caught.sizeTier === 'trophy') parts.push(localizedPack('大货','Trophy'));
   if (caught.rarity && Object.hasOwn(FISHING_RARITY_LABELS, caught.rarity)) {
     parts.push(t(FISHING_RARITY_LABELS[caught.rarity]));
   }
@@ -389,10 +416,11 @@ export function streetPlayControls(state){
       add('interact',t('起身'),{key:true});
     }else if(spot.interactionKind==='river-fishing'){
       const phase=river?.phase??'idle';
-      if(phase==='caught'){
-        line=formatCaughtSummary(river.catch,river.quip);
-        if(river?.catch?.kind!=='souvenir')add('keep',t('收入鱼篓'),{key:true});
-        add('hold',t('举起来'));
+      const caught=river?.catch??river?.held;
+      if(phase==='caught'||(phase==='idle'&&river?.held)){
+        line=formatCaughtSummary(caught,river.quip);
+        if(canKeepCatch(caught))add('keep',t('收入鱼篓'),{key:true});
+        if(!river.held)add('hold',t('举起来'));
         add('release',t('放回湘江'));
       }else if(phase==='charging'){
         line=t('蓄力中，松开甩竿。');
@@ -400,20 +428,18 @@ export function streetPlayControls(state){
       }else if(phase==='casting'){
         line=t('甩竿中…');
       }else if(phase==='waiting'){
-        line=t('浮漂随江水晃悠，耐心等鱼咬钩。');
+        line=localizedPack('浮漂随江水轻晃','Float drifting');
       }else if(phase==='biting'){
-        line=t('浮漂沉了，快提竿！');
+        line=localizedPack('浮漂沉了！','Float submerged!');
         add('hook',t('提竿！'),{key:true});
       }else if(phase==='fighting'){
-        line=fishingMeterState(river).surgeWarning
-          ? `⚠ ${t('鱼要急冲，松手泄力！')}`
-          : t('溜鱼中：按住收线，松开泄力，把张力稳在安全区。');
+        line=fishingLineStatus(river);
         add('reel',t('按住收线'),{key:true,holdAction:'reel-start',releaseAction:'reel-stop'});
       }else if(phase==='escaped'){
-        line=t(FISHING_ESCAPE_LINES[river?.escapeReason]??'这条鱼溜走了，再甩一竿吧。');
+        line=localizedPack(...(FISHING_ESCAPE_LINES[river?.escapeReason]??['鱼跑了','Fish escaped']));
         add('cast',t('再甩一竿'),{key:true,holdAction:'charge-start',releaseAction:'cast'});
       }else{
-        line=river?.quip?t(river.quip):t('按住蓄力抛竿，松开即可甩入湘江。');
+        line=river?.quip?t(river.quip):fishingGearLine();
         add('cast',t('蓄力抛竿'),{key:true,holdAction:'charge-start',releaseAction:'cast'});
       }
       stop('收竿');
@@ -446,6 +472,7 @@ export function streetPlayControls(state){
     }
   }else{
     if(candidate){
+      if(candidate.interactionKind==='river-fishing'&&!line)line=fishingGearLine();
       const label={'food-stinky-tofu':'炸臭豆腐','food-noodles':'嗦碗粉',
         'river-fishing':'湘江垂钓','river-bench':'坐下'}[candidate.interactionKind]??'湘韵茶铺';
       const isTeaCandidate=label==='湘韵茶铺'||candidate.interactionKind==='tea'||candidate.id==='wuyi-tea'||candidate.kind==='tea';
@@ -3867,7 +3894,79 @@ export function computeMinimapNextTurn(routePoints, playerPos, { minTurnDeg = 28
   return null;
 }
 
-export function filterMinimapPois(pois, { project, size, trackedId = null, maxCount = 6, minSpacingPx = 28 } = {}) {
+function miniRectsOverlap(a, b) {
+  return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+}
+
+function pointToSegmentDist(px, py, segment) {
+  const [[ax, ay], [bx, by]] = segment;
+  const dx = bx - ax, dy = by - ay;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq <= 1e-8) return Math.hypot(px - ax, py - ay);
+  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lenSq));
+  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+}
+
+function normalizeStreetMiniPlaces(places) {
+  if (!Array.isArray(places) || !places.length) return [];
+  const out = [];
+  for (const p of places) {
+    if (!p?.id || !Number.isFinite(p.world?.x) || !Number.isFinite(p.world?.z)) continue;
+    if (!p.kind && (p.vehicleKind === 'shared-bike' || p.vehicleKind === 'shared-ebike')) {
+      out.push({ ...p, kind: p.vehicleKind === 'shared-bike' ? 'bike-dock' : 'scooter-dock' });
+    } else {
+      out.push(p);
+    }
+  }
+  return out;
+}
+
+function resolveMinimapPoisAndMetro({ visiblePois, trackedId, exits, project, size, protectedRects, protectedSegments }) {
+  const countExits = list => list.reduce((sum, m) => sum + (m.exitIds?.length ?? 1), 0);
+  const baseline = layoutMetroMarkers(exits, {
+    project, width: size, height: size, protectedRects, protectedSegments,
+  });
+  if (!visiblePois.length) return { visiblePois, metroMarkers: baseline };
+  const ordinary = visiblePois.filter(item => item.poi.id !== trackedId);
+  if (!ordinary.length) return { visiblePois, metroMarkers: baseline };
+  const iconRect = item => centeredMapRect(item.x, item.y, 16, 16);
+  const withPois = layoutMetroMarkers(exits, {
+    project,
+    width: size,
+    height: size,
+    protectedRects: [...protectedRects, ...ordinary.map(iconRect)],
+    protectedSegments,
+  });
+  const baseCount = countExits(baseline);
+  const overlapsPlacedMetro = item => withPois.some(m => miniRectsOverlap(iconRect(item), m.rect));
+  if (countExits(withPois) >= baseCount && !ordinary.some(overlapsPlacedMetro)) {
+    return { visiblePois, metroMarkers: withPois };
+  }
+  const conflictsBaseline = item => {
+    const rect = iconRect(item);
+    return baseline.some(m =>
+      miniRectsOverlap(rect, m.rect)
+      || (Array.isArray(m.anchor) && Math.hypot(item.x - m.anchor[0], item.y - m.anchor[1]) < 12));
+  };
+  const filtered = visiblePois.filter(item => item.poi.id === trackedId || !conflictsBaseline(item));
+  const filteredOrdinary = filtered.filter(item => item.poi.id !== trackedId);
+  const relaid = layoutMetroMarkers(exits, {
+    project,
+    width: size,
+    height: size,
+    protectedRects: [...protectedRects, ...filteredOrdinary.map(iconRect)],
+    protectedSegments,
+  });
+  if (countExits(relaid) >= baseCount) {
+    return { visiblePois: filtered, metroMarkers: relaid };
+  }
+  return {
+    visiblePois: visiblePois.filter(item => item.poi.id === trackedId),
+    metroMarkers: baseline,
+  };
+}
+
+export function filterMinimapPois(pois, { project, size, trackedId = null, maxCount = 6, minSpacingPx = 28, avoidRects = [], avoidSegments = [], goalPoint = null } = {}) {
   if (!Array.isArray(pois) || typeof project !== 'function' || !Number.isFinite(size)) return [];
   const margin = 8;
   const kept = [];
@@ -3875,6 +3974,12 @@ export function filterMinimapPois(pois, { project, size, trackedId = null, maxCo
     if (!poi?.world || !Number.isFinite(poi.world.x) || !Number.isFinite(poi.world.z)) return;
     const [x, y] = project(poi.world.x, poi.world.z);
     if (x < margin || y < margin || x > size - margin || y > size - margin) return;
+    if (Array.isArray(goalPoint) && Math.hypot(x - goalPoint[0], y - goalPoint[1]) < 12) return;
+    if (avoidRects.length) {
+      const box = centeredMapRect(x, y, 12, 12);
+      if (avoidRects.some(r => miniRectsOverlap(box, r))) return;
+    }
+    if (avoidSegments.length && avoidSegments.some(s => pointToSegmentDist(x, y, s) < 8)) return;
     if (poi.id !== trackedId) {
       if (kept.length >= maxCount) return;
       if (kept.some(item => Math.hypot(item.x - x, item.y - y) < minSpacingPx)) return;
@@ -3928,7 +4033,654 @@ function drawMinimapNextTurn(c, x, y, headingRad) {
   c.restore();
 }
 
-export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,onPostcard=()=>{},narratives=null,narrativesEn=null,audioGuides=null,audioGuidesV2=null,audioGuidesEn=null,pack6Art:initialPack6Art=null,onGuide=()=>{},onVoiceClip=()=>{},getGuideState=()=>({status:'idle'}),getRoute=()=>null,getTrail=()=>null,getTravelState,getDeliveryState,onDeliveryAction,getRideChallenge,onRideChallengeAction,getNavigationFocus=null,audio=null,audioStorage=undefined}) {
+export const STREET_DISCOVERY_TTL_MS = 180_000;
+export const STREET_DISCOVERY_MIN_INTERVAL_MS = 500;
+
+export function formatStreetAmount(amount) {
+  if (!Number.isFinite(amount) || amount < 0) return '';
+  return Number.isInteger(amount) ? String(amount) : String(Number(amount.toFixed(2)));
+}
+
+export function formatStreetStraightDistance(distanceM, locale = getLocale()) {
+  if (!Number.isFinite(distanceM) || distanceM < 0) return '';
+  const isEn = String(locale).startsWith('en');
+  if (distanceM < 1000) {
+    const meters = Math.round(distanceM);
+    return isEn ? `${meters} m straight` : `直线 ${meters} 米`;
+  }
+  const km = (distanceM / 1000).toFixed(1);
+  return isEn ? `${km} km straight` : `直线 ${km} 公里`;
+}
+
+export function formatStreetCurrencyRate(locale = getLocale()) {
+  return String(locale).startsWith('en') ? '1 Changsha Coin = 1 CNY' : '1 长沙币 = 1 元人民币';
+}
+
+export function formatStreetLifeModel(selection, { locale = getLocale(), compact = false } = {}) {
+  const offer = selection?.offer ?? null;
+  const place = selection?.place ?? null;
+  if (!offer && !place) return null;
+  const isEn = String(locale).startsWith('en');
+  const currencyRate = formatStreetCurrencyRate(locale);
+
+  let offerEntry = null;
+  if (offer && typeof offer.name === 'string' && offer.name.trim()) {
+    const reward = formatStreetAmount(offer.rewardYuan);
+    if (reward !== '') {
+      const name = t(offer.name);
+      const distLabel = formatStreetStraightDistance(offer.distanceM, locale);
+      const distPart = distLabel ? ` · ${distLabel}` : '';
+      const text = isEn
+        ? `Errand · ${name}${distPart} · Reward ${reward} coins`
+        : `顺路跑腿 · ${name}${distPart} · 报酬 ${reward} 币`;
+      const summaryText = isEn
+        ? `Errand · ${name} · ${reward} coins`
+        : `顺路跑腿 · ${name} · 报酬 ${reward} 币`;
+      offerEntry = Object.freeze({
+        kind: 'offer',
+        id: offer.id,
+        ready: Boolean(offer.ready),
+        distanceM: Number.isFinite(offer.distanceM) ? offer.distanceM : null,
+        rewardYuan: offer.rewardYuan,
+        text,
+        summaryText,
+      });
+    }
+  }
+
+  let placeEntry = null;
+  if (place && typeof place.name === 'string' && place.name.trim()) {
+    const hasItem = typeof place.item === 'string' && place.item.trim().length > 0;
+    const price = hasItem ? formatStreetAmount(place.priceYuan) : '';
+    const hasPrice = hasItem && price !== '';
+    const name = t(place.name);
+    const text = hasPrice
+      ? (isEn
+        ? `${name} · ${t(place.item)} ${price} coins`
+        : `${name} · ${t(place.item)} ${price} 币`)
+      : name;
+    placeEntry = Object.freeze({
+      kind: 'place',
+      id: place.id,
+      distanceM: Number.isFinite(place.distanceM) ? place.distanceM : null,
+      item: hasPrice ? place.item : null,
+      priceYuan: hasPrice ? place.priceYuan : null,
+      text,
+      summaryText: text,
+    });
+  }
+
+  if (!offerEntry && !placeEntry) return null;
+  const primary = offerEntry ?? placeEntry;
+  return Object.freeze({
+    offer: offerEntry,
+    place: placeEntry,
+    compact: Boolean(compact),
+    summary: Object.freeze({ kind: primary.kind, id: primary.id, text: primary.summaryText }),
+    currencyRate,
+    ariaLabel: isEn ? 'Nearby street info' : '附近街区信息',
+  });
+}
+
+function isStreetInputFocus(el) {
+  if (!el || typeof el !== 'object') return false;
+  if (el.isContentEditable === true) return true;
+  const tag = typeof el.tagName === 'string' ? el.tagName.toUpperCase() : '';
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+}
+
+function isNodeVisible(el) {
+  if (!el) return false;
+  if (el.hidden === true || el.getAttribute?.('aria-hidden') === 'true') return false;
+  return true;
+}
+
+// Read-only avoidance check. Higher-priority street context always wins over the optional strip.
+export function shouldSuppressStreetDiscovery({
+  doc = null,
+  state = null,
+  snapshot = null,
+  delivery = null,
+  route = null,
+  inside = false,
+  underground = false,
+  navigationActive = false,
+  photoMode = false,
+  panelOpen = false,
+  inputFocused = false,
+  interactionHintVisible = false,
+  hasActiveOrder = false,
+} = {}) {
+  const playMode = doc?.body?.dataset?.playMode ?? null;
+  if (photoMode || snapshot?.photoMode === true || state?.photoMode === true
+    || playMode === 'photo' || doc?.body?.classList?.contains?.('photo-mode')) {
+    return Object.freeze({ suppressed: true, reason: 'photo-mode' });
+  }
+
+  const activeStatus = status => Boolean(status && !['idle', 'completed', 'cancelled', 'failed', 'done'].includes(status));
+  if (hasActiveOrder || snapshot?.hasActiveOrder === true || delivery?.hasActiveOrder === true
+    || activeStatus(delivery?.run?.status) || activeStatus(snapshot?.activeOrderStatus)
+    || activeStatus(state?.order?.phase) || state?.streetOrderActive === true) {
+    return Object.freeze({ suppressed: true, reason: 'active-order' });
+  }
+
+  const npcHint = doc?.getElementById?.('npc-hint');
+  const streetBar = doc?.getElementById?.('street-life-bar');
+  if (interactionHintVisible || snapshot?.interactionHintVisible === true
+    || (npcHint && isNodeVisible(npcHint)) || (streetBar && isNodeVisible(streetBar))) {
+    return Object.freeze({ suppressed: true, reason: 'interaction-hint' });
+  }
+
+  const targetBearing = doc?.getElementById?.('target-bearing');
+  if (navigationActive || snapshot?.navigationActive === true
+    || route?.reachable === true || (Array.isArray(route?.points) && route.points.length >= 2)
+    || (targetBearing && isNodeVisible(targetBearing) && String(targetBearing.textContent ?? '').trim().length > 0)) {
+    return Object.freeze({ suppressed: true, reason: 'navigation' });
+  }
+
+  if (inside || snapshot?.inside === true || state?.venue?.inside === true) {
+    return Object.freeze({ suppressed: true, reason: 'inside' });
+  }
+  if (underground || snapshot?.underground === true || state?.underground === true) {
+    return Object.freeze({ suppressed: true, reason: 'underground' });
+  }
+
+  const panelDataset = doc?.body?.dataset?.panel;
+  const phoneShell = doc?.getElementById?.('smartphone-shell');
+  const phoneFlag = doc?.documentElement?.dataset?.phoneOpen === 'true';
+  const openDialog = typeof doc?.querySelector === 'function'
+    ? doc.querySelector('dialog[open], .panel:not([hidden]), .dialog:not([hidden]), [role="dialog"]:not([hidden])')
+    : null;
+  if (panelOpen || snapshot?.panelOpen === true || (playMode && playMode !== 'explore')
+    || Boolean(panelDataset) || phoneShell?.open === true || phoneFlag || Boolean(openDialog)) {
+    return Object.freeze({ suppressed: true, reason: 'panel-open' });
+  }
+
+  if (inputFocused || snapshot?.inputFocused === true || isStreetInputFocus(doc?.activeElement)) {
+    return Object.freeze({ suppressed: true, reason: 'input-focus' });
+  }
+
+  return Object.freeze({ suppressed: false, reason: '' });
+}
+
+function hasJourneyHistory(snap) {
+  if (!snap || typeof snap !== 'object') return false;
+  if ((Number(snap.distance) || 0) > 1 || (Number(snap.distanceRidden) || 0) > 1) return true;
+  if (Array.isArray(snap.visited) && snap.visited.length > 0) return true;
+  for (const key of ['photos', 'discoveries', 'encounters']) {
+    const bag = snap[key];
+    if (bag && typeof bag === 'object' && Object.keys(bag).length > 0) return true;
+  }
+  return false;
+}
+
+function readInitialStoredSave(storage) {
+  if (!storage || typeof storage.getItem !== 'function') return false;
+  try {
+    const raw = storage.getItem(PROGRESS_KEY);
+    return typeof raw === 'string' && raw.trim().length > 2;
+  } catch {
+    return false;
+  }
+}
+
+function replaceChildrenSafe(el, nodes) {
+  if (!el) return;
+  if (typeof el.replaceChildren === 'function') {
+    el.replaceChildren(...nodes);
+    return;
+  }
+  if ('textContent' in el) el.textContent = '';
+  for (const node of nodes) el.appendChild?.(node);
+}
+
+export function createStreetDiscoveryHud({
+  doc = globalThis.document,
+  getStreetSnapshot = null,
+  openStreetDetail = null,
+  getJourney = null,
+  getDeliveryState = null,
+  getRoute = null,
+  isNewCharacter = null,
+  storage = undefined,
+  now = () => (globalThis.performance?.now?.() ?? Date.now()),
+  ttlMs = STREET_DISCOVERY_TTL_MS,
+  minIntervalMs = STREET_DISCOVERY_MIN_INTERVAL_MS,
+  getViewport = null,
+} = {}) {
+  const controller = new AbortController();
+  let barNode = null;
+  let itemsEl = null;
+  let closeBtn = null;
+  let detailEl = null;
+  let barMounted = false;
+  let rateNode = null;
+  let rateMounted = false;
+
+  const initialHasStoredSave = storage !== undefined
+    ? readInitialStoredSave(storage)
+    : readInitialStoredSave((() => {
+      try { return globalThis.localStorage ?? null; } catch { return null; }
+    })());
+
+  let eligible = null;
+  let firstMovableAt = null;
+  let dismissed = false;
+  let expired = false;
+  let expanded = false;
+  let disposed = false;
+  let lastPollAt = null;
+  let lastSelection = null;
+  let lastModel = null;
+  let lastRenderSig = '';
+  let lastRateText = '';
+  let lastReason = '';
+  let snapshotReads = 0;
+  let lastState = null;
+
+  function nowMs(context) {
+    if (Number.isFinite(context?.nowMs)) return context.nowMs;
+    const value = Number(now());
+    return Number.isFinite(value) ? value : 0;
+  }
+
+  function resolveCompact() {
+    const viewport = typeof getViewport === 'function'
+      ? (getViewport() ?? {})
+      : {
+        width: globalThis.window?.innerWidth,
+        height: globalThis.window?.innerHeight,
+        coarsePointer: Boolean(globalThis.matchMedia?.('(pointer: coarse)')?.matches),
+      };
+    return resolveHudViewportLayout(viewport).compact;
+  }
+
+  function syncCurrencyRate(active, locale) {
+    if (!active) return;
+    const balanceEl = doc?.getElementById?.('hud-balance');
+    if (!balanceEl || typeof balanceEl.appendChild !== 'function') return;
+    let node = rateNode ?? doc.getElementById?.('hud-currency-rate');
+    if (!node && typeof doc.createElement === 'function') {
+      node = doc.createElement('span');
+      node.id = 'hud-currency-rate';
+      node.className = 'hud-currency-rate';
+      if (node.dataset) node.dataset.currencyRate = '1:1';
+      balanceEl.appendChild(node);
+      rateNode = node;
+      rateMounted = true;
+    }
+    const text = formatStreetCurrencyRate(locale);
+    if (node && (node.textContent !== text || lastRateText !== text)) {
+      node.textContent = text;
+      lastRateText = text;
+    }
+  }
+
+  function syncExpandedDom() {
+    if (detailEl) detailEl.hidden = !expanded;
+    const summaryBtn = barNode?.querySelector?.('[data-street-discovery-summary]');
+    summaryBtn?.setAttribute?.('aria-expanded', expanded ? 'true' : 'false');
+    if (!expanded && detailEl) {
+      if (typeof detailEl.replaceChildren === 'function') detailEl.replaceChildren();
+      else detailEl.textContent = '';
+    }
+  }
+
+  function hideBar() {
+    lastModel = null;
+    lastRenderSig = '';
+    if (expanded) {
+      expanded = false;
+      syncExpandedDom();
+    }
+    if (barNode && barNode.hidden !== true) barNode.hidden = true;
+  }
+
+  function ensureBarNode(locale) {
+    const existing = barNode ?? doc?.getElementById?.('street-discovery-bar');
+    if (existing) {
+      barNode = existing;
+      itemsEl = existing.querySelector?.('[data-street-discovery-items]') ?? itemsEl;
+      closeBtn = existing.querySelector?.('[data-street-discovery-close]') ?? closeBtn;
+      detailEl = existing.querySelector?.('[data-street-discovery-detail]') ?? detailEl;
+      return existing;
+    }
+    if (typeof doc?.createElement !== 'function') return null;
+    const bar = doc.createElement('aside');
+    bar.id = 'street-discovery-bar';
+    bar.className = 'ride-hud-card street-discovery-bar';
+    bar.hidden = true;
+    bar.setAttribute?.('role', 'region');
+    bar.setAttribute?.('aria-label', localizedPack('附近街区信息', 'Nearby street info'));
+
+    const items = doc.createElement('div');
+    items.className = 'street-discovery-items';
+    if (items.dataset) items.dataset.streetDiscoveryItems = '';
+
+    const close = doc.createElement('button');
+    close.type = 'button';
+    close.className = 'street-discovery-close';
+    if (close.dataset) close.dataset.streetDiscoveryClose = 'true';
+    close.setAttribute?.('aria-label', localizedPack('关闭街区信息', 'Dismiss street info'));
+    close.textContent = '×';
+
+    const detail = doc.createElement('div');
+    detail.className = 'street-discovery-detail';
+    detail.id = 'street-discovery-detail';
+    detail.hidden = true;
+    if (detail.dataset) detail.dataset.streetDiscoveryDetail = '';
+
+    bar.appendChild?.(items);
+    bar.appendChild?.(close);
+    bar.appendChild?.(detail);
+    bar.addEventListener?.('click', handleBarClick, { signal: controller.signal });
+
+    const mountHost = typeof doc.querySelector === 'function' ? doc.querySelector('.ride-hud') : null;
+    if (mountHost?.appendChild) mountHost.appendChild(bar);
+    else if (doc.body?.appendChild) doc.body.appendChild(bar);
+    else return null;
+
+    barNode = bar;
+    itemsEl = items;
+    closeBtn = close;
+    detailEl = detail;
+    barMounted = true;
+    return bar;
+  }
+
+  function renderModel(model, locale) {
+    if (!model) {
+      hideBar();
+      return null;
+    }
+    const bar = ensureBarNode(locale);
+    if (!bar) return model;
+    const compact = model.compact;
+    const sig = `${locale}\x1f${compact ? '1' : '0'}\x1f${model.offer ? `${model.offer.id}:${model.offer.text}` : ''}\x1e${model.place ? `${model.place.id}:${model.place.text}` : ''}`;
+    if (bar.hidden !== false || sig !== lastRenderSig || closeBtn?.getAttribute?.('aria-label') !== localizedPack('关闭街区信息', 'Dismiss street info')) {
+      bar.setAttribute?.('aria-label', model.ariaLabel);
+      if (bar.dataset) bar.dataset.layout = compact ? 'compact' : 'desktop';
+      closeBtn?.setAttribute?.('aria-label', localizedPack('关闭街区信息', 'Dismiss street info'));
+
+      const targetItems = itemsEl ?? bar.querySelector?.('[data-street-discovery-items]');
+      if (targetItems && typeof doc.createElement === 'function') {
+        const entries = compact
+          ? [{ kind: model.summary.kind, id: model.summary.id, text: model.summary.text, summary: true }]
+          : [model.offer, model.place].filter(Boolean).map(entry => ({ kind: entry.kind, id: entry.id, text: entry.text, summary: false }));
+        const buttons = entries.map(entry => {
+          const btn = doc.createElement('button');
+          btn.type = 'button';
+          btn.className = entry.summary ? 'street-discovery-item street-discovery-summary' : 'street-discovery-item';
+          if (btn.dataset) {
+            btn.dataset.streetDiscoveryKind = entry.kind;
+            btn.dataset.streetDiscoveryId = entry.id;
+            if (entry.summary) btn.dataset.streetDiscoverySummary = 'true';
+          }
+          if (entry.summary) {
+            btn.setAttribute?.('aria-controls', 'street-discovery-detail');
+            btn.setAttribute?.('aria-expanded', expanded ? 'true' : 'false');
+          }
+          btn.textContent = entry.text;
+          return btn;
+        });
+        replaceChildrenSafe(targetItems, buttons);
+      }
+      lastRenderSig = sig;
+    }
+    lastModel = model;
+    syncDetailLines(model);
+    if (bar.hidden !== false) bar.hidden = false;
+    return model;
+  }
+
+  function syncDetailLines(model) {
+    if (!expanded || !detailEl || !model || typeof doc.createElement !== 'function') return;
+    const lines = [model.offer?.text, model.place?.text].filter(Boolean);
+    const nodes = lines.map(line => {
+      const p = doc.createElement('p');
+      p.className = 'street-discovery-detail-line';
+      p.textContent = line;
+      return p;
+    });
+    const rate = doc.createElement('p');
+    rate.className = 'street-discovery-detail-rate';
+    rate.textContent = model.currencyRate;
+    nodes.push(rate);
+    replaceChildrenSafe(detailEl, nodes);
+    detailEl.hidden = false;
+  }
+
+  function resolveBaseEligibility(state) {
+    if (typeof isNewCharacter === 'function') {
+      const result = isNewCharacter(state);
+      if (typeof result === 'boolean') return result;
+    } else if (typeof isNewCharacter === 'boolean') {
+      return isNewCharacter;
+    }
+    if (state?.isReturningSave === true) return false;
+    if (initialHasStoredSave) return false;
+    const journeySnap = getJourney?.()?.snapshot?.() ?? null;
+    if (journeySnap && hasJourneyHistory(journeySnap)) return false;
+    return true;
+  }
+
+  function buildContextFlags(state, context, snapshot = null) {
+    let delivery = context.delivery ?? null;
+    if (!delivery && typeof getDeliveryState === 'function') {
+      try { delivery = getDeliveryState(); } catch { delivery = null; }
+    }
+    let route = context.route ?? null;
+    if (!route && typeof getRoute === 'function') {
+      try { route = getRoute(); } catch { route = null; }
+    }
+    return {
+      doc,
+      state,
+      snapshot,
+      delivery,
+      route,
+      inside: Boolean(context.inside ?? state?.venue?.inside ?? false),
+      underground: Boolean(context.underground ?? state?.underground ?? false),
+      navigationActive: Boolean(context.navigationActive ?? false),
+      photoMode: Boolean(context.photoMode ?? false),
+      panelOpen: Boolean(context.panelOpen ?? false),
+      inputFocused: Boolean(context.inputFocused ?? false),
+      interactionHintVisible: Boolean(context.interactionHintVisible ?? false),
+      hasActiveOrder: Boolean(context.hasActiveOrder ?? false),
+    };
+  }
+
+  function openVerifiedDetail(kind, id) {
+    if (!kind || !id || dismissed || expired) return false;
+    let latest = null;
+    if (typeof getStreetSnapshot === 'function') {
+      try { latest = getStreetSnapshot(lastState) ?? null; } catch { latest = null; }
+      lastPollAt = now();
+      snapshotReads += 1;
+    }
+    if (latest?.isNewCharacter === false || latest?.isReturningSave === true) {
+      eligible = false;
+      hideBar();
+      return false;
+    }
+    const currentMs = Number(now());
+    if (firstMovableAt !== null && Number.isFinite(currentMs) && currentMs - firstMovableAt >= ttlMs) {
+      expired = true;
+      hideBar();
+      return false;
+    }
+
+    let verified = null;
+    if (kind === 'offer' && Array.isArray(latest?.offers)) {
+      const row = latest.offers.find(entry => entry?.id === id) ?? null;
+      verified = row ? selectStreetLife({ offers: [row] }).offer : null;
+    } else if (kind === 'place' && Array.isArray(latest?.places)) {
+      const row = latest.places.find(entry => entry?.id === id) ?? null;
+      verified = row ? selectStreetLife({ places: [row] }).place : null;
+    }
+
+    if (verified) {
+      const freshSelection = latest ? selectStreetLife(latest) : lastSelection;
+      lastSelection = freshSelection;
+      if (openStreetDetail) {
+        try { openStreetDetail(kind, verified.id); } catch { /* optional bridge never breaks HUD */ }
+      }
+      renderModel(formatStreetLifeModel(freshSelection, { locale: getLocale(), compact: resolveCompact() }), getLocale());
+      return true;
+    }
+
+    // Item expired or vanished: refresh from the latest snapshot instead of opening stale detail.
+    if (latest) {
+      lastSelection = selectStreetLife(latest);
+      renderModel(formatStreetLifeModel(lastSelection, { locale: getLocale(), compact: resolveCompact() }), getLocale());
+    }
+    return false;
+  }
+
+  function handleBarClick(event) {
+    const target = event?.target;
+    if (target?.closest?.('[data-street-discovery-close]')) {
+      event?.preventDefault?.();
+      dismiss();
+      return;
+    }
+    const item = target?.closest?.('[data-street-discovery-kind]');
+    if (!item) return;
+    event?.preventDefault?.();
+    const kind = item.dataset?.streetDiscoveryKind;
+    const id = item.dataset?.streetDiscoveryId;
+    if (!kind || !id) return;
+    const isSummary = item.dataset?.streetDiscoverySummary === 'true';
+    if (isSummary && lastModel?.compact) {
+      expanded = !expanded;
+      item.setAttribute?.('aria-expanded', expanded ? 'true' : 'false');
+      if (expanded && lastModel) syncDetailLines(lastModel);
+      else if (detailEl) detailEl.hidden = true;
+    }
+    openVerifiedDetail(kind, id);
+  }
+
+  function update(state = null, context = {}) {
+    if (disposed) return null;
+    lastState = state;
+    const locale = getLocale();
+    const currentMs = nowMs(context);
+    const baseEligible = eligible !== false && resolveBaseEligibility(state);
+    syncCurrencyRate(Boolean(baseEligible || eligible === true), locale);
+
+    if (dismissed || expired || typeof getStreetSnapshot !== 'function') {
+      hideBar();
+      return null;
+    }
+    if (eligible === false || !baseEligible) {
+      eligible = false;
+      hideBar();
+      return null;
+    }
+
+    const canMove = context.movable !== false && state?.canMove !== false && context.started !== false;
+    if (!canMove) {
+      hideBar();
+      return null;
+    }
+
+    if (firstMovableAt === null) {
+      const supplied = Number(context.firstMovableAt);
+      firstMovableAt = Number.isFinite(supplied) && context.firstMovableAt !== undefined ? supplied : currentMs;
+      eligible = true;
+    }
+    if (currentMs - firstMovableAt >= ttlMs) {
+      expired = true;
+      hideBar();
+      return null;
+    }
+
+    const flags = buildContextFlags(state, context, null);
+    const suppression = shouldSuppressStreetDiscovery(flags);
+    if (suppression.suppressed) {
+      lastReason = suppression.reason;
+      hideBar();
+      return null;
+    }
+    lastReason = '';
+
+    const throttled = lastPollAt !== null && minIntervalMs > 0 && currentMs - lastPollAt < minIntervalMs;
+    if (throttled) {
+      return renderModel(formatStreetLifeModel(lastSelection, { locale, compact: resolveCompact() }), locale);
+    }
+
+    let snapshot = null;
+    try {
+      snapshot = getStreetSnapshot(state) ?? null;
+    } catch {
+      snapshot = null;
+    }
+    lastPollAt = currentMs;
+    snapshotReads += 1;
+
+    if (snapshot?.isNewCharacter === false || snapshot?.isReturningSave === true) {
+      eligible = false;
+      hideBar();
+      return null;
+    }
+
+    const snapshotSuppression = shouldSuppressStreetDiscovery(buildContextFlags(state, context, snapshot));
+    lastSelection = selectStreetLife(snapshot);
+    if (snapshotSuppression.suppressed) {
+      lastReason = snapshotSuppression.reason;
+      hideBar();
+      return null;
+    }
+
+    return renderModel(formatStreetLifeModel(lastSelection, { locale, compact: resolveCompact() }), locale);
+  }
+
+  function dismiss() {
+    dismissed = true;
+    hideBar();
+  }
+
+  return {
+    update,
+    dismiss,
+    resetLocale() {
+      lastRenderSig = '';
+      lastRateText = '';
+      if (barNode) closeBtn = barNode.querySelector?.('[data-street-discovery-close]') ?? closeBtn;
+      if (barNode?.hidden === false && lastModel) renderModel({ ...lastModel }, getLocale());
+    },
+    getState() {
+      return Object.freeze({
+        eligible,
+        firstMovableAt,
+        dismissed,
+        expired,
+        expanded,
+        visible: Boolean(barNode && barNode.hidden === false),
+        snapshotReads,
+        lastReason,
+      });
+    },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      controller.abort();
+      if (barMounted && barNode) barNode.remove?.();
+      else if (barNode) barNode.hidden = true;
+      if (rateMounted && rateNode) rateNode.remove?.();
+      barNode = null;
+      itemsEl = null;
+      closeBtn = null;
+      detailEl = null;
+      rateNode = null;
+      lastModel = null;
+      lastSelection = null;
+      lastRenderSig = '';
+    },
+  };
+}
+
+export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,onPostcard=()=>{},narratives=null,narrativesEn=null,audioGuides=null,audioGuidesV2=null,audioGuidesEn=null,pack6Art:initialPack6Art=null,onGuide=()=>{},onVoiceClip=()=>{},getGuideState=()=>({status:'idle'}),getRoute=()=>null,getTrail=()=>null,getTravelState,getDeliveryState,onDeliveryAction,getRideChallenge,onRideChallengeAction,getNavigationFocus=null,audio=null,audioStorage=undefined,getStreetSnapshot=null,openStreetDetail=null,getStreetMiniPlaces=null,isNewCharacter=null,streetDiscoveryOptions=null}) {
   let signature='',statsSignature='',poiVisuals=null,pack6Art=initialPack6Art,lastTime='day';
   let outdoorMinimapDisplay=null;
   let buildingPlateSignature=null,buildingPlateMounted=false,buildingPlateNode=null;
@@ -3955,9 +4707,29 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
     },
   });
   const audioControls=audio?bindAudioControls({doc:globalThis.document,audio,storage:audioStorage}):null;
+  const streetDiscovery=createStreetDiscoveryHud({
+    doc:globalThis.document,
+    getStreetSnapshot,
+    openStreetDetail,
+    getJourney,
+    getDeliveryState,
+    getRoute,
+    isNewCharacter,
+    ...(streetDiscoveryOptions&&typeof streetDiscoveryOptions==='object'?streetDiscoveryOptions:{}),
+  });
   let lastHudState;
   const phone=bindPhone(listeners,()=>rideHud.update(lastHudState));
   let miniBase, miniBaseKey='', miniFrameKey='', miniSegmentsKey=[], miniRoute=[], miniTrail=[];
+  let cachedStreetRaw=null, cachedMergedMini=null, streetMiniVersion=0;
+  function getSurfaceMiniPois(){
+    const raw=typeof getStreetMiniPlaces==='function'?getStreetMiniPlaces():null;
+    if(raw!==cachedStreetRaw||!cachedMergedMini){
+      cachedStreetRaw=raw;
+      streetMiniVersion+=1;
+      cachedMergedMini=mergeMiniPois(pois,normalizeStreetMiniPlaces(raw));
+    }
+    return cachedMergedMini;
+  }
   const listen=(id,fn)=>{const el=$(id);if(el)el.addEventListener('click',fn,{signal:listeners.signal});};
   function resolveHudGuide(poiId,timeMode=lastTime,guideState=getGuideState(),{preferPlaying=true}={}){
     const chapters=resolvePoiGuideChapters(audioGuidesV2,audioGuides,poiId,audioGuidesEn);
@@ -4242,6 +5014,14 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
     const {bearing}=navigation;
     $('target-bearing').hidden=!bearing;
     if($('target-bearing').textContent!==bearing)$('target-bearing').textContent=bearing;
+    const undergroundMap=typeof world?.getWuyiUndergroundMap==='function'?world.getWuyiUndergroundMap():null;
+    streetDiscovery.update(state,{
+      inside:Boolean(inside),
+      underground:isUndergroundMapActive(undergroundMap)||Boolean(state.underground),
+      navigationActive:Boolean(navigation.bearing||getRoute()?.reachable),
+      photoMode:Boolean(state.photoMode),
+      movable:state.canMove!==false,
+    });
     const minimap=$('minimap-button');
     if(inside&&outdoorMinimapDisplay===null){
       outdoorMinimapDisplay=minimap.style.display;
@@ -4297,9 +5077,10 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
     const nextTurn=!arrived&&!undergroundActive&&routePoints?.length>=3?computeMinimapNextTurn(routePoints,state):null;
     const nextTurnPoint=nextTurn?xy(nextTurn.x,nextTurn.z):null;
     const nextTurnOnMap=Boolean(nextTurnPoint&&nextTurnPoint[0]>=10&&nextTurnPoint[1]>=10&&nextTurnPoint[0]<=size-10&&nextTurnPoint[1]<=size-10&&Math.hypot(nextTurnPoint[0]-playerX,nextTurnPoint[1]-playerY)>14);
+    const mergedMini=undergroundActive?null:getSurfaceMiniPois();
     const frameKey=JSON.stringify([baseKey,viewCx,viewCz,state.x,state.z,state.yaw,trail?.revision,goalPoint,
       Object.keys(data.discoveries),marker,deliveryMarker,deliveryCheckpoint,nextTurnOnMap?nextTurnPoint:null,
-      undergroundActive?[underground.level,underground.spaceId,undergroundBadge,underground.passages.length,underground.exits?.length??0]:null]);
+      undergroundActive?[underground.level,underground.spaceId,undergroundBadge,underground.passages.length,underground.exits?.length??0]:streetMiniVersion]);
     if(frameKey===miniFrameKey && miniSegmentsKey[0]===routePoints)return;
     miniFrameKey=frameKey;
     if(!miniBase||miniBaseKey!==baseKey){
@@ -4329,13 +5110,42 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
       miniTrail=visibleMapSegments(trail?.points()??[],xy,size,size);
     }
     drawMapNavigation(c,miniRoute,miniTrail);
-    const visiblePois=filterMinimapPois(pois,{project:xy,size,trackedId:goal?.poiId??goal?.id??null,maxCount:6,minSpacingPx:28});
-    for (const {poi,x,y} of visiblePois) {
-      c.fillStyle = data.discoveries[poi.id] ? '#f3cb68' : '#f5edda';c.fillRect(x - 2.5, y - 2.5, 5, 5);c.strokeStyle = '#384947';c.lineWidth = 1;c.strokeRect(x - 2.5, y - 2.5, 5, 5);
-    }
+    const rawTrackedId=goal?.poiId??goal?.id??null;
+    const trackedId=mergedMini?mergedMini.resolveTrackedId(rawTrackedId):rawTrackedId;
+    const poiAvoidRects=undergroundActive?[]:[
+      ...protectedRects,
+      ...(nextTurnOnMap?[centeredMapRect(nextTurnPoint[0],nextTurnPoint[1],16,16)]:[]),
+    ];
+    const initialPois=filterMinimapPois(mergedMini?mergedMini.pois:pois,{
+      project:xy,
+      size,
+      trackedId,
+      maxCount:6,
+      minSpacingPx:28,
+      avoidRects:poiAvoidRects,
+      avoidSegments:undergroundActive?[]:miniRoute,
+      goalPoint:undergroundActive?null:goalPoint,
+    });
     if(marker)protectedRects.push(centeredMapRect(marker.x,marker.y,24,24));
     const protectedSegments=miniRoute;
-    drawMetroMarkers(c,layoutMetroMarkers(SURFACE_METRO_EXITS,{project:xy,width:size,height:size,protectedRects,protectedSegments}),{width:size,height:size,font:canvasFont(10,700)});
+    const {visiblePois,metroMarkers}=undergroundActive
+      ? {
+          visiblePois:initialPois,
+          metroMarkers:layoutMetroMarkers(SURFACE_METRO_EXITS,{project:xy,width:size,height:size,protectedRects,protectedSegments}),
+        }
+      : resolveMinimapPoisAndMetro({
+          visiblePois:initialPois,
+          trackedId,
+          exits:SURFACE_METRO_EXITS,
+          project:xy,
+          size,
+          protectedRects,
+          protectedSegments,
+        });
+    for (const item of visiblePois) {
+      paintMiniIcon(c, item, Boolean(data.discoveries[item.poi.id]));
+    }
+    drawMetroMarkers(c,metroMarkers,{width:size,height:size,font:canvasFont(10,700)});
     if(nextTurnOnMap)drawMinimapNextTurn(c,nextTurnPoint[0],nextTurnPoint[1],nextTurn.headingRad);
     if(goalPoint){c.save();c.translate(...goalPoint);c.rotate(Math.PI/4);
       c.fillStyle='#ffd56c';c.fillRect(-4,-4,8,8);c.strokeStyle='#242a31';c.strokeRect(-4,-4,8,8);c.restore();}
@@ -4377,12 +5187,15 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
     toggleSound:options=>audioControls?.toggle(options),
     syncAudioControls:()=>audioControls?.sync(),
     syncLifeToolbar:lifeState=>syncLifeToolbar(globalThis.document,lifeState),
-    resetLocale(){signature=statsSignature=miniFrameKey='';buildingPlateSignature=null;selectedChapters.clear();},
+    syncStreetDiscovery:(state,context)=>streetDiscovery.update(state,context),
+    resetLocale(){signature=statsSignature=miniFrameKey='';buildingPlateSignature=null;selectedChapters.clear();streetDiscovery.resetLocale();},
     dispose(){
+      streetDiscovery.dispose();
       phone?.closePhone();
       audioControls?.dispose();
       rideHud.dispose();
       listeners.abort();miniBase=null;miniRoute=[];miniTrail=[];
+      cachedStreetRaw=null;cachedMergedMini=null;
       if(buildingPlateMounted&&buildingPlateNode){
         buildingPlateNode.remove?.();
       }else{

@@ -176,6 +176,7 @@ export function resolveUnifiedInteractionFrame({
   fishing = null,
   taxi = null,
   streetCandidate = null,
+  streetCandidates = null,
   placeCandidate = null,
   npc = null,
   canReachNpc = null,
@@ -185,10 +186,11 @@ export function resolveUnifiedInteractionFrame({
   ttlSec = 0.6,
 } = {}) {
   const candidates = [];
+  const candidatePositions = new Map();
   const expiresAtSec = Number.isFinite(nowSec) ? nowSec + ttlSec : ttlSec;
   const push = (entry) => {
     if (!entry || !entry.action || !entry.targetId) return;
-    candidates.push(Object.freeze({
+    const candidate = Object.freeze({
       action: entry.action,
       targetId: String(entry.targetId),
       label: entry.label ?? '',
@@ -199,7 +201,11 @@ export function resolveUnifiedInteractionFrame({
       value: entry.value ?? null,
       available: entry.available !== false,
       expiresAtSec,
-    }));
+      ...(entry.spotId != null ? { spotId: String(entry.spotId) } : {}),
+      ...(entry.serviceId !== undefined ? { serviceId: entry.serviceId } : {}),
+    });
+    candidates.push(candidate);
+    if (entry.position) candidatePositions.set(candidate, entry.position);
   };
 
   const portal = String(venue?.venue?.portalId ?? venue?.venue?.id ?? venue?.venue?.name ?? "indoor");
@@ -282,18 +288,36 @@ export function resolveUnifiedInteractionFrame({
     });
   }
 
-  if (!venue?.inside && streetCandidate && streetCandidate.visible !== false && streetCandidate.available !== false && streetCandidate.interactionKind !== 'river-fishing') {
-    const pos = readInteractionPosition('place', streetCandidate);
-    push({
-      action: streetCandidate.vehicleKind ? 'vehicle-scan' : 'street-interact',
-      targetId: `street:${streetCandidate.id ?? streetCandidate.interactionKind ?? streetCandidate.label ?? 'spot'}`,
-      label: streetCandidate.label ?? streetCandidate.name ?? '街头互动',
-      distance: finiteDistance3D(from, pos, streetCandidate.distance),
-      reason: streetCandidate.vehicleKind ? 'within-3m-scan' : 'facing-street-stall',
-      kind: 'street-stall',
-      priority: UNIFIED_INTERACTION_PRIORITY['street-stall'],
-      value: streetCandidate.id ?? null,
-    });
+  if (!venue?.inside) {
+    const streetPool = [];
+    const seenStreetTargets = new Set();
+    const collectStreet = spot => {
+      if (!spot || spot.visible === false || spot.available === false || spot.interactionKind === 'river-fishing') return;
+      const action = spot.vehicleKind ? 'vehicle-scan' : 'street-interact';
+      const targetId = `street:${spot.id ?? spot.interactionKind ?? spot.label ?? 'spot'}`;
+      const key = `${action}\u0000${targetId}`;
+      if (seenStreetTargets.has(key)) return;
+      seenStreetTargets.add(key);
+      streetPool.push({ spot, action, targetId, pos: readInteractionPosition('place', spot) });
+    };
+    collectStreet(streetCandidate);
+    if (Array.isArray(streetCandidates)) for (const spot of streetCandidates) collectStreet(spot);
+    for (const item of streetPool) {
+      const { spot, action, targetId, pos } = item;
+      push({
+        action,
+        targetId,
+        label: spot.label ?? spot.name ?? '街头互动',
+        distance: finiteDistance3D(from, pos, spot.distance),
+        reason: spot.vehicleKind ? 'within-3m-scan' : 'facing-street-stall',
+        kind: 'street-stall',
+        priority: UNIFIED_INTERACTION_PRIORITY['street-stall'],
+        value: spot.id ?? null,
+        spotId: spot.id ?? spot.spotId ?? null,
+        serviceId: typeof spot.serviceId === 'string' && spot.serviceId ? spot.serviceId : null,
+        position: pos,
+      });
+    }
   }
 
   if (!venue?.inside && placeCandidate?.place) {
@@ -332,15 +356,21 @@ export function resolveUnifiedInteractionFrame({
   }
 
   const explicitTargetId = explicitSelection?.targetId ? String(explicitSelection.targetId) : null;
+  const explicitSpotId = explicitSelection?.spotId != null && explicitSelection.spotId !== ''
+    ? String(explicitSelection.spotId) : null;
   const explicitAction = explicitSelection?.action ?? null;
-  const matches = c => c.targetId === explicitTargetId && (!explicitAction || c.action === explicitAction);
+  const hasExplicit = Boolean(explicitTargetId || explicitSpotId);
+  const matches = c => (explicitTargetId ? c.targetId === explicitTargetId : c.spotId === explicitSpotId)
+    && (!explicitAction || c.action === explicitAction);
   const competing = candidates.some(c => c.action === 'venue-enter')
     && candidates.some(c => c.action === 'street-interact');
   const rank = c => competing && c.action === 'street-interact'
     ? UNIFIED_INTERACTION_PRIORITY['venue-enter'] : c.priority;
   const facing = c => {
     if (!competing) return 0;
-    const pos = c.action === 'venue-enter' ? venue.venue.door : readInteractionPosition('place', streetCandidate);
+    const pos = c.action === 'venue-enter'
+      ? venue.venue.door
+      : candidatePositions.get(c) ?? readInteractionPosition('place', streetCandidate);
     return Math.round(facingScore(from, pos, yaw) * 1000);
   };
   const sorted = [...candidates].sort((a, b) =>
@@ -350,7 +380,7 @@ export function resolveUnifiedInteractionFrame({
 
   // A separate exit button remains available anywhere. Only the world knows the physical threshold.
   const first = sorted[0];
-  const primary = (explicitTargetId && (!first || !matches(first) || nowSec > explicitSelection.expiresAtSec))
+  const primary = (hasExplicit && (!first || !matches(first) || nowSec > explicitSelection.expiresAtSec))
     || first?.reason === 'independent-venue-exit' ? null : first ?? null;
   const hasConflict = sorted.length > 1;
   return Object.freeze({
@@ -366,6 +396,8 @@ export function resolveUnifiedInteractionFrame({
       reason: c.reason,
       kind: c.kind,
       value: c.value,
+      ...(c.spotId !== undefined ? { spotId: c.spotId } : {}),
+      ...(c.serviceId !== undefined ? { serviceId: c.serviceId } : {}),
       selected: primary?.targetId === c.targetId && primary?.action === c.action,
     }))),
   });
@@ -386,10 +418,14 @@ export function reverifyUnifiedCandidate(candidate, freshFrame, { nowSec = 0 } =
   if (matched) {
     return Object.freeze({ ok: true, stale: false, reason: 'verified', candidate: matched, refreshedCandidate: matched });
   }
-  // Never fall through from a stale non-NPC candidate to a random NPC.
-  const nonNpcFallback = candidate.kind !== 'npc'
-    ? (freshFrame.candidates ?? []).find(c => c.kind !== 'npc') ?? null
-    : (freshFrame.primary ?? null);
+  // Never fall through from a stale candidate to a random NPC or a different stall.
+  const staleStreet = candidate.kind === 'street-stall'
+    || candidate.action === 'street-interact' || candidate.action === 'vehicle-scan';
+  const nonNpcFallback = staleStreet
+    ? null
+    : candidate.kind !== 'npc'
+      ? (freshFrame.candidates ?? []).find(c => c.kind !== 'npc' && c.kind !== 'street-stall') ?? null
+      : (freshFrame.primary ?? null);
   return Object.freeze({
     ok: false,
     stale: true,

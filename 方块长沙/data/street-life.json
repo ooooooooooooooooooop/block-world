@@ -149,6 +149,160 @@
       "surface": "wuyi-central-court", "interactionKind": "bike-dock", "glbSlot": "wuyi-bikes",
       "estimated": true, "source": "curated-street-life-estimate",
       "evidenceNote": "沿项目五一中央铺装北缘，在既有电单车点以西七米估放单车位，属游戏布景，非实测车位。"
+    },
+    {
+      "id": "wuyi-south-tea", "kind": "tea", "district": "五一广场", "label": "幽兰南园茶亭",
+      "x": -2785, "z": 98, "yaw": 3.04, "width": 2.8, "depth": 1.7,
+      "surface": "wuyi-south-promenade", "serviceId": "youlan", "brandSlot": "wuyi-south-tea",
+      "estimated": true, "source": "curated-street-life-estimate",
+      "evidenceNote": "项目底图 fc6b9dc3，南步道边缘，南偏约7米。游戏布景估算，精度未知，非实测。"
+    },
+    {
+      "id": "wuyi-south-bench", "kind": "river", "district": "五一广场", "label": "南园歇脚椅",
+      "x": -2773, "z": 100, "yaw": 3.04, "width": 2.35, "depth": 0.8,
+      "surface": "wuyi-south-promenade", "interactionKind": "river-bench",
+      "estimated": true, "source": "curated-street-life-estimate",
+      "evidenceNote": "项目底图 fc6b9dc3，南步道边缘，南偏约7米。游戏布景估算，精度未知，非实测。"
+    },
+    {
+      "id": "huangxing-tofu", "kind": "tofu", "district": "黄兴中心广场", "label": "黄兴街热炸豆腐",
+      "x": -2912.1799, "z": 819.8227, "yaw": 4.673, "width": 2.28, "depth": 0.96,
+      "surface": "way/1505325627", "support": "verge", "interactionKind": "food-stinky-tofu", "serviceId": "stinky-tofu",
+      "estimated": true, "source": "curated-street-life-estimate",
+      "evidenceNote": "项目底图 fc6b9dc3，牛角巷广场侧路缘，距道路中心线约3.89米。游戏布景估算，精度未知，非实测。"
+    },
+    {
+      "id": "huangxing-bench", "kind": "river", "district": "黄兴中心广场", "label": "牛角巷街角长椅",
+      "x": -2918.877, "z": 791.9666, "yaw": 1.5314, "width": 2.35, "depth": 0.8,
+      "surface": "way/1505325627", "support": "verge", "interactionKind": "river-bench",
+      "estimated": true, "source": "curated-street-life-estimate",
+      "evidenceNote": "项目底图 fc6b9dc3，牛角巷广场侧路缘，距道路中心线约3.89米。游戏布景估算，精度未知，非实测。"
+    },
+    {
+      "id": "huangxing-dock", "kind": "scooter-dock", "district": "黄兴中心广场", "label": "共享电单车",
+      "x": -2918.0022, "z": 769.7936, "yaw": 1.5314, "width": 3.65, "depth": 0.95,
+      "surface": "way/1505325627", "support": "verge", "interactionKind": "scooter-dock", "glbSlot": "huangxing-scooters",
+      "estimated": true, "source": "curated-street-life-estimate",
+      "evidenceNote": "项目底图 fc6b9dc3，牛角巷广场侧路缘，距道路中心线约3.89米。游戏布景估算，精度未知，非实测。"
+    },
+    {
+      "id": "huangxing-bike-dock", "kind": "bike-dock", "district": "黄兴中心广场", "label": "共享单车",
+      "x": -2917.6051, "z": 759.6141, "yaw": 1.5321, "width": 2.1, "depth": 0.95,
+      "surface": "way/1505325627", "support": "verge", "interactionKind": "bike-dock", "glbSlot": "huangxing-bikes",
+      "estimated": true, "source": "curated-street-life-estimate",
+      "evidenceNote": "项目底图 fc6b9dc3，牛角巷广场侧路缘，距道路中心线约3.89米。游戏布景估算，精度未知，非实测。"
+    },
+    {
+      "id": "pozi-bench", "kind": "river", "district": "坡子街", "label": "坡子街歇脚椅",
+      "x": -3104.4816, "z": 719.6144, "yaw": 6.0923, "width": 2.35, "depth": 0.8,
+      "surface": "way/184960645", "interactionKind": "river-bench",
+      "estimated": true, "source": "curated-street-life-estimate",
+      "evidenceNote": "项目底图 fc6b9dc3，坡子街步行铺装外沿，偏离中线约2.26米。游戏布景估算，精度未知，非实测。"
+    },
+    {
+      "id": "pozi-dock", "kind": "scooter-dock", "district": "坡子街", "label": "共享电单车",
+      "x": -3120.4287, "z": 721.139, "yaw": 2.9507, "width": 3.65, "depth": 0.95,
+      "surface": "way/184960645", "interactionKind": "scooter-dock", "glbSlot": "pozi-scooters",
+      "estimated": true, "source": "curated-street-life-estimate",
+      "evidenceNote": "项目底图 fc6b9dc3，坡子街步行铺装外沿，偏离中线约2.26米。游戏布景估算，精度未知，非实测。"
+    },
+    {
+      "id": "pozi-bike-dock", "kind": "bike-dock", "district": "坡子街", "label": "共享单车",
+      "x": -3127.426, "z": 715.1835, "yaw": 6.0923, "width": 2.1, "depth": 0.95,
+      "surface": "way/184960645", "interactionKind": "bike-dock", "glbSlot": "pozi-bikes",
+      "estimated": true, "source": "curated-street-life-estimate",
+      "evidenceNote": "项目底图 fc6b9dc3，坡子街步行铺装外沿，偏离中线约2.26米。游戏布景估算，精度未知，非实测。"
+    },
+    {
+      "id": "dufu-bike-dock", "kind": "bike-dock", "district": "杜甫江阁", "label": "共享单车",
+      "x": -3597.494, "z": 1355, "yaw": -1.57, "width": 2.1, "depth": 0.95,
+      "surface": "way/1555181677", "interactionKind": "bike-dock", "glbSlot": "dufu-bikes",
+      "estimated": true, "source": "curated-street-life-estimate",
+      "evidenceNote": "项目底图 fc6b9dc3，江阁电架南约8米。游戏布景估算，精度未知，非实测。"
+    },
+    {
+      "id": "juzizhou-tea", "kind": "tea", "district": "橘子洲", "label": "橘洲暴打柠·洲上店",
+      "x": -4298.7672, "z": 1161.6376, "yaw": 0.0066, "width": 2.8, "depth": 1.7,
+      "surface": "way/1380355944", "support": "verge", "serviceId": "orange-isle", "brandSlot": "juzizhou-tea",
+      "estimated": true, "source": "curated-street-life-estimate",
+      "evidenceNote": "项目底图 fc6b9dc3，洲内横向步道北侧，距道路中心线约2.58米。游戏布景估算，精度未知，非实测。"
+    },
+    {
+      "id": "juzizhou-bench", "kind": "river", "district": "橘子洲", "label": "洲东望江椅",
+      "x": -4237.539, "z": 1159.5487, "yaw": 1.5607, "width": 2.35, "depth": 0.8,
+      "surface": "way/184970426", "support": "verge", "interactionKind": "river-bench",
+      "estimated": true, "source": "curated-street-life-estimate",
+      "evidenceNote": "项目底图 fc6b9dc3，东岸步道西侧朝江，距道路中心线约2.14米。游戏布景估算，精度未知，非实测。"
+    },
+    {
+      "id": "juzizhou-dock", "kind": "scooter-dock", "district": "橘子洲", "label": "共享电单车",
+      "x": -4257.9311, "z": 1184.2944, "yaw": -1.6421, "width": 3.65, "depth": 0.95,
+      "surface": "way/1353592594", "support": "verge", "interactionKind": "scooter-dock", "glbSlot": "juzizhou-scooters",
+      "estimated": true, "source": "curated-street-life-estimate",
+      "evidenceNote": "项目底图 fc6b9dc3，橘洲路东侧步道接驳口，距道路中心线约3.89米。游戏布景估算，精度未知，非实测。"
+    },
+    {
+      "id": "juzizhou-bike-dock", "kind": "bike-dock", "district": "橘子洲", "label": "共享单车",
+      "x": -4258.5006, "z": 1192.2741, "yaw": -1.6421, "width": 2.1, "depth": 0.95,
+      "surface": "way/1353592594", "support": "verge", "interactionKind": "bike-dock", "glbSlot": "juzizhou-bikes",
+      "estimated": true, "source": "curated-street-life-estimate",
+      "evidenceNote": "项目底图 fc6b9dc3，橘洲路东侧步道接驳口，距道路中心线约3.89米。游戏布景估算，精度未知，非实测。"
+    },
+    {
+      "id": "yuelu-tea", "kind": "tea", "district": "岳麓书院", "label": "幽兰书院茶亭",
+      "x": -6243.0556, "z": 1801.6834, "yaw": -0.1919, "width": 2.8, "depth": 1.7,
+      "surface": "way/1557932311", "support": "verge", "serviceId": "youlan", "brandSlot": "yuelu-tea",
+      "estimated": true, "source": "curated-street-life-estimate",
+      "evidenceNote": "项目底图 fc6b9dc3，院外东向步道两侧，距道路中心线约2.58米。游戏布景估算，精度未知，非实测。"
+    },
+    {
+      "id": "yuelu-bench", "kind": "river", "district": "岳麓书院", "label": "书院东侧歇脚椅",
+      "x": -6261.9644, "z": 1803.2703, "yaw": 2.9506, "width": 2.35, "depth": 0.8,
+      "surface": "way/1557932311", "support": "verge", "interactionKind": "river-bench",
+      "estimated": true, "source": "curated-street-life-estimate",
+      "evidenceNote": "项目底图 fc6b9dc3，院外东向步道两侧，距道路中心线约2.14米。游戏布景估算，精度未知，非实测。"
+    },
+    {
+      "id": "yuelu-dock", "kind": "scooter-dock", "district": "岳麓书院", "label": "共享电单车",
+      "x": -6233.7341, "z": 1822.3624, "yaw": 1.4957, "width": 3.65, "depth": 0.95,
+      "surface": "way/337142445", "support": "verge", "interactionKind": "scooter-dock", "glbSlot": "yuelu-scooters",
+      "estimated": true, "source": "curated-street-life-estimate",
+      "evidenceNote": "项目底图 fc6b9dc3，东侧步道出口外围路缘，距道路中心线约3.89米。游戏布景估算，精度未知，非实测。"
+    },
+    {
+      "id": "yuelu-bike-dock", "kind": "bike-dock", "district": "岳麓书院", "label": "共享单车",
+      "x": -6226.351, "z": 1827.9317, "yaw": 4.6373, "width": 2.1, "depth": 0.95,
+      "surface": "way/337142445", "support": "verge", "interactionKind": "bike-dock", "glbSlot": "yuelu-bikes",
+      "estimated": true, "source": "curated-street-life-estimate",
+      "evidenceNote": "项目底图 fc6b9dc3，东侧步道出口外围路缘，距道路中心线约3.89米。游戏布景估算，精度未知，非实测。"
+    },
+    {
+      "id": "jiefang-bike-dock", "kind": "bike-dock", "district": "解放西", "label": "共享单车",
+      "x": -2910.4596, "z": 595.8532, "yaw": 1.4929, "width": 2.1, "depth": 0.95,
+      "surface": "way/184960666", "interactionKind": "bike-dock", "glbSlot": "jiefang-bikes",
+      "estimated": true, "source": "curated-street-life-estimate",
+      "evidenceNote": "项目底图 fc6b9dc3，电架以南约19米。游戏布景估算，精度未知，非实测。"
+    },
+    {
+      "id": "taiping-bike-dock", "kind": "bike-dock", "district": "太平街", "label": "共享单车",
+      "x": -3296.356, "z": 222.8636, "yaw": -0.0014, "width": 2.1, "depth": 0.95,
+      "surface": "way/1527954004", "support": "verge", "interactionKind": "bike-dock", "glbSlot": "taiping-bikes",
+      "estimated": true, "source": "curated-street-life-estimate",
+      "evidenceNote": "项目底图 fc6b9dc3，太平街禁骑段外东侧支路，距道路中心线约2.89米。游戏布景估算，精度未知，非实测。"
+    },
+    {
+      "id": "fujia-bike-dock", "kind": "bike-dock", "district": "孚嘉巷", "label": "共享单车",
+      "x": -3390.6302, "z": 366.7032, "yaw": 5.815, "width": 2.1, "depth": 0.95,
+      "surface": "way/1505325611", "interactionKind": "bike-dock", "glbSlot": "fujia-bikes",
+      "estimated": true, "source": "curated-street-life-estimate",
+      "evidenceNote": "项目底图 fc6b9dc3，电架西北约4米。游戏布景估算，精度未知，非实测。"
+    },
+    {
+      "id": "xiangjiang-promenade-bike-dock", "kind": "bike-dock", "district": "湘江风光带", "label": "共享单车",
+      "x": -3502.377, "z": 1297.39, "yaw": 2.81912, "width": 2.1, "depth": 0.95,
+      "surface": "way/1554824428", "interactionKind": "bike-dock", "glbSlot": "xiangjiang-promenade-bikes",
+      "estimated": true, "source": "curated-street-life-estimate",
+      "evidenceNote": "项目底图 fc6b9dc3，电架东南约8米。游戏布景估算，精度未知，非实测。"
     }
   ]
 }

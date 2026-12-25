@@ -184,8 +184,40 @@ export const MILK_TEA_TOPPINGS = menuOptions([
   ['taro-paste', '手捣芋泥', 3], ['tea-jelly', '冻顶茶冻', 2], ['cheese-foam', '芝士奶盖', 4],
 ]);
 
-export function isNearMilkTeaShop(playerPos, shopId) {
-  return isNearFoodCounter(playerPos, MILK_TEA_BRANDS.find(brand => brand.id === shopId));
+// Legacy shop ids identify the original counter. New shop ids are the spot ids.
+export function resolveMilkTeaShop(shopId, branchId) {
+  const brand = MILK_TEA_BRANDS.find(item => item.id === shopId);
+  const id = branchId === undefined ? (brand?.anchorId ?? shopId) : branchId;
+  const spot = streetLife.spots.find(item => item.id === id);
+  if (!spot || !Number.isFinite(spot.x) || !Number.isFinite(spot.z)) return null;
+  const original = MILK_TEA_BRANDS.find(item => item.anchorId === id);
+  const owner = original ?? (spot.kind === 'tea' && MILK_TEA_BRANDS.find(item => item.id === spot.serviceId));
+  if (!owner || (shopId !== owner.id && shopId !== id)) return null;
+  return Object.freeze({
+    ...foodCounter(id, original ? owner.name : spot.label || id),
+    shopId: original ? owner.id : id, brandId: owner.id, branchId: id,
+  });
+}
+
+export function isNearMilkTeaShop(playerPos, shopId, branchId) {
+  return isNearFoodCounter(playerPos, resolveMilkTeaShop(shopId, branchId));
+}
+
+function orderCounter(order, brand) {
+  const ctx = order.pricingContext;
+  const ids = [order.branchId, order.anchorId, order.streetAnchorId, order.spotId, order.quoteContext?.branchId,
+    ctx?.branchId, ctx?.anchorId, ctx?.streetAnchorId, ctx?.spotId].filter(id => id !== undefined);
+  for (const id of [order.shopId, ctx?.shopId]) {
+    if (id !== undefined && id !== brand.id) ids.push(id);
+  }
+  if (ids.some(id => id !== ids[0]) || (order.brandId !== undefined && order.brandId !== brand.id) ||
+      (order.serviceId !== undefined && order.serviceId !== brand.id)) return null;
+  return resolveMilkTeaShop(brand.id, ids[0]);
+}
+
+export function canPickupMilkTea(order, anchorId, playerPos) {
+  const spec = buildMilkTeaFoodSpec(order);
+  return spec.ok && spec.anchorId === anchorId && isNearMilkTeaShop(playerPos, spec.shopId, anchorId);
 }
 
 const iceChoices = Object.freeze({
@@ -367,16 +399,35 @@ export function quoteMilkTeaOrder(order = {}) {
     return { ok: false, code: 'INVALID_FOOD_ORDER' };
   }
   const ctx = pricingContext && typeof pricingContext === 'object' ? pricingContext : null;
-  if (ctx && ((ctx.shopId != null && ctx.shopId !== shop.id) ||
-      (Object.hasOwn(ctx, 'playerPos') && !isNearMilkTeaShop(ctx.playerPos, shop.id)))) {
+  const counter = orderCounter(order, shop);
+  if (!counter || (ctx && Object.hasOwn(ctx, 'playerPos') && !isNearFoodCounter(ctx.playerPos, counter))) {
     return { ok: false, code: 'OUT_OF_SHOP_RANGE' };
   }
   const drink = shop.drinks[drinkId];
   const amount = drink.price + cup.price + extras.reduce((sum, item) => sum + item.price, 0);
-  const effect = buildMilkTeaEffect({ shop, drink, cup, sugar, temperature, extras, pricingContext: ctx });
+  // The wallet replaces pricingContext with a fresh position at debit time.
+  const context = Object.freeze({
+    branchId: counter.branchId,
+    weather: normalizeWeather(ctx && Object.hasOwn(ctx, 'weather') ? ctx.weather : order.quoteContext?.weather),
+    timeBand: normalizeTimeBand(ctx && Object.hasOwn(ctx, 'timeBand') ? ctx.timeBand : order.quoteContext?.timeBand),
+  });
+  const effect = buildMilkTeaEffect({ shop, drink, cup, sugar, temperature, extras, pricingContext: context });
+  const priceBreakdown = Object.freeze({
+    base: drink.price, size: cup.price, toppings: Object.freeze(extras), total: amount,
+    marketStatus: '未核市价',
+  });
+  const quoteKey = JSON.stringify([context, drink.id, cup.id, sugar.id, temperature.id, priceBreakdown]);
+  if (order.quoteKey !== undefined && order.quoteKey !== quoteKey) {
+    return { ok: false, code: 'STALE_QUOTE', requiresConfirmation: true };
+  }
+  if ((order.amount !== undefined && order.amount !== amount) ||
+      (order.priceYuan !== undefined && order.priceYuan !== amount)) {
+    return { ok: false, code: 'INVALID_FOOD_ORDER' };
+  }
   const label = translate => {
     const t = typeof translate === 'function' ? translate : name => name;
-    return menuLabel(`${t(shop.name)}·${t(drink.name)}`,
+    const branch = counter.anchorId === shop.anchorId ? '' : `（${t(counter.name)}）`;
+    return menuLabel(`${t(shop.name)}${branch}·${t(drink.name)}`,
       [cup.name, sugar.name, temperature.name], extras, t);
   };
   return {
@@ -384,7 +435,17 @@ export function quoteMilkTeaOrder(order = {}) {
     code: 'OK',
     amount,
     priceYuan: amount,
-    shopId: shop.id,
+    shopId: counter.shopId,
+    branchId: counter.branchId,
+    anchorId: counter.anchorId,
+    branchName: counter.name,
+    quoteContext: context,
+    quoteKey,
+    priceBreakdown,
+    allergenNotes: effect.flavorProfile.allergenNotes,
+    sizeName: cup.name,
+    sweetnessName: sugar.name,
+    iceName: temperature.name,
     brandId: shop.id,
     brandName: shop.name,
     drinkId: drink.id,
@@ -407,22 +468,14 @@ export function buildMilkTeaFoodSpec(orderOrQuote = {}) {
     return Object.freeze({ ok: false, code: orderOrQuote.code || 'INVALID_FOOD_ORDER' });
   }
   const quoteInput = {
-    drinkId: orderOrQuote.drinkId,
+    ...orderOrQuote,
     size: orderOrQuote.size ?? orderOrQuote.cupSize ?? orderOrQuote.sizeId ?? 'medium',
     sweetness: orderOrQuote.sweetness ?? orderOrQuote.sugar ?? orderOrQuote.sugarId ?? 'full',
     ice: orderOrQuote.ice ?? orderOrQuote.temperature ?? orderOrQuote.iceId ?? 'normal',
-    toppings: Array.isArray(orderOrQuote.toppings) ? [...orderOrQuote.toppings] : [],
-    ...(orderOrQuote.pricingContext !== undefined ? { pricingContext: orderOrQuote.pricingContext } : {}),
   };
   const quote = quoteMilkTeaOrder(quoteInput);
-  if (!quote.ok) return Object.freeze({ ok: false, code: quote.code });
-  if (orderOrQuote.amount !== undefined && orderOrQuote.amount !== quote.amount) {
-    return Object.freeze({ ok: false, code: 'INVALID_FOOD_ORDER' });
-  }
-  if (orderOrQuote.priceYuan !== undefined && orderOrQuote.priceYuan !== quote.priceYuan) {
-    return Object.freeze({ ok: false, code: 'INVALID_FOOD_ORDER' });
-  }
-  const shop = MILK_TEA_BRANDS.find(item => item.id === quote.shopId);
+  if (!quote.ok) return Object.freeze(quote);
+  const shop = MILK_TEA_BRANDS.find(item => item.id === quote.brandId);
   const drink = shop.drinks[quote.drinkId];
   const cup = MILK_TEA_SIZES[quote.size];
   const sugar = MILK_TEA_SWEETNESS[quote.sweetness];
@@ -435,7 +488,14 @@ export function buildMilkTeaFoodSpec(orderOrQuote = {}) {
     kind: 'milk-tea',
     interactionKind: 'food-milk-tea',
     id: 'milk-tea',
-    shopId: shop.id,
+    shopId: quote.shopId,
+    branchId: quote.branchId,
+    anchorId: quote.anchorId,
+    branchName: quote.branchName,
+    quoteContext: quote.quoteContext,
+    quoteKey: quote.quoteKey,
+    priceBreakdown: quote.priceBreakdown,
+    allergenNotes: quote.allergenNotes,
     brandId: shop.id,
     brandName: shop.name,
     drinkId: drink.id,
@@ -713,6 +773,8 @@ function buildStoreHint({ shop, drink, temperature, weather, hour }) {
 export function buildDrinkOrderTicket(rawOrder = {}) {
   const input = rawOrder && typeof rawOrder === 'object' && !Array.isArray(rawOrder) ? rawOrder : {};
   const { shop, drink } = resolveShopAndDrink(input.drinkId, input.brand);
+  const counter = orderCounter(input, shop);
+  if (!counter) return Object.freeze({ ok: false, code: 'OUT_OF_SHOP_RANGE' });
   const cup = resolveOption(MILK_TEA_SIZES, input.size, 'medium');
   const sugar = resolveOption(MILK_TEA_SWEETNESS, input.sugar ?? input.sweetness, drink.recommendedSweetness);
   const requestedIce = resolveOption(MILK_TEA_ICE, input.ice, drink.recommendedIce);
@@ -725,7 +787,8 @@ export function buildDrinkOrderTicket(rawOrder = {}) {
   const rawDistrict = typeof input.storeDistrict === 'string' && input.storeDistrict.trim()
     ? input.storeDistrict.trim()
     : shop.district;
-  const storeDistrict = rawDistrict;
+  const isBranch = counter.anchorId !== shop.anchorId;
+  const storeDistrict = isBranch ? counter.district : rawDistrict;
   const storeDistrictEn = DISTRICT_EN[storeDistrict] || storeDistrict;
   const normalizedHour = normalizeHour(input.hour, 15);
   const timeBand = hourToTimeBand(normalizedHour);
@@ -777,8 +840,8 @@ export function buildDrinkOrderTicket(rawOrder = {}) {
   const priceYuan = drink.price + cup.price + extras.reduce((sum, item) => sum + item.price, 0);
   const brandNameEn = BRAND_EN[shop.id] || shop.name;
   const drinkNameEn = DRINK_EN[drink.id] || drink.name;
-  const storeTitle = `${shop.name}（${storeDistrict}店）`;
-  const storeTitleEn = `${brandNameEn} (${storeDistrictEn})`;
+  const storeTitle = `${shop.name}（${isBranch ? counter.name : storeDistrict + '店'}）`;
+  const storeTitleEn = `${brandNameEn} (${isBranch ? counter.branchId : storeDistrictEn})`;
 
   const ticketLines = Object.freeze([
     `取茶号 ${queueCode} ｜ ${storeTitle}`,
@@ -797,6 +860,10 @@ export function buildDrinkOrderTicket(rawOrder = {}) {
 
   return Object.freeze({
     queueNumber: queueCode,
+    shopId: counter.shopId,
+    branchId: counter.branchId,
+    anchorId: counter.anchorId,
+    branchName: counter.name,
     queueSeq,
     brandId: shop.id,
     brandName: shop.name,
@@ -1053,6 +1120,7 @@ export function evaluateSipExperience(rawInput = {}) {
     sipIndex,
     totalSips,
     remainingSips,
+    remainingLabel: `剩余 ${remainingSips}/${totalSips} 口`,
     progress,
     stage,
     isFirstSip,

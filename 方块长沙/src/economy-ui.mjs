@@ -9,7 +9,8 @@ import { BARBER_SERVICES, BARBER_SHOP, FASHION_ITEMS, SERVICE_SHOPS } from './fa
 import { CHARACTER_V2_OPTIONS } from './character-creator-v2.mjs';
 import { getMarketSpecies, quoteFishSale } from './fish-market.mjs';
 import { FISHING_CATCH_POOL_V2 } from './fishing-catalog.mjs';
-import { getNightMarketRushWave, NIGHT_MARKET_MENU, NIGHT_MARKET_STALL, quoteNightMarketOrder } from './night-market.mjs';
+import streetLife from '../data/street-life.json' with { type: 'json' };
+import { getNightMarketRushWave, getNightMarketStall, NIGHT_MARKET_MENU, NIGHT_MARKET_STALL, quoteNightMarketOrder, quoteNightMarketCombo } from './night-market.mjs';
 import { FURNITURE_CATALOG } from './home-furniture.mjs';
 import { formatCoins } from './r17-offers.mjs';
 import { getLocale, localizedPack, localizedText, message, t } from './i18n.mjs';
@@ -156,6 +157,8 @@ const LOCATION_ERRORS = Object.freeze({
   HANDS_FULL: '手上已有食物，请先吃完。',
   NIGHT_MARKET_TICKET_NOT_FOUND: '找不到这张取餐票。',
   NIGHT_MARKET_NOT_HELD: '请先凭票取餐。',
+  NIGHT_MARKET_STALL_MISMATCH: '摊位已切换，请确认当前摊位后再下单。',
+  UNKNOWN_NIGHT_MARKET_STALL: '找不到对应的夜市摊位，请走近摊位后再试。',
   FACE_LOCKED_AFTER_CREATION: '角色创建后，五官与肤色已锁定。',
   dealer_required: { zh: '请前往对应门店办理：五一广场车行、湘江风光带名车馆或太平老城机车店。', en: 'Visit a dealer at Wuyi Square, the Xiang River Promenade, or Taiping Old Street.' },
   shop_required: { zh: '请前往对应门店办理：走近街边商铺或小吃摊。', en: 'Visit a street shop or food stall to make this purchase.' },
@@ -425,7 +428,7 @@ function fishDisplayName(fish) {
 
 function focusableElements(container) {
   if (!container || typeof container.querySelectorAll !== 'function') return [];
-  return [...container.querySelectorAll('button:not([disabled]), [tabindex]:not([tabindex="-1"])')]
+  return [...container.querySelectorAll('button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])')]
     .filter(el => !el.hidden);
 }
 
@@ -451,6 +454,8 @@ export function createEconomyUi({
   onLocateShop = () => {},
   onServicePurchase,
   onFoodOrder,
+  quoteTea = quoteMilkTeaOrder,
+  quoteSnack = quoteNightMarketOrder,
   onNightMarketPickup,
   onNoodleShift,
   getNoodleShift = () => null,
@@ -487,11 +492,28 @@ export function createEconomyUi({
     flavorId: undefined, extras: [] };
 
   let teaDefaultPending = false;
+  let displayedTea;
+  let displayedSnack;
+  let displayedSnackStallId = null;
+  const sharedDishes = new Map();
+
+  function teaBranch() {
+    const brand = MILK_TEA_BRANDS.find(item => item.id === teaOrder.shopId);
+    const anchorId = teaAnchorId ?? brand.anchorId;
+    const spot = streetLife.spots.find(item => item.id === anchorId);
+    if (anchorId !== brand.anchorId && (spot?.kind !== 'tea' || spot.serviceId !== brand.id)) return null;
+    return { anchorId, name: spot?.label ?? brand.name, district: spot?.district ?? brand.district };
+  }
+
+  function teaRequest(context, drinkId = teaOrder.drinkId) {
+    return { ...teaOrder, drinkId, anchorId: teaBranch()?.anchorId,
+      pricingContext: { ...context, shopId: teaOrder.shopId } };
+  }
 
   function teaChoices() {
     const brand = MILK_TEA_BRANDS.find(({ id }) => id === teaOrder.shopId);
     return Object.keys(brand.drinks).map(drinkId => ({
-      drinkId, ...quoteMilkTeaOrder({ ...teaOrder, drinkId }),
+      drinkId, ...quoteTea(teaRequest(pricingContext, drinkId)),
     })).filter(quote => quote.ok);
   }
 
@@ -514,17 +536,57 @@ export function createEconomyUi({
   }
 
   function nightMarketLabel(order) {
+    if (order.items) return order.items.map(nightMarketLabel).join(' + ');
     if (getLocale() === 'zh') return order.mealLabel;
     return [t(NIGHT_MARKET_MENU[order.itemId].name), ...[order.portion, order.spice, order.flavor, ...order.extras]
       .filter(Boolean).map(choice => t(choice.name))].join(' · ');
   }
 
+  function snackContext(location = getLocationContext()) {
+    const explicitStallId = location?.nightMarketStallId ?? location?.stallId ?? location?.spotId ?? null;
+    const stallId = explicitStallId ?? NIGHT_MARKET_STALL.id;
+    const stall = getNightMarketStall(stallId);
+    return {
+      atNightMarket: Boolean(location?.atNightMarket),
+      hour: location?.hour,
+      weather: location?.weather,
+      stallId,
+      stall,
+      playerPos: location?.playerPos ?? stall ?? undefined,
+    };
+  }
+
+  function snackQuoteId(quote) {
+    if (!quote?.ok) return null;
+    if (quote.quoteId != null) return quote.quoteId;
+    if (quote.quoteKey != null) return quote.quoteKey;
+    const stallId = quote.stallId ?? '';
+    const extras = Array.isArray(quote.extras) ? quote.extras.map(item => item?.id ?? item).join(',') : '';
+    return [
+      stallId,
+      quote.itemId ?? '',
+      quote.portion?.id ?? '',
+      quote.spice?.id ?? '',
+      quote.flavor?.id ?? '',
+      extras,
+      quote.amount ?? '',
+      quote.ambiance ?? '',
+      quote.rush?.waveId ?? '',
+    ].join('|');
+  }
+
   function renderNightMarket(usable, action) {
-    const { atNightMarket, hour, weather } = getLocationContext();
+    const snack = snackContext();
+    const { atNightMarket, hour, weather, stallId, playerPos } = snack;
     const rush = Number.isFinite(hour) ? getNightMarketRushWave({ hour, weather }) : null;
     const item = NIGHT_MARKET_MENU[nightOrder.itemId];
-    // The actual debit always quotes again with the player's live position.
-    const quote = quoteNightMarketOrder({ ...nightOrder, playerPos: NIGHT_MARKET_STALL });
+    // The actual debit always quotes again with the player's live position and current stall.
+    const quote = quoteSnack({ ...nightOrder, stallId, playerPos, hour, weather });
+    displayedSnack = quote;
+    displayedSnackStallId = quote?.ok ? (quote.stallId ?? stallId) : null;
+    const combo = sharedDishes.size && quote.ok && quoteNightMarketCombo({
+      items: [nightOrder, ...sharedDishes.values()], stallId: displayedSnackStallId ?? stallId, playerPos, hour, weather,
+    });
     const chips = (field, legend, options, { selected = nightOrder[field], multi = false } = {}) => renderChoiceChips({
       field,
       legend,
@@ -544,7 +606,7 @@ export function createEconomyUi({
     const rushHtml = rush?.active
       ? `<p class="economy-note">${escape(t(`🌙 夜市爆单时段（约剩 ${Math.ceil(rush.remainingSec)} 秒）：双拼/三拼小单享 2%–3% 现做加奖，不强推不锁单。`))}</p>`
       : '';
-    const smallPlates = [['sugar-oil-baba', 'three'], ['stinky-tofu', 'small']].map(([id, portionId]) => {
+    const smallPlates = [['sugar-oil-baba', 'three'], ['stinky-tofu', 'small'], ['stinky-tofu', 'large']].map(([id, portionId]) => {
       const dish = NIGHT_MARKET_MENU[id];
       const portion = dish.portions[portionId];
       return `${t(dish.name)} ${t(portion.name)} ${formatCoins(portion.price)}`;
@@ -557,19 +619,23 @@ export function createEconomyUi({
     const receiptHtml = quote.ok
       ? renderOrderReceipt({ label: nightMarketLabel(quote), amount: quote.amount, t: value => value, escape, formatCoins })
       : '';
+    const splitHtml = chips('share', '拼单 · 按单品分摊', menuItems.filter(entry => entry.id !== nightOrder.itemId),
+      { selected: [...sharedDishes.keys()], multi: true })
+      + (combo?.ok ? `<ul>${combo.items.map((line, index) =>
+        `<li>${escape(t(index ? '另付' : '本次支付'))} · ${escape(nightMarketLabel(line))} · ${escape(formatCoins(line.unitPrice))}</li>`).join('')}</ul>
+        <p class="economy-note">${escape(t('拼单合计'))} ${escape(formatCoins(combo.amount))} · ${escape(t('逐项下单取票'))}</p>` : '');
     const ticketsHtml = tickets.map(({ order, operationId, status }) => `<div class="economy-actions"><span>${escape(nightMarketLabel(order))}</span>
       ${action(status === 'pending' ? 'night-pickup' : 'night-eat', escape(operationId),
         status === 'pending' ? '取餐' : '趁热吃', !usable || pending || status === 'pending' && !atNightMarket)}</div>`).join('');
     const balance = snapshot?.balance ?? 0;
-    const liveQuote = atNightMarket ? quote : quoteNightMarketOrder({ ...nightOrder, playerPos: { x: 0, y: 0, z: 0 } });
-    const outOfRange = !atNightMarket || liveQuote?.code === 'OUT_OF_SHOP_RANGE';
+    const outOfRange = !atNightMarket;
     const insufficient = usable && quote.ok && balance < quote.amount;
     let disabledReason = '';
     if (pending) disabledReason = t('订单处理中，请稍候。');
     else if (!usable) disabledReason = t('档案尚未就绪，暂不可下单。');
     else if (!quote.ok) disabledReason = t('请先选择有效小吃配方。');
     else if (outOfRange) disabledReason = t('当前不在坡子街夜市摊位旁，请前往摊位后再下单。');
-    else if (insufficient) disabledReason = t(`余额不足，需要 ${formatCoins(quote.amount)}，当前 ${formatCoins(balance)}。`);
+    else if (insufficient) disabledReason = t(`余额不足，需要 ${formatCoins(quote.amount)}，当前 ${formatCoins(balance)}，还差 ${formatCoins(quote.amount - balance)}。`);
     const reasonHtml = disabledReason
       ? `<span class="economy-disabled-reason" role="status">${escape(disabledReason)}</span>`
       : '';
@@ -578,7 +644,7 @@ export function createEconomyUi({
       : '';
     return renderOrderCardShell({
       title: '坡子街夜市小吃',
-      bodyHtml: rushHtml + fieldsHtml + receiptHtml + ticketsHtml,
+      bodyHtml: rushHtml + fieldsHtml + splitHtml + receiptHtml + ticketsHtml,
       actionsHtml: `${action('buy-food', 'night-market', '下单取票', Boolean(disabledReason))}${locateHtml}${reasonHtml}`,
       t,
       escape,
@@ -589,7 +655,12 @@ export function createEconomyUi({
     if (pending) return { code: C.DUPLICATE_OPERATION, text: localizedText({ zh: '订单处理中', en: 'Order in progress' }) };
     if (!usable || !Number.isFinite(snapshot?.balance)) return { code: C.DB_UNAVAILABLE, text: formatEconomyError(C.DB_UNAVAILABLE) };
     if (!quote.ok) return { code: quote.code, text: formatEconomyError(quote.code) };
-    if (!getLocationContext().foodShops?.includes(teaOrder.shopId)) {
+    const location = getLocationContext();
+    const branch = teaBranch();
+    const brand = MILK_TEA_BRANDS.find(item => item.id === teaOrder.shopId);
+    if (!branch || (location.foodAnchorId != null ? location.foodAnchorId !== branch.anchorId
+      : !location.foodShops?.includes(branch.anchorId) &&
+        (branch.anchorId !== brand.anchorId || !location.foodShops?.includes(brand.id)))) {
       return { code: 'OUT_OF_SHOP_RANGE', text: localizedText({ zh: '请靠近所选茶铺柜台', en: 'Move closer to the selected tea counter' }) };
     }
     const balance = formatCoins(snapshot.balance);
@@ -641,7 +712,12 @@ export function createEconomyUi({
         + chips('heat', '辣度', Object.values(NOODLE_HEAT))
         + chips('sides', '免费小菜', Object.values(NOODLE_SIDES), { multi: true })
         + chips('extras', '付费加码', Object.values(NOODLE_EXTRAS), { multi: true });
-    const quote = tea ? quoteMilkTeaOrder(order) : quoteNoodleBowl(order);
+    const branch = tea && teaBranch();
+    const quote = tea ? quoteTea(teaRequest(pricingContext)) : quoteNoodleBowl(order);
+    if (tea) displayedTea = quote;
+    const allergens = quote.effect?.flavorProfile?.allergenNotes ?? [];
+    const details = tea && quote.ok ? `<p class="economy-note">${escape(t('基价'))} ${formatCoins(brand.drinks[order.drinkId].price)}
+      · ${escape(t('过敏信息'))} · ${escape(allergens.length ? allergens.map(note => t(note)).join('、') : t('未标注'))}</p>` : '';
     const receiptHtml = quote.ok
       ? renderOrderReceipt({ label: quote.label(t), amount: quote.amount, t: value => value, escape, formatCoins })
       : '';
@@ -677,12 +753,12 @@ export function createEconomyUi({
       </div>` : ''}` : '';
     const availability = tea && teaAvailability(quote, usable);
     const cardHtml = renderOrderCardShell({
-      title: `${t(shop.name)} · ${t(shop.district)}`,
+      title: branch ? [t(shop.name), t(branch.district), t(branch.name)].join(' · ') : `${t(shop.name)} · ${t(shop.district)}`,
       subtitle: tea ? t(brand.category) : '',
-      bodyHtml: fields + receiptHtml + shiftActions + lanActions,
+      bodyHtml: fields + details + receiptHtml + shiftActions + lanActions,
       actionsHtml: action('buy-food', foodTab, tea ? '点单并饮用' : '下单堂食', tea ? Boolean(availability.code) : !quote.ok || !usable || pending)
         + (tea ? `<p role="status">${escape(availability.text)}</p>` : '')
-        + action('locate-shop', shop.id, '定位门店'),
+        + action('locate-shop', escape(branch && branch.anchorId !== brand.anchorId ? branch.anchorId : shop.id), '定位门店'),
       cupSize: tea ? order.size : undefined,
       t: value => value,
       escape,
@@ -695,22 +771,38 @@ export function createEconomyUi({
     const field = event.target?.dataset?.foodField;
     if (!foodTab || !field || pending) return;
     const order = foodTab === 'milk-tea' ? teaOrder : foodTab === 'night-market' ? nightOrder : noodleOrder;
-    if (!Object.hasOwn(order, field)) return;
     const { value, checked } = event.target;
+    if (order === nightOrder && field === 'share' && Object.hasOwn(NIGHT_MARKET_MENU, value) && value !== order.itemId) {
+      if (checked) sharedDishes.set(value, { itemId: value });
+      else sharedDishes.delete(value);
+    } else if (!Object.hasOwn(order, field)) return;
+    if (order === nightOrder && field === 'itemId') {
+      if (!Object.hasOwn(NIGHT_MARKET_MENU, value)) return;
+      if (sharedDishes.size) sharedDishes.set(order.itemId, structuredClone(order));
+    }
     if (order === teaOrder && field === 'shopId' && !MILK_TEA_BRANDS.some(brand => brand.id === value)) return;
     if (Array.isArray(order[field])) {
       if (checked && !order[field].includes(value) && (field !== 'toppings' || order[field].length < 3)) order[field].push(value);
       if (!checked) order[field] = order[field].filter(id => id !== value);
-    } else order[field] = value;
+    } else if (field !== 'share') order[field] = value;
     if (order === teaOrder) {
       teaDefaultPending = field === 'shopId';
+      if (teaDefaultPending) teaAnchorId = null;
       if (!teaDefaultPending && !milkTeaIceChoices(teaOrder.drinkId).includes(teaOrder.ice)) teaOrder.ice = 'normal';
     }
     if (order === nightOrder && field === 'itemId') {
-      Object.assign(nightOrder, { portionId: undefined, spiceId: undefined, flavorId: undefined, extras: [] });
+      Object.assign(nightOrder, { portionId: undefined, spiceId: undefined, flavorId: undefined, extras: [], ...sharedDishes.get(value) });
+      sharedDishes.delete(value);
     }
     const section = shopPanel.querySelector('#city-food-counter');
     section.outerHTML = renderFoodCounter(Boolean(available && snapshot));
+    if (teaShopMode && order === teaOrder && field === 'shopId') {
+      const title = shopPanel.querySelector('#shop-title');
+      const body = shopPanel.querySelector('[data-tea-anchor]');
+      const branch = teaBranch();
+      if (title && branch) title.textContent = t(branch.name);
+      if (body && branch) body.dataset.teaAnchor = branch.anchorId;
+    }
     const controls = shopPanel.querySelectorAll(`[data-food-field="${field}"]`);
     [...controls].find(control => control.tagName === 'SELECT' || control.value === value)?.focus({ preventScroll: true });
   }
@@ -829,9 +921,10 @@ export function createEconomyUi({
     const price = quoteProduct(sku, pricingContext);
     const priceText = formatCoins(price);
     const activeBadge = active ? `<span class="economy-badge is-highlight">${escape(t('使用中'))}</span>` : '';
-    const stockText = isRod && !isRental
-      ? (owned ? t('已拥有') : t('未拥有'))
-      : message`剩余 ${stock}`;
+    const stockText = isRental ? localizedText({ zh: `租一次 · 剩余 ${stock} 次`, en: `Single cast · ${stock} left` })
+      : isRod ? localizedText({ zh: `买断 · 可重复使用 · ${owned ? '已拥有' : '未拥有'}`,
+        en: `Buy outright · Reusable · ${owned ? 'Owned' : 'Not owned'}` })
+        : localizedText({ zh: `剩余 ${stock} 份 · 可用 ${stock} 竿`, en: `${stock} portions · ${stock} casts left` });
 
     const actions = [];
     if (inShop) {
@@ -1160,6 +1253,9 @@ export function createEconomyUi({
         </article>`;
       }).join('');
 
+    const baitPrice = quoteProduct('plain-bait-pack', pricingContext);
+    const initialCost = formatCoins(quoteProduct(FISHING_ROD_RENTAL_SKU, pricingContext) + baitPrice);
+    const portionCost = (baitPrice / PRODUCTS['plain-bait-pack'].unitsPerPurchase).toFixed(2);
     const fishingCards = fishingProducts
       .map(([sku, item]) => renderFishingCard(sku, item, { balance, inventory, loadout, usable, inShop: true })).join('');
 
@@ -1185,13 +1281,13 @@ export function createEconomyUi({
       <div class="economy-header-meta">
         <div>
           <p class="eyebrow">${escape(t('湘韵茶铺 · 现制饮品'))}</p>
-          <h2 id="shop-title">${escape(t('湘韵茶铺'))}</h2>
+          <h2 id="shop-title">${escape(t(teaBranch()?.name ?? '长沙茶饮定制'))}</h2>
         </div>
         <span class="economy-balance-pill" data-economy-balance>${escape(usable ? formatCoins(balance) : t('余额暂不可用'))}</span>
       </div>
       <button type="button" class="close" data-close="shop-panel" aria-label="${escape(t('关闭茶铺'))}">×</button>
     </header>
-    <div class="economy-body" data-tea-anchor="${escape(teaAnchorId ?? 'wuyi-tea')}">
+    <div class="economy-body" data-tea-anchor="${escape(teaBranch()?.anchorId ?? teaAnchorId)}">
       <p class="economy-status" role="status" aria-live="polite" data-tone="${escape(status.tone)}">${escape(status.text)}</p>
       ${renderFoodCounter(usable)}
     </div>`;
@@ -1220,6 +1316,10 @@ export function createEconomyUi({
       </section>
       <section class="economy-section" aria-label="${escape(t('钓具与饵料'))}">
         <h3 class="economy-section-title">${escape(t('钓具与饵料'))}</h3>
+        <p class="economy-note">${escape(localizedText({
+          zh: `租竿一次 + 普通饵一包首付 ${initialCost}。普通饵每份折合 ${portionCost} 元，成功开竿耗一份，不重复收费。`,
+          en: `One rental + one bait pack: ${initialCost}. One portion per successful cast, no extra charge.`,
+        }))}</p>
         <div class="economy-grid">${fishingCards}</div>
       </section>
       <section id="fish-market" class="economy-section" aria-label="${escape(t('鱼市出售'))}">
@@ -1347,7 +1447,10 @@ export function createEconomyUi({
     updateWallet();
     renderShop();
     renderInventory();
-    if (focusedAction?.economyAction) {
+    if (focusedAction?.foodField) {
+      focusableElements(panel).find(control => control.dataset?.foodField === focusedAction.foodField &&
+        control.value === active.value)?.focus?.({ preventScroll: true });
+    } else if (focusedAction?.economyAction) {
       const buttons = focusableElements(panel);
       const sameItem = button => focusedAction.sku
         ? button.dataset?.sku === focusedAction.sku
@@ -1388,7 +1491,11 @@ export function createEconomyUi({
       foodTab = targetId;
       const nearby = getLocationContext().foodShops ?? [];
       if (foodTab === 'milk-tea') {
-        const brand = MILK_TEA_BRANDS.find(({ id }) => nearby.includes(id));
+        if (!teaShopMode) teaAnchorId = getLocationContext().foodAnchorId ?? null;
+        const spot = streetLife.spots.find(item => item.id === teaAnchorId);
+        const brand = MILK_TEA_BRANDS.find(item => teaAnchorId
+          ? item.anchorId === teaAnchorId || item.id === spot?.serviceId
+          : nearby.includes(item.id) || nearby.includes(item.anchorId));
         enterTeaShop(brand);
       } else if (foodTab === 'noodles') {
         const counter = NOODLE_SHOPS.find(({ id }) => nearby.includes(id));
@@ -1446,24 +1553,61 @@ export function createEconomyUi({
     if ((action === 'buy-food' && onFoodOrder) || (action === 'noodle-shift' && onNoodleShift)) {
       if (pending) return economyResult(C.DUPLICATE_OPERATION);
       const buyingTea = action === 'buy-food' && targetId === 'milk-tea';
-      if (buyingTea) {
-        const { code } = teaAvailability(quoteMilkTeaOrder(teaOrder), available && snapshot);
+      const buyingSnack = action === 'buy-food' && targetId === 'night-market';
+      let request = noodleOrder;
+      if (buyingTea || buyingSnack) {
+        if (foodTab !== targetId) return { ok: false, code: C.INVALID_TARGET };
+        const snack = buyingSnack ? snackContext() : null;
+        const { atNightMarket, hour, weather } = buyingSnack ? snack : getLocationContext();
+        request = buyingTea
+          ? teaRequest(getPricingContext())
+          : { ...nightOrder, stallId: snack.stallId, hour, weather };
+        const live = buyingTea
+          ? quoteTea(request)
+          : quoteSnack({ ...request, playerPos: snack.playerPos });
+        const displayed = buyingTea ? displayedTea : displayedSnack;
+        const code = buyingTea ? teaAvailability(live, available && snapshot).code
+          : !available || !Number.isFinite(snapshot?.balance) ? C.DB_UNAVAILABLE
+            : !atNightMarket ? 'OUT_OF_SHOP_RANGE' : !live.ok ? live.code
+              : snapshot.balance < live.amount ? C.INSUFFICIENT_FUNDS : null;
         if (code) {
           render();
           return { ok: false, code };
         }
+        const liveStallId = buyingSnack ? (live.stallId ?? snack.stallId) : null;
+        const displayedStallId = buyingSnack ? (displayed?.stallId ?? displayedSnackStallId) : null;
+        if (buyingSnack && ((live.stallId != null && live.stallId !== snack.stallId) || displayedStallId !== liveStallId)) {
+          setError('NIGHT_MARKET_STALL_MISMATCH');
+          return { ok: false, code: 'NIGHT_MARKET_STALL_MISMATCH' };
+        }
+        const displayedQuoteId = buyingTea ? (displayed?.quoteId ?? displayed?.quoteKey) : snackQuoteId(displayed);
+        const liveQuoteId = buyingTea ? (live?.quoteId ?? live?.quoteKey) : snackQuoteId(live);
+        if (!displayed?.ok || displayed.amount !== live.amount || displayedQuoteId !== liveQuoteId ||
+            (displayed.expiresAt != null && displayed.expiresAt <= Date.now()) ||
+            (live.expiresAt != null && live.expiresAt <= Date.now())) {
+          setError(C.QUOTE_CHANGED);
+          return { ok: false, code: C.QUOTE_CHANGED };
+        }
+        request.expectedAmount = live.amount;
+        if (buyingSnack) request.stallId = liveStallId;
+        const resolvedQuoteId = live.quoteId ?? live.quoteKey;
+        if (resolvedQuoteId != null) request.quoteId = resolvedQuoteId;
       }
       pending = true;
       let result;
       try {
-        if (buyingTea) render();
+        if (buyingTea || buyingSnack) render();
         result = action === 'buy-food'
-          ? await onFoodOrder(targetId, structuredClone(targetId === 'milk-tea' ? teaOrder :
-            targetId === 'night-market' ? nightOrder : noodleOrder))
+          ? await onFoodOrder(targetId, structuredClone(request))
           : await onNoodleShift(targetId, noodleOrder.shopId, changes);
       } catch { result = economyResult(C.TRANSACTION_ABORTED); }
       finally { pending = false; }
       if (result.snapshot) snapshot = result.snapshot;
+      if (result.ok && buyingSnack && sharedDishes.size) {
+        const next = sharedDishes.values().next().value;
+        Object.assign(nightOrder, { portionId: undefined, spiceId: undefined, flavorId: undefined, extras: [] }, next);
+        sharedDishes.delete(next.itemId);
+      }
       if (result.ok) setStatus(() => t(action === 'buy-food' ? '已出单。' : targetId.startsWith('lan-') ?
         '已发送房间操作。' : '操作已完成。'), 'success');
       else setStatus(formatEconomyError(result.code), 'error', result.code);
@@ -1761,7 +1905,8 @@ export function createEconomyUi({
     serviceShopId = null;
     teaShopMode = true;
     teaAnchorId = anchorId || 'wuyi-tea';
-    enterTeaShop(MILK_TEA_BRANDS.find(brand => brand.anchorId === teaAnchorId));
+    const spot = streetLife.spots.find(item => item.id === teaAnchorId);
+    enterTeaShop(MILK_TEA_BRANDS.find(brand => brand.anchorId === teaAnchorId || brand.id === spot?.serviceId));
     foodTab = 'milk-tea';
     lastTrigger = trigger ?? doc?.activeElement ?? lastTrigger;
     openPanel = 'shop';
@@ -1781,6 +1926,14 @@ export function createEconomyUi({
     openPanel = null;
     if (shopPanel) shopPanel.hidden = true;
     if (inventoryPanel) inventoryPanel.hidden = true;
+    if (closed === 'shop') {
+      sharedDishes.clear();
+      foodTab = null;
+      teaShopMode = false;
+      teaAnchorId = null;
+      displayedSnack = undefined;
+      displayedSnackStallId = null;
+    }
     const trigger = lastTrigger;
     lastTrigger = null;
     trigger?.focus?.();

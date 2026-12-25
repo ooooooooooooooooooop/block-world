@@ -2,9 +2,13 @@ import * as THREE from 'three';
 import {regionContains} from './surface-openings.mjs';
 import {roadCrossSection, roadSectionSurfaceAt, ROAD_SECTION_DEFAULTS} from './road-sections.mjs';
 import {inCentralCourt} from './wuyi-place.mjs';
-import {WUYI_PATHS} from './wuyi-site.mjs';
+import {WUYI_PATHS,pathDistance} from './wuyi-site.mjs';
 import {WUYI_SURFACE_OPENINGS} from './wuyi-underground.mjs';
 import {COURT_TRANSIT} from './wuyi-transit.mjs';
+import {emitTea} from './r20-tea.mjs';
+import {emitSnack} from './r20-snack.mjs';
+import {emitDocks} from './r20-docks.mjs';
+import {resolveFinish} from './r20-finish.mjs';
 
 const PALETTE = {
   wood: '#774533', dark: '#35272b', lacquer: '#8d313a', jade: '#315950',
@@ -85,6 +89,12 @@ export function streetLifePlacement(spot,{roads,areas,water,paths=[],heightAt,bl
 
   const area=placementIndex?placementIndex.findArea(spot.surface):areas.find(item=>item.sourceKey===spot.surface);
   const road=placementIndex?placementIndex.findRoad(spot.surface):roads.find(item=>sourceKey(item)===spot.surface);
+  // A verge is terrain beside a mapped path, never a new paved or rideable band.
+  const promenade=spot.surface==='wuyi-south-promenade'
+    ?WUYI_PATHS.find(path=>path.id==='south-promenade'):null;
+  const verge=spot.support==='verge'&&road&&!road.tunnel&&!road.bridge
+    &&['residential','service','footway'].includes(road.kind)&&road.elevationMode==='ground'
+    ?{points:road.points.map(({x,z})=>[x,z]),width:(road.crossSection??roadCrossSection(road)).width}:null;
   if(placementIndex){
     const roadCandidates=placementIndex.queryRoads(minX,maxX,minZ,maxZ);
     for(let i=0;i<roadCandidates.length;i++){
@@ -126,6 +136,11 @@ export function streetLifePlacement(spot,{roads,areas,water,paths=[],heightAt,bl
     if(!Number.isFinite(ground))return null;
     let height;
     if(spot.surface==='wuyi-central-court'&&inCentralCourt(x,z,-.3))height=ground+.027;
+    else if(promenade||verge){
+      const path=promenade??verge;
+      const setback=pathDistance(x,z,path)-path.width/2;
+      if(setback>=.35&&setback<=3)height=ground;
+    }
     else if(area&&regionContains(area,x,z))height=ground+ROAD_SECTION_DEFAULTS.surfaceY;
     else if(road&&!road.tunnel&&!road.bridge&&road.kind!=='steps'){
       const pavement=roadSectionSurfaceAt(road,x,z,ground);
@@ -200,39 +215,15 @@ function emitSpot(spot,box,wheel,sign,placeAnchor,stools=[],baseY=0) {
   if(spot.kind==='bike-dock'){
     for(const z of [-.44,.44])box('white',0,.018,z,spot.width,.018,.045);
     for(const x of [-1,1])box('white',x,.018,0,.045,.018,.88);
-    for(const x of [-.53,.53]){
-      wheel(x,.32,0,true);
-      for(let i=0;i<4;i++)box('silver',x,.32,0,.56,.012,.012,{roll:i*Math.PI/4});
-    }
-    function tube(x,y,u,v,paint='brass'){
-      box(paint,(x+u)/2,(y+v)/2,0,Math.hypot(u-x,v-y),.048,.05,{roll:Math.atan2(v-y,u-x)});
-    }
-    tube(-.53,.32,-.17,.72);tube(-.53,.32,-.06,.32);
-    tube(-.06,.32,-.21,.85);tube(-.17,.72,.35,.76);
-    tube(-.06,.32,.35,.76);tube(.53,.32,.29,.99,'silver');
-    box('dark',-.23,.87,0,.25,.07,.17);
-    box('dark',.29,1,0,.055,.05,.57);
-    box('red',-.53,.67,0,.055,.06,.09);
-    for(const side of [-1,1]){
-      box('silver',-.06,.32+side*.075,side*.055,.03,.18,.03);
-      box('iron',-.06,.32+side*.16,side*.12,.1,.03,.15);
-    }
+    emitDocks({spot,box,wheel});
     if(spot.glbSlot)placeAnchor(spot.glbSlot,0,0,0,{glbSlot:spot.glbSlot});
     return;
   }
   if(spot.kind==='scooter-dock'){
-    const outlineY=.018,edge=spot.width/2-.045,spacing=(spot.width-.09)/3;
+    const outlineY=.018,edge=spot.width/2-.045;
     for(const z of [-.44,.44])box('white',0,outlineY,z,spot.width-.045,.018,.045);
     for(const x of [-edge,-edge/3,edge/3,edge])box('white',x,outlineY,0,.045,.018,.88);
-    for(const x of [-spacing,0,spacing]){
-      for(const dx of [-.39,.39])wheel(x+dx,.15,0);
-      box('mint',x,.29,0,.91,.19,.18);
-      box('mint',x-.32,.47,0,.24,.28,.23);
-      box('dark',x-.31,.64,0,.39,.09,.24);
-      box('silver',x+.37,.53,0,.07,.58,.075);
-      box('dark',x+.37,.83,0,.1,.06,.37);
-      box('cream',x+.43,.68,0,.06,.10,.12);
-    }
+    emitDocks({spot,box,wheel});
     if(spot.glbSlot)placeAnchor(spot.glbSlot,0,0,0,{glbSlot:spot.glbSlot});
     return;
   }
@@ -276,7 +267,7 @@ function emitSpot(spot,box,wheel,sign,placeAnchor,stools=[],baseY=0) {
   box(frame,0,canopyBottom+canopyThickness/2,0,w,canopyThickness,d);
   box(tea?'jade':tofu?'lacquer':'wood',0,canopyTop+.07,-.08,w-.16,.14,d-.22);
   if(tea)box('jade',0,canopyTop+.19,-.14,w-.46,.10,d-.46);
-  else for(let i=0;i<11;i++)box(i%2?'wood':'brass',(i-5)*w/12,2.255,-d/2+.055,.13,.09,.05);
+  else box('brass',0,2.255,-d/2+.055,w-.16,.09,.05);
   const signWidth=tea?1.86:1.61;
   box(frame,0,2.345,d/2-.005,signWidth+.04,.31,.035);
   sign(0,0,2.345,d/2+.013,signWidth,.29);
@@ -285,17 +276,14 @@ function emitSpot(spot,box,wheel,sign,placeAnchor,stools=[],baseY=0) {
       box('lacquer',x,2.30,d/2-.13,.20,.30,.21);
       box('brass',x,2.30,d/2-.015,.12,.17,.027,{glow:true});
     }
-    for(const [x,h] of [[-.74,.13],[-.55,.11],[-.36,.15],[.67,.22]])
-      box('cream',x,counterTop+h/2,0,.12,h,.12);
+    emitTea({spot,box,wheel});
   }else{
     box('iron',-.52,counterTop+.07,0,.62,.14,.46);
-    box(tofu?'iron':'silver',-.52,counterTop+.24,0,.49,.20,.42);
-    box(tofu?'brass':'cream',-.52,counterTop+.349,0,.37,.018,.31);
+    emitSnack({spot,box,wheel});
     placeAnchor(spot.id+':steam',-.52,counterTop+.36,0,{effectAnchor:'steam'});
     for(const [x,h,z,w] of [[-.55,.49,0,.09],[-.48,.60,.01,.07],[-.53,.74,-.03,.055]])
       box('white',x,counterTop+h,z,w,.10,w);
     if(tofu){
-      for(const x of [.42,.64,.86])box('dark',x,counterTop+.045,.18,.14,.09,.14);
       box('red',0,.69,d/2-.065,1.1,.27,.11,{glow:true});
     }else{
       box('wood',.77,.51,0,.63,.09,.46);
@@ -360,8 +348,9 @@ export function createStreetLife(catalog,{createCanvas=()=>document.createElemen
     };
     geometry={
       box:new THREE.BoxGeometry(1,1,1),
-      rim:new THREE.TorusGeometry(.30,.025,6,20),
-      wheel:new THREE.CylinderGeometry(.15,.15,.09,8),
+      // Keep the circular profile legible while sharing the chunk triangle budget.
+      rim:new THREE.TorusGeometry(.30,.025,3,12),
+      wheel:new THREE.CylinderGeometry(.15,.15,.09,6),
     };
 
   }
@@ -390,19 +379,18 @@ export function createStreetLife(catalog,{createCanvas=()=>document.createElemen
     const positions=[],normals=[],colors=[],finishes=[],uvs=[],indices=[];
     const whiteU=(tiles.length%ATLAS_COLUMNS+.5)/ATLAS_COLUMNS;
     const whiteV=1-(Math.floor(tiles.length/ATLAS_COLUMNS)+.5)*CELL_HEIGHT/atlas.image.height;
-    const glowColor=new THREE.Color(0x936333).multiplyScalar(.28);
     const vector=new THREE.Vector3(),normalMatrix=new THREE.Matrix3();
-    function appendPart(shape,matrix,paint,glow=false){
+    function appendPart(shape,matrix,paint,glow=false,finishRole=undefined){
       const base=positions.length/3;
       const {position,normal}=shape.attributes;
       normalMatrix.getNormalMatrix(matrix);
       color.set(paint);
+      const [emR,emG,emB,roughness]=resolveFinish(finishRole,glow);
       for(let i=0;i<position.count;i++){
         positions.push(...vector.fromBufferAttribute(position,i).applyMatrix4(matrix));
         normals.push(...vector.fromBufferAttribute(normal,i).applyNormalMatrix(normalMatrix));
         colors.push(color.r,color.g,color.b);
-        if(glow)finishes.push(glowColor.r,glowColor.g,glowColor.b,.5);
-        else finishes.push(0,0,0,.85);
+        finishes.push(emR,emG,emB,roughness);
         uvs.push(whiteU,whiteV);
       }
       for(const index of shape.index.array)indices.push(base+index);
@@ -418,10 +406,10 @@ export function createStreetLife(catalog,{createCanvas=()=>document.createElemen
         const [x,z]=worldPoint(spot,u,v);
         return [x-entry.originX,y+h,z-entry.originZ];
       }
-      function box(paint,u,h,v,w,t,d,{glow=false,tilt=0,roll=0}={}){
+      function box(paint,u,h,v,w,t,d,{glow=false,tilt=0,roll=0,finish}={}){
         dummy.position.set(...local(u,h,v));dummy.rotation.set(tilt,spot.yaw,roll,'YXZ');
         dummy.scale.set(w,t,d);dummy.updateMatrix();
-        appendPart(geometry.box,dummy.matrix,PALETTE[paint],glow);
+        appendPart(geometry.box,dummy.matrix,PALETTE[paint],glow,finish);
       }
       function wheel(u,h,v,bike=false){
         dummy.position.set(...local(u,h,v));dummy.rotation.set(bike?0:Math.PI/2,spot.yaw,0,'YXZ');

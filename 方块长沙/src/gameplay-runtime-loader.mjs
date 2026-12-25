@@ -89,6 +89,29 @@ export function loadGameHud() {
   return loadOnce('game-hud', () => import('./game-hud.mjs'));
 }
 
+// Only the HUD is approved for entry warming. One shared key keeps even
+// overlapping warm-ups below the two-import limit and lets entry join it.
+export async function warmEntryModules({
+  connection = globalThis.navigator?.connection,
+  saveData = connection?.saveData,
+  effectiveType = connection?.effectiveType,
+  hidden = globalThis.document?.hidden,
+} = {}) {
+  if (saveData) return {status: 'skipped', reason: 'saveData'};
+  if (hidden) return {status: 'skipped', reason: 'hidden'};
+  if (['slow-2g', '2g', '3g'].includes(effectiveType)) {
+    return {status: 'skipped', reason: 'weak-network'};
+  }
+
+  try {
+    await loadGameHud();
+    return {status: 'ready', key: 'game-hud'};
+  } catch (error) {
+    // loadOnce has evicted the rejection. Foreground callers still see it.
+    return {status: 'failed', key: 'game-hud', retryable: true, error};
+  }
+}
+
 export function loadEconomyUi() {
   return loadOnce('economy-ui', () => import('./economy-ui.mjs'));
 }

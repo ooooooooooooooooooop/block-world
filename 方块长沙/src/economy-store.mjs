@@ -253,7 +253,16 @@ export function commitFoodOrder(store, { operationId, order, playerPosition, kin
 }
 
 export function commitNightMarketPickup(store, input) {
-  return commitCityLife(store, state => updateNightMarketPickup(state, input));
+  const { operationId, action, playerPosition, handsFull, stallId, spotId, anchorId } = input ?? {};
+  return commitCityLife(store, state => updateNightMarketPickup(state, {
+    operationId,
+    action,
+    playerPosition,
+    handsFull,
+    ...(stallId !== undefined ? { stallId } : {}),
+    ...(spotId !== undefined ? { spotId } : {}),
+    ...(anchorId !== undefined ? { anchorId } : {}),
+  }));
 }
 
 export function commitDriverOrderSettlement(store, receipt, actorId) {
