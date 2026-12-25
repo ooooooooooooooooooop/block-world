@@ -1137,32 +1137,54 @@ def _ride(e, kind):
     if not dock["canScan"]:
         _press(p, '[data-mobility-action="track-nearest"]')
         # Tracking starts walking itself. A second click would pause the route.
-        deadline = time.monotonic() + 120
-        stationary = None
+        # The mobile walk to the dock covers ~270 m across a chunk border and
+        # needs 115-119 s even when idle, so keep headroom for the parallel
+        # gate load while the wait stays bounded.
+        budget = 240
+        deadline = time.monotonic() + budget
+        pending_kind = None
+        pending_since = None
+        recoveries = 0
         while time.monotonic() < deadline:
             dock = read_nearest()
             if dock["canScan"]:
                 break
             travel = p.evaluate("""() => {
               const {targetId,autoWalk,arrived,blocked,phase,remainingMeters}=window.__game.world.getTravelState();
-              return {targetId,autoWalk,arrived,blocked,phase,remainingMeters};
+              const visible=el=>Boolean(el&&!el.hidden&&!el.disabled&&(el.offsetWidth||el.offsetHeight||el.getClientRects().length));
+              const button=document.getElementById('auto-walk');
+              const buttonText=button?.textContent.trim()||'';
+              const routePhase=document.getElementById('route-phase')?.textContent||'';
+              const routeDetail=document.getElementById('route-distance')?.textContent||'';
+              const trace=window.__r14SharedTrackTrace||null;
+              return {targetId,autoWalk,arrived,blocked:Boolean(blocked),blockedCode:blocked?.code??null,blockedReason:blocked?.reason??null,blockedMessage:blocked?.message??null,phase,remainingMeters,routePhase,routeDetail,buttonText,
+                trace: trace?{outcome:trace.outcome,invalidationReason:trace.invalidationReason,panelRevisionBefore:trace.panelRevisionBefore,panelRevisionAfterClose:trace.panelRevisionAfterClose,routePlanRequestBefore:trace.routePlanRequestBefore}:null,
+                actionable:!autoWalk&&visible(button)&&['重新规划路线','沿路线前行'].includes(buttonText)};
             }""")
             if travel["arrived"]:
                 raise ValueError(f"arrived outside scan range: {dock}")
-            if travel["autoWalk"] or not travel["targetId"]:
-                stationary = None
-            elif stationary is None:
-                stationary = time.monotonic()
-            elif time.monotonic() - stationary >= 1:
-                if travel["targetId"] != "shared-dock:" + dock["dockId"]:
-                    raise ValueError("dock changed while tracking")
-                # Replan from the loaded neighborhood using the selected dock.
-                _mobility(p, kind)
-                _press(p, '[data-mobility-action="track-nearest"]')
-                stationary = None
+            if travel["autoWalk"]:
+                # Walking is in progress. A block while autoWalk stays enabled
+                # is the product's own yield window; never interrupt it.
+                pending_kind = pending_since = None
+            elif not travel["actionable"]:
+                # Planning in progress (button disabled), or no route card yet.
+                pending_kind = pending_since = None
+            elif pending_kind != travel["buttonText"] or pending_since is None:
+                pending_kind, pending_since = travel["buttonText"], time.monotonic()
+            elif time.monotonic() - pending_since >= 1:
+                if recoveries >= 8:
+                    raise RuntimeError(f"tracking stalled after {recoveries} recoveries: {travel}, {dock}")
+                if travel["targetId"] and travel["targetId"] != "shared-dock:" + dock["dockId"]:
+                    raise ValueError(f"dock changed while tracking: {travel['targetId']}, {dock}")
+                # "追踪失败" (plan failure) and "路线受阻" both keep the
+                # destination and expose the product's own replan button.
+                _press(p, "#auto-walk:visible:enabled")
+                recoveries += 1
+                pending_kind = pending_since = None
             p.wait_for_timeout(150)
         else:
-            raise TimeoutError(f"not scannable within 120s: {dock}, {travel}")
+            raise TimeoutError(f"not scannable within {budget}s: {dock}, {travel}")
         rate = _mobility(p, kind)
         dock = read_nearest()
     def read_rental():

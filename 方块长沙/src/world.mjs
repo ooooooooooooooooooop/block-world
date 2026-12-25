@@ -6377,6 +6377,9 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     const currentKey = Number.isFinite(player.x) ? keyAt(player.x, player.z) : null;
     if(memoryGovernor){
       const pins=new Set([currentKey,protectedKey]);
+      // Keep the streaming working set resident under memory pressure, matching
+      // canCommitChunk and the fallback eviction pass below.
+      for(const key of neighborhood)pins.add(key);
       if(currentKey)for(const key of supportChunkKeys(player.x,player.z))pins.add(key);
       const ridePoints=riding()?rideBodyPoints(player,mobility.heading,mobility.vehicleKind):[];
       for(const {key} of entries.values()){

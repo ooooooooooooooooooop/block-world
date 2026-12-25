@@ -124,6 +124,74 @@ with tempfile.TemporaryDirectory() as d:
         assert not gate.merge_devices(packets)['passed']
 `));
 
+test('ride tracking presses the product replan button for an idle retryable route and never interrupts active auto-walk',()=>python(`
+class StopLoop(Exception): pass
+
+def run_ride(travel_fn, on_retry=None):
+    clock=[0.0]
+    state=dict(canScan=False, travel=None, polls=0, pressed=[], retries=0)
+    def evaluate(script, *args):
+        if script.startswith('kind =>'):
+            return dict(dockId='wuyi-dock', vehicleKind='shared-ebike', canScan=state['canScan'], distance=193.0)
+        state['polls']+=1
+        state['travel']=travel_fn(state)
+        return state['travel']
+    def press(page, selector):
+        state['pressed'].append(selector)
+        if selector=='#auto-walk:visible:enabled':
+            state['retries']+=1
+            if on_retry: on_retry(state)
+    class Page:
+        def evaluate(self, script, *args): return evaluate(script, *args)
+        def wait_for_timeout(self, ms): clock[0]+=ms/1000.0
+    e=Mock(page=Page(), actions=[])
+    with patch.object(gate,'_delivery'), patch.object(gate,'_mobility',side_effect=[dict(fee=3,billing='x'), StopLoop()]), patch.object(gate,'_press',side_effect=press), patch.object(gate.time,'monotonic',side_effect=lambda:clock[0]):
+        try: gate._ride(e,'ebike')
+        except StopLoop: pass
+        else: raise AssertionError('ride did not reach rental')
+    return state, clock[0]
+
+# A failed shared-dock plan leaves targetId null and autoWalk false while the product exposes its own retry button.
+state, elapsed = run_ride(
+    lambda s: dict(targetId=None, autoWalk=False, arrived=False, blocked=False, phase='idle', buttonText='重新规划路线', actionable=True),
+    lambda s: s.update(canScan=True))
+assert state['pressed']==['[data-mobility-action="track-nearest"]','#auto-walk:visible:enabled'], state['pressed']
+assert 1.0<=elapsed<3.0, elapsed
+
+# Chunk-loading and vehicle yield keep autoWalk true: recovery must wait instead of interrupting the walk.
+def blocked_walk(s):
+    if s['polls']>=12: s['canScan']=True
+    return dict(targetId='shared-dock:wuyi-dock', autoWalk=True, arrived=False, blocked=True, blockedCode='chunk-loading', phase='blocked', buttonText='重新规划路线', actionable=False)
+state, elapsed = run_ride(blocked_walk)
+assert state['pressed']==['[data-mobility-action="track-nearest"]'], state['pressed']
+assert elapsed<5.0, elapsed
+`));
+
+test('ride tracking aborts a persistent retryable route with bounded diagnostics',()=>python(`
+clock=[0.0]
+state=dict(polls=0, retries=0)
+def evaluate(script, *args):
+    if script.startswith('kind =>'):
+        return dict(dockId='wuyi-dock', vehicleKind='shared-ebike', canScan=False, distance=193.0)
+    state['polls']+=1
+    return dict(targetId=None, autoWalk=False, arrived=False, blocked=False, phase='idle', buttonText='重新规划路线', actionable=True)
+def press(page, selector):
+    if selector=='[data-mobility-action="track-nearest"]': return
+    assert selector=='#auto-walk:visible:enabled', selector
+    state['retries']+=1
+class Page:
+    def evaluate(self, script, *args): return evaluate(script, *args)
+    def wait_for_timeout(self, ms): clock[0]+=ms/1000.0
+with patch.object(gate,'_delivery'), patch.object(gate,'_mobility',side_effect=[dict(fee=3,billing='x')]), patch.object(gate,'_press',side_effect=press), patch.object(gate.time,'monotonic',side_effect=lambda:clock[0]):
+    try: gate._ride(Mock(page=Page(), actions=[]),'ebike')
+    except RuntimeError as exc:
+        assert 'tracking stalled after 8 recoveries' in str(exc), str(exc)
+        assert '重新规划路线' in str(exc), str(exc)
+    else: raise AssertionError('persistent retryable route did not fail')
+assert state['retries']==8, state['retries']
+assert clock[0]<20.0, clock[0]
+`));
+
 test('worker rejects bad identity before browser launch and reports late errors and cleanup failures', () => python(`
 with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as out:
     Path(d,'index.html').write_text('fixture')
