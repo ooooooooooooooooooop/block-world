@@ -5142,7 +5142,9 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     });
     if(sliced)yield;
     streetLife.mountChunk(entry,furnishedSpots);
+    if(sliced)yield;
     mountChunkOsmSigns(entry,heightAt);
+    if(sliced)yield;
     emotePisBridge.mountChunkTransit(entry.key,entry.group,data,heightAt);
     const placeCorner=footprint=>streetLifePlacement(footprint,{...stoolSurface,
       blocked:(x,z,y)=>buildingAt(entry,x,z,y,ACTOR_BODY)});
@@ -12237,10 +12239,23 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   }
   function setQuality(mode,{acesEnabled:aces,selectiveBloomEnabled:bloom,toneMapping:curve,lutEnabled:lut,artProfile}={}) {
     if (disposed || !Object.hasOwn(QUALITY_PRESETS, mode)) return;
+    const prevTone = toneMapping;
+    const prevLut = lutEnabled;
+    const prevBloom = selectiveBloomEnabled;
+    const prevProfileId = artLayerHost.getProfile().id;
     if (typeof aces==='boolean') toneMapping=aces?'aces':'neutral';
     if (toneCurves.includes(curve)) toneMapping=curve;
     if (typeof lut==='boolean') lutEnabled=lut;
     if (typeof bloom==='boolean') selectiveBloomEnabled=bloom;
+    const nextProfileId = typeof artProfile === 'string' && hasArtProfile(artProfile)
+      ? artProfile
+      : prevProfileId;
+    const qualityChanged = mode !== qualityMode
+      || toneMapping !== prevTone
+      || lutEnabled !== prevLut
+      || selectiveBloomEnabled !== prevBloom
+      || nextProfileId !== prevProfileId;
+    if (!qualityChanged) return;
     const shadowQuality=qualityMode;
     if (qualityMode!==mode) selectiveBloom.release();
     qualityMode = mode;
@@ -12255,9 +12270,6 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       cascades.setQuality(mode);
     }
     gtao.setQuality(mode);
-    const nextProfileId = typeof artProfile === 'string' && hasArtProfile(artProfile)
-      ? artProfile
-      : artLayerHost.getProfile().id;
     artLayerHost.setProfile(nextProfileId, { qualityTier: mode });
     if (isArtBenchContext) {
       qualityGovernor.setArtBenchLock(true, mode);
