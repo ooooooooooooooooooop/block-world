@@ -16,6 +16,7 @@ const CUBEUV_WIDTH = 3 * Math.max(CUBEUV_CUBE_SIZE, 16 * 7);
 const CUBEUV_HEIGHT = 4 * CUBEUV_CUBE_SIZE;
 const HALF_ONE = THREE.DataUtils.toHalfFloat(1.0);
 const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
+const RAIN_NIGHT_CLOUD_GLOW = new THREE.Color(0.036, 0.025, 0.052);
 
 function smoothstep(edge0, edge1, x) {
   const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
@@ -580,15 +581,21 @@ export function createCityLighting(scene, sun, { renderer, materials, cascades, 
         const nadirHex = nightAtmos?.skyDome?.nadirHex ?? nightCfg?.bottom ?? 0x2c4066;
 
         // Deep-night low-moon compensation (e.g. 03:45) lifts foreground trees, pavement, and clothing separation without washing out the night sky.
-        const deepNightLift = continuous ? Math.max(0, 1 - keyScale / 0.85) * 0.18 : 0;
-        const balancedHemi = targetHemi * (1.16 + deepNightLift);
+        // Rain nights already dampen moonlight keyScale to 0.04; do not trigger low-moon lift on rain nights, and converge rain-night hemi/fill.
+        const deepNightLift = (continuous && weather !== 'rain') ? Math.max(0, 1 - keyScale / 0.85) * 0.18 : 0;
+        const rainHemiScale = weather === 'rain' ? 0.88 : 1.0;
+        const rainFillCap = weather === 'rain' ? 0.21 : 0.28;
+        const balancedHemi = targetHemi * (1.16 + deepNightLift) * rainHemiScale;
         hemi.color.lerp(routeBScratchColorA.setHex(skyBounce), nightW);
         // Blend ground bounce slightly toward neutral warm slate so green foliage and dark trousers retain readable form.
         routeBScratchColorB.setHex(groundBounce).lerp(routeBScratchColorC.setHex(0x424d66), 0.42);
         hemi.groundColor.lerp(routeBScratchColorB, nightW);
         hemi.intensity = THREE.MathUtils.lerp(hemi.intensity, balancedHemi, nightW);
         // Cool-blue urban scatter floor lifts deep building shadows and street silhouettes out of crushed black without bleaching.
-        const scatterFloor = Math.min(0.28, (nightCfg?.streetScatterFloor ?? 0.14) + shadowFillLinear * 1.9 + deepNightLift * 0.12);
+        const scatterFloor = Math.min(
+          rainFillCap,
+          ((nightCfg?.streetScatterFloor ?? 0.14) + shadowFillLinear * 1.9 + deepNightLift * 0.12) * rainHemiScale,
+        );
         fill.color.lerp(routeBScratchColorC.setHex(0x4f6a96), nightW);
         fill.intensity = THREE.MathUtils.lerp(fill.intensity, scatterFloor, nightW);
         const nightKeyBase = nightCfg
@@ -635,11 +642,18 @@ export function createCityLighting(scene, sun, { renderer, materials, cascades, 
     if (nightWeightClamped > 0.001 && districtSpec.groundTintHex !== null && districtSpec.tintWeight > 0) {
       hemi.groundColor.lerp(routeBScratchColorA.setHex(districtSpec.groundTintHex), nightWeightClamped * districtSpec.tintWeight);
       // Bounded subtle fill lift preserves contour readability without global over-brightening.
-      fill.intensity = Math.min(0.28, fill.intensity + districtSpec.fillBoost * nightWeightClamped);
+      const districtFillCap = weather === 'rain' ? 0.21 : 0.28;
+      fill.intensity = Math.min(districtFillCap, fill.intensity + districtSpec.fillBoost * nightWeightClamped);
     }
 
     scene.background.copy(sharedSkyUniforms.horizon.value);
-    if (scene.fog) scene.fog.color.copy(sharedSkyUniforms.horizon.value);
+    if (scene.fog) {
+      scene.fog.color.copy(sharedSkyUniforms.horizon.value);
+      const rainNightGlow = THREE.MathUtils.clamp(Number(skyMaterial.uniforms.uCityRainNight.value) || 0, 0, 1);
+      if (rainNightGlow > 0.001) {
+        scene.fog.color.add(routeBScratchColorA.copy(RAIN_NIGHT_CLOUD_GLOW).multiplyScalar(0.55 * rainNightGlow));
+      }
+    }
 
   }
 

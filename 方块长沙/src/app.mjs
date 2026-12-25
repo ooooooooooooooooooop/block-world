@@ -3609,6 +3609,13 @@ function isWelcomeEntryStableForWarmup(){
   const creatorInteractive=Boolean(typeof isCharacterCreatorOpen==='function'&&isCharacterCreatorOpen());
   return welcomeStable&&creatorInteractive&&!session.started&&!enteringWorld&&!startingWorld&&!appSuspended;
 }
+function canBackgroundPrewarm(){
+  const connection=globalThis.navigator?.connection;
+  if(globalThis.document?.hidden)return false;
+  if(connection?.saveData)return false;
+  if(['slow-2g','2g','3g'].includes(connection?.effectiveType))return false;
+  return true;
+}
 function scheduleEntryModuleWarmup(reason='creator-ready'){
   if(!isWelcomeEntryStableForWarmup()){
     return {status:'deferred',reason:'not-ready',gen:entryWarmGen};
@@ -3757,11 +3764,20 @@ function yieldLoadingPaint(){
   });
 }
 function setEnterLoadingStage(messageText,{retry=false,onRetry=null}={}){
+  const watch=setEnterLoadingStage._watch??(setEnterLoadingStage._watch={token:0,elapsedTimer:null,timeoutTimer:null});
+  const clearTimers=()=>{
+    watch.token+=1;
+    if(watch.elapsedTimer!=null){globalThis.clearInterval?.(watch.elapsedTimer);watch.elapsedTimer=null;}
+    if(watch.timeoutTimer!=null){globalThis.clearTimeout?.(watch.timeoutTimer);watch.timeoutTimer=null;}
+  };
+  setEnterLoadingStage._clear=clearTimers;
+  clearTimers();
+  const myToken=watch.token;
   const loading=$('loading'),label=$('loading-text');
   if(loading)loading.hidden=false;
   if(label)label.textContent=messageText;
-  let retryBtn=$('loading-retry');
-  if(retry){
+  const bindRetryButton=()=>{
+    let retryBtn=$('loading-retry');
     if(!retryBtn&&loading){
       retryBtn=document.createElement('button');
       retryBtn.id='loading-retry';
@@ -3776,13 +3792,32 @@ function setEnterLoadingStage(messageText,{retry=false,onRetry=null}={}){
       retryBtn.onclick=()=>{
         if(retryFired)return;
         retryFired=true;
+        clearTimers();
         retryBtn.disabled=true;
         retryBtn.remove();
         void (onRetry?onRetry():enterWorld());
       };
     }
-  }else if(retryBtn){
-    retryBtn.remove();
+  };
+  if(retry){
+    bindRetryButton();
+  }else{
+    const retryBtn=$('loading-retry');
+    if(retryBtn)retryBtn.remove();
+    if(loading){
+      const startedAt=Date.now();
+      watch.elapsedTimer=globalThis.setInterval?.(()=>{
+        if(watch.token!==myToken||!loading||loading.hidden){clearTimers();return;}
+        const sec=Math.max(1,Math.floor((Date.now()-startedAt)/1000));
+        if(label)label.textContent=`${messageText} (${sec}s)`;
+      },1000)??null;
+      watch.elapsedTimer?.unref?.();
+      watch.timeoutTimer=globalThis.setTimeout?.(()=>{
+        if(watch.token!==myToken||!loading||loading.hidden){clearTimers();return;}
+        bindRetryButton();
+      },15000)??null;
+      watch.timeoutTimer?.unref?.();
+    }
   }
 }
 function resetEnterWorldState(){
@@ -3898,6 +3933,7 @@ async function enterWorld(){
     }
     if(collisionReady&&inputReady){
       $('loading').hidden=true;$('welcome').hidden=true;
+      setEnterLoadingStage._clear?.();
     }
     const maskHiddenAtMs=entryNow();
     if(activeEntryTiming)activeEntryTiming.maskHiddenAtMs=maskHiddenAtMs;
@@ -3929,6 +3965,10 @@ async function enterWorld(){
           await releaseStaleGarageVehicles();
           taxiReceipt=readPendingTaxiReceipt();
         }
+      },
+      ()=>{
+        if(!canBackgroundPrewarm())return;
+        void ensureMap().catch(()=>{});
       },
     ]);
     finishEntryTiming(activeEntryTiming,'ok');
@@ -3978,8 +4018,8 @@ async function start(){
   if((hudReadyPromise||backgroundSystemsPromise)&&(!hud||!journey)){
     resumingJourney=true;
     setWelcomeEntryDisabled(true);
-    setWelcomeBootStatus(entryStageMessage(targetInfo.label,'准备基础系统…','preparing core systems…'));
-    setEnterLoadingStage(entryStageMessage(targetInfo.label,'准备基础系统…','preparing core systems…'));
+    setWelcomeBootStatus(entryStageMessage(targetInfo.label,'准备基础系统（后台服务）…','preparing background services…'));
+    setEnterLoadingStage(entryStageMessage(targetInfo.label,'准备基础系统（后台服务）…','preparing background services…'));
     try{await (hudReadyPromise||backgroundSystemsPromise);}
     catch(error){console.error('后台系统初始化失败',error);setWelcomeBootStatus(t('基础系统加载失败，请重试。'));setEnterLoadingStage(t('基础系统加载失败，请重试。'),{retry:true,onRetry:start});}
     finally{resumingJourney=false;setWelcomeEntryDisabled(false);}
@@ -3987,8 +4027,8 @@ async function start(){
   if(!hud||!journey){
     resumingJourney=true;
     setWelcomeEntryDisabled(true);
-    setWelcomeBootStatus(entryStageMessage(targetInfo.label,'准备基础系统…','preparing core systems…'));
-    setEnterLoadingStage(entryStageMessage(targetInfo.label,'准备基础系统…','preparing core systems…'));
+    setWelcomeBootStatus(entryStageMessage(targetInfo.label,'加载街区功能模块…','loading district modules…'));
+    setEnterLoadingStage(entryStageMessage(targetInfo.label,'加载街区功能模块…','loading district modules…'));
     try{await ensureGameplayRuntime();await ensureGameplayHud();}
     catch(error){console.error('后台系统初始化失败',error);setWelcomeBootStatus(t('基础系统加载失败，请重试。'));setEnterLoadingStage(t('基础系统加载失败，请重试。'),{retry:true,onRetry:start});}
     finally{resumingJourney=false;setWelcomeEntryDisabled(false);}
@@ -9518,6 +9558,12 @@ async function boot(){try{
   const creator=await ensureCharacterCreator();
   creator.open(options);
   scheduleEntryModuleWarmup('creator-open');
+  if(!session.started&&!appSuspended&&canBackgroundPrewarm()){
+    globalThis.setTimeout?.(()=>{
+      if(session.started||appSuspended||!canBackgroundPrewarm())return;
+      void ensureGameplayRuntime().catch(()=>{});
+    },120);
+  }
  };
  if(pendingCharacterCreatorOptions){
   const queuedCreatorOptions=pendingCharacterCreatorOptions;

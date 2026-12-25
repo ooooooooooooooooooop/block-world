@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   CONTEXTUAL_CHANGSHA_CHATTER,
+  LOCAL_AMBIENT_DIALOGUE_POOL,
   createDialoguePicker,
   pickContextualChangshaChatter,
   pickLocalAmbientDialogue,
@@ -174,4 +175,129 @@ test('pickLocalAmbientDialogue and createDialoguePicker seamlessly integrate con
   assert.ok(storm);
   assert.equal(storm.contextKey, 'summer-storm-shelter');
   assert.equal(storm.weather, 'rain');
+});
+
+test('NPC noodle prices align 1:1 with exported NOODLE_MAINS and NOODLE_EXTRAS truth source (zh & en)', async () => {
+  const { NOODLE_MAINS, NOODLE_EXTRAS } = await import('../src/noodle-shop.mjs');
+  const mainsById = new Map(Object.values(NOODLE_MAINS).map((item) => [item.id, item]));
+  const extrasById = new Map(Object.values(NOODLE_EXTRAS).map((item) => [item.id, item]));
+
+  const shreddedPork = mainsById.get('shredded-pork')?.price;
+  const spicyBeef = mainsById.get('spicy-beef')?.price;
+  const friedEgg = extrasById.get('fried-egg')?.price;
+  const braisedEgg = extrasById.get('braised-egg')?.price;
+  const dryMix = extrasById.get('dry-mix')?.price;
+
+  assert.equal(shreddedPork, 12);
+  assert.equal(spicyBeef, 20);
+  assert.equal(friedEgg, 3);
+  assert.equal(braisedEgg, 2);
+  assert.equal(dryMix, 1);
+
+  const zhNum = new Map([
+    [12, '十二'],
+    [13, '十三'],
+    [15, '十五'],
+    [20, '二十'],
+  ]);
+  const enNum = new Map([
+    [12, 'twelve'],
+    [13, 'thirteen'],
+    [20, 'twenty'],
+  ]);
+
+  const ambientById = new Map();
+  for (const times of Object.values(LOCAL_AMBIENT_DIALOGUE_POOL)) {
+    for (const weathers of Object.values(times)) {
+      for (const entries of Object.values(weathers)) {
+        for (const entry of entries) {
+          ambientById.set(entry.id, entry);
+          const zhCombined = `${entry.greeting}${entry.followUp}${entry.storyTurn}`;
+          assert.equal(
+            FORBIDDEN_ZH_RE.test(zhCombined),
+            false,
+            `Forbidden zh term found in ${entry.id}`,
+          );
+        }
+      }
+    }
+  }
+
+  const contextualById = new Map();
+  for (const group of Object.values(CONTEXTUAL_CHANGSHA_CHATTER)) {
+    for (const entry of group.entries) {
+      contextualById.set(entry.id, entry);
+    }
+  }
+
+  // Exact arithmetic alignment against NOODLE_MAINS + NOODLE_EXTRAS
+  assert.ok(
+    ambientById.get('wuyi-day-clear-elder-1').greeting.includes(
+      `${zhNum.get(shreddedPork)}块钱的肉丝粉，加个煎蛋${zhNum.get(shreddedPork + friedEgg)}块`,
+    ),
+  );
+  assert.ok(
+    ambientById.get('old-street-day-clear-elder-1').followUp.includes(
+      `${zhNum.get(spicyBeef)}块钱一碗麻辣牛肉粉`,
+    ),
+  );
+  assert.ok(
+    ambientById.get('yuelu-day-clear-student-1').storyTurn.includes(
+      `${zhNum.get(shreddedPork + dryMix)}块钱一碗干捞肉丝粉`,
+    ),
+  );
+  assert.ok(
+    ambientById.get('martyrs-day-clear-elder-1').followUp.includes(
+      `${zhNum.get(shreddedPork)}块钱的肉丝粉`,
+    ),
+  );
+  assert.ok(
+    ambientById.get('neighborhood-day-clear-elder-1').followUp.includes(
+      `${zhNum.get(shreddedPork + dryMix + braisedEgg)}块钱一碗干捞肉丝粉加卤蛋`,
+    ),
+  );
+  assert.ok(
+    ambientById.get('neighborhood-night-rain-elder-1').greeting.includes(
+      `肉丝粉${zhNum.get(shreddedPork)}块，加个煎蛋${zhNum.get(shreddedPork + friedEgg)}块`,
+    ),
+  );
+
+  const ctx1 = contextualById.get('ctx-morning-noodle-1');
+  assert.ok(ctx1.greeting.includes(`${zhNum.get(shreddedPork)}块钱一碗肉丝粉`));
+  assert.match(ctx1.en.greeting, new RegExp(`\\b${enNum.get(shreddedPork)}-yuan shredded-pork rice noodle\\b`, 'i'));
+
+  const ctx2 = contextualById.get('ctx-morning-noodle-2');
+  assert.ok(ctx2.greeting.includes(`${zhNum.get(spicyBeef)}块钱一碗麻辣牛肉粉`));
+  assert.match(ctx2.en.greeting, new RegExp(`\\b${enNum.get(spicyBeef)} yuan for spicy beef rice noodles\\b`, 'i'));
+
+  const ctx3 = contextualById.get('ctx-morning-noodle-3');
+  assert.ok(ctx3.greeting.includes(`${zhNum.get(shreddedPork + dryMix)}块钱的干捞肉丝粉`));
+  assert.match(ctx3.en.greeting, new RegExp(`\\b${enNum.get(shreddedPork + dryMix)}-yuan dry-mixed shredded-pork rice noodle\\b`, 'i'));
+
+  // Non-noodle-shop street jelly dessert lines remain untouched
+  assert.ok(ambientById.get('old-street-night-clear-elder-1').greeting.includes('端碗凉粉'));
+  assert.ok(contextualById.get('ctx-late-night-supper-3').followUp.includes('冰凉粉'));
+
+  // Anti-false-green guard: forbid stale below-truth noodle prices across all ambient & contextual pools
+  const staleZhPriceRe =
+    /(?:[六七八]|[678])块钱(?:的|一两|一碗)?(?:肉丝粉|光头粉|拌粉|猪油拌粉)|(?:七|十|7|10)块钱(?:一两|一碗)?(?:原汤)?牛肉粉|八块钱加个煎蛋/;
+  const staleEnPriceRe =
+    /\b(?:six|seven|eight|6|7|8)[- ]yuan\s+(?:shredded-pork|lard-tossed)\s+rice noodle\b|\b(?:seven|ten|7|10)\s+yuan\s+for\s+beef\b/i;
+
+  for (const [id, entry] of [...ambientById.entries(), ...contextualById.entries()]) {
+    for (const field of ['greeting', 'followUp', 'storyTurn']) {
+      assert.equal(
+        staleZhPriceRe.test(entry[field]),
+        false,
+        `Stale below-truth zh noodle price in ${id}.${field}: ${entry[field]}`,
+      );
+      if (entry.en?.[field]) {
+        assert.equal(
+          staleEnPriceRe.test(entry.en[field]),
+          false,
+          `Stale below-truth en noodle price in ${id}.en.${field}: ${entry.en[field]}`,
+        );
+      }
+    }
+  }
 });

@@ -108,11 +108,12 @@ export function resolveNightDistrictProfile(input) {
 export function synthesizeDistrictDecalEmitters(
   player,
   baseEmitters,
-  { district = 'default', isNight = false, maxCapacity = LIGHT_POOL_CAPACITY } = {},
+  { district = 'default', isNight = false, nightFactor = undefined, maxCapacity = LIGHT_POOL_CAPACITY } = {},
 ) {
   const profile = resolveNightDistrictProfile(district);
   const source = Array.isArray(baseEmitters) ? baseEmitters : [];
   const cap = Math.max(1, Math.min(LIGHT_POOL_CAPACITY, Math.floor(maxCapacity)));
+  const nf = Number.isFinite(nightFactor) ? THREE.MathUtils.clamp(nightFactor, 0, 1) : (isNight ? 1 : 0);
   let highlightCappedCount = 0;
   let accentPoolCount = 0;
 
@@ -120,15 +121,15 @@ export function synthesizeDistrictDecalEmitters(
   for (let i = 0; i < source.length; i += 1) {
     const e = source[i];
     if (!e || !(e.range > 0) || !(e.intensity > 0)) continue;
-    const clampedIntensity = isNight && e.intensity > profile.maxEmitterIntensity
-      ? profile.maxEmitterIntensity
+    const clampedIntensity = nf > 0.001 && e.intensity > profile.maxEmitterIntensity
+      ? THREE.MathUtils.lerp(e.intensity, profile.maxEmitterIntensity, nf)
       : e.intensity;
     if (clampedIntensity < e.intensity) highlightCappedCount += 1;
     out.push(clampedIntensity === e.intensity ? e : { ...e, intensity: clampedIntensity });
   }
 
   if (
-    isNight
+    nf > 0.001
     && profile.id !== 'default'
     && player
     && Number.isFinite(player.x)
@@ -148,7 +149,7 @@ export function synthesizeDistrictDecalEmitters(
         z: anchorZ + spec.dz,
         surfaceY: baseY,
         range: spec.range,
-        intensity: Math.min(spec.intensity, profile.maxEmitterIntensity),
+        intensity: Math.min(spec.intensity, profile.maxEmitterIntensity) * nf,
         color: spec.color,
         districtAccent: profile.id,
       });
@@ -164,11 +165,15 @@ export function synthesizeDistrictDecalEmitters(
   };
 }
 
-function modulateLampGlow(rawGlow, isNight, districtScale = 1.0) {
+function modulateLampGlow(rawGlow, nightWeight, districtScale = 1.0) {
   const scaled = THREE.MathUtils.clamp((Number(rawGlow) || 0) * districtScale, 0, 1);
-  if (!isNight || scaled <= 0.85) return scaled;
-  // Soft highlight shoulder at full night prevents additive street light pools from blowing out to flat white.
-  return 0.85 + (scaled - 0.85) * 0.35;
+  const nf = typeof nightWeight === 'number' && Number.isFinite(nightWeight)
+    ? THREE.MathUtils.clamp(nightWeight, 0, 1)
+    : (nightWeight ? 1 : 0);
+  if (nf <= 0.001 || scaled <= 0.85) return scaled;
+  // Soft highlight shoulder blends smoothly into night so additive street light pools never hard-jump or blow out.
+  const shoulder = 0.85 + (scaled - 0.85) * 0.35;
+  return THREE.MathUtils.lerp(scaled, shoulder, nf);
 }
 
 export function createEnvironmentLighting(parent, {setFacadeGlow, ...decalOptions} = {}) {
@@ -177,22 +182,24 @@ export function createEnvironmentLighting(parent, {setFacadeGlow, ...decalOption
   root.userData = {decorative:true, estimated:true};
   const decals = createLightPoolDecals(root,decalOptions);
   parent.add(root);
-  let mode = 'day', disposed = false, lampGlow = 0, facadeGlow = 0;
+  let mode = 'day', disposed = false, lampGlow = 0, facadeGlow = 0, nightFactor = 0;
   let activeDistrict = 'default', accentPoolCount = 0, highlightCappedCount = 0;
   let rawLampGlow = 0, rawFacadeGlow = 0;
   let cachedSourceEmitters = null;
   let cachedSourceLength = -1;
-  let cachedIsNight = null;
+  let cachedNightFactor = null;
   let cachedDistrict = null;
   let cachedAnchorX = NaN;
   let cachedAnchorZ = NaN;
   let cachedSynthesized = null;
 
   function applyGlows() {
-    const isNight = mode === 'night';
+    const nf = THREE.MathUtils.clamp(nightFactor, 0, 1);
     const profile = resolveNightDistrictProfile(activeDistrict);
-    lampGlow = modulateLampGlow(rawLampGlow, isNight, isNight ? profile.lampGlowScale : 1.0);
-    facadeGlow = THREE.MathUtils.clamp(rawFacadeGlow * (isNight ? profile.facadeGlowScale : 1.0), 0, 1);
+    const lampScale = THREE.MathUtils.lerp(1.0, profile.lampGlowScale, nf);
+    const facadeScale = THREE.MathUtils.lerp(1.0, profile.facadeGlowScale, nf);
+    lampGlow = modulateLampGlow(rawLampGlow, nf, lampScale);
+    facadeGlow = THREE.MathUtils.clamp(rawFacadeGlow * facadeScale, 0, 1);
     decals.setGlow(lampGlow);
     setFacadeGlow?.(facadeGlow);
   }
@@ -211,27 +218,29 @@ export function createEnvironmentLighting(parent, {setFacadeGlow, ...decalOption
       if (options?.district !== undefined) {
         activeDistrict = resolveNightDistrictProfile(options.district).id;
       }
-      const isNight = mode === 'night';
+      const nf = THREE.MathUtils.clamp(nightFactor, 0, 1);
+      const quantizedNightFactor = Math.round(nf * 1000);
       const profile = resolveNightDistrictProfile(activeDistrict);
-      const needsAccent = isNight && profile.id !== 'default' && profile.accentOffsets.length > 0;
+      const needsAccent = nf > 0.001 && profile.id !== 'default' && profile.accentOffsets.length > 0;
       const anchorX = needsAccent && player && Number.isFinite(player.x) ? Math.round(player.x / 16) * 16 : 0;
       const anchorZ = needsAccent && player && Number.isFinite(player.z) ? Math.round(player.z / 16) * 16 : 0;
       const sourceLen = Array.isArray(emitters) ? emitters.length : 0;
       const cacheHit = cachedSynthesized !== null
         && cachedSourceEmitters === emitters
         && cachedSourceLength === sourceLen
-        && cachedIsNight === isNight
+        && cachedNightFactor === quantizedNightFactor
         && cachedDistrict === activeDistrict
         && (!needsAccent || (cachedAnchorX === anchorX && cachedAnchorZ === anchorZ));
       if (!cacheHit) {
         cachedSynthesized = synthesizeDistrictDecalEmitters(player, emitters, {
           district: activeDistrict,
-          isNight,
+          isNight: nf > 0.001,
+          nightFactor: nf,
           maxCapacity: decals.mesh.instanceMatrix.count,
         });
         cachedSourceEmitters = emitters;
         cachedSourceLength = sourceLen;
-        cachedIsNight = isNight;
+        cachedNightFactor = quantizedNightFactor;
         cachedDistrict = activeDistrict;
         cachedAnchorX = anchorX;
         cachedAnchorZ = anchorZ;
@@ -242,12 +251,15 @@ export function createEnvironmentLighting(parent, {setFacadeGlow, ...decalOption
     },
     setLightingSample(sample) {
       mode = sample.time;
+      const nw = sample?.palette?.nightWeight;
+      nightFactor = Number.isFinite(nw) ? THREE.MathUtils.clamp(nw, 0, 1) : (sample?.time === 'night' ? 1 : 0);
       rawLampGlow = Number(sample.glow.lamp) || 0;
       rawFacadeGlow = Number(sample.glow.facade) || 0;
       applyGlows();
     },
     setTime(value) {
       mode = value;
+      nightFactor = value === 'night' ? 1 : 0;
       rawLampGlow = value === 'night' ? 1 : 0;
       rawFacadeGlow = value === 'night' ? 1 : 0;
       applyGlows();
@@ -256,7 +268,7 @@ export function createEnvironmentLighting(parent, {setFacadeGlow, ...decalOption
       const {mesh,selected} = decals;
       const visible = mesh.visible ? mesh.count : 0;
       return {
-        capacity:mesh.instanceMatrix.count, mode, disposed, visible,
+        capacity:mesh.instanceMatrix.count, mode, nightFactor, disposed, visible,
         lampGlow, facadeGlow,
         district: activeDistrict,
         accentPoolCount,

@@ -22,6 +22,7 @@ export function renderChoiceChips({
   selected,
   multi = false,
   limit = Infinity,
+  pricePrefix = '',
   t,
   escape,
   formatCoins,
@@ -30,6 +31,7 @@ export function renderChoiceChips({
   const tr = typeof t === 'function' ? t : defaultTranslate;
   const esc = typeof escape === 'function' ? escape : defaultEscape;
   const fmt = typeof formatCoins === 'function' ? formatCoins : defaultFormatCoins;
+  const prefix = typeof pricePrefix === 'string' ? pricePrefix : '';
 
   const picked = multi
     ? (Array.isArray(selected) ? selected : selected instanceof Set ? [...selected] : [])
@@ -54,7 +56,7 @@ export function renderChoiceChips({
     return `<label class="${classes}">`
       + `<input class="v7-chip-input" type="${inputType}" name="${inputName}" data-food-field="${safeField}" value="${esc(id)}"${isSelected ? ' checked' : ''}${isDisabled ? ' disabled' : ''}>`
       + `<span class="v7-chip-label">${esc(tr(option?.name ?? ''))}</span>`
-      + (hasPrice ? `<span class="v7-chip-price">${esc(fmt(option.price))}</span>` : '')
+      + (hasPrice ? `<span class="v7-chip-price">${esc(`${prefix}${fmt(option.price)}`)}</span>` : '')
       + (noteText ? `<span class="v7-chip-note">${esc(noteText)}</span>` : '')
       + `</label>`;
   }).join('');

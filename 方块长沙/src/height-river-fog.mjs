@@ -31,16 +31,17 @@ export function resolveSceneFogRange({ tier, weather, hour } = {}) {
   if (weather === 'mist') {
     return { near: preset.fogNear * 0.48, far: preset.fogFar * 0.72 };
   }
-  // Clear: daytime only pushes the linear fog start further out (never closer), so the
-  // result is always at least as transparent as the previous preset values.
-  const daytime = Number.isFinite(hour) && hour >= 6 && hour < 18;
-  if (daytime) {
-    return {
-      near: Math.round(preset.fogNear * CLEAR_DAY_FOG_TRANSPARENCY),
-      far: Math.round(preset.fogFar * CLEAR_DAY_FOG_TRANSPARENCY),
-    };
-  }
-  return { near: preset.fogNear, far: preset.fogFar };
+  // Clear: daytime smoothly pushes the linear fog start/end outward (never closer),
+  // eliminating hard jumps at 06:00 and 18:00 while preserving full-day and night values.
+  const h = Number.isFinite(hour) ? ((hour % 24) + 24) % 24 : NaN;
+  const dayFactor = Number.isFinite(h)
+    ? smoothstep(h, 5.5, 6.5) * (1 - smoothstep(h, 17.5, 18.5))
+    : 0;
+  const scale = lerp(1, CLEAR_DAY_FOG_TRANSPARENCY, dayFactor);
+  return {
+    near: Math.round(preset.fogNear * scale),
+    far: Math.round(preset.fogFar * scale),
+  };
 }
 
 function blendTimeDensity(time, blend) {
@@ -131,7 +132,8 @@ const fragment = `
   float cityFogFar = max(fogNear + 1.0, fogFar);
   float cityFogHorizon = smoothstep(0.82 * cityFogFar, cityFogFar, cityFogDistance);
   float cityFogMid = cityFogT;
-  cityFogColour += vec3(1.0, 0.57, 0.29) * pow(cityFogForward, 12.0) * uCityFogSolar * cityFogMid * (1.0 - cityFogHorizon);
+  vec3 cityFogScatterColor = mix(uCityFogSkyHorizon, uCityFogHaloColor, 0.72);
+  cityFogColour += cityFogScatterColor * pow(cityFogForward, 12.0) * uCityFogSolar * cityFogMid * (1.0 - cityFogHorizon);
   gl_FragColor.rgb = mix(cityFogColour, gl_FragColor.rgb, cityFogT);
 #endif`;
 
@@ -258,7 +260,7 @@ export function createHeightRiverFog(waterBodies, sky = {}) {
       const solar = sunDirection && [sunDirection.x, sunDirection.y, sunDirection.z].every(Number.isFinite);
       uniforms.uCityFogSolar.value = solar && !interior
         ? .62 * smoothstep(sunDirection.y, -.12, .05) * (1 - smoothstep(sunDirection.y, .25, .52))
-          * (1 - clamp(night, 0, 1)) * (weather === 'rain' ? .22 : 1)
+          * (1 - clamp(night, 0, 1)) * (weather === 'rain' ? .14 : weather === 'mist' ? .45 : 1)
         : 0;
       if (solar && !sky.uSunDir) uniforms.uCityFogSun.value.copy(sunDirection).normalize();
     },

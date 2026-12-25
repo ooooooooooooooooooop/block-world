@@ -136,3 +136,41 @@ test('next-gen4-preview switches cleanly when g4f_cinematicDayGrade toggles and 
   grading.release();
   assert.equal(grading.bytes,0);
 });
+
+test('WP-V0814-03: next-gen4-preview day-grade aligns rainWeight phase with nightWeight across 18:30-19:30 and 04:30-05:30',()=>{
+  const renderer={};
+  const grading=createColorGrading(renderer);
+  const baseCfg=resolveArtProfileConfig(NEXT_GEN4_PROFILE_ID,'high');
+  const enabledCfg={
+    ...baseCfg,
+    nextGenSlots:{
+      ...baseCfg.nextGenSlots,
+      g4f_cinematicDayGrade:{enabled:true,active:true},
+    },
+  };
+
+  for (const hour of [18.5, 18.6, 18.75, 18.9, 19.0, 19.25, 4.75, 5.0, 5.15, 5.25, 5.4, 5.5]) {
+    const sample = sampleTimeOfDay(hour, 'rain', resolveCityLighting);
+    grading.sync({ toneMapping: 'agx', lutEnabled: true, sample, artProfileConfig: enabledCfg });
+    const ev = grading.evidence();
+    assert.ok(
+      Math.abs(ev.rainWeight - sample.palette.nightWeight) < 1e-6,
+      `hour=${hour} rainWeight=${ev.rainWeight} vs nightWeight=${sample.palette.nightWeight}`,
+    );
+  }
+
+  // Fallback without palette.nightWeight still finishes dusk at 19.0 and dawn at 5.0
+  grading.sync({ toneMapping: 'agx', lutEnabled: true, sample: { hour: 19.0, time: 'night', weather: 'rain' }, artProfileConfig: enabledCfg });
+  assert.equal(grading.evidence().weight, 1);
+  assert.equal(grading.evidence().rainWeight, 1);
+  grading.sync({ toneMapping: 'agx', lutEnabled: true, sample: { hour: 5.0, time: 'night', weather: 'rain' }, artProfileConfig: enabledCfg });
+  assert.equal(grading.evidence().weight, 0);
+  assert.equal(grading.evidence().rainWeight, 1);
+
+  // Clear weather keeps rainWeight at 0
+  const clearDusk = sampleTimeOfDay(18.75, 'clear', resolveCityLighting);
+  grading.sync({ toneMapping: 'agx', lutEnabled: true, sample: clearDusk, artProfileConfig: enabledCfg });
+  assert.equal(grading.evidence().rainWeight, 0);
+
+  grading.release();
+});

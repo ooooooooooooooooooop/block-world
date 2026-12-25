@@ -527,6 +527,10 @@ export function createColorGrading(renderer) {
         const h = normalizeGradeHour(Number.isFinite(sample?.hour) ? sample.hour : fallbackHour);
         const firstKf = GEN4_DAY_GRADE_KEYFRAMES[0];
         const lastKf = GEN4_DAY_GRADE_KEYFRAMES[GEN4_DAY_GRADE_KEYFRAMES.length - 1];
+        const DUSK_NIGHT_END_HOUR = 19.0;
+        const DAWN_NIGHT_END_HOUR = 5.0;
+        const sampleNightWeight = sample?.palette?.nightWeight;
+        const hasNightWeight = Number.isFinite(sampleNightWeight);
         if (h >= firstKf.hour && h <= lastKf.hour) {
           let prev = lastKf;
           let next = lastKf;
@@ -546,12 +550,14 @@ export function createColorGrading(renderer) {
           const weight = smoothstep(offset / Math.max(span, 1e-6), 0, 1);
           blend = { a: `g4d_${prev.hour}`, b: `g4d_${next.hour}`, weight, rainWeight: 0 };
         } else if (h > lastKf.hour && h < 19.5) {
-          const weight = smoothstep(h, lastKf.hour, 19.5);
-          const rainWeight = sample?.weather === 'rain' ? weight : 0;
+          const weight = smoothstep(h, lastKf.hour, DUSK_NIGHT_END_HOUR);
+          const nightFade = hasNightWeight ? clamp(sampleNightWeight, 0, 1) : weight;
+          const rainWeight = sample?.weather === 'rain' ? nightFade : 0;
           blend = { a: `g4d_${lastKf.hour}`, b: 'night', weight, rainWeight };
         } else if (h > 4.5 && h < firstKf.hour) {
-          const weight = smoothstep(h, 4.5, firstKf.hour);
-          const rainWeight = sample?.weather === 'rain' ? 1 - weight : 0;
+          const weight = smoothstep(h, DAWN_NIGHT_END_HOUR, firstKf.hour);
+          const nightFade = hasNightWeight ? clamp(sampleNightWeight, 0, 1) : (1 - weight);
+          const rainWeight = sample?.weather === 'rain' ? nightFade : 0;
           blend = { a: 'night', b: `g4d_${firstKf.hour}`, weight, rainWeight };
         } else {
           const rainWeight = sample?.weather === 'rain' ? 1 : 0;

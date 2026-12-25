@@ -564,3 +564,35 @@ test('src/transit-pis.mjs complies with engine redlines, DOM isolation, and bann
     assert.equal(src.includes(legacyWord), false, `Banned legacy phrase found: ${legacyWord}`);
   }
 });
+
+test('WP-V084-TYPO-LEAK: dialect display strings never leak authored-local while internal provenance fields remain intact', () => {
+  const enDialectDep = localize('dialectDeparting', 'en', { next: 'Wuyi Square' });
+  assert.equal(enDialectDep, 'Changsha dialect announcement: next stop Wuyi Square.');
+  assert.doesNotMatch(enDialectDep, /authored-local/i);
+
+  const dialectKeys = ['dialectDeparting', 'dialectTransfer', 'dialectArrived', 'dialectTerminus'];
+  for (const locale of ['zh', 'en']) {
+    for (const key of dialectKeys) {
+      const text = localize(key, locale, { next: 'Wuyi Square', station: 'Wuyi Square', lines: 'Line 2' });
+      assert.doesNotMatch(text, /authored-local/i, `User-facing ${locale}.${key} leaked authored-local: ${text}`);
+    }
+  }
+
+  for (const phase of ['departing', 'approaching', 'arrived']) {
+    const ann = buildAnnouncement({
+      network: MINI_METRO_JSON,
+      lineId: 'line-1',
+      direction: 'fwd',
+      currentStopId: phase === 'arrived' ? 'l1:s2' : 'l1:s1',
+      phase,
+      locale: 'en',
+      changshaDialect: true,
+    });
+    assert.doesNotMatch(ann.zh, /authored-local/i);
+    assert.doesNotMatch(ann.en, /authored-local/i);
+    assert.doesNotMatch(ann.dialect?.text ?? '', /authored-local/i);
+    assert.equal(ann.dialect?.provenance, 'authored-local');
+    assert.equal(ann.provenance?.dialect, 'authored-local');
+    assert.ok(ann.ssmlLike.includes('data-provenance="authored-local"'));
+  }
+});

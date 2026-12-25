@@ -211,3 +211,15 @@ test('estimateCostUsd 正确应用各模型单价、默认输出与 Batch 5折',
   closeTo(estimateCostUsd({ model: 'gpt-4o-mini', count: 1, batch: false }), 0.000435);
   closeTo(estimateCostUsd({ model: 'gpt-4.1', count: 298, batch: true }), 0.8642);
 });
+
+test('WP-V084-TYPO-LEAK: data/poi-narratives.json 零 old城 错字且太平街条目通过规则校验', () => {
+  const raw = readFileSync(new URL('../data/poi-narratives.json', import.meta.url), 'utf8');
+  assert.doesNotMatch(raw, /old城/i, 'data/poi-narratives.json 仍包含 old城 错字');
+  const doc = JSON.parse(raw);
+  const taipingPoi = poiById.get('cs-prd-70eee17876');
+  const taipingEntry = doc.byId['cs-prd-70eee17876'];
+  assert.ok(taipingPoi, 'pois.json 缺少太平街 POI');
+  assert.equal(taipingEntry?.tagline, '麻石路串起太平街的老城烟火');
+  const validation = validateNarrativeEntry(taipingEntry, taipingPoi);
+  assert.equal(validation.ok, true, `太平街条目规则校验失败: ${JSON.stringify(validation.errors)}`);
+});

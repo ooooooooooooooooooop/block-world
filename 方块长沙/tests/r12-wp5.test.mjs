@@ -351,3 +351,35 @@ test('night district lighting enhances all 4 non-core districts with decals/ambi
   assert.equal(cityPointLights, 0);
   lighting.dispose();
 });
+
+test('WP-V0814-01: synthesizeDistrictDecalEmitters blends highlight clamping and accent pool intensity continuously by nightFactor', () => {
+  const profile = resolveNightDistrictProfile('pozi-street');
+  const hotEmitter = { id: 'car-headlight-1', x: 2, y: 3, z: 2, surfaceY: 0, range: 14, intensity: 400, color: 0xffffff };
+  const player = { x: 0, y: 0, z: 0, groundY: 0 };
+
+  const daySynth = synthesizeDistrictDecalEmitters(player, [hotEmitter], {
+    district: 'pozi-street',
+    isNight: true,
+    nightFactor: 0,
+  });
+  assert.equal(daySynth.highlightCappedCount, 0);
+  assert.equal(daySynth.emitters[0].intensity, 400);
+  assert.equal(daySynth.accentPoolCount, 0);
+
+  const halfSynth = synthesizeDistrictDecalEmitters(player, [hotEmitter], {
+    district: 'pozi-street',
+    nightFactor: 0.5,
+  });
+  const expectedHalf = 400 + (profile.maxEmitterIntensity - 400) * 0.5;
+  assert.equal(halfSynth.highlightCappedCount, 1);
+  assert.ok(Math.abs(halfSynth.emitters[0].intensity - expectedHalf) < 1e-9);
+  assert.ok(halfSynth.accentPoolCount >= 3);
+  const fullSynth = synthesizeDistrictDecalEmitters(player, [hotEmitter], {
+    district: 'pozi-street',
+    nightFactor: 1,
+  });
+  assert.equal(fullSynth.emitters[0].intensity, profile.maxEmitterIntensity);
+  const halfAccentSum = halfSynth.emitters.slice(1).reduce((sum, e) => sum + e.intensity, 0);
+  const fullAccentSum = fullSynth.emitters.slice(1).reduce((sum, e) => sum + e.intensity, 0);
+  assert.ok(Math.abs(halfAccentSum - fullAccentSum * 0.5) < 1e-6);
+});

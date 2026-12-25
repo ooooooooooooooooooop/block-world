@@ -63,7 +63,7 @@ const DICT = Object.freeze({
     srEmpty: 'No transit display information available.',
     srAlertPrefix: 'Alert: ',
     srApproxNote: ' (estimated)',
-    dialectDeparting: 'Changsha dialect announcement (authored-local): next stop {next}.',
+    dialectDeparting: 'Changsha dialect announcement: next stop {next}.',
     dialectTransfer: 'Transfer available to {lines}.',
     dialectArrived: 'Arrived at {station}.',
     dialectTerminus: 'Terminus {station} reached. Please take all belongings.',

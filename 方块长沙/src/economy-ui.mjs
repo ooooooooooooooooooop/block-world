@@ -692,13 +692,14 @@ export function createEconomyUi({
     const order = tea ? teaOrder : noodleOrder;
     const brand = MILK_TEA_BRANDS.find(({ id }) => id === teaOrder.shopId);
     const shop = tea ? brand : NOODLE_SHOPS.find(({ id }) => id === order.shopId);
-    const chips = (field, legend, options, { multi = false, limit = Infinity } = {}) => renderChoiceChips({
+    const chips = (field, legend, options, { multi = false, limit = Infinity, pricePrefix = '' } = {}) => renderChoiceChips({
       field,
       legend,
       options,
       selected: order[field],
       multi,
       limit,
+      pricePrefix,
       t,
       escape,
       formatCoins,
@@ -706,16 +707,16 @@ export function createEconomyUi({
     const fields = tea
       ? chips('shopId', '品牌', MILK_TEA_BRANDS)
         + chips('drinkId', '饮品', Object.values(brand.drinks))
-        + chips('size', '杯型', Object.values(MILK_TEA_SIZES))
+        + chips('size', '杯型', Object.values(MILK_TEA_SIZES), { pricePrefix: '+' })
         + chips('sweetness', '甜度', Object.values(MILK_TEA_SWEETNESS))
         + chips('ice', '冰度', milkTeaIceChoices(order.drinkId).map(id => MILK_TEA_ICE[id]))
-        + chips('toppings', '小料（最多三种）', Object.values(MILK_TEA_TOPPINGS), { multi: true, limit: 3 })
+        + chips('toppings', '小料（最多三种）', Object.values(MILK_TEA_TOPPINGS), { multi: true, limit: 3, pricePrefix: '+' })
       : chips('shopId', '门店', NOODLE_SHOPS)
         + chips('main', '招牌码子', Object.values(NOODLE_MAINS))
         + chips('noodle', '粉型', Object.values(NOODLE_STYLES))
         + chips('heat', '辣度', Object.values(NOODLE_HEAT))
         + chips('sides', '免费小菜', Object.values(NOODLE_SIDES), { multi: true })
-        + chips('extras', '付费加码', Object.values(NOODLE_EXTRAS), { multi: true });
+        + chips('extras', '付费加码', Object.values(NOODLE_EXTRAS), { multi: true, pricePrefix: '+' });
     const branch = tea && teaBranch();
     const quote = tea ? quoteTea(teaRequest(pricingContext)) : quoteNoodleBowl(order);
     if (tea) displayedTea = quote;

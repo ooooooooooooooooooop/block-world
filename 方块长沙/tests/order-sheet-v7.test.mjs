@@ -179,3 +179,75 @@ test('styles-v7/order-sheet.css passes dual-source V7 style assertions', () => {
   assert.match(css, /\.v7-cup-bucket/);
   assert.doesNotMatch(css, /url\(/i);
 });
+
+test('renderChoiceChips pricePrefix adds + for surcharges while omitting zero-price and keeping base prices bare', () => {
+  const sizeHtml = renderChoiceChips({
+    field: 'size',
+    legend: '杯型',
+    options: Object.values(MILK_TEA_SIZES),
+    selected: 'medium',
+    pricePrefix: '+',
+    t: value => value,
+    escape: escapeHtml,
+    formatCoins,
+  });
+  assert.doesNotMatch(sizeHtml, /\+?0 长沙币/);
+  assert.match(sizeHtml, /<span class="v7-chip-price">\+3 长沙币<\/span>/);
+  assert.match(sizeHtml, /<span class="v7-chip-price">\+7 长沙币<\/span>/);
+
+  const drinkHtml = renderChoiceChips({
+    field: 'drinkId',
+    legend: '饮品',
+    options: [{ id: 'lanxiang', name: '兰香拿铁', price: 16 }],
+    selected: 'lanxiang',
+    t: value => value,
+    escape: escapeHtml,
+    formatCoins,
+  });
+  assert.match(drinkHtml, /<span class="v7-chip-price">16 长沙币<\/span>/);
+  assert.doesNotMatch(drinkHtml, /\+16 长沙币/);
+
+  const xssPrefixHtml = renderChoiceChips({
+    field: 'size',
+    legend: '杯型',
+    options: [{ id: 'large', name: '大杯', price: 3 }],
+    selected: 'large',
+    pricePrefix: '<+>',
+    t: value => value,
+    escape: escapeHtml,
+    formatCoins,
+  });
+  assert.match(xssPrefixHtml, /<span class="v7-chip-price">&lt;\+&gt;3 长沙币<\/span>/);
+});
+
+test('Hotfix-UI mobile CSS excludes radio/.v7-chip-input from 44px touch min-height and prevents chip wrap breakage', () => {
+  const fullCss = readFileSync('styles.css', 'utf8');
+  assert.match(
+    fullCss,
+    /\[data-touch\]\s*:is\(\.panel,\.dialog,#welcome,#photo-panel,#postcard-lightbox\)\s*:is\(button,select,input:not\(\[type=checkbox\]\):not\(\[type=radio\]\):not\(\.v7-chip-input\)\)\s*\{\s*min-height:44px;\s*\}/,
+  );
+
+  const layer = readLayer('order-sheet');
+  const inputRule = layer.match(/\.v7-chip-input\s*\{([^}]*)\}/)?.[1] ?? '';
+  assert.match(inputRule, /min-width:\s*0/);
+  assert.match(inputRule, /min-height:\s*0/);
+  assert.match(inputRule, /overflow:\s*hidden/);
+  assert.match(inputRule, /clip:\s*rect\(0 0 0 0\)/);
+  assert.match(inputRule, /clip-path:\s*inset\(50%\)/);
+  assert.match(inputRule, /appearance:\s*none/);
+
+  const priceRule = layer.match(/\.v7-chip-price\s*\{([^}]*)\}/)?.[1] ?? '';
+  assert.match(priceRule, /white-space:\s*nowrap/);
+  assert.match(priceRule, /flex-shrink:\s*0/);
+
+  assert.match(layer, /\.v7-chip:has\(>\s*\.v7-chip-price\)\s*\{[^}]*flex-direction:\s*column/s);
+});
+
+test('economy-ui passes pricePrefix + for size, toppings, and noodle extras only', () => {
+  const src = readFileSync('src/economy-ui.mjs', 'utf8');
+  assert.match(src, /chips\('size',\s*'杯型',\s*Object\.values\(MILK_TEA_SIZES\),\s*\{\s*pricePrefix:\s*'\+'\s*\}\)/);
+  assert.match(src, /chips\('toppings',\s*'小料（最多三种）',\s*Object\.values\(MILK_TEA_TOPPINGS\),\s*\{\s*multi:\s*true,\s*limit:\s*3,\s*pricePrefix:\s*'\+'\s*\}\)/);
+  assert.match(src, /chips\('extras',\s*'付费加码',\s*Object\.values\(NOODLE_EXTRAS\),\s*\{\s*multi:\s*true,\s*pricePrefix:\s*'\+'\s*\}\)/);
+  assert.match(src, /chips\('drinkId',\s*'饮品',\s*Object\.values\(brand\.drinks\)\)/);
+  assert.match(src, /chips\('main',\s*'招牌码子',\s*Object\.values\(NOODLE_MAINS\)\)/);
+});

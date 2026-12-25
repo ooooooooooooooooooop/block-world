@@ -417,7 +417,7 @@ body:has(:is(.panel,.dialog,#welcome,#photo-panel,#postcard-lightbox):not([hidde
 }
 [data-touch] .panel { inset:var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left); }
 [data-touch] .panel-header { padding:6px 12px; }
-[data-touch] :is(.panel,.dialog,#welcome,#photo-panel,#postcard-lightbox) :is(button,select,input:not([type=checkbox])) { min-height:44px; }
+[data-touch] :is(.panel,.dialog,#welcome,#photo-panel,#postcard-lightbox) :is(button,select,input:not([type=checkbox]):not([type=radio]):not(.v7-chip-input)) { min-height:44px; }
 [data-touch] :is(.close,.map-zoom button) { min-width:44px; min-height:44px; flex-shrink:0; }
 [data-touch] .map-sidebar { min-width:0; }
 [data-touch] #album-grid { grid-template-columns:repeat(auto-fill,minmax(min(245px,100%),1fr)); }
@@ -3786,10 +3786,21 @@ button[aria-disabled="true"] {
 
 .v7-chip-input {
   position: absolute;
-  opacity: 0;
+  top: 0;
+  left: 0;
   width: 1px;
   height: 1px;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: 0;
   margin: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  appearance: none;
+  -webkit-appearance: none;
+  opacity: 0;
   pointer-events: none;
 }
 
@@ -3821,6 +3832,8 @@ button[aria-disabled="true"] {
   font-family: var(--v7-font-num);
   font-variant-numeric: tabular-nums;
   font-size: 0.78rem;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .v7-chip-note {
@@ -3866,6 +3879,23 @@ button[aria-disabled="true"] {
   .v7-chip-grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .v7-chip {
+    min-width: 0;
+    text-align: center;
+  }
+
+  .v7-chip:has(> .v7-chip-price) {
+    flex-direction: column;
+    gap: 2px;
+    padding: 6px var(--v7-space-2);
+  }
+
+  .v7-chip-label {
+    min-width: 0;
+    word-break: keep-all;
+    overflow-wrap: break-word;
   }
 }
 
@@ -7248,6 +7278,16 @@ body:has(#r13-keys:not([hidden]):not(:empty)) #toast {
     margin-inline-end: 8px;
   }
 }
+@media (max-width: 520px) {
+  #map-panel .map-navigation-legend {
+    right: 64px;
+    max-width: calc(100% - 76px);
+    flex-wrap: wrap;
+    overflow-x: visible;
+    white-space: normal;
+    row-gap: 4px;
+  }
+}
 
 /* R20 WP-E: Non-intrusive street discovery strip & 1:1 currency unit label */
 #hud-balance .hud-currency-rate {
@@ -7387,8 +7427,9 @@ body.photo-mode #street-discovery-bar {
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  width: 100%;
-  max-width: 100%;
+  width: fit-content;
+  max-width: min(100%, calc(100vw - 24px));
+  margin-inline: auto;
   padding: 2px 4px 2px 6px;
 }
 #street-discovery-bar[data-layout="compact"] .street-discovery-items {
@@ -7411,13 +7452,14 @@ body.photo-mode #street-discovery-bar {
 }
 #street-discovery-bar[data-layout="compact"]:has(.street-discovery-detail:not([hidden])) {
   flex-wrap: wrap;
+  width: min(100%, 420px);
 }
 
 @media (max-width: 520px) {
   .ride-hud > #street-discovery-bar.street-discovery-bar {
-    width: 100%;
-    max-width: 100%;
-    margin-inline: 0;
+    width: fit-content;
+    max-width: min(100%, calc(100vw - 24px));
+    margin-inline: auto;
   }
   body[data-play-mode="explore"][data-panel=""]:not(.photo-mode) #hud-balance {
     flex-wrap: wrap;

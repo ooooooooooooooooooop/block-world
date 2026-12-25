@@ -508,3 +508,56 @@ test('city-materials prepareContinuous 先于 setEnvironmentBlend 调用时 city
   envA.dispose();
   envB.dispose();
 });
+
+test('WP-V0814-03: rain-night converges hemi/fill (including district boost) and tints scene.fog.color with purple-grey cloud glow without touching clear night', () => {
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color();
+  scene.fog = new THREE.Fog(0x000000, 600, 2100);
+  const sun = new THREE.DirectionalLight();
+  const renderer = { toneMappingExposure: 1 };
+  const materials = createCityMaterialLibrary();
+  const artProfile = {
+    profileId: 'next-gen4-preview',
+    qualityTier: 'high',
+    daylight: { lighting: { skyLight: 0xaad0f5, groundLight: 0x7c7466, hemi: 0.56, fill: 0.08, key: 3.1, exposure: 1.05 } },
+    rainNight: { lighting: { skyLight: 0x3c588c, groundLight: 0x324568, hemi: 0.64, streetScatterFloor: 0.14, key: 0.15, rainKeyMultiplier: 0.4, exposure: 1.06 } },
+  };
+  const lighting = createCityLighting(scene, sun, {
+    renderer,
+    materials,
+    artProfile,
+    initialHour: 22,
+    initialWeather: 'clear',
+    deferEnvironment: true,
+  });
+
+  const clearNight = lighting.evidence().resolvedLights;
+  assert.ok(scene.fog.color.equals(scene.background), 'clear night scene.fog.color matches scene.background');
+  assert.ok(Math.abs(clearNight.hemiIntensity - 0.64 * 1.16) < 1e-6, `clear night hemi=${clearNight.hemiIntensity} must remain untouched`);
+
+  lighting.setTimeOfDay(22, 'rain');
+  const rainNight = lighting.evidence().resolvedLights;
+  assert.ok(rainNight.hemiIntensity < 0.82 && rainNight.hemiIntensity > 0.65, `rain night hemi=${rainNight.hemiIntensity} should converge below legacy ~1.01 washout while staying readable`);
+  assert.ok(rainNight.fillIntensity <= 0.21, `rain night fill=${rainNight.fillIntensity} must stay <= 0.21`);
+
+  // District atmosphere fillBoost must remain capped at 0.21 on rain night
+  lighting.setDistrictAtmosphere('pozi-street');
+  const rainPozi = lighting.evidence().resolvedLights;
+  assert.ok(rainPozi.fillIntensity <= 0.21, `rain night pozi-street fill=${rainPozi.fillIntensity} must stay <= 0.21`);
+
+  // scene.fog.color picks up RAIN_NIGHT_CLOUD_GLOW (purple-blue lift over scene.background)
+  assert.ok(scene.fog.color.b > scene.background.b + 0.02, 'rain night fog.color should include purple-grey cloud glow blue component');
+  assert.ok(scene.fog.color.r > scene.background.r + 0.015, 'rain night fog.color should include purple-grey cloud glow red component');
+
+  // Daytime rain has uCityRainNight == 0, so fog.color stays equal to background
+  lighting.setTimeOfDay(12, 'rain');
+  assert.ok(scene.fog.color.equals(scene.background), 'daytime rain scene.fog.color should match scene.background');
+
+  // CITY_LIGHTING.night constants and zero PointLights remain untouched
+  assert.equal(CITY_LIGHTING.night.hemi, 0.26);
+  assert.equal(CITY_LIGHTING.night.fill, 0.012);
+  assert.equal(scene.getObjectsByProperty('isPointLight', true).length, 0);
+
+  lighting.dispose();
+  materials.dispose();
+});

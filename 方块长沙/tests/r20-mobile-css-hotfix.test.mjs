@@ -135,3 +135,48 @@ test('5. 发现条 compact 展开时折行承载详情，折叠态首行 items �
   assert.match(itemsRule[1], /min-width\s*:\s*0/);
   assert.match(itemsRule[1], /overflow\s*:\s*hidden/);
 });
+
+test('6. v0.8.2 移动端发现条折叠态内容自适应胶囊居中，展开详情恢复整宽卡片且保留强制锁', () => {
+  const compactRule = css.match(/#street-discovery-bar\[data-layout="compact"\]\s*\{([^}]*)\}/s);
+  assert.ok(compactRule, '应存在 #street-discovery-bar[data-layout="compact"] 规则');
+  assert.match(compactRule[1], /flex-wrap\s*:\s*nowrap/);
+  assert.match(compactRule[1], /width\s*:\s*fit-content/);
+  assert.match(compactRule[1], /max-width\s*:\s*min\(100%,\s*calc\(100vw\s*-\s*24px\)\)/);
+  assert.match(compactRule[1], /margin-inline\s*:\s*auto/);
+
+  const expandedRule = css.match(/#street-discovery-bar\[data-layout="compact"\]:has\(\.street-discovery-detail:not\(\[hidden\]\)\)\s*\{([^}]*)\}/s);
+  assert.ok(expandedRule, '应存在 compact 展开详情规则');
+  assert.match(expandedRule[1], /flex-wrap\s*:\s*wrap/);
+  assert.match(expandedRule[1], /width\s*:\s*min\(100%,\s*420px\)/);
+
+  const blocks = extractMediaBlocks(css, /@media\s*\(\s*max-width\s*:\s*520px\s*\)/);
+  const mobileBarBlock = blocks.findLast(b => /\.ride-hud\s*>\s*#street-discovery-bar\.street-discovery-bar/.test(b.body));
+  assert.ok(mobileBarBlock, '应存在 @media (max-width: 520px) 下的 .ride-hud > #street-discovery-bar.street-discovery-bar 规则');
+  const barRule = mobileBarBlock.body.match(/\.ride-hud\s*>\s*#street-discovery-bar\.street-discovery-bar\s*\{([^}]*)\}/s);
+  assert.ok(barRule, '应能提取窄屏发现条胶囊规则');
+  assert.match(barRule[1], /width\s*:\s*fit-content/);
+  assert.match(barRule[1], /max-width\s*:\s*min\(100%,\s*calc\(100vw\s*-\s*24px\)\)/);
+  assert.match(barRule[1], /margin-inline\s*:\s*auto/);
+});
+
+test('7. v0.8.2 390px 地图图例栏后置 520px 防裁切覆写，且完整保留 700px 原块供 r14 校验', () => {
+  const blocks700 = extractMediaBlocks(css, /@media\s*\(\s*max-width\s*:\s*700px\s*\)/);
+  const origLegendBlock = blocks700.find(b => /#map-panel\s+\.map-navigation-legend\s*\{[^}]*flex-wrap\s*:\s*nowrap[^}]*overflow-x\s*:\s*auto/s.test(b.body));
+  assert.ok(origLegendBlock, '必须完整保留 700px 原块中的 flex-wrap: nowrap 与 overflow-x: auto');
+
+  const blocks520 = extractMediaBlocks(css, /@media\s*\(\s*max-width\s*:\s*520px\s*\)/);
+  const overrideBlock = blocks520.find(
+    b => b.index > origLegendBlock.index && /#map-panel\s+\.map-navigation-legend\s*\{/.test(b.body),
+  );
+  assert.ok(overrideBlock, '在 700px 原块后方必须追加 @media (max-width: 520px) 的 #map-panel .map-navigation-legend 覆写');
+
+  const legendRule = overrideBlock.body.match(/#map-panel\s+\.map-navigation-legend\s*\{([^}]*)\}/s);
+  assert.ok(legendRule, '应能提取 520px 地图图例覆写声明块');
+  const decl = legendRule[1];
+  assert.match(decl, /flex-wrap\s*:\s*wrap/);
+  assert.match(decl, /overflow-x\s*:\s*visible/);
+  assert.match(decl, /white-space\s*:\s*normal/);
+  assert.match(decl, /row-gap\s*:\s*4px/);
+  assert.match(decl, /right\s*:\s*64px/);
+  assert.match(decl, /max-width\s*:\s*calc\(100%\s*-\s*76px\)/);
+});

@@ -163,6 +163,44 @@ test('resolveSceneFogRange matches previous weather fog formulas and pushes clea
   assert.deepEqual(resolveSceneFogRange({tier:'high',weather:'storm',hour:22}),{near:700,far:2600});
 });
 
+test('WP-V0814-02: clear fog range transitions smoothly at 06:00/18:00, uses sky-halo forward scatter and converges rain/mist solar weight',()=>{
+  // Smooth transition across 06:00 and 18:00 (no hard 15% step jump)
+  for (const [hA, hB] of [[5 + 59 / 60, 6.0], [17 + 59 / 60, 18.0]]) {
+    const a = resolveSceneFogRange({ tier: 'high', weather: 'clear', hour: hA });
+    const b = resolveSceneFogRange({ tier: 'high', weather: 'clear', hour: hB });
+    assert.ok(Math.abs(b.near - a.near) < 8, `near jump at ${hA}->${hB}: ${Math.abs(b.near - a.near)}`);
+    assert.ok(Math.abs(b.far - a.far) < 16, `far jump at ${hA}->${hB}: ${Math.abs(b.far - a.far)}`);
+  }
+  // Exact endpoints outside smoothstep windows
+  assert.deepEqual(resolveSceneFogRange({ tier: 'high', weather: 'clear', hour: 5.5 }), { near: 700, far: 2600 });
+  assert.deepEqual(resolveSceneFogRange({ tier: 'high', weather: 'clear', hour: 6.5 }), { near: Math.round(700 * 1.15), far: Math.round(2600 * 1.15) });
+  assert.deepEqual(resolveSceneFogRange({ tier: 'high', weather: 'clear', hour: 17.5 }), { near: Math.round(700 * 1.15), far: Math.round(2600 * 1.15) });
+  assert.deepEqual(resolveSceneFogRange({ tier: 'high', weather: 'clear', hour: 18.5 }), { near: 700, far: 2600 });
+
+  // Fragment shader removes hardcoded orange scatter and reuses bound uCityFogHaloColor + uCityFogSkyHorizon
+  const fog = createHeightRiverFog(catalog);
+  const material = new THREE.MeshLambertMaterial();
+  fog.attach(new THREE.Mesh(undefined, material));
+  const shader = compile(material);
+  assert.doesNotMatch(shader.fragmentShader, /vec3\(1\.0,\s*0\.57,\s*0\.29\)/);
+  assert.match(shader.fragmentShader, /mix\(uCityFogSkyHorizon,\s*uCityFogHaloColor,\s*0\.72\)/);
+
+  // Solar forward scatter converges in mist (0.45x) and rain (0.14x) relative to clear
+  const lowSun = new THREE.Vector3(0.95, 0.12, 0.28).normalize();
+  fog.sync({ ...pose, weather: 'clear', sunDirection: lowSun, night: 0 });
+  const clearSolar = shader.uniforms.uCityFogSolar.value;
+  fog.sync({ ...pose, weather: 'mist', sunDirection: lowSun, night: 0 });
+  const mistSolar = shader.uniforms.uCityFogSolar.value;
+  fog.sync({ ...pose, weather: 'rain', sunDirection: lowSun, night: 0 });
+  const rainSolar = shader.uniforms.uCityFogSolar.value;
+  assert.ok(clearSolar > 0);
+  assert.ok(Math.abs(mistSolar / clearSolar - 0.45) < 1e-6);
+  assert.ok(Math.abs(rainSolar / clearSolar - 0.14) < 1e-6);
+
+  fog.dispose();
+  material.dispose();
+});
+
 test('linear custom materials can apply city fog at their own fog include',()=>{
   const fog=createHeightRiverFog();
   const material=new THREE.ShaderMaterial({fog:true,fragmentShader:'#include <fog_fragment>'});

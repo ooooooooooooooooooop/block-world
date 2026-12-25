@@ -767,3 +767,252 @@ test('R20 WP-C: real street-life.json shared-anchor shops never open sibling spo
   assert.equal(sandbox.route, activeRoute);
   assert.equal(forbiddenCalls, 0);
 });
+
+test('v0.8.2 Core H: setEnterLoadingStage is vm-sandbox safe without timers, shows elapsed/15s retry, and never re-shows #loading after hide', async () => {
+  const src = appBody();
+  const fnSrc = extractFn(src, 'function setEnterLoadingStage(');
+
+  // 1) Pure timer-less vm sandbox (no setTimeout/setInterval/clearTimeout/clearInterval)
+  {
+    const loading = makeEl('loading');
+    const label = makeEl('loading-text');
+    let retryBtn = null;
+    const sandbox = {
+      $: id => (id === 'loading' ? loading : id === 'loading-text' ? label : id === 'loading-retry' ? retryBtn : null),
+      t: s => s,
+      document: {
+        createElement: () => {
+          retryBtn = makeEl('loading-retry');
+          retryBtn.remove = () => { retryBtn.removed = true; retryBtn = null; };
+          return retryBtn;
+        },
+      },
+      globalThis: {},
+      enterWorld: () => {},
+    };
+    const setStage = runInNewContext(`${fnSrc}\nsetEnterLoadingStage`, sandbox);
+    assert.doesNotThrow(() => setStage('准备基础系统（后台服务）…'));
+    assert.equal(loading.hidden, false);
+    assert.equal(label.textContent, '准备基础系统（后台服务）…');
+    assert.equal(retryBtn, null);
+  }
+
+  // 2) Fake timers: elapsed update, 15s timeout retry with single-fire guard, token invalidation, and no mask pop-back after hide
+  {
+    const loading = makeEl('loading');
+    const label = makeEl('loading-text');
+    let retryBtn = null;
+    let retryClicks = 0;
+    let nowMs = 10000;
+    const intervals = [];
+    const timeouts = [];
+    const clearedIntervals = [];
+    const clearedTimeouts = [];
+
+    const sandbox = {
+      $: id => (id === 'loading' ? loading : id === 'loading-text' ? label : id === 'loading-retry' ? retryBtn : null),
+      t: s => s,
+      Date: {now: () => nowMs},
+      document: {
+        createElement: () => {
+          retryBtn = makeEl('loading-retry');
+          retryBtn.remove = () => { retryBtn.removed = true; retryBtn = null; };
+          return retryBtn;
+        },
+      },
+      globalThis: {
+        setInterval(fn, ms) {
+          const entry = {id: intervals.length + 1, fn, ms, cleared: false};
+          intervals.push(entry);
+          return entry.id;
+        },
+        clearInterval(id) {
+          clearedIntervals.push(id);
+          const entry = intervals.find(t => t.id === id);
+          if (entry) entry.cleared = true;
+        },
+        setTimeout(fn, ms) {
+          const entry = {id: timeouts.length + 1, fn, ms, cleared: false};
+          timeouts.push(entry);
+          return entry.id;
+        },
+        clearTimeout(id) {
+          clearedTimeouts.push(id);
+          const entry = timeouts.find(t => t.id === id);
+          if (entry) entry.cleared = true;
+        },
+      },
+      enterWorld: () => { retryClicks += 1; },
+    };
+
+    const setStage = runInNewContext(`${fnSrc}\nsetEnterLoadingStage`, sandbox);
+
+    // Stage 1: starts 1s elapsed + 15s timeout
+    setStage('加载街区功能模块…', {onRetry: () => { retryClicks += 1; }});
+    assert.equal(intervals.length, 1);
+    assert.equal(intervals[0].ms, 1000);
+    assert.equal(timeouts.length, 1);
+    assert.equal(timeouts[0].ms, 15000);
+
+    // After 3s while visible -> elapsed text updates
+    nowMs += 3000;
+    intervals[0].fn();
+    assert.equal(label.textContent, '加载街区功能模块… (3s)');
+
+    // After 15s while still visible -> shows #loading-retry with single-fire guard
+    timeouts[0].fn();
+    assert.ok(retryBtn, 'timeout must reveal #loading-retry');
+    const btnRef = retryBtn;
+    btnRef.click();
+    btnRef.click();
+    assert.equal(retryClicks, 1, 'timeout retry button must preserve single-fire guard');
+
+    // Stage 2: hides #loading directly (simulating enterWorld completion) -> stale callbacks MUST NOT re-show mask or recreate retry
+    setStage('准备首帧…');
+    assert.equal(intervals.length, 2);
+    assert.equal(timeouts.length, 2);
+    loading.hidden = true;
+    nowMs += 5000;
+    intervals[1].fn();
+    timeouts[1].fn();
+    assert.equal(loading.hidden, true, 'elapsed/timeout callback must never re-show hidden #loading');
+    assert.equal(label.textContent, '准备首帧…', 'hidden #loading must not be mutated by stale elapsed tick');
+    assert.equal(retryBtn, null, 'hidden #loading must not recreate #loading-retry on timeout');
+    assert.ok(clearedIntervals.includes(2));
+    assert.ok(clearedTimeouts.includes(2));
+
+    // Stage 3: _clear() invalidates token immediately
+    setStage('加载出生街景…');
+    setStage._clear();
+    nowMs += 2000;
+    intervals[2].fn();
+    timeouts[2].fn();
+    assert.equal(label.textContent, '加载出生街景…');
+    assert.equal(retryBtn, null);
+  }
+});
+
+test('v0.8.2 Core H: creator runtime prewarm & deferred enterWorld map prewarm honor weak-network/saveData/hidden guards and start() stage split preserves test locks', async () => {
+  const rawAppSrc = readFileSync(new URL('../src/app.mjs', import.meta.url), 'utf8');
+  const src = appBody();
+
+  // 1) Verify canBackgroundPrewarm guard behavior
+  const guardFn = extractFn(src, 'function canBackgroundPrewarm(');
+  const guardSandbox = {
+    globalThis: {
+      document: {hidden: false},
+      navigator: {connection: {saveData: false, effectiveType: '4g'}},
+    },
+  };
+  const canPrewarm = runInNewContext(`${guardFn}\ncanBackgroundPrewarm`, guardSandbox);
+  assert.equal(canPrewarm(), true);
+  guardSandbox.globalThis.document.hidden = true;
+  assert.equal(canPrewarm(), false);
+  guardSandbox.globalThis.document.hidden = false;
+  guardSandbox.globalThis.navigator.connection = {saveData: true, effectiveType: '4g'};
+  assert.equal(canPrewarm(), false);
+  for (const effectiveType of ['slow-2g', '2g', '3g']) {
+    guardSandbox.globalThis.navigator.connection = {saveData: false, effectiveType};
+    assert.equal(canPrewarm(), false, `expected ${effectiveType} to skip prewarm`);
+  }
+  guardSandbox.globalThis.navigator.connection = {saveData: false, effectiveType: '4g'};
+  assert.equal(canPrewarm(), true);
+
+  // 2) Verify openCharacterCreator schedules 120ms non-blocking ensureGameplayRuntime prewarm without touching pendingCharacterCreatorOptions
+  assert.match(
+    rawAppSrc,
+    /openCharacterCreator=async options=>\{[\s\S]*?await ensureCharacterCreator\(\);[\s\S]*?globalThis\.setTimeout\?\.\(\(\)=>\{[\s\S]*?ensureGameplayRuntime\(\)\.catch\(\(\)=>\{\}\)[\s\S]*?\},120\);[\s\S]*?\};\s*\r?\n\s*if\(pendingCharacterCreatorOptions\)\{/,
+  );
+
+  // 3) Verify start() stage split & preserved locks
+  assert.match(rawAppSrc, /准备基础系统（后台服务）…/);
+  assert.match(rawAppSrc, /加载街区功能模块…/);
+  assert.match(rawAppSrc, /async function start\(\)[\s\S]*?await ensureGameplayRuntime\(\);await ensureGameplayHud\(\);/);
+  assert.match(rawAppSrc, /async function continueJourney\(\)[\s\S]*?await ensureGameplayRuntime\(\);await ensureGameplayHud\(\);/);
+
+  // 4) Verify enterWorld() appends guarded non-blocking ensureMap() task to scheduleDeferredEnterWork
+  const enterFn = extractFn(src, 'async function enterWorld(');
+  let capturedTasks = null;
+  let ensureMapCalls = 0;
+  const nodes = {
+    loading: makeEl('loading'),
+    'loading-text': makeEl('loading-text'),
+    welcome: makeEl('welcome'),
+    world: makeEl('world'),
+    hud: makeEl('hud'),
+  };
+  const enterSandbox = {
+    $: id => nodes[id] ?? null,
+    t: s => s,
+    document: {activeElement: null},
+    performance: {now: () => 100, mark() {}, measure() {}},
+    globalThis: {
+      document: {hidden: false},
+      navigator: {connection: {saveData: false, effectiveType: '4g'}},
+    },
+    entryNow: () => 100,
+    enteringWorld: false,
+    pendingEnterRetry: null,
+    activeEntryTiming: null,
+    appSuspended: false,
+    hudIds: ['hud'],
+    last: 0,
+    hud: {update() {}},
+    journey: {},
+    input: {},
+    economyUi: {},
+    scooterSession: null,
+    session: {started: false, start() { this.started = true; }},
+    bootOrchestrator: {markMilestone() {}, markPhase() {}},
+    world: {
+      isSpawnChunkHydrated: () => true,
+      setWelcomePreview() {},
+      getState: () => ({x: 0, y: 0, z: 0, blocked: false}),
+    },
+    setWelcomeEntryDisabled() {},
+    setTargetStage() {},
+    setEnterLoadingStage: Object.assign(() => {}, {_clear() {}}),
+    resetEnterWorldState() {},
+    yieldNextRenderSlice: async () => {},
+    syncAudioActivity() {},
+    ensureGameplayRuntime: async () => null,
+    ensureGameplayHud: async () => null,
+    scheduleTick() {},
+    waitFirstWorldFrame: async () => {},
+    markEnterPhase() {},
+    recordEnterFrameTiming() {},
+    finishEntryTiming() {},
+    showDesktopKeyHint() {},
+    loadGameplayModules: async () => {},
+    mountV7Overlays: async () => {},
+    bindEconomy: async () => {},
+    releaseStaleGarageVehicles: async () => {},
+    readPendingTaxiReceipt: () => null,
+    ensureMap: async () => {
+      ensureMapCalls += 1;
+      throw new Error('simulated-map-error');
+    },
+    scheduleDeferredEnterWork(tasks) { capturedTasks = tasks; },
+    console: {error() {}, warn() {}},
+  };
+  const runEnter = runInNewContext(`${guardFn}\n${enterFn}\nenterWorld`, enterSandbox);
+  assert.equal(await runEnter(), true);
+  assert.ok(Array.isArray(capturedTasks) && capturedTasks.length >= 4);
+
+  const mapTask = capturedTasks.at(-1);
+  // Weak network / saveData / hidden skips ensureMap
+  enterSandbox.globalThis.navigator.connection = {saveData: true, effectiveType: '4g'};
+  mapTask();
+  enterSandbox.globalThis.navigator.connection = {saveData: false, effectiveType: '3g'};
+  mapTask();
+  enterSandbox.globalThis.navigator.connection = {saveData: false, effectiveType: '4g'};
+  enterSandbox.globalThis.document.hidden = true;
+  mapTask();
+  assert.equal(ensureMapCalls, 0);
+
+  // Normal network invokes ensureMap and swallows rejection non-blockingly
+  enterSandbox.globalThis.document.hidden = false;
+  assert.doesNotThrow(() => mapTask());
+  await new Promise(r => setImmediate(r));
+  assert.equal(ensureMapCalls, 1);
+});

@@ -239,3 +239,83 @@ test('R9-E lighting: 03:45 deep night and 05:19 dawn lift crushed blacks while c
   lighting.dispose();
   materials.dispose();
 });
+
+test('WP-V0814-01: blue-hour 18:59->19:00 and 05:29->05:30 environment lighting transitions smoothly without hard jump', () => {
+  const parent = new THREE.Group();
+  let lastFacade = 0;
+  const envLighting = createEnvironmentLighting(parent, {
+    setFacadeGlow: (v) => { lastFacade = v; },
+  });
+  envLighting.setDistrict('pozi-street');
+  const hotEmitter = { id: 'lamp-1', x: 2, y: 3, z: 2, surfaceY: 0, range: 14, intensity: 320, color: 0xffffff };
+  const player = { x: 0, y: 0, z: 0, groundY: 0 };
+
+  const sampleAt = (hour) => {
+    const t = hour >= 18.5 && hour <= 19.0
+      ? (hour - 18.5) / 0.5
+      : hour >= 5.0 && hour <= 5.5
+        ? 1 - (hour - 5.0) / 0.5
+        : (hour >= 19.0 || hour <= 5.0 ? 1 : 0);
+    const smooth = t * t * (3 - 2 * t);
+    return {
+      time: hour >= 19.0 || hour < 5.0 ? 'night' : 'sunset',
+      palette: { nightWeight: smooth },
+      glow: { lamp: 0.92, facade: 0.9 },
+    };
+  };
+
+  // Dusk boundary: 18:59 vs 19:00
+  envLighting.setLightingSample(sampleAt(18 + 59 / 60));
+  envLighting.update(player, [hotEmitter]);
+  const duskPre = envLighting.evidence();
+  const duskPreFacade = lastFacade;
+
+  envLighting.setLightingSample(sampleAt(19.0));
+  envLighting.update(player, [hotEmitter]);
+  const duskPost = envLighting.evidence();
+  const duskPostFacade = lastFacade;
+
+  assert.ok(Math.abs(duskPost.lampGlow - duskPre.lampGlow) < 0.02, `18:59->19:00 lampGlow jump=${Math.abs(duskPost.lampGlow - duskPre.lampGlow)}`);
+  assert.ok(Math.abs(duskPostFacade - duskPreFacade) < 0.02, `18:59->19:00 facadeGlow jump=${Math.abs(duskPostFacade - duskPreFacade)}`);
+  assert.ok(duskPre.nightFactor > 0.99 && duskPost.nightFactor === 1);
+
+  // Dawn boundary: 05:29 vs 05:30
+  envLighting.setLightingSample(sampleAt(5 + 29 / 60));
+  envLighting.update(player, [hotEmitter]);
+  const dawnPre = envLighting.evidence();
+  const dawnPreFacade = lastFacade;
+
+  envLighting.setLightingSample(sampleAt(5.5));
+  envLighting.update(player, [hotEmitter]);
+  const dawnPost = envLighting.evidence();
+  const dawnPostFacade = lastFacade;
+
+  assert.ok(Math.abs(dawnPost.lampGlow - dawnPre.lampGlow) < 0.02, `05:29->05:30 lampGlow jump=${Math.abs(dawnPost.lampGlow - dawnPre.lampGlow)}`);
+  assert.ok(Math.abs(dawnPostFacade - dawnPreFacade) < 0.02, `05:29->05:30 facadeGlow jump=${Math.abs(dawnPostFacade - dawnPreFacade)}`);
+  assert.equal(dawnPost.nightFactor, 0);
+  assert.equal(dawnPost.accentPoolCount, 0);
+
+  // Quantized nightFactor cache stability: sub-0.0004 drift hits cache, 0.005 drift invalidates
+  const emitters = [hotEmitter];
+  envLighting.setLightingSample({ time: 'sunset', palette: { nightWeight: 0.5 }, glow: { lamp: 0.9, facade: 0.8 } });
+  envLighting.update(player, emitters);
+  const midEv1 = envLighting.evidence();
+  const lamp1 = midEv1.selected.find((e) => e.id === 'lamp-1');
+  assert.ok(lamp1, 'expected lamp-1 in selected emitters at nightWeight=0.5');
+
+  envLighting.setLightingSample({ time: 'sunset', palette: { nightWeight: 0.5002 }, glow: { lamp: 0.9, facade: 0.8 } });
+  envLighting.update(player, emitters);
+  const midEv2 = envLighting.evidence();
+  const lamp2 = midEv2.selected.find((e) => e.id === 'lamp-1');
+  assert.equal(midEv2.accentPoolCount, midEv1.accentPoolCount);
+  assert.equal(lamp2?.intensity, lamp1.intensity, 'sub-0.0004 drift must hit quantized cache without re-synthesizing intensity');
+
+  envLighting.setLightingSample({ time: 'sunset', palette: { nightWeight: 0.505 }, glow: { lamp: 0.9, facade: 0.8 } });
+  envLighting.update(player, emitters);
+  const midEv3 = envLighting.evidence();
+  const lamp3 = midEv3.selected.find((e) => e.id === 'lamp-1');
+  assert.ok(lamp3 && lamp3.intensity < lamp1.intensity, '0.005 drift must invalidate quantized cache and recompute clamped intensity');
+  assert.equal(parent.getObjectsByProperty('isPointLight', true).length, 0);
+
+  envLighting.dispose();
+});
