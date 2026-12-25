@@ -813,11 +813,27 @@ def probe_interaction_identity(context):
         _walk(page, hospital)
         selector = '#street-life-actions button[aria-keyshortcuts="E"]:visible'
         # A live locator can resolve to a different button on each frame.
-        sample = page.locator(selector).evaluate("""button => ({
-          active:window.__game.getActiveInteraction(), action:button.dataset.streetAction,
-          target:button.dataset.targetId || button.dataset.value, text:button.innerText
-        })""")
-        active, action, target, text = (sample[k] for k in ("active", "action", "target", "text"))
+        sample = page.locator(selector).evaluate("""button => {
+          const w = window.__game?.world;
+          const rawVenue = w?.getVenueInteraction?.() ?? null;
+          const rawNpc = w?.getInteractionCandidate?.() ?? null;
+          const rawPlace = w?.getPlaceInteractionCandidate?.() ?? null;
+          const streetState = w?.getStreetPlayState?.() ?? null;
+          return {
+            active: window.__game.getActiveInteraction(),
+            action: button.dataset.streetAction,
+            target: button.dataset.targetId || button.dataset.value,
+            text: button.innerText,
+            diag: {
+              venue: rawVenue ? { id: rawVenue.venue?.id ?? null, portalId: rawVenue.venue?.portalId ?? null, inside: Boolean(rawVenue.inside) } : null,
+              npc: rawNpc ? { id: rawNpc.id ?? null, name: rawNpc.name ?? null } : null,
+              place: rawPlace ? { id: rawPlace.place?.id ?? rawPlace.id ?? null, kind: rawPlace.place?.kind ?? rawPlace.kind ?? null, distance: Number.isFinite(rawPlace.distance) ? rawPlace.distance : null } : null,
+              spot: streetState?.spot ? { id: streetState.spot.id ?? null, kind: streetState.spot.kind ?? streetState.spot.interactionKind ?? null } : null,
+              toysBlocked: Boolean(streetState?.toys?.blocked),
+            },
+          };
+        }""")
+        active, action, target, text, diag = (sample[k] for k in ("active", "action", "target", "text", "diag"))
         if hospital:
             venue = page.evaluate("() => window.__game.world.getVenueInteraction().venue")
             if target == venue.get("portalId") and target:
@@ -831,7 +847,7 @@ def probe_interaction_identity(context):
         else:
             opened = page.locator("#shop-panel [data-tea-anchor]").get_attribute("data-tea-anchor")
             _press(page, '[data-close="shop-panel"]')
-        samples.append(dict(active=active, text=text, action=action, targetId=target, opened=opened))
+        samples.append(dict(active=active, text=text, action=action, targetId=target, opened=opened, diag=diag))
     return dict(passed=all(s["active"] and s["targetId"] and s["targetId"] == s["opened"]
                            and s["action"] == s["active"]["action"]
                            and s["active"]["targetId"] == s["targetId"]

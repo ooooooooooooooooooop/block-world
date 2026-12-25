@@ -2,10 +2,11 @@
 """Read-only release preflight aggregator for Block World (方块长沙).
 
 Designed for v0.7.0 -> v1.0.0 one-shot (<10s) read-only release preflight.
-Orchestrates seven sibling read-only tools (r20-audit-health.py, r20-audit-assets.py,
+Orchestrates eight sibling read-only tools (r20-audit-health.py, r20-audit-assets.py,
 r20-audit-tests.py, r20-verify-patches.py, r20-audit-economy-ui.py,
-r20-audit-deadwires.py, r20-audit-i18n-a11y.py) together with lightweight git
-clean-tree and dist/build-info.json 5-field checks, emitting UTF-8 (no BOM) JSON.
+r20-audit-deadwires.py, r20-audit-i18n-a11y.py, r20-audit-perf-static.py)
+together with lightweight git clean-tree and dist/build-info.json 5-field checks,
+emitting UTF-8 (no BOM) JSON.
 
 Hardening (v3):
   * Every sub-tool invocation is bounded by --tool-timeout-s (default 30s); a
@@ -40,13 +41,29 @@ Seven-in-one upgrade (v5):
     With --strict-i18n-a11y all three are escalated to FAIL (exit 1).
   * Missing r20-audit-i18n-a11y.py degrades to tool_missing (WARN, exit 0).
 
+Eight-in-one upgrade (v6):
+  * Adds audit_perf_static, invoking scripts/ops/r20-audit-perf-static.py in a
+    9-way parallel pool under the shared --tool-timeout-s budget, with strict
+    schema validation (status, summary fields, checks and per-check file/line/
+    snippet/preceding_write structure) that fails closed with TOOL_SCHEMA_ERROR
+    (exit 1).
+  * frustum_culled_false_ratchet exceeding the default budget (> 50 / exceeded
+    is True / status == "fail") is a hard redline (FAIL, exit 1) regardless of
+    flags. Existing innerhtml_concat_churn, hud_json_stringify_dirty_check and
+    dom_write_then_rect_reflow hotspots are reported as WARN (exit 0) by default.
+    With --strict-perf-static all three are escalated to FAIL (exit 1).
+  * --strict is never forwarded to the child tool; escalation is controlled
+    solely by the aggregator via strict_perf_static.
+  * Missing r20-audit-perf-static.py degrades to tool_missing (WARN, exit 0).
+
 Exit codes:
   0  PASS or WARN (no hard redline failures)
   1  FAIL (hard redline failure: PointLight>0, patch conflict, frozen file
      touched, build-info verification failure, missing chunks, empty test files,
      missing registered browser suites, hardcoded_price_drift /
      require_paid_gear_integrity findings, i18n_en_cjk_leaks findings,
-     --strict-i18n-a11y escalated a11y/copy findings, sub-tool timeout or
+     --strict-i18n-a11y escalated a11y/copy findings, frustum_culled_false_ratchet
+     > 50, --strict-perf-static escalated perf hotspots, sub-tool timeout or
      schema error, etc.)
   2  Input / environment error (invalid --repo, non-git repo, invalid
      --patch-dir / --dist-dir, invalid --tool-timeout-s, unwritable --json-out,
@@ -67,7 +84,7 @@ from pathlib import Path
 from typing import Any
 
 TOOL_NAME = "r20-preflight"
-TOOL_VERSION = "5.0.0"
+TOOL_VERSION = "6.0.0"
 
 EXIT_OK = 0
 EXIT_FAIL = 1
@@ -112,6 +129,21 @@ I18N_A11Y_FINDING_REQUIRED_FIELDS = {
     "modal_a11y_gaps": ("tag", "missing_attrs", "snippet"),
     "hover_only_title_info": ("tag", "title", "snippet"),
     "internal_jargon_in_ui": ("source", "terms", "snippet"),
+}
+
+PERF_STATIC_DEFAULT_MAX_FRUSTUM_FALSE = 50
+PERF_STATIC_REDLINE_CHECKS = ("frustum_culled_false_ratchet",)
+PERF_STATIC_SOFT_CHECKS = (
+    "innerhtml_concat_churn",
+    "hud_json_stringify_dirty_check",
+    "dom_write_then_rect_reflow",
+)
+PERF_STATIC_REQUIRED_CHECKS = PERF_STATIC_REDLINE_CHECKS + PERF_STATIC_SOFT_CHECKS
+PERF_STATIC_FAILURE_CODES = {
+    "frustum_culled_false_ratchet": "FRUSTUM_CULLED_FALSE_RATCHET",
+    "innerhtml_concat_churn": "INNERHTML_CONCAT_CHURN",
+    "hud_json_stringify_dirty_check": "HUD_JSON_STRINGIFY_DIRTY_CHECK",
+    "dom_write_then_rect_reflow": "DOM_WRITE_THEN_RECT_REFLOW",
 }
 
 
@@ -1498,6 +1530,381 @@ def _check_audit_i18n_a11y(
     }
 
 
+def _check_audit_perf_static(
+    ops_dir: Path,
+    repo_root: Path,
+    strict_perf_static: bool = False,
+    timeout_s: float = DEFAULT_TOOL_TIMEOUT_S,
+) -> dict[str, Any]:
+    script = ops_dir / "r20-audit-perf-static.py"
+    if not script.is_file():
+        return {
+            "status": "tool_missing",
+            "elapsed_ms": 0.0,
+            "summary": {
+                "reason": "r20-audit-perf-static.py not found in ops directory",
+                "expected_path": str(script),
+            },
+            "_hard_failures": [],
+            "_warnings": [
+                {
+                    "check": "audit_perf_static",
+                    "code": "TOOL_MISSING",
+                    "message": f"Missing {script.name}; static performance ratchet audit degraded.",
+                }
+            ],
+        }
+
+    # Never forward --strict to the child tool; escalation is controlled solely by
+    # the aggregator through strict_perf_static.
+    cmd = [sys.executable, "-B", str(script), "--repo", str(repo_root)]
+    try:
+        rc, stdout, stderr, elapsed_ms = _run_cmd(cmd, timeout_s=timeout_s)
+    except ToolTimeout as exc:
+        return _timeout_result("audit_perf_static", "r20-audit-perf-static.py", exc)
+    if rc == EXIT_INPUT:
+        raise InputError(
+            f"r20-audit-perf-static.py input error: {stderr.strip() or stdout.strip()}"
+        )
+
+    try:
+        report = _parse_json_stdout(stdout, "r20-audit-perf-static.py")
+    except Exception as exc:
+        return {
+            "status": "FAIL",
+            "elapsed_ms": elapsed_ms,
+            "summary": {"error": f"Failed to parse output: {exc}", "exit_code": rc},
+            "_hard_failures": [
+                {
+                    "check": "audit_perf_static",
+                    "code": "TOOL_PARSE_ERROR",
+                    "message": (
+                        f"r20-audit-perf-static.py invalid JSON output (exit {rc}): {exc}"
+                    ),
+                }
+            ],
+            "_warnings": [],
+        }
+
+    schema_errors: list[str] = []
+    report_status = report.get("status")
+    if report_status not in VALID_CHECK_STATUSES:
+        schema_errors.append("status must be one of pass/warn/fail")
+
+    summary_obj = report.get("summary")
+    if not isinstance(summary_obj, dict):
+        schema_errors.append("summary must be an object")
+
+    checks_obj = report.get("checks")
+    checks_by_id: dict[str, dict[str, Any]] = {}
+    if not isinstance(checks_obj, dict):
+        schema_errors.append("checks must be an object")
+    else:
+        for cid in PERF_STATIC_REQUIRED_CHECKS:
+            item = checks_obj.get(cid)
+            if not isinstance(item, dict):
+                schema_errors.append(f"checks.{cid} must be an object")
+                continue
+            checks_by_id[cid] = item
+            if item.get("name") != cid:
+                schema_errors.append(f"checks.{cid}.name must equal {cid!r}")
+            if item.get("status") not in VALID_CHECK_STATUSES:
+                schema_errors.append(f"checks.{cid}.status must be one of pass/warn/fail")
+            if cid == "frustum_culled_false_ratchet":
+                for int_field in ("budget", "total_sites", "file_count", "over_by"):
+                    val = item.get(int_field)
+                    if not _is_strict_int(val) or val < 0:
+                        schema_errors.append(
+                            f"checks.{cid}.{int_field} must be a non-negative integer"
+                        )
+                exceeded = item.get("exceeded")
+                if not isinstance(exceeded, bool):
+                    schema_errors.append(f"checks.{cid}.exceeded must be a boolean")
+                files = item.get("files")
+                if not isinstance(files, list):
+                    schema_errors.append(f"checks.{cid}.files must be a list")
+                else:
+                    file_count = item.get("file_count")
+                    if _is_strict_int(file_count) and len(files) != file_count:
+                        schema_errors.append(
+                            f"checks.{cid}.files length must equal file_count "
+                            f"({len(files)} != {file_count})"
+                        )
+                    for idx, entry in enumerate(files):
+                        if not isinstance(entry, dict):
+                            schema_errors.append(f"checks.{cid}.files[{idx}] must be an object")
+                            continue
+                        if not isinstance(entry.get("file"), str) or not entry.get("file"):
+                            schema_errors.append(
+                                f"checks.{cid}.files[{idx}].file must be a non-empty string"
+                            )
+                        sites = entry.get("sites")
+                        if not _is_strict_int(sites) or sites < 1:
+                            schema_errors.append(
+                                f"checks.{cid}.files[{idx}].sites must be a positive integer"
+                            )
+                        lines = entry.get("lines")
+                        if not isinstance(lines, list):
+                            schema_errors.append(f"checks.{cid}.files[{idx}].lines must be a list")
+                        else:
+                            if _is_strict_int(sites) and len(lines) != sites:
+                                schema_errors.append(
+                                    f"checks.{cid}.files[{idx}].lines length must equal sites "
+                                    f"({len(lines)} != {sites})"
+                                )
+                            for lidx, line_no in enumerate(lines):
+                                if not _is_strict_int(line_no) or line_no < 1:
+                                    schema_errors.append(
+                                        f"checks.{cid}.files[{idx}].lines[{lidx}] "
+                                        "must be a positive integer"
+                                    )
+                budget = item.get("budget")
+                total_sites = item.get("total_sites")
+                over_by = item.get("over_by")
+                if (
+                    isinstance(exceeded, bool)
+                    and _is_strict_int(budget)
+                    and _is_strict_int(total_sites)
+                    and exceeded != (total_sites > budget)
+                ):
+                    schema_errors.append(
+                        f"checks.{cid}.exceeded must equal (total_sites > budget)"
+                    )
+                if (
+                    _is_strict_int(budget)
+                    and _is_strict_int(total_sites)
+                    and _is_strict_int(over_by)
+                    and over_by != max(0, total_sites - budget)
+                ):
+                    schema_errors.append(
+                        f"checks.{cid}.over_by must equal max(0, total_sites - budget)"
+                    )
+            else:
+                count = item.get("count")
+                if not _is_strict_int(count) or count < 0:
+                    schema_errors.append(f"checks.{cid}.count must be a non-negative integer")
+                hotspots = item.get("hotspots")
+                if not isinstance(hotspots, list):
+                    schema_errors.append(f"checks.{cid}.hotspots must be a list")
+                else:
+                    if _is_strict_int(count) and len(hotspots) != count:
+                        schema_errors.append(
+                            f"checks.{cid}.hotspots length must equal count "
+                            f"({len(hotspots)} != {count})"
+                        )
+                    for idx, hotspot in enumerate(hotspots):
+                        if not isinstance(hotspot, dict):
+                            schema_errors.append(f"checks.{cid}.hotspots[{idx}] must be an object")
+                            continue
+                        if not isinstance(hotspot.get("file"), str) or not hotspot.get("file"):
+                            schema_errors.append(
+                                f"checks.{cid}.hotspots[{idx}].file must be a non-empty string"
+                            )
+                        line = hotspot.get("line")
+                        if not _is_strict_int(line) or line < 1:
+                            schema_errors.append(
+                                f"checks.{cid}.hotspots[{idx}].line must be a positive integer"
+                            )
+                        if not isinstance(hotspot.get("snippet"), str):
+                            schema_errors.append(
+                                f"checks.{cid}.hotspots[{idx}].snippet must be a string"
+                            )
+                        if cid == "dom_write_then_rect_reflow":
+                            pw = hotspot.get("preceding_write")
+                            if not isinstance(pw, dict):
+                                schema_errors.append(
+                                    f"checks.{cid}.hotspots[{idx}].preceding_write must be an object"
+                                )
+                            else:
+                                pw_line = pw.get("line")
+                                if not _is_strict_int(pw_line) or pw_line < 1:
+                                    schema_errors.append(
+                                        f"checks.{cid}.hotspots[{idx}].preceding_write.line "
+                                        "must be a positive integer"
+                                    )
+                                if not isinstance(pw.get("op"), str) or not pw.get("op"):
+                                    schema_errors.append(
+                                        f"checks.{cid}.hotspots[{idx}].preceding_write.op "
+                                        "must be a non-empty string"
+                                    )
+                                pw_dist = pw.get("line_distance")
+                                if not _is_strict_int(pw_dist) or pw_dist < 0:
+                                    schema_errors.append(
+                                        f"checks.{cid}.hotspots[{idx}].preceding_write.line_distance "
+                                        "must be a non-negative integer"
+                                    )
+
+    if isinstance(summary_obj, dict):
+        summary_status = summary_obj.get("status")
+        if summary_status is not None:
+            if summary_status not in VALID_CHECK_STATUSES:
+                schema_errors.append("summary.status must be one of pass/warn/fail")
+            elif (
+                report_status in VALID_CHECK_STATUSES and summary_status != report_status
+            ):
+                schema_errors.append("summary.status must equal status")
+        for list_field in ("failed_checks", "warned_checks"):
+            list_val = summary_obj.get(list_field)
+            if not isinstance(list_val, list) or not all(isinstance(x, str) for x in list_val):
+                schema_errors.append(f"summary.{list_field} must be a list of strings")
+        summary_int_fields = (
+            "hotspot_count",
+            "frustum_culled_false_sites",
+            "frustum_culled_false_files",
+            "frustum_culled_false_budget",
+            "innerhtml_concat_churn",
+            "hud_json_stringify_dirty_check",
+            "dom_write_then_rect_reflow",
+        )
+        for int_field in summary_int_fields:
+            val = summary_obj.get(int_field)
+            if not _is_strict_int(val) or val < 0:
+                schema_errors.append(f"summary.{int_field} must be a non-negative integer")
+
+        soft_counts: list[int] = []
+        for cid in PERF_STATIC_SOFT_CHECKS:
+            sc = summary_obj.get(cid)
+            item_count = checks_by_id.get(cid, {}).get("count")
+            if _is_strict_int(sc) and _is_strict_int(item_count) and sc != item_count:
+                schema_errors.append(
+                    f"summary.{cid} must equal checks.{cid}.count ({sc} != {item_count})"
+                )
+            if _is_strict_int(item_count):
+                soft_counts.append(item_count)
+        hs = summary_obj.get("hotspot_count")
+        if _is_strict_int(hs) and len(soft_counts) == len(PERF_STATIC_SOFT_CHECKS):
+            if hs != sum(soft_counts):
+                schema_errors.append(
+                    "summary.hotspot_count must equal sum of soft check counts "
+                    f"({hs} != {sum(soft_counts)})"
+                )
+        sb = summary_obj.get("frustum_culled_false_budget")
+        cb = checks_by_id.get("frustum_culled_false_ratchet", {}).get("budget")
+        if _is_strict_int(sb) and _is_strict_int(cb) and sb != cb:
+            schema_errors.append(
+                "summary.frustum_culled_false_budget must equal "
+                f"checks.frustum_culled_false_ratchet.budget ({sb} != {cb})"
+            )
+
+    if schema_errors:
+        return _schema_error_result(
+            "audit_perf_static", "r20-audit-perf-static.py", elapsed_ms, schema_errors, rc
+        )
+
+    hard_failures: list[dict[str, Any]] = []
+    warnings: list[dict[str, Any]] = []
+    check_summaries: dict[str, dict[str, Any]] = {}
+
+    ratchet = checks_by_id["frustum_culled_false_ratchet"]
+    ratchet_sites = int(ratchet["total_sites"])
+    ratchet_budget = int(ratchet["budget"])
+    ratchet_failed = (
+        ratchet["exceeded"] is True
+        or ratchet["status"] == "fail"
+        or ratchet_sites > PERF_STATIC_DEFAULT_MAX_FRUSTUM_FALSE
+    )
+    check_summaries["frustum_culled_false_ratchet"] = {
+        "status": ratchet["status"],
+        "sites": ratchet_sites,
+        "budget": ratchet_budget,
+    }
+    if ratchet_failed:
+        hard_failures.append(
+            {
+                "check": "audit_perf_static",
+                "code": PERF_STATIC_FAILURE_CODES["frustum_culled_false_ratchet"],
+                "message": (
+                    f"frustum_culled_false_ratchet reported {ratchet_sites} site(s) "
+                    f"against budget {ratchet_budget} (status={ratchet['status']}, "
+                    f"exceeded={ratchet['exceeded']}); redline violation (max "
+                    f"{PERF_STATIC_DEFAULT_MAX_FRUSTUM_FALSE})."
+                ),
+            }
+        )
+
+    hotspot_count = 0
+    for cid in PERF_STATIC_SOFT_CHECKS:
+        item = checks_by_id[cid]
+        count = int(item["count"])
+        hotspot_count += count
+        check_summaries[cid] = {
+            "status": item["status"],
+            "findings_count": count,
+        }
+        if count <= 0:
+            continue
+        code = PERF_STATIC_FAILURE_CODES[cid]
+        if strict_perf_static:
+            hard_failures.append(
+                {
+                    "check": "audit_perf_static",
+                    "code": code,
+                    "message": (
+                        f"{cid} reported {count} hotspot(s) (status={item['status']}). "
+                        "Escalated to FAIL by --strict-perf-static."
+                    ),
+                }
+            )
+        else:
+            warnings.append(
+                {
+                    "check": "audit_perf_static",
+                    "code": code,
+                    "message": (
+                        f"{cid} reported {count} hotspot(s) (status={item['status']}). "
+                        "Recorded as WARN (use --strict-perf-static to escalate)."
+                    ),
+                }
+            )
+
+    if rc != 0 and not hard_failures:
+        hard_failures.append(
+            {
+                "check": "audit_perf_static",
+                "code": "NONZERO_EXIT",
+                "message": (
+                    f"r20-audit-perf-static.py exited with {rc} without a mapped failure."
+                ),
+            }
+        )
+
+    if hard_failures:
+        status = "FAIL"
+    elif warnings:
+        status = "WARN"
+    else:
+        status = "PASS"
+
+    checks_failed = sum(
+        1 for cid in PERF_STATIC_REQUIRED_CHECKS if checks_by_id[cid]["status"] == "fail"
+    )
+    checks_warned = sum(
+        1 for cid in PERF_STATIC_REQUIRED_CHECKS if checks_by_id[cid]["status"] == "warn"
+    )
+    checks_passed = sum(
+        1 for cid in PERF_STATIC_REQUIRED_CHECKS if checks_by_id[cid]["status"] == "pass"
+    )
+
+    return {
+        "status": status,
+        "elapsed_ms": elapsed_ms,
+        "summary": {
+            "tool_status": report_status,
+            "strict_perf_static": strict_perf_static,
+            "checks_total": len(PERF_STATIC_REQUIRED_CHECKS),
+            "checks_passed": checks_passed,
+            "checks_warned": checks_warned,
+            "checks_failed": checks_failed,
+            "frustum_culled_false_sites": ratchet_sites,
+            "frustum_culled_false_budget": ratchet_budget,
+            "hotspot_count": hotspot_count,
+            "checks": check_summaries,
+        },
+        "_hard_failures": hard_failures,
+        "_warnings": warnings,
+    }
+
+
 def _check_git_and_build_info(
     repo_root: Path,
     dist_dir: Path,
@@ -1641,6 +2048,7 @@ def run_preflight(
     tool_timeout_s: float = DEFAULT_TOOL_TIMEOUT_S,
     strict_deadwires: bool = False,
     strict_i18n_a11y: bool = False,
+    strict_perf_static: bool = False,
 ) -> dict[str, Any]:
     t0 = time.perf_counter()
 
@@ -1684,7 +2092,7 @@ def run_preflight(
 
     ops_dir = Path(__file__).resolve().parent
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=9) as pool:
         fut_health = pool.submit(_check_audit_health, ops_dir, repo_root, timeout_s)
         fut_assets = pool.submit(_check_audit_assets, ops_dir, repo_root, dist_dir_arg, timeout_s)
         fut_tests = pool.submit(_check_audit_tests, ops_dir, repo_root, timeout_s)
@@ -1700,6 +2108,9 @@ def run_preflight(
         fut_i18n_a11y = pool.submit(
             _check_audit_i18n_a11y, ops_dir, repo_root, strict_i18n_a11y, timeout_s
         )
+        fut_perf_static = pool.submit(
+            _check_audit_perf_static, ops_dir, repo_root, strict_perf_static, timeout_s
+        )
         fut_git_bi = pool.submit(_check_git_and_build_info, repo_root, dist_dir, head_commit, timeout_s)
 
         res_health = fut_health.result()
@@ -1709,6 +2120,7 @@ def run_preflight(
         res_economy = fut_economy.result()
         res_deadwires = fut_deadwires.result()
         res_i18n_a11y = fut_i18n_a11y.result()
+        res_perf_static = fut_perf_static.result()
         res_git_bi = fut_git_bi.result()
 
     ordered_checks = {
@@ -1719,6 +2131,7 @@ def run_preflight(
         "audit_economy_ui": res_economy,
         "audit_deadwires": res_deadwires,
         "audit_i18n_a11y": res_i18n_a11y,
+        "audit_perf_static": res_perf_static,
         "git_and_build_info": res_git_bi,
     }
 
@@ -1757,6 +2170,7 @@ def run_preflight(
         "strict_economy_ui": strict_economy_ui,
         "strict_deadwires": strict_deadwires,
         "strict_i18n_a11y": strict_i18n_a11y,
+        "strict_perf_static": strict_perf_static,
         "tool_timeout_s": timeout_s,
         "overall_status": overall_status,
         "exit_code": exit_code,
@@ -1769,7 +2183,7 @@ def run_preflight(
             "version_window": "v0.7.0 -> v1.0.0",
             "mode": "read-only",
             "execution_model": (
-                "8-way parallel sub-tool invocation (7 sibling auditors + git/build-info "
+                "9-way parallel sub-tool invocation (8 sibling auditors + git/build-info "
                 "verification) with per-tool timeout"
             ),
             "does_not_cover": [
@@ -1779,13 +2193,14 @@ def run_preflight(
                 "audit_economy_ui records unprotected_pointer_capture and hud_viewport_breakpoint_risk as WARN unless --strict-economy-ui is passed; hardcoded_price_drift and require_paid_gear_integrity are always hard FAIL.",
                 "audit_deadwires records duplicate_audio_contexts, unprotected_tick_loop, dead_css_data_attrs and unreferenced_src_exports findings as WARN unless --strict-deadwires is passed, which escalates the first three to hard FAIL; unreferenced_src_exports always remains advisory WARN.",
                 "audit_i18n_a11y always fails hard on i18n_en_cjk_leaks findings; modal_a11y_gaps, hover_only_title_info and internal_jargon_in_ui findings are WARN unless --strict-i18n-a11y is passed, which escalates all three to hard FAIL.",
+                "audit_perf_static always fails hard when frustum_culled_false_ratchet exceeds the default budget (> 50); innerhtml_concat_churn, hud_json_stringify_dirty_check and dom_write_then_rect_reflow hotspots are WARN unless --strict-perf-static is passed, which escalates all three to hard FAIL.",
             ],
         },
         "invalidation_conditions": [
             "Any commit, working tree edit, or untracked file change in --repo.",
             "Any rebuild (npm run build) altering dist/ or dist/build-info.json.",
             "Any addition, removal, or modification of patch files in --patch-dir.",
-            "Changes to redline rules (PointLight=0, frozen files, >50 MiB, build-info 5-field contract, economy price drift, requirePaidGear gate, i18n EN CJK leaks).",
+            "Changes to redline rules (PointLight=0, frozen files, >50 MiB, build-info 5-field contract, economy price drift, requirePaidGear gate, i18n EN CJK leaks, perf-contract v2 frustum ratchet (>50)).",
         ],
     }
 
@@ -1837,6 +2252,14 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--strict-perf-static",
+        action="store_true",
+        help=(
+            "Escalate audit_perf_static hotspots (innerhtml_concat_churn, "
+            "hud_json_stringify_dirty_check, dom_write_then_rect_reflow) to FAIL."
+        ),
+    )
+    parser.add_argument(
         "--tool-timeout-s",
         type=float,
         default=DEFAULT_TOOL_TIMEOUT_S,
@@ -1870,6 +2293,7 @@ def main(argv: list[str] | None = None) -> int:
             tool_timeout_s=args.tool_timeout_s,
             strict_deadwires=bool(args.strict_deadwires),
             strict_i18n_a11y=bool(args.strict_i18n_a11y),
+            strict_perf_static=bool(args.strict_perf_static),
         )
     except InputError as exc:
         err_payload = {

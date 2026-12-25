@@ -6,6 +6,7 @@ import {
   createStreetDiscoveryHud,
   formatStreetLifeModel,
   shouldSuppressStreetDiscovery,
+  syncFishingHud,
 } from '../src/game-hud.mjs';
 import { PROGRESS_KEY, DEFAULT_LOCALE, getLocale, setLocale } from '../src/i18n.mjs';
 
@@ -590,7 +591,7 @@ test('窄屏 390×844 只留一行摘要和关闭键，主动展开后完整信�
   assert.equal(detail.children.length, 0, '折叠态详情区不占空间');
   assert.notEqual(f.closeBtn(), null);
 
-  // 主动展开：完整跑腿（含直距与报酬）、完整店铺与 1:1 汇率全部可读，无需 title
+  // 主动展开：完整跑腿（含直距与报酬）、完整店铺与 1:1 汇率全部可读，无需 title；首击只展开，不直接跳转详情
   summary.click();
   assert.equal(f.hud.getState().expanded, true);
   assert.equal(summary.getAttribute('aria-expanded'), 'true');
@@ -598,10 +599,25 @@ test('窄屏 390×844 只留一行摘要和关闭键，主动展开后完整信�
   assert.match(detail.text, /顺路跑腿 · 巷口跑腿 · 直线 86 米 · 报酬 4.75 币/);
   assert.match(detail.text, /街角豆浆店 · 热豆浆 3 币/);
   assert.match(detail.text, /1 长沙币 = 1 元人民币/);
-  assert.deepEqual(f.opened, [['offer', 'offer-near']], '点击摘要经 openStreetDetail 打开手机工作/详情页');
+  assert.deepEqual(f.opened, [], '窄屏折叠态首击摘要只展开详情，不直接跳转');
   for (const node of [bar, summary, detail, ...detail.children]) {
     assert.equal(node.getAttribute('title'), null);
   }
+
+  // 点击展开后的详情按钮才触发 openStreetDetail，且同步携带当前摘要项的 kind/id
+  const openBtn = detail.querySelector('[data-street-discovery-open="true"]');
+  assert.notEqual(openBtn, null, '展开态应渲染查看详情按钮');
+  assert.equal(openBtn.dataset.streetDiscoveryKind, 'offer');
+  assert.equal(openBtn.dataset.streetDiscoveryId, 'offer-near');
+  openBtn.click();
+  assert.deepEqual(f.opened, [['offer', 'offer-near']], '点击展开后的详情按钮才经 openStreetDetail 打开手机工作/详情页');
+
+  // 再次点击摘要只收起，不重复打开详情
+  summary.click();
+  assert.equal(f.hud.getState().expanded, false);
+  assert.equal(summary.getAttribute('aria-expanded'), 'false');
+  assert.equal(detail.hidden, true);
+  assert.deepEqual(f.opened, [['offer', 'offer-near']]);
 
   // 触控命中 CSS：44px 最小触控目标、单行不换行、隐藏时不拦截指针
   const css = readFileSync(new URL('../styles.css', import.meta.url), 'utf8');
@@ -671,4 +687,74 @@ test('createGameHud 接线契约：可选 getStreetSnapshot/openStreetDetail 注
   assert.match(body, /streetDiscovery\.resetLocale\(\)/);
   assert.match(body, /streetDiscovery\.dispose\(\)/);
   assert.doesNotMatch(body, /PointLight|requestAnimationFrame|setInterval|keydown/);
+});
+
+test('WP-V071-HUD 性能与防 Reflow 回归：travel-stamps 单次批写、frameKey 零 JSON 且保留 keysSig、syncFishingHud 读先于写', () => {
+  const src = readFileSync(new URL('../src/game-hud.mjs', import.meta.url), 'utf8');
+
+  // 1) travel-stamps 不再出现 innerHTML += 重复序列化
+  assert.doesNotMatch(src, /travel-stamps['"`]\)\s*\.innerHTML\s*\+=/);
+  assert.doesNotMatch(src, /travelStampsEl\.innerHTML\s*\+=/);
+
+  // 2) drawMinimap frameKey 去 JSON.stringify，且保留 keysSig(data.discoveries) 键名签名
+  const drawStart = src.indexOf('function drawMinimap(');
+  const drawEnd = src.indexOf('miniFrameKey=frameKey;', drawStart);
+  assert.ok(drawStart > 0 && drawEnd > drawStart);
+  const drawSlice = src.slice(drawStart, drawEnd);
+  assert.doesNotMatch(drawSlice, /const\s+frameKey\s*=\s*JSON\.stringify\(/);
+  assert.match(drawSlice, /const\s+frameKey\s*=/);
+  assert.match(drawSlice, /keysSig\(data\.discoveries\)/);
+
+  // 3) syncFishingHud 在 replaceChildren 之前读取 getBoundingClientRect，避免写后读强制同步 Reflow
+  const syncStart = src.indexOf('export function syncFishingHud(');
+  const syncEnd = src.indexOf('export function taxiRideControls(');
+  const syncBody = src.slice(syncStart, syncEnd);
+  assert.ok(syncStart > 0 && syncEnd > syncStart);
+  const readIdx = syncBody.indexOf('getBoundingClientRect');
+  const writeIdx = syncBody.indexOf('actionsEl.replaceChildren');
+  assert.ok(readIdx > 0 && writeIdx > readIdx, 'bar.getBoundingClientRect 必须在 actionsEl.replaceChildren 之前调用');
+  assert.doesNotMatch(syncBody, /PointLight|requestAnimationFrame|setInterval|keydown/);
+
+  // 4) 运行时验证 syncFishingHud 读写顺序与 --hud-action-clearance 同步写入
+  const events = [];
+  const styleProps = new Map();
+  const makeNode = (tag, extra = {}) => {
+    const el = new FakeElement(tag);
+    Object.assign(el, extra);
+    return el;
+  };
+  const bar = makeNode('div', {
+    getBoundingClientRect() {
+      events.push('read-rect');
+      return { height: 64 };
+    },
+  });
+  const line = makeNode('div');
+  const actions = makeNode('div');
+  const origReplace = actions.replaceChildren.bind(actions);
+  actions.replaceChildren = (...nodes) => {
+    events.push('write-actions');
+    return origReplace(...nodes);
+  };
+  const root = {
+    style: {
+      setProperty(k, v) { styleProps.set(k, v); },
+      getPropertyValue(k) { return styleProps.get(k) ?? ''; },
+    },
+  };
+  const byId = new Map([['street-life-bar', bar], ['street-life-line', line], ['street-life-actions', actions]]);
+  const mockDoc = {
+    documentElement: root,
+    getElementById: id => byId.get(id) ?? null,
+    createElement: tag => new FakeElement(tag),
+  };
+
+  syncFishingHud(mockDoc, {
+    venue: { venue: { name: '茶颜悦色', portalId: 'p1' }, inside: true, station: { id: 'pickup' }, atExit: true },
+  });
+  assert.deepEqual(events, ['read-rect', 'write-actions']);
+  assert.equal(root.style.getPropertyValue('--hud-action-clearance'), '172px');
+
+  syncFishingHud(mockDoc, {});
+  assert.equal(root.style.getPropertyValue('--hud-action-clearance'), '168px');
 });

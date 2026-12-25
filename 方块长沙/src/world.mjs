@@ -6842,7 +6842,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   function findNearbyOsmVenueCandidate(position={x:player.x,y:player.groundY,z:player.z}){
     if(disposed||venues.instance||riding()||passengerView||photoMode||player.jumpOffset||player.jumpVelocity||
       activeConversation||streetSeat||streetSpot||streetOrders.getState().phase!=='idle'||
-      vehicleCandidate()||streetCandidate()||getPlaceInteractionCandidate()||findInteractionNpc())return null;
+      vehicleCandidate()||streetCandidate())return null;
     const queryCtx={position,x:position.x,y:position.y,z:position.z,radiusM:venueEnterRadiusM,maxDistanceM:venueEnterRadiusM};
     if(venueOpts?.findStaticVenue&&venueOpts.findStaticVenue(queryCtx))return null;
     const rawBuildings=venueOpts?.queryNearbyBuildings?venueOpts.queryNearbyBuildings(queryCtx):getNearbyBuildingDirectory(position.x,position.z,venueEnterRadiusM,1);

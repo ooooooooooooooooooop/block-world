@@ -11,6 +11,7 @@ const PREFLIGHT_SRC = path.resolve(__dirname, "../scripts/ops/r20-preflight.py")
 const REAL_ECONOMY_UI_SRC = path.resolve(__dirname, "../scripts/ops/r20-audit-economy-ui.py");
 const REAL_DEADWIRES_SRC = path.resolve(__dirname, "../scripts/ops/r20-audit-deadwires.py");
 const REAL_I18N_A11Y_SRC = path.resolve(__dirname, "../scripts/ops/r20-audit-i18n-a11y.py");
+const REAL_PERF_STATIC_SRC = path.resolve(__dirname, "../scripts/ops/r20-audit-perf-static.py");
 const PYTHON_CMD = process.platform === "win32" ? "python" : "python3";
 
 function writeJson(filePath, data) {
@@ -306,6 +307,85 @@ function cleanI18nA11yReport() {
   };
 }
 
+function cleanPerfStaticReport() {
+  return {
+    schema_version: "1.0",
+    tool: "r20-audit-perf-static",
+    tool_version: "2.0.0",
+    contract: "perf-contract-v2",
+    status: "pass",
+    strict: false,
+    summary: {
+      status: "pass",
+      strict: false,
+      failed_checks: [],
+      warned_checks: [],
+      hotspot_count: 0,
+      frustum_culled_false_sites: 0,
+      frustum_culled_false_files: 0,
+      frustum_culled_false_budget: 50,
+      innerhtml_concat_churn: 0,
+      hud_json_stringify_dirty_check: 0,
+      dom_write_then_rect_reflow: 0,
+    },
+    checks: {
+      frustum_culled_false_ratchet: {
+        name: "frustum_culled_false_ratchet",
+        status: "pass",
+        budget: 50,
+        total_sites: 0,
+        file_count: 0,
+        exceeded: false,
+        over_by: 0,
+        files: [],
+      },
+      innerhtml_concat_churn: {
+        name: "innerhtml_concat_churn",
+        status: "pass",
+        count: 0,
+        hotspots: [],
+      },
+      hud_json_stringify_dirty_check: {
+        name: "hud_json_stringify_dirty_check",
+        status: "pass",
+        count: 0,
+        hotspots: [],
+      },
+      dom_write_then_rect_reflow: {
+        name: "dom_write_then_rect_reflow",
+        status: "pass",
+        count: 0,
+        hotspots: [],
+      },
+    },
+  };
+}
+
+function perfStaticRatchetReport(totalSites, budget = 50) {
+  const report = cleanPerfStaticReport();
+  const exceeded = totalSites > budget;
+  const lines = Array.from({ length: totalSites }, (_, idx) => idx + 1);
+  const files =
+    totalSites > 0 ? [{ file: "方块长沙/src/app.mjs", sites: totalSites, lines }] : [];
+  report.status = exceeded ? "fail" : "pass";
+  report.summary.status = report.status;
+  report.summary.failed_checks = exceeded ? ["frustum_culled_false_ratchet"] : [];
+  report.summary.frustum_culled_false_sites = totalSites;
+  report.summary.frustum_culled_false_files = files.length;
+  report.summary.frustum_culled_false_budget = budget;
+  report.checks.frustum_culled_false_ratchet = {
+    name: "frustum_culled_false_ratchet",
+    status: exceeded ? "fail" : "pass",
+    budget,
+    total_sites: totalSites,
+    file_count: files.length,
+    exceeded,
+    over_by: Math.max(0, totalSites - budget),
+    files,
+  };
+  return report;
+}
+
 function createIsolatedOpsDir({
   includeHealth = true,
   includeAssets = true,
@@ -320,6 +400,9 @@ function createIsolatedOpsDir({
   includeI18nA11y = true,
   i18nA11yReport = cleanI18nA11yReport(),
   i18nA11yExitCode = undefined,
+  includePerfStatic = true,
+  perfStaticReport = cleanPerfStaticReport(),
+  perfStaticExitCode = undefined,
   healthSummary = {
     point_lights: 0,
     utf8_bom_files: 0,
@@ -441,6 +524,18 @@ function createIsolatedOpsDir({
       `import sys\nsys.stdout.write(${JSON.stringify(JSON.stringify(i18nA11yReport))} + "\\n")\nsys.exit(${exitCode})\n`
     );
   }
+  if (includePerfStatic) {
+    const exitCode =
+      perfStaticExitCode !== undefined
+        ? perfStaticExitCode
+        : perfStaticReport && perfStaticReport.status === "fail"
+          ? 1
+          : 0;
+    writeText(
+      path.join(opsDir, "r20-audit-perf-static.py"),
+      `import sys\nsys.stdout.write(${JSON.stringify(JSON.stringify(perfStaticReport))} + "\\n")\nsys.exit(${exitCode})\n`
+    );
+  }
 
   return { opsDir, preflightPath: preflightCopy };
 }
@@ -482,8 +577,9 @@ test("all checks PASS returns exit code 0 and writes UTF-8 no-BOM JSON report", 
   );
 
   const report = JSON.parse(rawBytes.toString("utf8"));
-  assert.equal(report.version, "5.0.0");
+  assert.equal(report.version, "6.0.0");
   assert.equal(report.strict_i18n_a11y, false);
+  assert.equal(report.strict_perf_static, false);
   assert.equal(report.overall_status, "PASS");
   assert.equal(report.exit_code, 0);
   assert.equal(report.checks.audit_health.status, "PASS");
@@ -493,6 +589,7 @@ test("all checks PASS returns exit code 0 and writes UTF-8 no-BOM JSON report", 
   assert.equal(report.checks.audit_economy_ui.status, "PASS");
   assert.equal(report.checks.audit_deadwires.status, "PASS");
   assert.equal(report.checks.audit_i18n_a11y.status, "PASS");
+  assert.equal(report.checks.audit_perf_static.status, "PASS");
   assert.equal(report.checks.git_and_build_info.status, "PASS");
   assert.equal(report.checks.git_and_build_info.summary.build_info_valid, true);
   assert.ok(typeof report.total_elapsed_ms === "number" && report.total_elapsed_ms >= 0);
@@ -509,6 +606,7 @@ test("missing sibling tools degrade to tool_missing (WARN) and skipped patch che
     includeEconomyUi: false,
     includeDeadwires: false,
     includeI18nA11y: false,
+    includePerfStatic: false,
   });
   t.after(() => {
     fs.rmSync(repoRoot, { recursive: true, force: true });
@@ -525,6 +623,7 @@ test("missing sibling tools degrade to tool_missing (WARN) and skipped patch che
   assert.equal(report.checks.audit_economy_ui.status, "tool_missing");
   assert.equal(report.checks.audit_deadwires.status, "tool_missing");
   assert.equal(report.checks.audit_i18n_a11y.status, "tool_missing");
+  assert.equal(report.checks.audit_perf_static.status, "tool_missing");
   assert.equal(report.checks.verify_patches.status, "skipped");
   assert.equal(report.checks.git_and_build_info.status, "PASS");
   assert.ok(
@@ -532,6 +631,9 @@ test("missing sibling tools degrade to tool_missing (WARN) and skipped patch che
   );
   assert.ok(
     report.warnings.some((w) => w.check === "audit_i18n_a11y" && w.code === "TOOL_MISSING")
+  );
+  assert.ok(
+    report.warnings.some((w) => w.check === "audit_perf_static" && w.code === "TOOL_MISSING")
   );
 });
 
@@ -1157,7 +1259,7 @@ test("6-in-1 real linkage: r20-audit-deadwires.py passes on a clean repo alongsi
   ]);
   assert.equal(res.status, 0, `Expected exit 0, stderr: ${res.stderr}`);
   const report = JSON.parse(res.stdout);
-  assert.equal(report.version, "5.0.0");
+  assert.equal(report.version, "6.0.0");
   assert.equal(report.overall_status, "PASS");
   assert.equal(report.strict_deadwires, false);
   assert.equal(report.checks.audit_health.status, "PASS");
@@ -1344,7 +1446,7 @@ test("7-in-1 real linkage: r20-audit-i18n-a11y.py passes on a clean repo alongsi
   ]);
   assert.equal(res.status, 0, `Expected exit 0, stderr: ${res.stderr}`);
   const report = JSON.parse(res.stdout);
-  assert.equal(report.version, "5.0.0");
+  assert.equal(report.version, "6.0.0");
   assert.equal(report.overall_status, "PASS");
   assert.equal(report.strict_i18n_a11y, false);
   assert.equal(report.checks.audit_i18n_a11y.status, "PASS");
@@ -1479,4 +1581,370 @@ test("strict schema: audit_i18n_a11y missing critical schema fields fails with T
   const schemaErrors = report.checks.audit_i18n_a11y.summary.schema_errors;
   assert.ok(schemaErrors.some((e) => e.includes("checks.i18n_en_cjk_leaks")));
   assert.ok(schemaErrors.some((e) => e.includes("summary.findings_by_check")));
+});
+
+function perfStaticHotspotFixtureFiles() {
+  return {
+    "方块长沙/src/app.mjs": `export function layout(root) {
+  root.textContent = 'x';
+  return root.getBoundingClientRect();
+}
+`,
+    "方块长沙/src/street-hud.mjs": `export function updateHud(hudEl, state) {
+  const lastSig = JSON.stringify(state);
+  if (lastSig === state.sig) return;
+  hudEl.innerHTML += '<span>x</span>';
+}
+`,
+  };
+}
+
+function useRealPerfStatic(opsDir) {
+  fs.copyFileSync(REAL_PERF_STATIC_SRC, path.join(opsDir, "r20-audit-perf-static.py"));
+}
+
+test("8-in-1 real linkage: r20-audit-perf-static.py passes on a clean repo alongside 7 siblings", (t) => {
+  const { repoRoot, distDir } = createFixtureGitRepo();
+  const { opsDir, preflightPath } = createIsolatedOpsDir();
+  useRealPerfStatic(opsDir);
+  const patchDir = fs.mkdtempSync(path.join(os.tmpdir(), "r20-preflight-patches-"));
+  t.after(() => {
+    fs.rmSync(repoRoot, { recursive: true, force: true });
+    fs.rmSync(opsDir, { recursive: true, force: true });
+    fs.rmSync(patchDir, { recursive: true, force: true });
+  });
+
+  const res = runPreflight(preflightPath, [
+    "--repo",
+    repoRoot,
+    "--patch-dir",
+    patchDir,
+    "--dist-dir",
+    distDir,
+  ]);
+  assert.equal(res.status, 0, `Expected exit 0, stderr: ${res.stderr}`);
+  const report = JSON.parse(res.stdout);
+  assert.equal(report.version, "6.0.0");
+  assert.equal(report.overall_status, "PASS");
+  assert.equal(report.strict_perf_static, false);
+  assert.equal(report.checks.audit_perf_static.status, "PASS");
+  const perf = report.checks.audit_perf_static.summary;
+  assert.equal(perf.tool_status, "pass");
+  assert.equal(perf.strict_perf_static, false);
+  assert.equal(perf.checks_total, 4);
+  assert.equal(perf.checks_passed, 4);
+  assert.equal(perf.checks_warned, 0);
+  assert.equal(perf.checks_failed, 0);
+  assert.equal(perf.frustum_culled_false_sites, 0);
+  assert.equal(perf.frustum_culled_false_budget, 50);
+  assert.equal(perf.hotspot_count, 0);
+  for (const id of [
+    "frustum_culled_false_ratchet",
+    "innerhtml_concat_churn",
+    "hud_json_stringify_dirty_check",
+    "dom_write_then_rect_reflow",
+  ]) {
+    assert.equal(perf.checks[id].status, "pass");
+  }
+  assert.equal(perf.checks.frustum_culled_false_ratchet.sites, 0);
+  assert.equal(perf.checks.frustum_culled_false_ratchet.budget, 50);
+  for (const id of [
+    "innerhtml_concat_churn",
+    "hud_json_stringify_dirty_check",
+    "dom_write_then_rect_reflow",
+  ]) {
+    assert.equal(perf.checks[id].findings_count, 0);
+  }
+  assert.deepEqual(Object.keys(report.checks), [
+    "audit_health",
+    "audit_assets",
+    "audit_tests",
+    "verify_patches",
+    "audit_economy_ui",
+    "audit_deadwires",
+    "audit_i18n_a11y",
+    "audit_perf_static",
+    "git_and_build_info",
+  ]);
+  for (const name of [
+    "audit_health",
+    "audit_assets",
+    "audit_tests",
+    "verify_patches",
+    "audit_economy_ui",
+    "audit_deadwires",
+    "audit_i18n_a11y",
+    "git_and_build_info",
+  ]) {
+    assert.equal(report.checks[name].status, "PASS");
+  }
+  assert.ok(report.applicability.execution_model.includes("9-way"));
+  assert.ok(
+    report.applicability.does_not_cover.some((line) => line.includes("--strict-perf-static"))
+  );
+  assert.ok(
+    report.invalidation_conditions.some((line) => line.includes("perf-contract v2 frustum ratchet (>50)"))
+  );
+});
+
+test("audit_perf_static missing script degrades to tool_missing (WARN, exit 0)", (t) => {
+  const { repoRoot } = createFixtureGitRepo();
+  const { opsDir, preflightPath } = createIsolatedOpsDir({ includePerfStatic: false });
+  t.after(() => {
+    fs.rmSync(repoRoot, { recursive: true, force: true });
+    fs.rmSync(opsDir, { recursive: true, force: true });
+  });
+
+  assert.equal(fs.existsSync(path.join(opsDir, "r20-audit-perf-static.py")), false);
+  const res = runPreflight(preflightPath, ["--repo", repoRoot]);
+  assert.equal(res.status, 0, `Expected exit 0 for WARN degradation, stderr: ${res.stderr}`);
+  const report = JSON.parse(res.stdout);
+  assert.equal(report.overall_status, "WARN");
+  assert.equal(report.exit_code, 0);
+  assert.equal(report.checks.audit_perf_static.status, "tool_missing");
+  assert.equal(report.checks.audit_i18n_a11y.status, "PASS");
+  assert.equal(report.hard_failures.length, 0);
+  assert.ok(
+    report.warnings.some((w) => w.check === "audit_perf_static" && w.code === "TOOL_MISSING")
+  );
+});
+
+test("frustum_culled_false_ratchet > 50 is always FAIL (exit 1) even without --strict-perf-static", (t) => {
+  const { repoRoot } = createFixtureGitRepo();
+  const over = createIsolatedOpsDir({
+    perfStaticReport: perfStaticRatchetReport(51),
+    perfStaticExitCode: 1,
+  });
+  const atBudget = createIsolatedOpsDir({
+    perfStaticReport: perfStaticRatchetReport(50),
+  });
+  t.after(() => {
+    fs.rmSync(repoRoot, { recursive: true, force: true });
+    fs.rmSync(over.opsDir, { recursive: true, force: true });
+    fs.rmSync(atBudget.opsDir, { recursive: true, force: true });
+  });
+
+  const res = runPreflight(over.preflightPath, ["--repo", repoRoot]);
+  assert.equal(res.status, 1, `Expected exit 1 for ratchet overflow, got ${res.status}`);
+  const report = JSON.parse(res.stdout);
+  assert.equal(report.overall_status, "FAIL");
+  assert.equal(report.exit_code, 1);
+  assert.equal(report.strict_perf_static, false);
+  assert.equal(report.checks.audit_perf_static.status, "FAIL");
+  assert.equal(report.checks.audit_perf_static.summary.frustum_culled_false_sites, 51);
+  assert.equal(report.checks.audit_perf_static.summary.frustum_culled_false_budget, 50);
+  assert.equal(report.checks.audit_perf_static.summary.checks.frustum_culled_false_ratchet.status, "fail");
+  const ratchetFailure = report.hard_failures.find(
+    (f) => f.check === "audit_perf_static" && f.code === "FRUSTUM_CULLED_FALSE_RATCHET"
+  );
+  assert.ok(ratchetFailure, "expected FRUSTUM_CULLED_FALSE_RATCHET hard failure");
+
+  const resBoundary = runPreflight(atBudget.preflightPath, ["--repo", repoRoot]);
+  assert.equal(
+    resBoundary.status,
+    0,
+    `Expected exit 0 at budget boundary (50 <= 50), stderr: ${resBoundary.stderr}`
+  );
+  const boundaryReport = JSON.parse(resBoundary.stdout);
+  assert.equal(boundaryReport.overall_status, "PASS");
+  assert.equal(boundaryReport.checks.audit_perf_static.status, "PASS");
+  assert.equal(boundaryReport.checks.audit_perf_static.summary.frustum_culled_false_sites, 50);
+});
+
+test("audit_perf_static hotspots are WARN by default and escalate to FAIL with --strict-perf-static", (t) => {
+  const { repoRoot } = createFixtureGitRepo({ extraFiles: perfStaticHotspotFixtureFiles() });
+  const { opsDir, preflightPath } = createIsolatedOpsDir();
+  useRealPerfStatic(opsDir);
+  t.after(() => {
+    fs.rmSync(repoRoot, { recursive: true, force: true });
+    fs.rmSync(opsDir, { recursive: true, force: true });
+  });
+
+  const resDefault = runPreflight(preflightPath, ["--repo", repoRoot]);
+  assert.equal(resDefault.status, 0, `Expected exit 0 for WARN, stderr: ${resDefault.stderr}`);
+  const defaultReport = JSON.parse(resDefault.stdout);
+  assert.equal(defaultReport.overall_status, "WARN");
+  assert.equal(defaultReport.exit_code, 0);
+  assert.equal(defaultReport.strict_perf_static, false);
+  assert.equal(defaultReport.checks.audit_perf_static.status, "WARN");
+  const defSummary = defaultReport.checks.audit_perf_static.summary;
+  assert.equal(defSummary.tool_status, "warn");
+  assert.equal(defSummary.strict_perf_static, false);
+  assert.equal(defSummary.checks_total, 4);
+  assert.equal(defSummary.checks_passed, 1);
+  assert.equal(defSummary.checks_warned, 3);
+  assert.equal(defSummary.checks_failed, 0);
+  assert.equal(defSummary.frustum_culled_false_sites, 0);
+  assert.equal(defSummary.hotspot_count, 3);
+  assert.equal(defSummary.checks.frustum_culled_false_ratchet.status, "pass");
+  for (const [id, code] of [
+    ["innerhtml_concat_churn", "INNERHTML_CONCAT_CHURN"],
+    ["hud_json_stringify_dirty_check", "HUD_JSON_STRINGIFY_DIRTY_CHECK"],
+    ["dom_write_then_rect_reflow", "DOM_WRITE_THEN_RECT_REFLOW"],
+  ]) {
+    assert.equal(defSummary.checks[id].status, "warn");
+    assert.ok(defSummary.checks[id].findings_count >= 1);
+    assert.ok(
+      defaultReport.warnings.some((w) => w.check === "audit_perf_static" && w.code === code)
+    );
+  }
+  assert.equal(defaultReport.hard_failures.length, 0);
+
+  const resStrict = runPreflight(preflightPath, ["--repo", repoRoot, "--strict-perf-static"]);
+  assert.equal(
+    resStrict.status,
+    1,
+    `Expected exit 1 under --strict-perf-static, got ${resStrict.status}: ${resStrict.stderr}`
+  );
+  const strictReport = JSON.parse(resStrict.stdout);
+  assert.equal(strictReport.overall_status, "FAIL");
+  assert.equal(strictReport.exit_code, 1);
+  assert.equal(strictReport.strict_perf_static, true);
+  assert.equal(strictReport.checks.audit_perf_static.status, "FAIL");
+  assert.equal(strictReport.checks.audit_perf_static.summary.strict_perf_static, true);
+  assert.equal(
+    strictReport.checks.audit_perf_static.summary.tool_status,
+    "warn",
+    "--strict must not be forwarded to r20-audit-perf-static.py; child stays non-strict (warn)"
+  );
+  const perCheckHardCodes = new Set(
+    strictReport.hard_failures
+      .filter((f) => f.check === "audit_perf_static")
+      .map((f) => f.code)
+  );
+  assert.ok(perCheckHardCodes.has("INNERHTML_CONCAT_CHURN"));
+  assert.ok(perCheckHardCodes.has("HUD_JSON_STRINGIFY_DIRTY_CHECK"));
+  assert.ok(perCheckHardCodes.has("DOM_WRITE_THEN_RECT_REFLOW"));
+  const perCheckWarnCodes = new Set(
+    strictReport.warnings
+      .filter((w) => w.check === "audit_perf_static")
+      .map((w) => w.code)
+  );
+  assert.equal(perCheckWarnCodes.has("INNERHTML_CONCAT_CHURN"), false);
+  assert.equal(perCheckWarnCodes.has("HUD_JSON_STRINGIFY_DIRTY_CHECK"), false);
+  assert.equal(perCheckWarnCodes.has("DOM_WRITE_THEN_RECT_REFLOW"), false);
+});
+
+test("strict schema: audit_perf_static rejects missing soft check and boolean total_sites with TOOL_SCHEMA_ERROR", (t) => {
+  const missingCheckReport = cleanPerfStaticReport();
+  delete missingCheckReport.checks.dom_write_then_rect_reflow;
+  const booleanSitesReport = cleanPerfStaticReport();
+  booleanSitesReport.checks.frustum_culled_false_ratchet.total_sites = true;
+
+  const { repoRoot } = createFixtureGitRepo();
+  const missing = createIsolatedOpsDir({ perfStaticReport: missingCheckReport });
+  const booleanSites = createIsolatedOpsDir({ perfStaticReport: booleanSitesReport });
+  t.after(() => {
+    fs.rmSync(repoRoot, { recursive: true, force: true });
+    fs.rmSync(missing.opsDir, { recursive: true, force: true });
+    fs.rmSync(booleanSites.opsDir, { recursive: true, force: true });
+  });
+
+  const resMissing = runPreflight(missing.preflightPath, ["--repo", repoRoot]);
+  assert.equal(resMissing.status, 1, `Expected exit 1 for missing check, got ${resMissing.status}`);
+  const missingReport = JSON.parse(resMissing.stdout);
+  assert.equal(missingReport.overall_status, "FAIL");
+  assert.equal(missingReport.exit_code, 1);
+  assert.equal(missingReport.checks.audit_perf_static.status, "FAIL");
+  assert.ok(
+    missingReport.hard_failures.some(
+      (f) => f.check === "audit_perf_static" && f.code === "TOOL_SCHEMA_ERROR"
+    ),
+    "expected TOOL_SCHEMA_ERROR for missing dom_write_then_rect_reflow"
+  );
+  assert.ok(
+    missingReport.checks.audit_perf_static.summary.schema_errors.some((e) =>
+      e.includes("checks.dom_write_then_rect_reflow")
+    )
+  );
+
+  const resBool = runPreflight(booleanSites.preflightPath, ["--repo", repoRoot]);
+  assert.equal(resBool.status, 1, `Expected exit 1 for boolean total_sites, got ${resBool.status}`);
+  const boolReport = JSON.parse(resBool.stdout);
+  assert.equal(boolReport.overall_status, "FAIL");
+  assert.equal(boolReport.exit_code, 1);
+  assert.equal(boolReport.checks.audit_perf_static.status, "FAIL");
+  assert.ok(
+    boolReport.hard_failures.some(
+      (f) => f.check === "audit_perf_static" && f.code === "TOOL_SCHEMA_ERROR"
+    ),
+    "expected TOOL_SCHEMA_ERROR for boolean total_sites"
+  );
+  assert.ok(
+    boolReport.checks.audit_perf_static.summary.schema_errors.some((e) =>
+      e.includes("checks.frustum_culled_false_ratchet.total_sites")
+    )
+  );
+});
+
+test("audit_perf_static timeout is bounded by --tool-timeout-s and yields TOOL_TIMEOUT", (t) => {
+  const { repoRoot } = createFixtureGitRepo();
+  const { opsDir, preflightPath } = createIsolatedOpsDir({ includePerfStatic: false });
+  writeText(
+    path.join(opsDir, "r20-audit-perf-static.py"),
+    "import sys, time\ntime.sleep(30)\nsys.stdout.write('{}\\n')\n"
+  );
+  t.after(() => {
+    fs.rmSync(repoRoot, { recursive: true, force: true });
+    fs.rmSync(opsDir, { recursive: true, force: true });
+  });
+
+  const startedAt = Date.now();
+  const res = runPreflight(preflightPath, ["--repo", repoRoot, "--tool-timeout-s", "2"]);
+  const wallMs = Date.now() - startedAt;
+  assert.equal(res.status, 1, `Expected exit 1 on TOOL_TIMEOUT, got ${res.status}: ${res.stderr}`);
+  assert.ok(wallMs < 15_000, `preflight must not hang on a stuck sub-tool (${wallMs}ms)`);
+  const report = JSON.parse(res.stdout);
+  assert.equal(report.overall_status, "FAIL");
+  assert.equal(report.exit_code, 1);
+  assert.equal(report.checks.audit_perf_static.status, "FAIL");
+  assert.ok(
+    report.hard_failures.some(
+      (f) => f.check === "audit_perf_static" && f.code === "TOOL_TIMEOUT"
+    ),
+    "expected TOOL_TIMEOUT for stuck r20-audit-perf-static.py"
+  );
+  assert.equal(report.checks.audit_health.status, "PASS");
+});
+
+test("audit_perf_static malformed JSON fails closed with TOOL_PARSE_ERROR; exit 2 input errors pass through", (t) => {
+  const { repoRoot } = createFixtureGitRepo();
+  const malformed = createIsolatedOpsDir({ includePerfStatic: false });
+  writeText(
+    path.join(malformed.opsDir, "r20-audit-perf-static.py"),
+    "import sys\nsys.stdout.write('{not valid json\\n')\n"
+  );
+  const inputError = createIsolatedOpsDir({ includePerfStatic: false });
+  writeText(
+    path.join(inputError.opsDir, "r20-audit-perf-static.py"),
+    "import sys, json\nsys.stderr.write(json.dumps({'error': 'repo path invalid'}) + '\\n')\nsys.exit(2)\n"
+  );
+  t.after(() => {
+    fs.rmSync(repoRoot, { recursive: true, force: true });
+    fs.rmSync(malformed.opsDir, { recursive: true, force: true });
+    fs.rmSync(inputError.opsDir, { recursive: true, force: true });
+  });
+
+  const resBad = runPreflight(malformed.preflightPath, ["--repo", repoRoot]);
+  assert.equal(resBad.status, 1, `Expected exit 1 for malformed JSON, got ${resBad.status}`);
+  const badReport = JSON.parse(resBad.stdout);
+  assert.equal(badReport.overall_status, "FAIL");
+  assert.equal(badReport.exit_code, 1);
+  assert.equal(badReport.checks.audit_perf_static.status, "FAIL");
+  assert.ok(
+    badReport.hard_failures.some(
+      (f) => f.check === "audit_perf_static" && f.code === "TOOL_PARSE_ERROR"
+    ),
+    "expected TOOL_PARSE_ERROR for malformed r20-audit-perf-static.py stdout"
+  );
+
+  const resInput = runPreflight(inputError.preflightPath, ["--repo", repoRoot]);
+  assert.equal(
+    resInput.status,
+    2,
+    `Expected exit 2 passthrough for child EXIT_INPUT, got ${resInput.status}`
+  );
+  const errPayload = JSON.parse(resInput.stderr.trim());
+  assert.equal(errPayload.exit_code, 2);
+  assert.ok(errPayload.error.includes("r20-audit-perf-static.py input error"));
 });

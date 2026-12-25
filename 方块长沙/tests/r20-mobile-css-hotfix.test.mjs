@@ -112,3 +112,26 @@ test('3. 移动端 390×844 下 #target-bearing 避让左上小地图 100米比�
   );
   assert.match(decl, /text-overflow\s*:\s*ellipsis/, '窄屏 #target-bearing 超长文本应单行截断，防止撑高后撞到 #route-card');
 });
+
+test('4. 移动端窄屏 #hud-currency-rate 可读字号不小于 11px 且避免折行挤压', () => {
+  const blocks = extractMediaBlocks(css, /@media\s*\(\s*max-width\s*:\s*520px\s*\)/);
+  assert.ok(blocks.length >= 1, '应存在 @media (max-width: 520px) 窄屏规则块');
+  const mobileBlock = blocks.at(-1).body;
+  const rule = mobileBlock.match(/#hud-balance\s+#hud-currency-rate\s*\{([^}]*)\}/s);
+  assert.ok(rule, '窄屏 #hud-currency-rate 应有独立规则块');
+  const fontSize = rule[1].match(/font-size\s*:\s*(\d+(?:\.\d+)?)px/);
+  assert.ok(fontSize, '#hud-currency-rate 必须声明 px 字号');
+  assert.ok(Number(fontSize[1]) >= 11, `窄屏 #hud-currency-rate 字号应 ≥ 11px，当前为 ${fontSize[1]}px`);
+});
+
+test('5. 发现条 compact 展开时折行承载详情，折叠态首行 items 仍保持单行省略', () => {
+  const expandedRule = css.match(/#street-discovery-bar\[data-layout="compact"\]:has\(\.street-discovery-detail:not\(\[hidden\]\)\)\s*\{([^}]*)\}/s);
+  assert.ok(expandedRule, '应存在 compact 详情展开态的 flex-wrap: wrap 规则');
+  assert.match(expandedRule[1], /flex-wrap\s*:\s*wrap/);
+
+  const itemsRule = css.match(/#street-discovery-bar\[data-layout="compact"\]\s+\.street-discovery-items\s*\{([^}]*)\}/s);
+  assert.ok(itemsRule, '应存在 compact .street-discovery-items 规则');
+  assert.match(itemsRule[1], /flex-wrap\s*:\s*nowrap/);
+  assert.match(itemsRule[1], /min-width\s*:\s*0/);
+  assert.match(itemsRule[1], /overflow\s*:\s*hidden/);
+});

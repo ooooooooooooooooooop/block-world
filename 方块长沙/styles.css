@@ -7409,6 +7409,9 @@ body.photo-mode #street-discovery-bar {
 #street-discovery-bar[data-layout="compact"] .street-discovery-detail {
   flex: 0 0 100%;
 }
+#street-discovery-bar[data-layout="compact"]:has(.street-discovery-detail:not([hidden])) {
+  flex-wrap: wrap;
+}
 
 @media (max-width: 520px) {
   .ride-hud > #street-discovery-bar.street-discovery-bar {
@@ -7432,7 +7435,7 @@ body.photo-mode #street-discovery-bar {
     margin-inline-start: 0;
     padding-inline-start: 0;
     border-inline-start: 0;
-    font-size: 9px;
+    font-size: 11px;
     line-height: 1.15;
     text-align: end;
     white-space: normal;

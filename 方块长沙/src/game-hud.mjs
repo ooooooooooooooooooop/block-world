@@ -235,6 +235,9 @@ export function syncFishingHud(doc, state) {
   const controls = streetPlayControls(state ?? {});
   const meter = updateFishingMeter(doc, state?.spot?.interactionKind === 'river-fishing' ? state.river : null);
   const hasVisible = Boolean(controls.buttons.length || controls.line || meter?.visible);
+  const barH = hasVisible
+    ? Math.max(0, Math.round(bar.getBoundingClientRect?.().height ?? bar.offsetHeight ?? 0))
+    : 0;
   bar.hidden = !hasVisible;
 
   const lineEl = doc.getElementById?.('street-life-line');
@@ -275,7 +278,6 @@ export function syncFishingHud(doc, state) {
   const rootStyle = doc.documentElement?.style;
   if (typeof rootStyle?.setProperty === 'function') {
     if (hasVisible) {
-      const barH = Math.max(0, Math.round(bar.getBoundingClientRect?.().height ?? bar.offsetHeight ?? 0));
       rootStyle.setProperty('--hud-action-clearance', `${Math.max(168, barH + 108)}px`);
     } else if (typeof rootStyle.removeProperty === 'function') {
       rootStyle.removeProperty('--hud-action-clearance');
@@ -4446,6 +4448,19 @@ export function createStreetDiscoveryHud({
     rate.className = 'street-discovery-detail-rate';
     rate.textContent = model.currencyRate;
     nodes.push(rate);
+    const openTarget = model.summary ?? model.offer ?? model.place ?? null;
+    if (openTarget?.kind && openTarget?.id) {
+      const openBtn = doc.createElement('button');
+      openBtn.type = 'button';
+      openBtn.className = 'street-discovery-detail-open';
+      if (openBtn.dataset) {
+        openBtn.dataset.streetDiscoveryOpen = 'true';
+        openBtn.dataset.streetDiscoveryKind = openTarget.kind;
+        openBtn.dataset.streetDiscoveryId = openTarget.id;
+      }
+      openBtn.textContent = localizedPack('查看详情', 'View details');
+      nodes.push(openBtn);
+    }
     replaceChildrenSafe(detailEl, nodes);
     detailEl.hidden = false;
   }
@@ -4544,6 +4559,14 @@ export function createStreetDiscoveryHud({
       dismiss();
       return;
     }
+    const openBtn = target?.closest?.('[data-street-discovery-open="true"]');
+    if (openBtn) {
+      event?.preventDefault?.();
+      const kind = openBtn.dataset?.streetDiscoveryKind ?? lastModel?.summary?.kind;
+      const id = openBtn.dataset?.streetDiscoveryId ?? lastModel?.summary?.id;
+      if (kind && id) openVerifiedDetail(kind, id);
+      return;
+    }
     const item = target?.closest?.('[data-street-discovery-kind]');
     if (!item) return;
     event?.preventDefault?.();
@@ -4556,6 +4579,7 @@ export function createStreetDiscoveryHud({
       item.setAttribute?.('aria-expanded', expanded ? 'true' : 'false');
       if (expanded && lastModel) syncDetailLines(lastModel);
       else if (detailEl) detailEl.hidden = true;
+      return;
     }
     openVerifiedDetail(kind, id);
   }
@@ -4930,27 +4954,30 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
       $('task-summary').textContent=trackedRow?message`正在关注：${goalTitle(trackedRow)} · 随时可以更换`:t('可选择目的地，也可以沿街随意走走。');
       const achieved=Object.values(data.discoveries).map(p=>{const n=narrativeById?.[p.id];return {stamp:n?.stamp||message`${p.name}足迹`,stampNote:n?.stampNote??''};});
       const stampWall=buildStampWallEntries(poiVisuals,Object.keys(data.discoveries)).filter(stamp=>!PHOTO_LOOKOUTS.some(goal=>goal.id===stamp.id));
+      const travelStampsEl=$('travel-stamps');
+      let stampsHtml='';
       if(stampWall.length){
-        $('travel-stamps').className='stamp-wall';
-        $('travel-stamps').innerHTML=html`<p class="stamp-wall-heading">街区印章</p>`+stampWall.map((stamp,index)=>{
+        travelStampsEl.className='stamp-wall';
+        stampsHtml=html`<p class="stamp-wall-heading">街区印章</p>`+stampWall.map((stamp,index)=>{
           const silhouette=!stamp.visited?resolvePoiSilhouette(poiVisuals,stamp.id):null;
           const imgSrc=silhouette?silhouette.path:stamp.path;
           const imgAttrs=silhouette?` class="is-silhouette" data-fallback-src="/${escape(stamp.path)}"`:'';
           return html`<article class="stamp-wall-entry ${stamp.visited?'visited':'unvisited'} tilt-${index%3}"><span class="stamp-paper"><img${imgAttrs} src="/${escape(imgSrc)}" alt="${escape(message`${stamp.name}印章`)}" loading="lazy" decoding="async" width="128" height="128"></span><strong>${stampNameMarkup(stamp.name)}</strong><small>${stamp.visited?t('已盖章'):t('待盖章')}</small></article>`;
         }).join('');
       }else{
-        $('travel-stamps').className='';
-        $('travel-stamps').innerHTML=achieved.map(g=>`<span class="travel-stamp"${g.stampNote?` title="${escape(t(g.stampNote))}"`:''}>${escape(t(g.stamp))}${g.stampNote?`<small class="stamp-note">${escape(t(g.stampNote))}</small>`:''}</span>`).join('')||html`<p class="empty-note">手账会记录去过的地方和拍下的照片。</p>`;
+        travelStampsEl.className='';
+        stampsHtml=achieved.map(g=>`<span class="travel-stamp"${g.stampNote?` title="${escape(t(g.stampNote))}"`:''}>${escape(t(g.stamp))}${g.stampNote?`<small class="stamp-note">${escape(t(g.stampNote))}</small>`:''}</span>`).join('')||html`<p class="empty-note">手账会记录去过的地方和拍下的照片。</p>`;
       }
-      $('travel-stamps').innerHTML+=html`<section class="photo-stamp-wall" aria-label="照片印章"><h4 class="stamp-wall-heading">照片印章</h4>${PHOTO_LOOKOUTS.map(goal=>{
+      stampsHtml+=html`<section class="photo-stamp-wall" aria-label="照片印章"><h4 class="stamp-wall-heading">照片印章</h4>${PHOTO_LOOKOUTS.map(goal=>{
         const stamped=data.photoStamps?.includes(goal.id),visual=resolvePoiStamp(poiVisuals,goal.id);
         const silhouette=!stamped&&visual?resolvePoiSilhouette(poiVisuals,goal.id):null;
         const imgSrc=silhouette?silhouette.path:visual?.path;
         const imgAttrs=silhouette?` class="is-silhouette" data-fallback-src="/${escape(visual.path)}"`:'';
         return `<article class="stamp-wall-entry ${stamped?'visited':'unvisited'}" data-photo-stamp-id="${escape(goal.id)}"><span class="stamp-paper">${visual?`<img${imgAttrs} src="/${escape(imgSrc)}" alt="" loading="lazy" decoding="async" width="128" height="128">`:`<span class="photo-stamp-seal">${stampNameMarkup(goal.stamp,{breakLines:true})}</span>`}</span><strong>${stampNameMarkup(goal.short)}</strong><small title="${escape(t(goal.detail))}">${stamped?t('已盖章'):t('待盖章')}</small></article>`;
       }).join('')}</section>`;
-      if(typeof $('travel-stamps').querySelectorAll==='function'){
-        for(const img of $('travel-stamps').querySelectorAll('img.is-silhouette[data-fallback-src]')){
+      travelStampsEl.innerHTML=stampsHtml;
+      if(typeof travelStampsEl.querySelectorAll==='function'){
+        for(const img of travelStampsEl.querySelectorAll('img.is-silhouette[data-fallback-src]')){
           img.addEventListener('error',()=>{
             const fallback=img.dataset.fallbackSrc;
             img.classList.remove('is-silhouette');
@@ -5078,9 +5105,15 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
     const nextTurnPoint=nextTurn?xy(nextTurn.x,nextTurn.z):null;
     const nextTurnOnMap=Boolean(nextTurnPoint&&nextTurnPoint[0]>=10&&nextTurnPoint[1]>=10&&nextTurnPoint[0]<=size-10&&nextTurnPoint[1]<=size-10&&Math.hypot(nextTurnPoint[0]-playerX,nextTurnPoint[1]-playerY)>14);
     const mergedMini=undergroundActive?null:getSurfaceMiniPois();
-    const frameKey=JSON.stringify([baseKey,viewCx,viewCz,state.x,state.z,state.yaw,trail?.revision,goalPoint,
-      Object.keys(data.discoveries),marker,deliveryMarker,deliveryCheckpoint,nextTurnOnMap?nextTurnPoint:null,
-      undergroundActive?[underground.level,underground.spaceId,undergroundBadge,underground.passages.length,underground.exits?.length??0]:streetMiniVersion]);
+    const goalSig=goalPoint?`${goalPoint[0]},${goalPoint[1]}`:'';
+    const markerSig=marker?`${marker.x},${marker.y},${marker.angle??''},${marker.label??''}`:'';
+    const deliveryMarkerSig=deliveryMarker?`${deliveryMarker.x},${deliveryMarker.y},${deliveryMarker.angle},${deliveryMarker.offMap?1:0}`:'';
+    const deliveryCheckpointSig=deliveryCheckpoint?`${deliveryCheckpoint.x},${deliveryCheckpoint.y},${deliveryCheckpoint.angle},${deliveryCheckpoint.offMap?1:0}`:'';
+    const nextTurnSig=nextTurnOnMap?`${nextTurnPoint[0]},${nextTurnPoint[1]}`:'';
+    const layerSig=undergroundActive
+      ?`u:${underground.level??''}\x1f${underground.spaceId??''}\x1f${undergroundBadge}\x1f${underground.passages.length}\x1f${underground.exits?.length??0}`
+      :`s:${streetMiniVersion}`;
+    const frameKey=`${baseKey}\x1d${viewCx}\x1d${viewCz}\x1d${state.x}\x1d${state.z}\x1d${state.yaw}\x1d${trail?.revision??''}\x1d${goalSig}\x1d${keysSig(data.discoveries)}\x1d${markerSig}\x1d${deliveryMarkerSig}\x1d${deliveryCheckpointSig}\x1d${nextTurnSig}\x1d${layerSig}`;
     if(frameKey===miniFrameKey && miniSegmentsKey[0]===routePoints)return;
     miniFrameKey=frameKey;
     if(!miniBase||miniBaseKey!==baseKey){

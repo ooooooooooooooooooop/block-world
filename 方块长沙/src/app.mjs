@@ -395,7 +395,7 @@ let backgroundSystemsPromise=null,hudReadyPromise=null,resolveHudReady=null,unsu
 let characterCreator,playerAppearance,resumingJourney=false;
 let savedCharacter=false, newCharacterConfirmed=false;
 let restingBenchId=null,panelRevision=0,districtBoundaries=[],announcedDiscoveries=new Set();
-let streetButtonsKey='',lastStreetHud=-Infinity;
+let streetButtonsKey='',lastStreetHud=-Infinity,lastVenuePortalKey='';
 let economyUi,economyReady,economyDisposed=false;
 let scooterSession,deliveryFeedback,locatedDeliveryRouteId=null;
 const DELIVERY_COMPLETED_BANNER_TTL_MS=4000;
@@ -5399,6 +5399,7 @@ function renderPoiList(){
 }
 function selectPoi(p){
  const changed=selectedPoi?.id!==p.id;
+ const cityMapRect=changed?($('city-map')?.getBoundingClientRect?.()??null):null;
  if(changed){
   quickTravelRequest?.abort();quickTravelRequest=null;
   syncMapRouteBanner('');
@@ -5578,7 +5579,7 @@ function selectPoi(p){
     list.append(row);
    }else list.append(button);
   }
-  if(changed){const points=tour.legs.flatMap(l=>l.points),xs=points.map(p=>p[0]),zs=points.map(p=>p[2]),r=$('city-map').getBoundingClientRect();mapView.cx=(Math.min(...xs)+Math.max(...xs))/2;mapView.cz=(Math.min(...zs)+Math.max(...zs))/2;mapView.scale=Math.min(r.width/(Math.max(...xs)-Math.min(...xs)+180),r.height/(Math.max(...zs)-Math.min(...zs)+180))*.85;}
+  if(changed&&cityMapRect){const points=tour.legs.flatMap(l=>l.points),xs=points.map(p=>p[0]),zs=points.map(p=>p[2]),r=cityMapRect;mapView.cx=(Math.min(...xs)+Math.max(...xs))/2;mapView.cz=(Math.min(...zs)+Math.max(...zs))/2;mapView.scale=Math.min(r.width/(Math.max(...xs)-Math.min(...xs)+180),r.height/(Math.max(...zs)-Math.min(...zs)+180))*.85;}
  }
  for(const child of components){const button=document.createElement('button');button.className='poi-row';button.textContent=`${t(child.name)} · ${districtLabel(child)} ${hasMapPosition(child)?'↗':t('· 仅资料')}`;button.onclick=()=>selectPoi(child);d.querySelector('.poi-components').append(button);}
  drawMap();
@@ -7481,7 +7482,10 @@ function syncStreetPlay(){
   const state=explorationVisible()?world.getStreetPlayState?.():null;
   if(state){
     const rawVenue=world.getVenueInteraction?.();
+    lastVenuePortalKey=rawVenue?`${rawVenue.inside?'in':'out'}:${rawVenue.venue?.portalId??rawVenue.venue?.id??''}`:'';
     state.venue=rawVenue?.inside?{...rawVenue,allowIndependentExit:true}:rawVenue;
+  }else{
+    lastVenuePortalKey='';
   }
   updateFishingMeter(document,state?.spot?.interactionKind==='river-fishing'?state.river:null);
   if(!state){lastUnifiedInteractionFrame=null;bar.hidden=true;return;}
@@ -9142,11 +9146,15 @@ function tick(rafTimestamp){
       syncTransitPisTicker(now);
       if(!session.photography)syncClockControls();
     }
-    // Arrival can switch the E target inside one HUD interval. Publish it
-    // in the same frame as the world stops, before accepting another input.
+    // Arrival or venue portal transitions can switch the E target inside one HUD
+    // interval. Publish it in the same frame before accepting another input.
     const walkStopped=auto&&!world.getTravelState().autoWalk;
     if(walkStopped){auto=false;syncRouteLocale();}
-    if(walkStopped||now-lastStreetHud>=(activities?.getSnapshot().mode==='fishing'?33:100)){
+    const rawVenue=session.started?world.getVenueInteraction?.():null;
+    const venuePortalKey=rawVenue?`${rawVenue.inside?'in':'out'}:${rawVenue.venue?.portalId??rawVenue.venue?.id??''}`:'';
+    const venueChanged=venuePortalKey!==lastVenuePortalKey;
+    if(venueChanged)lastVenuePortalKey=venuePortalKey;
+    if(walkStopped||venueChanged||now-lastStreetHud>=(activities?.getSnapshot().mode==='fishing'?33:100)){
       lastStreetHud=now;syncStreetPlay();
       friendsPanel?.updateCarpoolControls();
       if($('smartphone-shell')?.open){
@@ -9883,7 +9891,7 @@ async function boot(){try{
  syncEntryButton();
  let debug=new URLSearchParams(location.search).get('debug')==='1';
  try{debug ||= ['1','true'].includes(localStorage.getItem('debug'));}catch{}
- if(debug)window.__game={world,get audio(){return audio;},get bootSnapshot(){return bootOrchestrator?.getSnapshot?.()??null;},get hudPresenterSnapshot(){return hudPresenter?.getSnapshot?.()??null;},getJourney(){return journey??null;},getActiveInteraction(){const state=world?.getStreetPlayState?.();if(!state)return null;const rawVenue=world?.getVenueInteraction?.();state.venue=rawVenue?.inside?{...rawVenue,allowIndependentExit:true}:rawVenue;const {buttons}=streetControls(state);const first=pickPrimaryStreetAction(buttons);if(!first)return null;return {action:String(first.action||''),targetId:String(first.targetId||first.value||first.action||''),label:String(first.label||''),source:'street-controls'};},getActiveRental(){const s=world?.getState?.()||{};const mode=s.mobility?.mode||'walk';const ride=phoneEconomy?.sharedRide||null;const nv=world?.getNearestVehicle?.()||null;return {active:Boolean(ride)||mode!=='walk',mounted:mode!=='walk',frameId:s.mobility?.frameId||nv?.id||'',rentalId:ride?.rideId||'',vehicleType:ride?.kind||(mode!=='walk'?mode:''),mobilityMode:mode,balance:Number(phoneEconomy?.balance??0)};},manifest,pois,get frameMetrics(){return frameMetrics.snapshot();},setTestTime,resetRealtimeClock,get narratives(){return poiNarratives;},get narrativesEn(){return poiNarrativesEn;},get dialogues(){return npcDialogues;},get dialoguesV2(){return npcDialoguesV2;},audioGuides,get audioGuidesV2(){return audioGuidesV2;},get audioGuidesEn(){return audioGuidesEn;},get poiVisuals(){return poiVisuals;},get pack6Art(){return pack6Art;},get walkStories(){return walkStories;},get walkStoriesEn(){return walkStoriesEn;},get poiChronicles(){return poiChronicles;},setManualSimulation(enabled){manualSimulation=Boolean(enabled);world.setClockSuspended(manualSimulation);},get graph(){return graph;},ensureGraph,planRoute,start,get route(){return route;},get pendingRoute(){return pendingRoute?{poiId:pendingRoute.poi.id,name:pendingRoute.poi.name,roadStart:{...pendingRoute.roadStart}}:null;},takePhoto,get photo(){return previewBlob;},get report(){return report;}};
+ if(debug)window.__game={world,get audio(){return audio;},get bootSnapshot(){return bootOrchestrator?.getSnapshot?.()??null;},get hudPresenterSnapshot(){return hudPresenter?.getSnapshot?.()??null;},getJourney(){return journey??null;},getActiveInteraction(){const state=world?.getStreetPlayState?.();if(!state)return null;const rawVenue=world?.getVenueInteraction?.();state.venue=rawVenue?.inside?{...rawVenue,allowIndependentExit:true}:rawVenue;state.interactionFrame=interactionFrame(state);const {buttons}=streetControls(state);const first=pickPrimaryStreetAction(buttons);if(!first)return null;return {action:String(first.action||''),targetId:String(first.targetId||first.value||first.action||''),label:String(first.label||''),source:'street-controls'};},getActiveRental(){const s=world?.getState?.()||{};const mode=s.mobility?.mode||'walk';const ride=phoneEconomy?.sharedRide||null;const nv=world?.getNearestVehicle?.()||null;return {active:Boolean(ride)||mode!=='walk',mounted:mode!=='walk',frameId:s.mobility?.frameId||nv?.id||'',rentalId:ride?.rideId||'',vehicleType:ride?.kind||(mode!=='walk'?mode:''),mobilityMode:mode,balance:Number(phoneEconomy?.balance??0)};},manifest,pois,get frameMetrics(){return frameMetrics.snapshot();},setTestTime,resetRealtimeClock,get narratives(){return poiNarratives;},get narrativesEn(){return poiNarrativesEn;},get dialogues(){return npcDialogues;},get dialoguesV2(){return npcDialoguesV2;},audioGuides,get audioGuidesV2(){return audioGuidesV2;},get audioGuidesEn(){return audioGuidesEn;},get poiVisuals(){return poiVisuals;},get pack6Art(){return pack6Art;},get walkStories(){return walkStories;},get walkStoriesEn(){return walkStoriesEn;},get poiChronicles(){return poiChronicles;},setManualSimulation(enabled){manualSimulation=Boolean(enabled);world.setClockSuspended(manualSimulation);},get graph(){return graph;},ensureGraph,planRoute,start,get route(){return route;},get pendingRoute(){return pendingRoute?{poiId:pendingRoute.poi.id,name:pendingRoute.poi.name,roadStart:{...pendingRoute.roadStart}}:null;},takePhoto,get photo(){return previewBlob;},get report(){return report;}};
  const runAfterWelcomeReady=(fn)=>{
   const welcomeEl=$('welcome');
   if(!welcomeEl||welcomeEl.hidden||welcomeEl.dataset.sceneReady==='true'||session.started){fn();return;}

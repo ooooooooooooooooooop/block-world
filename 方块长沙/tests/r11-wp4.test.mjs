@@ -99,6 +99,14 @@ test('WP4.2 繁简统一：繁体保留搜索别名，仅显示简体，不删�
   assert.equal(toSimplifiedZh('孫中山雕像'), '孙中山雕像');
   assert.equal(toSimplifiedZh('長沙廣場車站'), '长沙广场车站');
   assert.equal(toSimplifiedZh('五一广场'), '五一广场');
+  assert.equal(toSimplifiedZh('博物館'), '博物馆');
+
+  // TRADITIONAL_TO_SIMPLIFIED_MAP 不得存在重复键（防 esbuild duplicate-object-key 警告）
+  const commercialSrc = readFileSync(new URL('../src/changsha-commercial-districts.mjs', import.meta.url), 'utf8');
+  const mapBlock = commercialSrc.match(/const TRADITIONAL_TO_SIMPLIFIED_MAP\s*=\s*Object\.freeze\(\{([\s\S]*?)\}\);/);
+  assert.ok(mapBlock, '应能提取 TRADITIONAL_TO_SIMPLIFIED_MAP 字面量');
+  const mapKeys = [...mapBlock[1].matchAll(/([一-鿿]+)\s*:/g)].map(m => m[1]);
+  assert.equal(new Set(mapKeys).size, mapKeys.length, '繁简映射表不应包含重复对象键');
 
   const wuyi = CHANGSHA_COMMERCIAL_DISTRICTS.find(d => d.id === 'wuyi-huangxing');
   assert.ok(wuyi, 'wuyi-huangxing district exists');
