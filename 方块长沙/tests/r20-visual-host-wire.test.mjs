@@ -101,8 +101,8 @@ test('V1-V4 host wiring in createStreetLife mounts tea, tofu, noodles and docks 
   assert.ok(hasFinishTuple(finishAttr, resolveFinish('metal')), 'V1/V2/V3 metal roughness 0.36 present');
   assert.ok(hasFinishTuple(finishAttr, resolveFinish('paint')), 'V1 paint roughness 0.55 present');
   assert.ok(hasFinishTuple(finishAttr, resolveFinish('wood')), 'V2 wood roughness 0.85 present');
-  assert.ok(hasFinishTuple(finishAttr, resolveFinish('strip')), 'V1 eaves warm strip 0.15x present');
-  assert.ok(hasFinishTuple(finishAttr, resolveFinish('stove')), 'V2 stove inner rim 0.08x present');
+  assert.ok(hasFinishTuple(finishAttr, resolveFinish('strip')), 'V1 eaves warm strip 0.42x present');
+  assert.ok(hasFinishTuple(finishAttr, resolveFinish('stove')), 'V2 stove inner rim 0.24x present');
   assert.ok(hasFinishTuple(finishAttr, resolveFinish(undefined, true)), 'legacy glow 1.0x preserved');
 
   // Steam anchors preserved for tofu & noodles

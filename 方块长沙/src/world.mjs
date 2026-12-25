@@ -10184,6 +10184,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       pendingCameraPortalTransition=false;
       const rigState=cameraRig.update({x,y:anchor.y,z,yaw,
         pitch,photo:photoMode,dt,occluders,passageEyeY,portraitAdaptive:!photoMode&&!passage,
+        cinematicShoulder:(!photoMode&&!passage&&!cruise&&!riding()&&!(camera.aspect>0&&camera.aspect<0.75))?0.26:0,
         zoneKey,portalTransition,
         ...(cameraLiving?{livingFeel:cameraLiving.params,baseFov}:{}),
         groundAt:(cameraX,cameraZ)=>sampleAt(cameraX+renderOriginX,cameraZ+renderOriginZ),

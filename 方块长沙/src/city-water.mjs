@@ -238,6 +238,7 @@ uniform vec3 uHaloColor;
 uniform float uHaloStrength;
 uniform float uSunsetBand;
 uniform float uNight;
+uniform float uCityRainNight;
 uniform vec3 uWaterShallow;
 uniform vec3 uWaterDeep;
 uniform float uGlintStrength;
@@ -389,7 +390,7 @@ function buildWaterFragmentBody(config) {
     float wFresnel = min(0.02 + 0.98 * pow(1.0 - clamp(wNdv, 0.0, 1.0), 5.0), 0.78);
     vec3 wReflDir = reflect(-wV, wN);
     wReflDir.y = max(wReflDir.y, 0.01);
-    vec3 wSkyRefl = sampleCitySky(wReflDir, uSunDir, uSkyTop, uHorizon, uSkyBottom, uHaloColor, uHaloStrength * 0.42, uSunsetBand);
+    vec3 wSkyRefl = sampleCitySky(wReflDir, uSunDir, uSkyTop, uHorizon, uSkyBottom, uHaloColor, uHaloStrength * 0.42, uSunsetBand, uCityRainNight);
     float planarWeight = 0.0;
     if (uPlanarEnabled > 0.0 && abs(vWaterPosition.y-uPlanarHeight) < 0.12) {
       vec4 projected = uPlanarMatrix * vec4(vWaterPosition,1.0);
@@ -507,8 +508,36 @@ vec2 cityRainSlope(vec2 grid) {
 }
 `;
 
-export function createCityWater({ material, quality = 'medium', rippleParent = null, dayWaterSaturationScale = 1.0 } = {}) {
+function clampRainNight(value) {
+  const numeric = Number(value);
+  return Number.isFinite(numeric) ? THREE.MathUtils.clamp(numeric, 0, 1) : 0;
+}
+
+function resolveExplicitRainNight(sample, explicitRainNight) {
+  if (explicitRainNight !== undefined) {
+    return { hasExplicit: true, value: clampRainNight(explicitRainNight) };
+  }
+  if (sample && typeof sample === 'object') {
+    if (Object.hasOwn(sample, 'rainNight') && sample.rainNight !== undefined) {
+      return { hasExplicit: true, value: clampRainNight(sample.rainNight) };
+    }
+    if (Object.hasOwn(sample, 'rainNightWeight') && sample.rainNightWeight !== undefined) {
+      return { hasExplicit: true, value: clampRainNight(sample.rainNightWeight) };
+    }
+  }
+  return { hasExplicit: false, value: 0 };
+}
+
+export function createCityWater({ material, quality = 'medium', rippleParent = null, dayWaterSaturationScale = 1.0, atmosphereUniforms = null } = {}) {
   if (!material) throw new TypeError('createCityWater requires a material');
+  const sharedRainNightUniform = atmosphereUniforms?.uCityRainNight
+    && typeof atmosphereUniforms.uCityRainNight === 'object'
+    && 'value' in atmosphereUniforms.uCityRainNight
+    ? atmosphereUniforms.uCityRainNight
+    : null;
+  if (sharedRainNightUniform && !Number.isFinite(Number(sharedRainNightUniform.value))) {
+    sharedRainNightUniform.value = 0;
+  }
   const daySatScale = Number.isFinite(dayWaterSaturationScale) ? THREE.MathUtils.clamp(dayWaterSaturationScale, 0.25, 1.5) : 1.0;
   const satHsl = { h: 0, s: 0, l: 0 };
   function applyDayWaterSaturation(color, nightWeight = 0) {
@@ -540,6 +569,7 @@ export function createCityWater({ material, quality = 'medium', rippleParent = n
     uHaloStrength: { value: 0 },
     uSunsetBand: { value: 0 },
     uNight: { value: 0 },
+    uCityRainNight: sharedRainNightUniform ?? { value: 0 },
     uWaterShallow: { value: new THREE.Color() },
     uWaterDeep: { value: new THREE.Color() },
     uGlintStrength: { value: 0 },
@@ -782,7 +812,7 @@ export function createCityWater({ material, quality = 'medium', rippleParent = n
     };
   }
 
-  function setTime(value, nextWeather = 'clear') {
+  function setTime(value, nextWeather = 'clear', rainNightWeight) {
     if (!Object.hasOwn(CITY_LIGHTING, value) || !Object.hasOwn(WATER_PALETTE, value)) return;
     const before = rainLayers();
     continuous = false;
@@ -801,6 +831,11 @@ export function createCityWater({ material, quality = 'medium', rippleParent = n
     uniforms.uHaloStrength.value = light.haloStrength;
     uniforms.uSunsetBand.value = light.sunsetBand;
     uniforms.uNight.value = light.nightWeight;
+    if (rainNightWeight !== undefined) {
+      uniforms.uCityRainNight.value = clampRainNight(rainNightWeight);
+    } else if (!sharedRainNightUniform) {
+      uniforms.uCityRainNight.value = weather === 'rain' ? clampRainNight(light.nightWeight) : 0;
+    }
 
     uniforms.uWaterShallow.value.setHex(water.shallow);
     uniforms.uWaterDeep.value.setHex(water.deep);
@@ -811,7 +846,7 @@ export function createCityWater({ material, quality = 'medium', rippleParent = n
     uniforms.uBankStrength.value = water.bankStrength;
   }
 
-  function setLightingSample(sample) {
+  function setLightingSample(sample, rainNightWeight) {
     const before = rainLayers();
     continuous = true;
     mode = sample.time;
@@ -826,6 +861,12 @@ export function createCityWater({ material, quality = 'medium', rippleParent = n
     uniforms.uHaloStrength.value = light.haloStrength;
     uniforms.uSunsetBand.value = light.sunsetBand;
     uniforms.uNight.value = light.nightWeight;
+    const explicitRainNight = resolveExplicitRainNight(sample, rainNightWeight);
+    if (explicitRainNight.hasExplicit) {
+      uniforms.uCityRainNight.value = explicitRainNight.value;
+    } else if (!sharedRainNightUniform) {
+      uniforms.uCityRainNight.value = weather === 'rain' ? clampRainNight(light.nightWeight) : 0;
+    }
 
     const {a,b,weight} = sample.pmrem;
     // PMREM intentionally folds morning into day. The river has its own

@@ -26,11 +26,19 @@ import {
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-function makeHarness({ entriesMap = new Map(), weather = 'clear', shelterKind = 'outdoor', streetPresence = true } = {}) {
+function makeHarness({
+  entriesMap = new Map(),
+  weather = 'clear',
+  shelterKind = 'outdoor',
+  streetPresence = true,
+  walkStep: walkStepOverride = null,
+  sweepActors: sweepActorsOverride = null,
+  advanceCitizenActivity: advanceCitizenActivityOverride = null,
+} = {}) {
   const bodies = [];
   const bodySlots = [];
   const npcs = [];
-  const player = { x: 100, y: 0, z: 100, groundY: 0, yaw: 0 };
+  const player = { x: 20, y: 0, z: 20, groundY: 0, yaw: 0 };
   const mobility = { heading: 0, parked: null };
   const npcWidthTasks = new Set();
   const npcState = {
@@ -52,7 +60,7 @@ function makeHarness({ entriesMap = new Map(), weather = 'clear', shelterKind = 
   };
 
   const camera = {
-    position: { x: 100, y: 1.6, z: 100 },
+    position: { x: 20, y: 1.6, z: 20 },
     getWorldDirection(out) {
       out.x = 0;
       out.y = 0;
@@ -149,15 +157,15 @@ function makeHarness({ entriesMap = new Map(), weather = 'clear', shelterKind = 
       const diff = Math.atan2(Math.sin(target - current), Math.cos(target - current));
       return current + diff * (1 - Math.exp(-rate * dt));
     },
-    advanceCitizenActivity,
+    advanceCitizenActivity: advanceCitizenActivityOverride ?? advanceCitizenActivity,
     corridorFor: () => null,
     companionPace,
     citizenSpeed,
     clamp: (v, lo, hi) => Math.max(lo, Math.min(hi, v)),
     enqueueNpcWidth: false,
     pedestrianLane: ({ preferredLane }) => preferredLane,
-    walkStep: (_old, next) => ({ y: 0, blocked: false, support: { id: 'ground' }, x: next.x, z: next.z }),
-    sweepActors: () => false,
+    walkStep: walkStepOverride ?? ((_old, next) => ({ y: 0, blocked: false, support: { id: 'ground' }, x: next.x, z: next.z })),
+    sweepActors: sweepActorsOverride ?? (() => false),
     acceptedActorSupport: () => true,
     bodyHeading: (dx, dz) => Math.atan2(-dx, -dz),
     scenicHeading,
@@ -492,4 +500,108 @@ test('边界合规守卫：新增模块与 world-npc 严禁新增 PointLight', a
   ]);
   assert.equal(/PointLight/.test(venueSrc), false, 'src/npc-venue-activities.mjs 不得创建 PointLight');
   assert.equal(/PointLight/.test(worldNpcSrc), false, 'src/world-npc.mjs 不得创建 PointLight');
+});
+
+test('窄巷防乒乓①：连续阻塞 2.1s 时进入 waiting/look 停留态，方向未立即高频反转且个体停留时长具确定性差异', () => {
+  const emptyEntry = { key: '0_0', water: [], furniture: [], buildings: [], streetLifeStools: [], walkConnections: [] };
+  const entriesMap = new Map([['0_0', emptyEntry]]);
+  const { worldNpc, makeNpc } = makeHarness({
+    entriesMap,
+    sweepActors: () => true,
+    advanceCitizenActivity: () => {},
+  });
+  const npcA = makeNpc('0_0:alley:taiping-a', { x: 0, y: 0, z: 0, pathWidth: 2.2 });
+  const npcB = makeNpc('0_0:alley:taiping-b', { x: 1, y: 0, z: 0, pathWidth: 2.2 });
+
+  for (let step = 1; step <= 21; step++) {
+    worldNpc.updateNpcs(0.1, false, step, true);
+  }
+
+  assert.equal(npcA.direction, 1, '连续阻塞 2.1s 时不得直接原地反转方向');
+  assert.equal(npcA.locomotion, 'waiting', '连续阻塞 2.1s 时应处于 waiting 状态');
+  assert.equal(npcA.blockedWaitState, 'waiting', '达 2s 阻塞阈值后应进入 waiting/look 停留窗口');
+  assert.ok(npcA.blockedWaitRemaining > 1.3 && npcA.blockedWaitRemaining <= 3.0, `停留剩余时间应在 1.5s-3.0s 窗口内，实际=${npcA.blockedWaitRemaining}`);
+  assert.equal(npcB.direction, 1);
+  assert.notEqual(
+    Number(npcA.blockedWaitRemaining.toFixed(4)),
+    Number(npcB.blockedWaitRemaining.toFixed(4)),
+    '不同 NPC 的停留窗口应按哈希确定性微扰，防止整齐划一',
+  );
+});
+
+test('窄巷防乒乓②：持续阻塞满停留窗口后仅转向一次，且紧接再次阻塞 1.0s 与冷却期内不得二次掉头', () => {
+  const emptyEntry = { key: '0_0', water: [], furniture: [], buildings: [], streetLifeStools: [], walkConnections: [] };
+  const entriesMap = new Map([['0_0', emptyEntry]]);
+  const { worldNpc, makeNpc } = makeHarness({
+    entriesMap,
+    sweepActors: () => true,
+    advanceCitizenActivity: () => {},
+  });
+  const npc = makeNpc('0_0:alley:pozi-headon', { x: 0, y: 0, z: 0, pathWidth: 2.2 });
+
+  let turnStep = -1;
+  let turnCount = 0;
+  let lastDir = npc.direction;
+  for (let step = 1; step <= 60; step++) {
+    worldNpc.updateNpcs(0.1, false, step, true);
+    if (npc.direction !== lastDir) {
+      turnCount += 1;
+      turnStep = step;
+      lastDir = npc.direction;
+      break;
+    }
+  }
+
+  assert.equal(turnCount, 1, '持续阻塞超过停留窗口后应执行一次转向');
+  assert.ok(turnStep >= 35 && turnStep <= 52, `首次转向应发生在 2s+(1.5s~3.0s) 之间，实际 step=${turnStep}`);
+  assert.equal(npc.direction, -1);
+  assert.equal(npc.blockedMoveTime, 0, '转向后 blockedMoveTime 应归零');
+  assert.ok(npc.turnCooldown > 2.5 && npc.turnCooldown <= 3.0, `转向后应启用 3.0s 掉头冷却，实际=${npc.turnCooldown}`);
+
+  // 紧接再次持续阻塞 1.0s，绝不得二次掉头
+  for (let s = 1; s <= 10; s++) {
+    worldNpc.updateNpcs(0.1, false, turnStep + s, true);
+    assert.equal(npc.direction, -1, `转向后再次阻塞 ${(s * 0.1).toFixed(1)}s 内不得二次掉头`);
+  }
+
+  // 即使在冷却期内人为将阻塞与停留推至期满，turnCooldown 未归零前仍不得二次掉头
+  npc.blockedMoveTime = 2.0;
+  npc.blockedWaitState = 'waiting';
+  npc.blockedWaitRemaining = 0.05;
+  worldNpc.updateNpcs(0.1, false, turnStep + 11, true);
+  assert.equal(npc.direction, -1, 'turnCooldown 冷却期内即使停留期满也不得二次掉头');
+  assert.equal(npc.locomotion, 'waiting');
+});
+
+test('窄巷防乒乓③：阻塞进入 waiting 后障碍解除，blockedMoveTime 归零并立即恢复正常 walk', () => {
+  const emptyEntry = { key: '0_0', water: [], furniture: [], buildings: [], streetLifeStools: [], walkConnections: [] };
+  const entriesMap = new Map([['0_0', emptyEntry]]);
+  let blocked = true;
+  const { worldNpc, makeNpc } = makeHarness({
+    entriesMap,
+    walkStep: (_old, next) => ({ y: 0, blocked, support: { id: 'ground' }, x: next.x, z: next.z }),
+    advanceCitizenActivity: () => {},
+  });
+  const npc = makeNpc('0_0:alley:clear-resume', { x: 0, y: 0, z: 0, pathWidth: 2.2 });
+
+  for (let step = 1; step <= 22; step++) {
+    worldNpc.updateNpcs(0.1, false, step, true);
+  }
+  assert.equal(npc.direction, 1);
+  assert.equal(npc.locomotion, 'waiting');
+  assert.equal(npc.blockedWaitState, 'waiting');
+  assert.ok(npc.blockedMoveTime >= 2.0);
+  const blockedDist = npc.pathDistance;
+  const blockedX = npc.root.position.x;
+
+  // 障碍解除
+  blocked = false;
+  worldNpc.updateNpcs(0.1, false, 23, true);
+
+  assert.equal(npc.blockedMoveTime, 0, '障碍解除后 blockedMoveTime 必须归零');
+  assert.equal(npc.blockedWaitState, null, '障碍解除后应退出 waiting 停留态');
+  assert.equal(npc.blockedWaitRemaining, 0);
+  assert.equal(npc.locomotion, 'walk', '障碍解除后应立即恢复正常 walk');
+  assert.ok(npc.pathDistance > blockedDist, '恢复 walk 后应沿路径继续前进');
+  assert.ok(npc.root.position.x > blockedX, '恢复 walk 后世界坐标应产生正向位移');
 });

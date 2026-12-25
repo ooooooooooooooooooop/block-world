@@ -13,6 +13,33 @@ import {
 
 // Both controllers receive the same per-world mobility object.
 const bellListeners=new WeakMap();
+const BLOCKED_WAIT_TRIGGER=2;
+const BLOCKED_WAIT_MIN=1.5;
+const BLOCKED_WAIT_MAX=3.0;
+const BLOCKED_TURN_COOLDOWN=3.0;
+
+function blockedNpcHash(key){
+  let hash=2166136261;
+  const text=String(key??'');
+  for(let i=0;i<text.length;i++){
+    hash^=text.charCodeAt(i);
+    hash=Math.imul(hash,16777619);
+  }
+  return (hash>>>0)/4294967295;
+}
+
+function blockedWaitDuration(npc,id){
+  const seed=npc?.citizen?.profile?.seed;
+  const key=Number.isFinite(seed)?`${id}:${seed}`:String(id??'');
+  return BLOCKED_WAIT_MIN+blockedNpcHash(key)*(BLOCKED_WAIT_MAX-BLOCKED_WAIT_MIN);
+}
+
+function clearBlockedWait(npc){
+  npc.blockedWaitState=null;
+  npc.blockedWaitRemaining=0;
+  npc.blockedLookHeading=null;
+}
+
 export function notifyBikeBell(mobility,origin,radius){
   bellListeners.get(mobility)?.(origin,radius);
 }
@@ -132,8 +159,9 @@ export function createWorldNpc({
     const quality=npcState.presentationQuality??'medium', reduced=npcState.presentationReducedMotion?.()??false;
     const venuePose=activity.held||umbrellaOpen?null:resolveNpcVenuePose(npc,{reducedMotion:reduced});
     applyNpcVenueToyPose(npc,venuePose);
+    const waitingLook=npc.blockedWaitState==='waiting'&&npc.locomotion==='waiting'&&!activity.held&&!venuePose;
     const mode=venuePose?venuePose.mode:baseMode;
-    const polish=venuePose?venuePose.polish:streetPresence&&behavior==='look';
+    const polish=venuePose?venuePose.polish:streetPresence&&(behavior==='look'||waitingLook);
     const phase=venuePose?venuePose.phase:mode==='walk'?npc.gaitPhase:npc.citizen.phase;
     const venueSignature=venuePose?.signature??'';
     if(dt>0||!previous||previous.mode!==mode||previous.umbrellaOpen!==umbrellaOpen||previous.handGlow!==handGlow||previous.lantern!==lantern||
@@ -246,6 +274,7 @@ export function createWorldNpc({
         queueNpcPose(npc,stepDt,context,yaw);
         continue;
       }
+      if(npc.turnCooldown>0)npc.turnCooldown=Math.max(0,npc.turnCooldown-stepDt);
       advanceCitizenActivity(npc.citizen,stepDt,context);
       const activity=citizenActivity(npc.citizen),held=activity.held,behavior=citizenBehavior(activity,context);
       const bell=held?null:npc.bellReaction;
@@ -269,7 +298,7 @@ export function createWorldNpc({
         if (npc.pathTotalLength === undefined) npc.pathTotalLength = npc.path.reduce((sum, p, i) => i ? sum + Math.hypot(p.x - npc.path[i - 1].x, p.z - npc.path[i - 1].z) : sum, 0);
         const total = npc.pathTotalLength;
         let next = npc.pathDistance + npc.direction * speed * stepDt;
-        if (next < ACTOR_BODY.radius || next > total-ACTOR_BODY.radius) { npc.direction *= -1; next = clamp(next, ACTOR_BODY.radius, total-ACTOR_BODY.radius); }
+        if (next < ACTOR_BODY.radius || next > total-ACTOR_BODY.radius) { npc.direction *= -1; next = clamp(next, ACTOR_BODY.radius, total-ACTOR_BODY.radius); clearBlockedWait(npc); }
         const corridor=corridorFor(npc.road),station=distance=>corridor?corridor.station(distance):roadStation(npc.path,npc.pathFrames,distance);
         // Walking people may adjust within their usable path, with the same
         // body and surface checks for every neighbor; the player has no priority.
@@ -315,12 +344,35 @@ export function createWorldNpc({
           context=npcEnvironment(npc,selected.support);
           if(moved>.002){npc.citizen.activity.heading=null;if(!bell)npc.root.rotation.y=dampAngle(npc.root.rotation.y,bodyHeading(dx,dz),stepDt,12);}
         }else{npc.velocity={x:0,z:0};npc.locomotion='waiting';}
-        // A blocked pedestrian can turn around on their existing path. The
-        // next step still goes through the same swept and standing checks.
-        npc.blockedMoveTime=advanced?0:(npc.blockedMoveTime??0)+stepDt;
-        if(npc.blockedMoveTime>=2){
-          npc.direction*=-1;npc.blockedMoveTime=0;
+        // A blocked pedestrian pauses briefly in a natural waiting/look state
+        // before turning around, and respects a cooldown so narrow-alley
+        // head-on encounters do not ping-pong in place.
+        if(advanced){
+          npc.blockedMoveTime=0;
+          clearBlockedWait(npc);
+        }else{
+          npc.blockedMoveTime=(npc.blockedMoveTime??0)+stepDt;
+          if(npc.blockedMoveTime>=BLOCKED_WAIT_TRIGGER){
+            if(npc.blockedWaitState!=='waiting'){
+              const overshoot=Math.max(0,npc.blockedMoveTime-BLOCKED_WAIT_TRIGGER);
+              npc.blockedWaitState='waiting';
+              npc.blockedWaitRemaining=Math.max(0,blockedWaitDuration(npc,id)-overshoot);
+              const lookSign=blockedNpcHash(`${id}:look`)<0.5?-1:1;
+              npc.blockedLookHeading=bodyHeading(at.tx*npc.direction,at.tz*npc.direction)+lookSign*0.35;
+            }else{
+              npc.blockedWaitRemaining=Math.max(0,(npc.blockedWaitRemaining??0)-stepDt);
+            }
+            npc.locomotion='waiting';
+            if(npc.blockedWaitRemaining<=0&&!(npc.turnCooldown>0)){
+              npc.direction*=-1;
+              npc.blockedMoveTime=0;
+              npc.turnCooldown=BLOCKED_TURN_COOLDOWN;
+              clearBlockedWait(npc);
+            }
+          }
         }
+      }else if(npc.blockedWaitState){
+        clearBlockedWait(npc);
       }
       let heading=venue.active?venue.heading:activity.heading;
       if(!venue.active&&behavior==='look'&&context.region!=='street'){
@@ -330,6 +382,9 @@ export function createWorldNpc({
           const road=roadStation(npc.path,npc.pathFrames,npc.pathDistance);
           heading=bodyHeading(road.tx*npc.direction,road.tz*npc.direction);
         }
+      }
+      if(!venue.active&&!bell&&npc.blockedWaitState==='waiting'&&Number.isFinite(npc.blockedLookHeading)){
+        heading=npc.blockedLookHeading;
       }
       if(bell)heading=bodyHeading(bell.origin.x-position.x,bell.origin.z-position.z);
       if((bell||npc.locomotion!=='walk')&&Number.isFinite(heading))npc.root.rotation.y=dampAngle(npc.root.rotation.y,heading,stepDt,12);

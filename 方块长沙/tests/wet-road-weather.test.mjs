@@ -36,6 +36,7 @@ test('shared asphalt and paving shaders use the same weather and origin uniforms
   for (const [mode,wetness] of [['clear',0],['mist',0],['rain',1],['mist',0],['rain',1],['clear',0]]) {
     weather.setWeather(mode);
     if(mode!=='rain')weather.advance(ROAD_DRYING_SECONDS);
+    else weather.advance(0.45);
     assert.strictEqual(uniforms.uRainWetness.value,wetness);
   }
   assert.match(vertexShader,/vWetRoadXZ = \(modelMatrix \* wetRoadPosition\)\.xz \+ uRenderOrigin;/);
@@ -44,7 +45,7 @@ test('shared asphalt and paving shaders use the same weather and origin uniforms
   assert.match(fragmentShader,/if \(uRainWetness > 0\.0\) \{[^}]+sheen \+= puddleSky \* skyPuddle \* wetDistFade/);
   const stoneShader=pavingShader.fragmentShader;
   assert.match(stoneShader,/float roughnessFactor = 1\.0;\s+if \(uRainWetness > 0\.0\) \{[^}]+wetFilm = smoothstep\(0\.54, 0\.68, puddleNoise\)[^}]+diffuseColor\.rgb \*= 1\.0 - uRainWetness \* \(mix\(0\.33, 0\.44, wetFilm\)\s+\+ stoneJoint \* mix\(0\.13, 0\.07, wetFilm\)\)/);
-  assert.match(stoneShader,/#include <envmap_fragment>\s+if \(uRainWetness > 0\.0\) \{[^}]+puddleSky = reflectedSky \* vec3\(0\.62, 0\.82, 1\.04\)[^}]+outgoingLight \+= uRainWetness \* wetFilm \* wetDistFade \* min\(sheen, vec3\(0\.30\)\)/);
+  assert.match(stoneShader,/#include <envmap_fragment>\s+if \(uRainWetness > 0\.0\) \{[^}]+puddleSky = reflectedSky \* vec3\(0\.62, 0\.82, 1\.04\)[^}]+outgoingLight \+= uRainWetness \* wetFilm \* wetDistFade \* min\(sheen, vec3\(0\.34\)\)/);
   assert.equal([...stoneShader.matchAll(/outgoingLight \+=/g)].length,1);
   assert.match(fragmentShader,/if \(uRainWetness > 0\.0 && dotNL > 0\.0\) \{[^}]+directSpecular \+=/);
   assert.match(fragmentShader,/if \(uRainWetness > 0\.0\) \{[^}]+outgoingLight \+= uRainWetness \* min\(sheen, vec3\(0\.38\) \+ 0\.24 \* skyPuddle\);/);
@@ -103,6 +104,8 @@ test('wet ground preserves ground-cover sampling and shares the rain switch',t=>
   assert.match(fragmentShader,/sheen \+= puddleSky \* skyPuddle \* wetDistFade/);
   assert.match(fragmentShader,/outgoingLight \+= uRainWetness \* min\(sheen, vec3\(0\.09\) \+ 0\.24 \* skyPuddle\)/);
   weather.setWeather('rain');
+  assert.equal(uniforms.uRainWetness.value,0.25);
+  weather.advance(0.45);
   assert.equal(uniforms.uRainWetness.value,1);
   weather.setWeather('clear');
   weather.advance(ROAD_DRYING_SECONDS);

@@ -92,7 +92,8 @@ varying float vOpacity;
 varying vec2 vQuad;
 void main() {
   float edges = (1.0 - abs(vQuad.x)) * (1.0 - smoothstep(0.35, 1.0, abs(vQuad.y)));
-  gl_FragColor = vec4(0.29, 0.43, 0.60, vOpacity * edges * 0.37);
+  float streak = mix(0.72, 1.12, smoothstep(-1.0, 0.7, vQuad.y));
+  gl_FragColor = vec4(vec3(0.52, 0.68, 0.88) * streak, vOpacity * edges * 0.29);
   #include <colorspace_fragment>
 }
 `,
@@ -146,6 +147,8 @@ export function createCityWeather(scene, { quality = 'medium', mobile = false, s
   let shelter = 'outdoor';
   let nearRain = 1;
   let rainFade = 0;
+  let rainWetnessRamp = 0;
+  let dryStartWetness = 1;
   let dryElapsed = ROAD_DRYING_SECONDS;
   let prewarmStepIndex = 0;
   let prewarmed = false;
@@ -281,6 +284,7 @@ export function createCityWeather(scene, { quality = 'medium', mobile = false, s
     },
     setWeather(value) {
       if (disposed || !isWeatherMode(value) || mode === value) return;
+      const prevMode = mode;
       const isFirstRain = value === 'rain' && firstRainSwitchMs === null;
       const switchStart = isFirstRain ? nowMs() : 0;
       mode = value;
@@ -289,15 +293,21 @@ export function createCityWeather(scene, { quality = 'medium', mobile = false, s
       if (mode === 'rain') {
         if (sky) skyBoundBeforeRain = true;
         dryElapsed = 0;
-        roadWetness.setWeather(mode);
+        rainFade = 0.25;
+        rainWetnessRamp = Math.min(1, Math.max(roadWetness.wetness, rainFade));
+        roadWetness.setWetness(rainWetnessRamp);
         if (!mesh) {
           ensureRainMesh();
           // Defer rain impact fx allocation to the next advance/sync step to split first-rain hitch.
           impactDeferred = effectiveQuality !== 'low';
         }
-        rainFade = 0.25;
       } else {
+        if (prevMode === 'rain') {
+          dryStartWetness = roadWetness.wetness;
+          dryElapsed = 0;
+        }
         rainFade = 0;
+        rainWetnessRamp = roadWetness.wetness;
         impactDeferred = false;
       }
       shelter = 'outdoor';
@@ -335,7 +345,9 @@ export function createCityWeather(scene, { quality = 'medium', mobile = false, s
         stableSeconds = 0;
         if (dryElapsed < ROAD_DRYING_SECONDS) {
           dryElapsed = Math.min(ROAD_DRYING_SECONDS, dryElapsed + dt);
-          roadWetness.setWetness(1 - THREE.MathUtils.smoothstep(dryElapsed, 0, ROAD_DRYING_SECONDS));
+          const nextWetness = dryStartWetness * (1 - THREE.MathUtils.smoothstep(dryElapsed, 0, ROAD_DRYING_SECONDS));
+          rainWetnessRamp = nextWetness;
+          roadWetness.setWetness(nextWetness);
         }
         return;
       }
@@ -360,7 +372,10 @@ export function createCityWeather(scene, { quality = 'medium', mobile = false, s
         }
       }
       time = (time + dt) % PERIOD;
-      rainFade = Math.min(1, rainFade + dt / RAIN_FADE_IN_SECONDS);
+      const rampDelta = dt / RAIN_FADE_IN_SECONDS;
+      rainFade = Math.min(1, rainFade + rampDelta);
+      rainWetnessRamp = Math.min(1, Math.max(rainFade, rainWetnessRamp + rampDelta));
+      roadWetness.setWetness(rainWetnessRamp);
       if (mesh) mesh.material.uniforms.uRainFade.value = rainFade;
       if (impactDeferred && !impactFx && effectiveQuality !== 'low') {
         ensureImpactFx();
@@ -434,6 +449,7 @@ export function createCityWeather(scene, { quality = 'medium', mobile = false, s
         shelter,
         nearRain,
         rainFade,
+        rainWetnessRamp,
         skySynced: Boolean(sky),
         celestialVisibility: uWeatherCelestialVisibility.value,
         prewarmed,

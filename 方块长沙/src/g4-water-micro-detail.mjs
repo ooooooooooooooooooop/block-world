@@ -1,9 +1,24 @@
 import * as THREE from 'three';
 import { XIANGJIANG_BANK_ANCHORS } from './city-water.mjs';
+import {
+  SAFE_SRGB_SATURATION,
+  clampFinite,
+  safeUniformNumber,
+  G4_WATER_DAY_PARAMS,
+  computeDayWindLayer,
+  computeSrgbSaturation,
+  clampSrgbSaturation,
+} from './water-day-params.mjs';
 
 export const G4_WATER_MICRO_VERSION = 1;
 export const MAX_SRGB_SATURATION = 0.48;
-const SAFE_SRGB_SATURATION = 0.44;
+export {
+  safeUniformNumber,
+  G4_WATER_DAY_PARAMS,
+  computeDayWindLayer,
+  computeSrgbSaturation,
+  clampSrgbSaturation,
+};
 const DEFAULT_SEED = 20261217;
 const DEFAULT_WATER_Y = 0.06;
 const MAX_DRAW_CALLS = 2;
@@ -49,12 +64,6 @@ const ZERO_SHORE_WASH = Object.freeze({
   windAlong: 0,
 });
 
-function clampFinite(value, min, max, fallback) {
-  const n = Number(value);
-  if (!Number.isFinite(n)) return fallback;
-  return Math.min(max, Math.max(min, n));
-}
-
 // XIANGJIANG_BANK_ANCHORS exports frozen [x, z] shoreline crossing pairs.
 // Group them into per-Z rows so shoreline sampling and wash phase share one bank reference.
 const XIANGJIANG_BANK_ROWS = (() => {
@@ -97,19 +106,6 @@ function findNearestBankRow(z) {
     }
   }
   return best;
-}
-
-const SAFE_UNIFORM_ABS_MAX = 1e6;
-
-export function safeUniformNumber(value, fallback = 0) {
-  const safeFallback =
-    typeof fallback === 'number' && Number.isFinite(fallback) && Number.isFinite(Math.fround(fallback))
-      ? THREE.MathUtils.clamp(fallback, -SAFE_UNIFORM_ABS_MAX, SAFE_UNIFORM_ABS_MAX)
-      : 0;
-  if (typeof value !== 'number' || !Number.isFinite(value) || !Number.isFinite(Math.fround(value))) {
-    return safeFallback;
-  }
-  return THREE.MathUtils.clamp(value, -SAFE_UNIFORM_ABS_MAX, SAFE_UNIFORM_ABS_MAX);
 }
 
 // Elegant, low-saturation Changsha Wuyi / Xiangjiang night reflection palette.
@@ -172,65 +168,6 @@ export const G4_WATER_MICRO_QUALITY_TIERS = Object.freeze({
     voxelRes: 0,
   }),
 });
-
-// WP-A7: day-time wind ripple layer + water glint linkage parameters.
-// The night neon reflection path (ripple/wake + neon streak shaders below) is intentionally untouched;
-// these parameters only describe the daylight wind-ripple normal layer consumed by water-glint.mjs.
-const DAY_WIND_WAVELENGTHS = Object.freeze([2.6, 1.1, 0.42]);
-
-export const G4_WATER_DAY_PARAMS = Object.freeze({
-  version: 1,
-  windLayersMax: 3,
-  windWavelengths: DAY_WIND_WAVELENGTHS,
-  windWavelengthMin: 0.4,
-  windWavelengthMax: 3.0,
-  windAmplitudeBase: 0.35,
-  windAmplitudePerSpeed: 0.32,
-  windAmplitudeMin: 0.35,
-  windAmplitudeMax: 1.45,
-  windSpeedMin: 0.15,
-  windSpeedMax: 3.5,
-  glintRoughness: 0.085,
-  glintSunElevationMinDeg: 3.0,
-  glintSunElevationFullDeg: 7.0,
-  sparkleCellMeters: 0.14,
-  sparklePixelRange: Object.freeze([1.0, 2.0]),
-  byTier: Object.freeze({
-    ultra: Object.freeze({ windLayers: 3, windDetail: 1.0, glintEnabled: true }),
-    high: Object.freeze({ windLayers: 3, windDetail: 0.85, glintEnabled: true }),
-    medium: Object.freeze({ windLayers: 2, windDetail: 0.65, glintEnabled: true }),
-    low: Object.freeze({ windLayers: 0, windDetail: 0, glintEnabled: false }),
-  }),
-});
-
-// Deterministic daylight wind-ripple amplitude derived from wind speed and quality tier.
-// Low tier resolves to exact zeros (zero-cost off).
-export function computeDayWindLayer(input = {}) {
-  const opts = input ?? {};
-  const rawTier = typeof opts.qualityTier === 'string' ? opts.qualityTier.trim().toLowerCase() : 'high';
-  const tierName = Object.hasOwn(G4_WATER_DAY_PARAMS.byTier, rawTier) ? rawTier : 'high';
-  const tier = G4_WATER_DAY_PARAMS.byTier[tierName];
-  const windSpeed = clampFinite(opts.windSpeed, 0, G4_WATER_DAY_PARAMS.windSpeedMax, 1.0);
-  const active = Boolean(tier.glintEnabled && tier.windLayers > 0);
-  const windAmplitude = active
-    ? clampFinite(
-        G4_WATER_DAY_PARAMS.windAmplitudeBase + G4_WATER_DAY_PARAMS.windAmplitudePerSpeed * windSpeed,
-        G4_WATER_DAY_PARAMS.windAmplitudeMin,
-        G4_WATER_DAY_PARAMS.windAmplitudeMax,
-        G4_WATER_DAY_PARAMS.windAmplitudeMin
-      )
-    : 0;
-  return {
-    active,
-    tier: tierName,
-    windLayers: active ? tier.windLayers : 0,
-    windDetail: active ? tier.windDetail : 0,
-    windSpeed,
-    windAmplitude,
-    wavelengths: active ? DAY_WIND_WAVELENGTHS.slice(0, tier.windLayers) : [],
-    glintEnabled: active,
-  };
-}
 
 export const G4_WATER_RIPPLE_WAKE_VERTEX_SHADER = /* glsl */`
 attribute vec4 aState;
@@ -497,55 +434,6 @@ void main() {
   gl_FragColor = vec4(min(tint, vec3(0.88)), clamp(alpha, 0.0, 0.72));
 }
 `;
-
-export function computeSrgbSaturation(hexOrColor) {
-  const rgb = { r: 0, g: 0, b: 0 };
-  if (hexOrColor instanceof THREE.Color) {
-    hexOrColor.getRGB(rgb, THREE.SRGBColorSpace);
-  } else {
-    new THREE.Color(hexOrColor).getRGB(rgb, THREE.SRGBColorSpace);
-  }
-  const r = Math.min(1, Math.max(0, rgb.r));
-  const g = Math.min(1, Math.max(0, rgb.g));
-  const b = Math.min(1, Math.max(0, rgb.b));
-  const max = Math.max(r, g, b);
-  const min = Math.min(r, g, b);
-  const delta = max - min;
-  if (delta <= 1e-6) return 0;
-  const l = (max + min) * 0.5;
-  const hslSat = delta / (1 - Math.abs(2 * l - 1) || 1);
-  const hsvSat = max > 1e-6 ? delta / max : 0;
-  return Math.max(hslSat, hsvSat);
-}
-
-export function clampSrgbSaturation(hexOrColor, maxSaturation = SAFE_SRGB_SATURATION) {
-  const limit = Math.min(MAX_SRGB_SATURATION, Math.max(0, Number(maxSaturation) || SAFE_SRGB_SATURATION));
-  const rgb = { r: 0, g: 0, b: 0 };
-  if (hexOrColor instanceof THREE.Color) {
-    hexOrColor.getRGB(rgb, THREE.SRGBColorSpace);
-  } else {
-    new THREE.Color(hexOrColor).getRGB(rgb, THREE.SRGBColorSpace);
-  }
-  let r = Math.min(1, Math.max(0, rgb.r));
-  let g = Math.min(1, Math.max(0, rgb.g));
-  let b = Math.min(1, Math.max(0, rgb.b));
-  const c = new THREE.Color().setRGB(r, g, b, THREE.SRGBColorSpace);
-  let sat = computeSrgbSaturation(c);
-  if (sat > limit) {
-    const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-    let guard = 0;
-    while (sat > limit + 1e-4 && guard < 12) {
-      const pull = Math.min(0.95, (limit / sat) * 0.96);
-      r = luma + (r - luma) * pull;
-      g = luma + (g - luma) * pull;
-      b = luma + (b - luma) * pull;
-      c.setRGB(r, g, b, THREE.SRGBColorSpace);
-      sat = computeSrgbSaturation(c);
-      guard += 1;
-    }
-  }
-  return c;
-}
 
 export function sanitizeWaterQualityTier(tier) {
   const key = typeof tier === 'string' ? tier.trim().toLowerCase() : 'high';

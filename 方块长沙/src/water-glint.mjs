@@ -6,7 +6,7 @@ import {
   computeSrgbSaturation,
   computeDayWindLayer,
   safeUniformNumber,
-} from './g4-water-micro-detail.mjs';
+} from './water-day-params.mjs';
 
 // WP-A7: physically motivated wind-ripple micro normals + sun glint path for the Xiangjiang water.
 // K2 shader patch chain: wraps material.onBeforeCompile (calling the original hook), only replaces
@@ -250,7 +250,8 @@ export function computeWaterGlintAtmosphere({
   const weatherKey = normalizeWaterGlintWeather(weather);
   const weatherFactor = WATER_GLINT_WEATHER_ATTENUATION[weatherKey];
   const intensity = clampFinite(sunIntensity, 0, 4, 1);
-  const colour = clampSrgbSaturation(sunColour, MAX_SRGB_SATURATION);
+  const clampedColour = clampSrgbSaturation(sunColour, MAX_SRGB_SATURATION);
+  const colour = new THREE.Color().setRGB(clampedColour.r, clampedColour.g, clampedColour.b);
   const colourSaturation = computeSrgbSaturation(colour);
   const atmoFade = elevationFactor * weatherFactor;
   return {
@@ -301,12 +302,13 @@ export function applyWaterGlint(material, options = {}) {
   const tierName = normalizeWaterGlintQuality(quality);
   const tier = WATER_GLINT_QUALITY_TIERS[tierName];
 
+  const initialSunColour = clampSrgbSaturation(WATER_GLINT_COLOUR_DEFAULT, MAX_SRGB_SATURATION);
   const uniforms = {
     uWG_Enabled: { value: 0 },
     uWG_Time: { value: 0 },
     uWG_WindLayers: { value: tier.windLayers },
     uWG_SunDir: { value: new THREE.Vector3(...WATER_GLINT_SUN_DEFAULT).normalize() },
-    uWG_SunColor: { value: clampSrgbSaturation(WATER_GLINT_COLOUR_DEFAULT, MAX_SRGB_SATURATION) },
+    uWG_SunColor: { value: new THREE.Color().setRGB(initialSunColour.r, initialSunColour.g, initialSunColour.b) },
     uWG_SunIntensity: { value: 1 },
     uWG_AtmoFade: { value: 0 },
     uWG_WindDir: { value: new THREE.Vector2(Math.sin(0.42), Math.cos(0.42)) },

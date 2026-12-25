@@ -3897,6 +3897,7 @@ async function enterWorld(){
   try{
     const settleStart=entryNow();
     setTargetStage('加载出生街景…','loading…');resetEnterWorldState();
+    void ensureGameplayRuntime?.().catch?.(()=>{});
     if(typeof world.isSpawnChunkHydrated==='function'&&!world.isSpawnChunkHydrated()){
       world.setWelcomePreview?.(false,{skipSpawnHydrate:true});
       if(!await prepareEnterWorldSpawn(onRetry))return false;
@@ -9840,15 +9841,21 @@ async function boot(){try{
     const h=Number(gl?.drawingBufferHeight||0);
     if(!gl||w<=0||h<=0)return;
     const grid=16;
-    const pixel=new Uint8Array(4);
+    let buf;
+    try{
+      buf=new Uint8Array(w*h*4);
+      gl.readPixels(0,0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,buf);
+    }catch{
+      return;
+    }
     const seen=new Set();
     let sum=0,sumSq=0,count=0;
     for(let gy=0;gy<grid;gy++){
       const py=Math.min(h-1,Math.max(0,Math.floor(((gy+0.5)/grid)*h)));
       for(let gx=0;gx<grid;gx++){
         const px=Math.min(w-1,Math.max(0,Math.floor(((gx+0.5)/grid)*w)));
-        gl.readPixels(px,py,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel);
-        const r=pixel[0],g=pixel[1],b=pixel[2];
+        const idx=(py*w+px)*4;
+        const r=buf[idx],g=buf[idx+1],b=buf[idx+2];
         seen.add(((r>>3)<<10)|((g>>3)<<5)|(b>>3));
         const luma=0.2126*r+0.7152*g+0.0722*b;
         sum+=luma;sumSq+=luma*luma;count+=1;

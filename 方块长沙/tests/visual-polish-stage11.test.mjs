@@ -266,6 +266,8 @@ test('five benchmark hotspots preserve DrawCalls and PointLights',async t=>{
     assert.ok(wetness.value>=0&&wetness.value<=1);
     world.setPhotoMode(true);
     world.setWeather('rain');
+    assert.equal(wetness.value,0.25);
+    for (let i=0;i<5;i++) world.update(0.1);
     assert.equal(wetness.value,1);
     for (const time of ['day','night']) {
       world.setTime(time);

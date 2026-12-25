@@ -588,15 +588,16 @@ export function createCityLighting(scene, sun, { renderer, materials, cascades, 
         const balancedHemi = targetHemi * (1.16 + deepNightLift) * rainHemiScale;
         hemi.color.lerp(routeBScratchColorA.setHex(skyBounce), nightW);
         // Blend ground bounce slightly toward neutral warm slate so green foliage and dark trousers retain readable form.
-        routeBScratchColorB.setHex(groundBounce).lerp(routeBScratchColorC.setHex(0x424d66), 0.42);
+        routeBScratchColorB.setHex(groundBounce).lerp(routeBScratchColorC.setHex(0x52607c), 0.42);
         hemi.groundColor.lerp(routeBScratchColorB, nightW);
         hemi.intensity = THREE.MathUtils.lerp(hemi.intensity, balancedHemi, nightW);
         // Cool-blue urban scatter floor lifts deep building shadows and street silhouettes out of crushed black without bleaching.
+        const clearNightScatterBoost = weather === 'rain' ? 0 : 0.025;
         const scatterFloor = Math.min(
           rainFillCap,
-          ((nightCfg?.streetScatterFloor ?? 0.14) + shadowFillLinear * 1.9 + deepNightLift * 0.12) * rainHemiScale,
+          ((nightCfg?.streetScatterFloor ?? 0.14) + shadowFillLinear * 1.9 + deepNightLift * 0.12 + clearNightScatterBoost) * rainHemiScale,
         );
-        fill.color.lerp(routeBScratchColorC.setHex(0x4f6a96), nightW);
+        fill.color.lerp(routeBScratchColorC.setHex(0x466d9e), nightW);
         fill.intensity = THREE.MathUtils.lerp(fill.intensity, scatterFloor, nightW);
         const nightKeyBase = nightCfg
           ? nightCfg.key * (weather === 'rain' ? nightCfg.rainKeyMultiplier : 1.0)

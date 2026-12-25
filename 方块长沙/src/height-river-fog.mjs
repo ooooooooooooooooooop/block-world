@@ -134,6 +134,10 @@ const fragment = `
   float cityFogMid = cityFogT;
   vec3 cityFogScatterColor = mix(uCityFogSkyHorizon, uCityFogHaloColor, 0.72);
   cityFogColour += cityFogScatterColor * pow(cityFogForward, 12.0) * uCityFogSolar * cityFogMid * (1.0 - cityFogHorizon);
+  float cityFogNightMask = 1.0 - smoothstep(0.0, 0.05, uCityFogSolar);
+  float cityFogSkylineLift = smoothstep(0.18 * cityFogFar, cityFogFar, cityFogDistance) * (1.0 - smoothstep(0.08, 0.45, max(cityFogDirection.y, 0.0)));
+  vec3 cityFogCoolCyan = vec3(0.024, 0.052, 0.086);
+  cityFogColour = mix(cityFogColour, max(cityFogColour, cityFogCoolCyan), cityFogNightMask * cityFogSkylineLift * 0.28);
   gl_FragColor.rgb = mix(cityFogColour, gl_FragColor.rgb, cityFogT);
 #endif`;
 

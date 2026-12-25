@@ -549,7 +549,7 @@ export function createRoadWetness({quality='low', mobile=false}={}){
             i<count&&(other.x-x)**2+(other.z-z)**2<2.5**2))continue;
           if(!visible(emitter))continue;
           const fade=1-THREE.MathUtils.smoothstep(Math.sqrt(distance),range*.7,range);
-          color.setHex(emitter.color).multiplyScalar(fade*night*gain*(sign?2.25:1.12));
+          color.setHex(emitter.color).multiplyScalar(fade*night*gain*(sign?2.45:1.18));
           reflectionUniforms.uRoadEmitters.value[count].set(x,y,z,surfaceY);
           reflectionUniforms.uRoadEmitterColors.value[count].set(color.r,color.g,color.b,width);
           reflectionUniforms.uRoadEmitterFacing.value[count].set(facingX,facingZ);
@@ -747,7 +747,7 @@ export function createRoadWetness({quality='low', mobile=false}={}){
               vec3 puddleSky = reflectedSky * vec3(0.62, 0.82, 1.04);
               vec3 sheen = puddleSky * (0.14 + 0.28 * wetFresnel) * microGlint
                          + 0.45 * reflectedLight.directSpecular;
-              outgoingLight += uRainWetness * wetFilm * wetDistFade * min(sheen, vec3(0.30));`:
+              outgoingLight += uRainWetness * wetFilm * wetDistFade * min(sheen, vec3(0.34));`:
               `vec3 sheen = reflectedLight.directSpecular * mix(0.65, 1.55, wetFilm);
               float puddleGloss = (1.0 - roughnessFactor) * ${ground?'mix(0.16, 0.38, wetFilm)':'mix(0.20, 1.0, wetFilm)'};
               sheen += reflectedSky * (${ground?'0.08 + 0.85':'0.06 + 1.55'} * wetFresnel) * puddleGloss * microGlint * (0.18 + 0.82 * wetDistFade);

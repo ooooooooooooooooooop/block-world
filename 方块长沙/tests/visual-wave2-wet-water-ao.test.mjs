@@ -115,6 +115,8 @@ test('rain stops immediately and both wet road layers fade to dry',t=>{
   assert.equal(uRoadEmitterCount.value,0);
   assert.equal(uRainWetness.value,0);
   weather.setWeather('rain');
+  assert.equal(uRainWetness.value,0.25);
+  weather.advance(0.45);
   assert.equal(uRainWetness.value,1);
   weather.setWeather('mist');
   assert.equal(weather.evidence().drawCalls,0);
@@ -130,6 +132,8 @@ test('rain stops immediately and both wet road layers fade to dry',t=>{
   assert.equal(uRainWetness.value,0);
   assert.equal(uRoadEmitterCount.value,0);
   weather.setWeather('rain');
+  assert.equal(uRainWetness.value,0.25);
+  weather.advance(0.45);
   assert.equal(uRainWetness.value,1);
 });
 

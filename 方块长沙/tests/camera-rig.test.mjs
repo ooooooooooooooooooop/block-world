@@ -267,3 +267,32 @@ test('R10-B: iterative radial near-plane clearance pulls camera clear of thick b
  assert.ok(camera.position.z<1.7,'camera must stay strictly in front of the bus hull');
  assert.ok(e.solvedDistance>=0.05);
 });
+
+test('WP-A3: cinematicShoulder applies lateral over-shoulder framing when clear and zeroes on wall/alley obstruction',()=>{
+ const {camera,rig}=setup();
+ const centered=rig.update(pose);
+ assert.equal(centered.shoulderOffset,0);
+ assert.equal(centered.solvedDistance,2.8);
+
+ const openShoulder=rig.update({...pose,dt:0,cinematicShoulder:0.26});
+ assert.ok(Math.abs(openShoulder.shoulderOffset-0.26)<1e-6);
+ assert.equal(openShoulder.solvedDistance,2.8);
+ assert.equal(openShoulder.hideAvatar,false);
+ assert.ok(Math.abs(camera.position.x-0.26)<1e-6);
+
+ // Right-side wall at x = 0.16 obstructs +0.26m shoulder offset; rig must not clip into it.
+ const rightWall=new THREE.Mesh(new THREE.BoxGeometry(0.1,4,8),new THREE.MeshBasicMaterial());
+ rightWall.position.set(0.21,1.6,1.4); // left face at x = 0.16
+ rightWall.updateWorldMatrix(true,true);
+
+ const decaying=rig.update({...pose,dt:1/60,cinematicShoulder:0.26,occluders:[rightWall]});
+ assert.ok(decaying.shoulderOffset<0.26,'shoulder must move away from right wall');
+
+ // Narrow alley with walls on both sides (x = +/-0.16): shoulder must zero out completely.
+ const leftWall=new THREE.Mesh(new THREE.BoxGeometry(0.1,4,8),new THREE.MeshBasicMaterial());
+ leftWall.position.set(-0.21,1.6,1.4); // right face at x = -0.16
+ leftWall.updateWorldMatrix(true,true);
+ const immediate=rig.update({...pose,dt:0,cinematicShoulder:0.26,occluders:[rightWall,leftWall]});
+ assert.equal(immediate.shoulderOffset,0);
+ assert.equal(camera.position.x,0);
+});

@@ -16,8 +16,8 @@ export function resolvePortraitFramingAdjust(aspect) {
   const t = THREE.MathUtils.clamp((0.75 - aspect) / (0.75 - 0.42), 0, 1);
   const smooth = t * t * (3 - 2 * t);
   return {
-    orbitScale: 1 + 0.42 * smooth,
-    eyeHeightOffset: 0.22 * smooth,
+    orbitScale: 1 + 0.52 * smooth,
+    eyeHeightOffset: 0.26 * smooth,
     targetHeightOffset: 0.14 * smooth,
   };
 }
@@ -378,7 +378,9 @@ export function createThirdPersonRig(camera) {
     orbitMeters=photo?PHOTO_ORBIT_METRES:STREET_ORBIT_METRES,lookAhead=2,
     targetHeight=photo?1.55:CHARACTER_BODY.shoulderY,eyeHeight=photo?3.35:CHARACTER_BODY.eyeY,
     anchorHeight=CHARACTER_BODY.eyeY,passageEyeY=null,groundAt=()=>y,
-    livingFeel=null,baseFov=null,portraitAdaptive=false,zoneKey=null,portalTransition=false }) {
+    livingFeel=null,baseFov=null,portraitAdaptive=false,zoneKey=null,portalTransition=false,
+    cinematicShoulder=0 }) {
+    const baseShoulder = !photo && passageEyeY === null && Number.isFinite(cinematicShoulder) ? cinematicShoulder : 0;
     const portraitAdjust = portraitAdaptive && !photo && passageEyeY === null
       ? resolvePortraitFramingAdjust(camera.aspect)
       : null;
@@ -468,7 +470,7 @@ export function createThirdPersonRig(camera) {
     // Only immutable source snapshots participate. Transform, shape-buffer,
     // material, range and instance revisions remain exact inputs, not a timer
     // or rounded-position cache. Distance recovery is still integrated below.
-    const key=[anchor.x,anchor.y,anchor.z,direction.x,direction.y,direction.z,idealDistance,halfWidth,halfHeight,passage,meshes.length];
+    const key=[anchor.x,anchor.y,anchor.z,direction.x,direction.y,direction.z,idealDistance,halfWidth,halfHeight,passage,baseShoulder,meshes.length];
     let reusable=true;
     for(const mesh of meshes){
       const snapshot=cameraSnapshots.get(mesh),g=mesh.geometry;
@@ -482,7 +484,7 @@ export function createThirdPersonRig(camera) {
     let limit=queryReused?lastQuery.limit:idealDistance,hitCount=queryReused?lastQuery.hitCount:0;
     let nearClipProtected=queryReused?Boolean(lastQuery.nearClipProtected):false;
     let nearPlaneSweepHits=queryReused?(lastQuery.nearPlaneSweepHits??0):0;
-    let targetShoulder=queryReused?(lastQuery.targetShoulder??0):0;
+    let targetShoulder=queryReused?(lastQuery.targetShoulder??0):baseShoulder;
     let targetLift=queryReused?(lastQuery.targetLift??0):0;
     if(!queryReused){
       for (const [rx, vertical] of offsets) {
@@ -578,6 +580,53 @@ export function createThirdPersonRig(camera) {
             limit = tightened;
             nearClipProtected = true;
             hitCount++;
+          }
+        }
+      }
+      // 3.5) Attenuate or zero cinematic shoulder offset when obstructed by nearby walls/alleys.
+      if (targetShoulder !== 0 && meshes.length > 0) {
+        if (limit < 0.85) {
+          targetShoulder = 0;
+        } else {
+          const shoulderDirSign = Math.sign(targetShoulder);
+          const shoulderAbs = Math.abs(targetShoulder);
+          probeDir.copy(right).multiplyScalar(shoulderDirSign);
+          ray.set(anchor, probeDir);
+          ray.near = 0.02;
+          ray.far = shoulderAbs + 0.20;
+          const latHit = firstOpaqueHit(ray, meshes, { doubleSided: true });
+          if (latHit) {
+            targetShoulder = shoulderDirSign * Math.min(shoulderAbs, Math.max(0, latHit.distance - 0.20));
+          }
+          if (Math.abs(targetShoulder) > 1e-3) {
+            probePos.copy(anchor).addScaledVector(direction, limit);
+            ray.set(probePos, probeDir);
+            ray.near = 0.02;
+            ray.far = Math.abs(targetShoulder) + 0.20;
+            const camLatHit = firstOpaqueHit(ray, meshes, { doubleSided: true });
+            if (camLatHit) {
+              targetShoulder = shoulderDirSign * Math.min(Math.abs(targetShoulder), Math.max(0, camLatHit.distance - 0.20));
+            }
+          }
+          if (Math.abs(targetShoulder) > 1e-3) {
+            candAnchor.copy(anchor).addScaledVector(right, targetShoulder);
+            ray.set(candAnchor, direction);
+            ray.near = 0.05;
+            ray.far = limit + 0.25;
+            const boomHit = firstOpaqueHit(ray, meshes, { doubleSided: true });
+            if (boomHit && boomHit.distance - 0.25 < limit - 0.05) {
+              targetShoulder = 0;
+            } else {
+              candCamPos.copy(candAnchor).addScaledVector(direction, limit);
+              probeDir.copy(anchor).sub(candCamPos);
+              const sightDist = probeDir.length();
+              if (sightDist > 0.1) {
+                ray.set(candCamPos, probeDir.divideScalar(sightDist));
+                ray.near = 0.05;
+                ray.far = Math.max(0.05, sightDist - 0.12);
+                if (firstOpaqueHit(ray, meshes, { doubleSided: true })) targetShoulder = 0;
+              }
+            }
           }
         }
       }

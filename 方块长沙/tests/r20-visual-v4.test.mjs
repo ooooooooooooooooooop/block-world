@@ -16,7 +16,7 @@ test('opaque finishes override legacy glow and emit exactly zero', () => {
 });
 
 test('strip and stove scale the linear legacy color once', () => {
-  for (const [role, scale] of [['strip', .15], ['stove', .08]]) {
+  for (const [role, scale] of [['strip', .42], ['stove', .24]]) {
     const expected = [...legacyRGB.map(channel => channel * scale), .5];
     assert.deepEqual(resolveFinish(role), expected);
     assert.deepEqual(resolveFinish(role, true), expected);

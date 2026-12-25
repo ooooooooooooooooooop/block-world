@@ -394,13 +394,13 @@ const ROUTE_B_2024_PROFILE = deepFreeze({
       streetScatterFloor: 0.14,
     },
     lut: {
-      lift: [0.012, 0.015, 0.024],
+      lift: [0.008, 0.013, 0.024],
       gamma: 1.04,
       gain: [1.02, 1.0, 1.06],
-      saturation: 0.96,
+      saturation: 1.03,
       hue: -2,
-      cool: 0.026,
-      warm: 0.012,
+      cool: 0.034,
+      warm: 0.028,
     },
     neonSpill: {
       purpleHex: 0xb06cff,

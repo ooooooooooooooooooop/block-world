@@ -36,15 +36,15 @@ const BASELINE_LUT_HASHES = {
     morning: '7486e8726a8289256eb16a9403716c4a87ba06e539c3a4b5ac100dff7e447ee9',
     day: '98d977ad2c7563e8457033d453ba2995fcdab089f7834ecd52550cb182f55d36',
     sunset: '3f963276548e0069cfc3cfa198ea67fad02196350e7395171dde564ce8ee8f0a',
-    night: 'b79cc9f2f0e45bca2a3fcf4dc2ba1d5171b556772905bf87148bf1ee5123ed8e',
-    'rain-night': 'cbdbbab44845c148aee38ff8254410c887dc238823155d238eb8f9059d0134e4',
+    night: 'adee8ecff7a82b7792678d66d84731de56cb42ff1693b2b0624254d21e909f3f',
+    'rain-night': 'a3ed10931d6d0cb583c09f18b037ef7c973e5a59c6ee06e27df92ce67c09ac95',
   },
   'next-gen4-preview': {
     morning: '7486e8726a8289256eb16a9403716c4a87ba06e539c3a4b5ac100dff7e447ee9',
     day: '98d977ad2c7563e8457033d453ba2995fcdab089f7834ecd52550cb182f55d36',
     sunset: '3f963276548e0069cfc3cfa198ea67fad02196350e7395171dde564ce8ee8f0a',
-    night: 'b79cc9f2f0e45bca2a3fcf4dc2ba1d5171b556772905bf87148bf1ee5123ed8e',
-    'rain-night': 'cbdbbab44845c148aee38ff8254410c887dc238823155d238eb8f9059d0134e4',
+    night: 'adee8ecff7a82b7792678d66d84731de56cb42ff1693b2b0624254d21e909f3f',
+    'rain-night': 'a3ed10931d6d0cb583c09f18b037ef7c973e5a59c6ee06e27df92ce67c09ac95',
   },
 };
 
@@ -84,8 +84,12 @@ test('existing legacy-gen1, route-b-2024, and next-gen4-preview LUT Uint16 hashe
       day: dayLut,
       sunset: { lift: dayLut.lift, gamma: 1.025, gain: [1.038, 0.996, 0.953], saturation: 0.94, hue: 2, cool: 0.012, warm: 0.031 },
       night: {
-        lift: [rainNightLut.lift[0] * 0.78, rainNightLut.lift[1] * 0.78, rainNightLut.lift[2] * 0.82],
-        gamma: Math.max(1.02, rainNightLut.gamma - 0.01),
+        lift: [
+          (rainNightLut.lift?.[0] ?? 0.012) * 0.95,
+          (rainNightLut.lift?.[1] ?? 0.015) * 0.95,
+          (rainNightLut.lift?.[2] ?? 0.024) * 1.00,
+        ],
+        gamma: Math.max(1.05, rainNightLut.gamma ?? 1.04),
         gain: rainNightLut.gain,
         saturation: rainNightLut.saturation,
         hue: rainNightLut.hue,

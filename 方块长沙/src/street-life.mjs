@@ -385,7 +385,7 @@ export function createStreetLife(catalog,{createCanvas=()=>document.createElemen
         .replace('#include <begin_vertex>','#include <begin_vertex>\nvFinish=surfaceFinish;');
       shader.fragmentShader='uniform float streetSignGlow; varying vec4 vFinish;\n'+shader.fragmentShader
         .replace('#include <roughnessmap_fragment>','#include <roughnessmap_fragment>\nroughnessFactor=vFinish.a;')
-        .replace('#include <emissivemap_fragment>','#include <emissivemap_fragment>\ntotalEmissiveRadiance*=vFinish.rgb * mix(1.0, 4.0 / .55, streetSignGlow);');
+        .replace('#include <emissivemap_fragment>','#include <emissivemap_fragment>\ntotalEmissiveRadiance*=vFinish.rgb * mix(1.0, 2.45 / (1.0 + max(vFinish.r, max(vFinish.g, vFinish.b)) * 0.55), streetSignGlow);');
     };
     geometry={
       box:new THREE.BoxGeometry(1,1,1),

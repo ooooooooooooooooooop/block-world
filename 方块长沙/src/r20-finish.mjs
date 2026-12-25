@@ -13,8 +13,8 @@ export function resolveFinish(role, legacyGlow = false) {
     case 'metal': return [0, 0, 0, .36];
     case 'paint': return [0, 0, 0, .55];
     case 'wood': return [0, 0, 0, .85];
-    case 'strip': return glow(.15);
-    case 'stove': return glow(.08);
+    case 'strip': return glow(.42);
+    case 'stove': return glow(.24);
     default: return legacyGlow === true ? glow(1) : [0, 0, 0, .85];
   }
 }

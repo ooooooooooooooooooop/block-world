@@ -432,11 +432,11 @@ export function createColorGrading(renderer) {
       sunset: { ...presets.sunset, saturation: Math.min(presets.sunset.saturation, 0.94), lift: dayLut.lift ?? presets.sunset.lift },
       night: {
         lift: [
-          (rainNightLut.lift?.[0] ?? 0.012) * 0.78,
-          (rainNightLut.lift?.[1] ?? 0.015) * 0.78,
-          (rainNightLut.lift?.[2] ?? 0.024) * 0.82,
+          (rainNightLut.lift?.[0] ?? 0.012) * 0.95,
+          (rainNightLut.lift?.[1] ?? 0.015) * 0.95,
+          (rainNightLut.lift?.[2] ?? 0.024) * 1.00,
         ],
-        gamma: Math.max(1.02, (rainNightLut.gamma ?? 1.04) - 0.01),
+        gamma: Math.max(1.05, rainNightLut.gamma ?? 1.04),
         gain: rainNightLut.gain ?? presets.night.gain,
         saturation: rainNightLut.saturation ?? 0.96,
         hue: rainNightLut.hue ?? -2,
