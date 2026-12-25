@@ -796,6 +796,7 @@ export function bindCharacterCreator({document, getAppearance, onConfirm, isNewS
     nickname.value = session.identity.nickname;
     loadPixels(session.identity);
     syncControls(session.identity);
+    if (quickEnter) quickEnter.hidden = !(newSave() && enterOnConfirm);
     locale();
     updatePreview(() => {
       preview = previewFactory({canvas, appearance: session.identity, ...initialPreview});
@@ -853,6 +854,16 @@ export function bindCharacterCreator({document, getAppearance, onConfirm, isNewS
     next.focus({preventScroll: true});
   }
 
+  function commitAndClose(spawnId) {
+    if (!session || creationConfirmed) return;
+    const identity = session.identity;
+    const resume = afterConfirm;
+    creationConfirmed = true;
+    close({deferPreviewDispose: true});
+    onConfirm(identity, includeSpawn ? {enter: enterOnConfirm, spawnId} : {enter: enterOnConfirm});
+    resume?.();
+  }
+
   function complete() {
     if (!session || !nameView) return;
     pixel.cancel();
@@ -862,13 +873,25 @@ export function bindCharacterCreator({document, getAppearance, onConfirm, isNewS
       nickname.focus();
       return;
     }
-    const identity = session.identity;
-    const resume = afterConfirm;
-    creationConfirmed = true;
     const spawnId = pickSpawnPreset(choices, placeSelect.value).id;
-    close({deferPreviewDispose: true});
-    onConfirm(identity, includeSpawn ? {enter: enterOnConfirm, spawnId} : {enter: enterOnConfirm});
-    resume?.();
+    commitAndClose(spawnId);
+  }
+
+  const creatorActions = next?.parentElement ?? null;
+  const quickEnter = creatorActions ? button(creatorActions, '默认直接进城', () => {
+    if (!session || !newSave() || !enterOnConfirm) return;
+    pixel.cancel();
+    finishEdit();
+    if (!String(session.identity?.nickname || '').trim()) {
+      session.setNickname('长沙市民');
+    }
+    const spawnId = pickSpawnPreset(choices, placeSelect.value || 'wuyi').id || 'wuyi';
+    commitAndClose(spawnId);
+  }, 'character-quick-enter') : null;
+  if (quickEnter) {
+    quickEnter.className = 'workshop-secondary';
+    quickEnter.hidden = true;
+    if (creatorActions.insertBefore) creatorActions.insertBefore(quickEnter, next);
   }
 
   $('character-cancel').onclick = () => close();

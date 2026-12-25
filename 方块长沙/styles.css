@@ -2448,8 +2448,16 @@ body:not(:has(#welcome:not([hidden]))) #character-edit { display: none; }
 #character-options h3:first-child { margin-top: 3px; }
 .character-actions {
   display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
   justify-content: end;
   padding: 5px clamp(13px,4.5vw,27px) max(10px,env(safe-area-inset-bottom));
+}
+#character-editor .workshop-secondary {
+  padding-inline: 14px;
+  border-color: var(--workshop-line);
+  background: #aac6d014;
+  color: #dbe8ee;
 }
 #character-editor .workshop-primary {
   padding-inline: 22px;
@@ -2675,7 +2683,10 @@ body:not(:has(#welcome:not([hidden]))) #character-edit { display: none; }
     gap: 6px;
   }
   .character-preview { inset: max(106px, calc(env(safe-area-inset-top) + 96px)) 0 var(--stage-bottom); }
-  #character-panel-body .workshop-axis input { height: 28px; }
+  #character-panel-body .workshop-axis { padding-block: 3px; }
+  #character-panel-body .workshop-axis input { height: 44px; min-height: 44px; touch-action: pan-y; }
+  #character-panel-body .workshop-axis input::-webkit-slider-thumb { width: 22px; height: 22px; margin-top: -9px; }
+  #character-panel-body .workshop-axis input::-moz-range-thumb { width: 22px; height: 22px; }
   #character-options { padding: 7px clamp(12px,4vw,24px); }
   .workshop-swatches { gap: clamp(4px,1.2vw,7px); padding: 5px 4px; }
   #character-editor .workshop-swatches button { width: clamp(24px,7.2vw,34px); }

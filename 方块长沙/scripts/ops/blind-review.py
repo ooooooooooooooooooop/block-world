@@ -293,7 +293,7 @@ def cmd_prepare(args: argparse.Namespace) -> int:
     for provider in PROVIDERS:
         p_file = batch_dir / "prompts" / provider / "prompt.txt"
         p_file.parent.mkdir(parents=True, exist_ok=True)
-        p_file.write_text(prompt_texts[provider], encoding="utf-8")
+        p_file.write_bytes(prompt_texts[provider].encode("utf-8"))
 
     meta = {
         "schema": "r20-blind-batch-v1",

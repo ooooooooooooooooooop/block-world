@@ -135,4 +135,107 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     assert.equal(ui.$('world').inert, false);
     assert.deepEqual(ui.calls, []);
   });
+
+  test('默认直接进城仅在 newSave 且 enterOnConfirm 时显示，点击走完 commitAndClose 清理链且仅提交一次', () => {
+    const nodes = new Map(), calls = [];
+    let focus, confirmed = DEFAULT_PLAYER_APPEARANCE;
+    function makeNode(tag, id) {
+      const classes = new Set();
+      const node = {
+        tagName: tag.toUpperCase(), hidden: false, inert: false, value: '',
+        children: [], attrs: new Map(), events: new Map(), style: {setProperty() {}},
+        classList: {
+          contains: name => classes.has(name), remove: (...names) => names.forEach(n => classes.delete(n)),
+          toggle: name => classes.has(name) ? (classes.delete(name), false) : (classes.add(name), true),
+        },
+        append(...children) {
+          for (const child of children) {
+            const old = child.parentElement;
+            if (old) old.children.splice(old.children.indexOf(child), 1);
+            child.parentElement = this;
+            this.children.push(child);
+          }
+        },
+        insertBefore(node, ref) {
+          const old = node.parentElement;
+          if (old) old.children.splice(old.children.indexOf(node), 1);
+          node.parentElement = this;
+          const idx = this.children.indexOf(ref);
+          if (idx === -1) this.children.push(node);
+          else this.children.splice(idx, 0, node);
+        },
+        setAttribute(key, value) { this.attrs.set(key, value); },
+        addEventListener(type, fn) { this.events.set(type, fn); },
+        focus() { focus = this; },
+        scrollIntoView() {},
+        getContext() { return null; },
+        setPointerCapture() {}, hasPointerCapture() { return false; },
+        getBoundingClientRect() { return {left: 0, top: 0, width: 160, height: 160}; },
+        set id(value) { nodes.set(value, this); this.nodeId = value; },
+        get id() { return this.nodeId; },
+      };
+      if (id) node.id = id;
+      return node;
+    }
+    const document = {
+      get activeElement() { return focus; },
+      getElementById(id) { return nodes.get(id) ?? makeNode('div', id); },
+      createElement: makeNode,
+      addEventListener() {},
+    };
+    document.getElementById('character-editor').hidden = true;
+    const actionsRow = makeNode('div');
+    actionsRow.className = 'character-actions';
+    actionsRow.append(document.getElementById('character-next'));
+
+    const controller = bindCharacterCreator({
+      document,
+      isNewSave: () => true,
+      getAppearance: () => confirmed,
+      spawnPresets: [
+        {id: 'wuyi', name: {zh: '五一广场', en: 'Wuyi Square'}, vibe: {zh: '', en: ''}, target: {kind: 'poi'}},
+      ],
+      initialSpawnId: 'wuyi',
+      onConfirm(value, options) { confirmed = value; calls.push(['confirm', options]); },
+      previewFactory: () => ({
+        setAppearance() {}, setView() {}, setAngle() {}, setAction() {},
+        resize() {}, stop() { calls.push('stop'); }, dispose(opts) { calls.push(['dispose', opts]); },
+      }),
+      observeSize: () => ({observe() {}, disconnect() { calls.push('disconnect'); }}),
+    });
+
+    const quickEnter = document.getElementById('character-quick-enter');
+    assert.equal(quickEnter.parentElement, actionsRow);
+    assert.equal(actionsRow.children[0], quickEnter);
+
+    // enter: false -> hidden
+    controller.open({enter: false});
+    assert.equal(quickEnter.hidden, true);
+    controller.close();
+    calls.length = 0;
+
+    // enter: true -> visible, clicking runs full commitAndClose cleanup chain
+    controller.open({enter: true});
+    assert.equal(quickEnter.hidden, false);
+    assert.equal(document.getElementById('welcome').inert, true);
+    assert.equal(document.getElementById('welcome-actions').hidden, true);
+
+    quickEnter.onclick();
+    quickEnter.onclick();
+
+    assert.equal(document.getElementById('character-editor').hidden, true);
+    assert.equal(document.getElementById('welcome').inert, false);
+    assert.equal(document.getElementById('welcome-actions').hidden, false);
+    assert.equal(document.getElementById('world').inert, false);
+    assert.deepEqual(calls, [
+      'disconnect',
+      'stop',
+      ['dispose', {deferred: true}],
+      ['confirm', {enter: true, spawnId: 'wuyi'}],
+    ]);
+
+    // creationConfirmed blocks re-open
+    controller.open({enter: true});
+    assert.equal(document.getElementById('character-editor').hidden, true);
+  });
 }

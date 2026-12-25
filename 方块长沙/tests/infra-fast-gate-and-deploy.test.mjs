@@ -5,7 +5,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { buildRemoteCleanupScript } from '../scripts/ops/deploy-incremental.mjs';
+import {
+  buildRemoteCleanupScript,
+  ensureDistReleaseManifest,
+  resolvePhase2EntryFiles,
+} from '../scripts/ops/deploy-incremental.mjs';
 
 const TEST_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(TEST_DIR, '..');
@@ -483,6 +487,107 @@ test('buildRemoteCleanupScript real Bash behavior: aborts on empty manifest and 
     assert.match(removedLines[0], /old-87654321\.js$/);
     assert.ok(!normalRes.stdout.includes('keep-12345678.js'), 'must not remove keep-12345678.js');
     assert.ok(!normalRes.stdout.includes('README.txt'), 'must not remove README.txt');
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('ensureDistReleaseManifest generates on missing/mismatch/invalid, skips when up-to-date, and leaves --dry-run non-destructive', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'bw-release-manifest-sync-'));
+  try {
+    const distDir = path.join(tmpRoot, 'dist');
+    fs.mkdirSync(distDir, { recursive: true });
+    fs.writeFileSync(path.join(distDir, 'index.html'), '<html></html>', 'utf8');
+    fs.writeFileSync(path.join(distDir, 'styles.css'), 'body{}', 'utf8');
+    const buildInfo = {
+      version: '0.8.3',
+      commit: '11223344556677889900aabbccddeeff00112233',
+      dirty: false,
+      rawSourceVerified: true,
+      target: 'official',
+      enabledCities: ['changsha'],
+    };
+    fs.writeFileSync(path.join(distDir, 'build-info.json'), JSON.stringify(buildInfo), 'utf8');
+
+    // --dry-run must NOT create dist/release-manifest.json and must keep plan.entryFiles exact
+    const dryRes = spawnSync(process.execPath, [DEPLOY_CLI, '--dry-run', '--dist', distDir], {
+      encoding: 'utf8',
+    });
+    assert.equal(dryRes.status, 0, `expected exit 0, got ${dryRes.status}: ${dryRes.stderr}`);
+    const plan = JSON.parse(dryRes.stdout);
+    assert.deepEqual(plan.entryFiles, ['index.html', 'styles.css', 'build-info.json']);
+    assert.equal(fs.existsSync(path.join(distDir, 'release-manifest.json')), false, '--dry-run must not write release-manifest.json');
+
+    // Before generation, Phase 2 list has only ENTRY_FILES
+    assert.deepEqual(
+      resolvePhase2EntryFiles(distDir, plan.entryFiles, plan.preserveFiles),
+      ['index.html', 'styles.css', 'build-info.json'],
+    );
+
+    // 1. Missing -> generates release-manifest.json
+    const gen1 = ensureDistReleaseManifest(distDir, buildInfo);
+    assert.equal(gen1.generated, true);
+    assert.equal(gen1.reason, 'missing');
+    assert.equal(fs.existsSync(gen1.manifestPath), true);
+    const manifest1 = JSON.parse(fs.readFileSync(gen1.manifestPath, 'utf8'));
+    assert.equal(manifest1.productVersion, buildInfo.version);
+    assert.equal(manifest1.commit, buildInfo.commit);
+    assert.equal(manifest1.dirty, false);
+    assert.equal(manifest1.frontend?.target, 'official');
+    assert.equal(manifest1.frontend?.rawSourceVerified, true);
+
+    // After generation, Phase 2 atomic replace list includes release-manifest.json while plan.entryFiles stays unchanged
+    assert.deepEqual(
+      resolvePhase2EntryFiles(distDir, plan.entryFiles, plan.preserveFiles),
+      ['index.html', 'styles.css', 'build-info.json', 'release-manifest.json'],
+    );
+    assert.deepEqual(
+      resolvePhase2EntryFiles(distDir, plan.entryFiles, ['privacy.html', 'release-manifest.json']),
+      ['index.html', 'styles.css', 'build-info.json'],
+    );
+
+    // 2. Up-to-date -> skips regeneration
+    const sentinel = { ...manifest1, _sentinel: 'keep-me' };
+    fs.writeFileSync(gen1.manifestPath, JSON.stringify(sentinel), 'utf8');
+    const gen2 = ensureDistReleaseManifest(distDir, buildInfo);
+    assert.equal(gen2.generated, false);
+    assert.equal(gen2.reason, 'up-to-date');
+    assert.equal(JSON.parse(fs.readFileSync(gen1.manifestPath, 'utf8'))._sentinel, 'keep-me');
+
+    // 3. Mismatched commit -> regenerates
+    fs.writeFileSync(
+      gen1.manifestPath,
+      JSON.stringify({ ...manifest1, commit: '0000000000000000000000000000000000000000' }),
+      'utf8',
+    );
+    const gen3 = ensureDistReleaseManifest(distDir, buildInfo);
+    assert.equal(gen3.generated, true);
+    assert.equal(gen3.reason, 'mismatch');
+    assert.equal(JSON.parse(fs.readFileSync(gen1.manifestPath, 'utf8')).commit, buildInfo.commit);
+
+    // 4. Mismatched version -> regenerates
+    fs.writeFileSync(
+      gen1.manifestPath,
+      JSON.stringify({ ...manifest1, productVersion: '0.0.1' }),
+      'utf8',
+    );
+    const gen4 = ensureDistReleaseManifest(distDir, buildInfo);
+    assert.equal(gen4.generated, true);
+    assert.equal(gen4.reason, 'mismatch');
+    assert.equal(JSON.parse(fs.readFileSync(gen1.manifestPath, 'utf8')).productVersion, buildInfo.version);
+
+    // 5. Malformed JSON -> regenerates
+    fs.writeFileSync(gen1.manifestPath, '{broken json', 'utf8');
+    const gen5 = ensureDistReleaseManifest(distDir, buildInfo);
+    assert.equal(gen5.generated, true);
+    assert.equal(gen5.reason, 'invalid');
+    assert.equal(JSON.parse(fs.readFileSync(gen1.manifestPath, 'utf8')).commit, buildInfo.commit);
+
+    // 6. Boundary fault: missing commit/version in build-info.json -> throws
+    assert.throws(
+      () => ensureDistReleaseManifest(distDir, { version: '0.8.3', commit: '' }),
+      /non-empty version and commit/,
+    );
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }

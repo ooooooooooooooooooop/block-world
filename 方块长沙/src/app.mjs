@@ -3539,9 +3539,14 @@ function bindWelcomeStarts(requireAccount){
     start:()=>enterSinglePlayer(),
     onState:state=>{
       if(state.phase==='queued'){
+        button.setAttribute('aria-busy','true');
         button.disabled=false;
-        button.textContent=state.message||WELCOME_QUEUED_MESSAGE;
-        setWelcomeBootStatus(state.message||WELCOME_QUEUED_MESSAGE);
+        button.textContent=t('排队中…');
+        setWelcomeBootStatus(t(state.message||WELCOME_QUEUED_MESSAGE));
+      }else if(state.phase==='starting'){
+        button.removeAttribute('aria-busy');
+        button.disabled=false;
+        button.textContent=savedCharacter?t('继续游玩'):t('进入世界');
       }else if(state.phase==='ready'){
         button.removeAttribute('aria-busy');
         button.disabled=false;
@@ -3549,7 +3554,7 @@ function bindWelcomeStarts(requireAccount){
       }else if(state.phase==='failed'){
         button.removeAttribute('aria-busy');
         button.disabled=false;
-        if(state.message)setWelcomeBootStatus(state.message);
+        if(state.message)setWelcomeBootStatus(t(state.message));
       }
     },
   });
@@ -9905,6 +9910,7 @@ async function boot(){try{
   },onPositionReset:()=>{
     trail.breakSegment();lastWalkPosition=null;input?.clear();scooterSession?.resetPosition();
   },onNotice:message=>{const text=typeof message==='string'?message:message?.message;const safety=Boolean(message&&typeof message==='object'&&(message.safety===true||message.category==='safety'||message.severity==='safety'||message.code==='unsafe-landing'||message.code==='safety-boundary'));if(text)toast(text,safety?{safety:true}:undefined);}});
+ setWelcomeBootStatus(t('正在渲染街景 3/3 · 即将就绪…'));
  world=await driveStartupFrames(worldReady,{scheduler:frameScheduler,
   budgetController:createAdaptiveStartupBudget({minBudgetMs:isMobileDevice?7:10,maxBudgetMs:isMobileDevice?10:12,defaultRenderMs:0,safetyMarginMs:0}),
   requestFrame:run=>requestAnimationFrame(run),cancelFrame:id=>cancelAnimationFrame(id),

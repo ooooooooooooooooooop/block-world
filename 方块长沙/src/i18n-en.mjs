@@ -2190,4 +2190,8 @@ export const EN = Object.freeze({
   "服务柜台": "Service counter",
   "茶饮柜台": "Tea counter",
   "暂无可用车辆": "No available vehicle",
+  "就绪后进造型（可跳过）": "Ready for character (skippable)",
+  "排队中…": "Queued…",
+  "正在渲染街景 3/3 · 即将就绪…": "Rendering streetscape 3/3 · Almost ready…",
+  "默认直接进城": "Enter City with Default",
 });

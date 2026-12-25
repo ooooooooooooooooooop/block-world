@@ -22,6 +22,7 @@ import { spawnSync } from 'node:child_process';
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(SCRIPT_DIR, '..', '..');
 const DEFAULTS_PATH = path.join(SCRIPT_DIR, 'deploy-defaults.json');
+const RELEASE_MANIFEST_SCRIPT = path.join(SCRIPT_DIR, 'release-manifest.mjs');
 const ENTRY_FILES = ['index.html', 'styles.css', 'build-info.json'];
 
 function parseArgs(argv) {
@@ -118,6 +119,90 @@ function validateDist(distDir, allowDirty) {
     throw new Error(`Missing required entry files in dist dir: ${missing.join(', ')}`);
   }
   return { buildInfo, entryFiles };
+}
+
+/**
+ * Ensures dist/release-manifest.json exists and matches dist/build-info.json
+ * (version + commit). Only invokes release-manifest.mjs when missing, invalid,
+ * or mismatched.
+ */
+export function ensureDistReleaseManifest(
+  distDir,
+  buildInfo = null,
+  {
+    generatorScript = RELEASE_MANIFEST_SCRIPT,
+    nodeExec = process.execPath,
+    cwd = REPO_ROOT,
+  } = {},
+) {
+  const buildInfoPath = path.join(distDir, 'build-info.json');
+  const info = buildInfo ?? JSON.parse(fs.readFileSync(buildInfoPath, 'utf8'));
+  const version = typeof info?.version === 'string' ? info.version.trim() : '';
+  const commit = typeof info?.commit === 'string' ? info.commit.trim() : '';
+  if (!version || !commit) {
+    throw new Error('dist/build-info.json must contain non-empty version and commit to generate release-manifest.json');
+  }
+
+  const manifestPath = path.join(distDir, 'release-manifest.json');
+  let reason = 'missing';
+  if (fs.existsSync(manifestPath)) {
+    try {
+      const existing = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+      const existingVersion = typeof existing?.productVersion === 'string'
+        ? existing.productVersion.trim()
+        : (typeof existing?.version === 'string' ? existing.version.trim() : '');
+      const existingCommit = typeof existing?.commit === 'string' ? existing.commit.trim() : '';
+      if (existingCommit === commit && existingVersion === version) {
+        return { generated: false, reason: 'up-to-date', manifestPath, version, commit };
+      }
+      reason = 'mismatch';
+    } catch {
+      reason = 'invalid';
+    }
+  }
+
+  const res = spawnSync(
+    nodeExec,
+    [
+      generatorScript,
+      '--generate',
+      '--out', manifestPath,
+      '--commit', commit,
+      info.dirty === true ? '--dirty' : '--clean',
+      '--product-version', version,
+      '--build-info', buildInfoPath,
+    ],
+    {
+      cwd,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      encoding: 'utf8',
+    },
+  );
+  if (res.error) {
+    throw new Error(`Failed to invoke release-manifest.mjs: ${res.error.message}`);
+  }
+  if (res.status !== 0) {
+    const detail = (res.stderr || res.stdout || '').trim();
+    throw new Error(`release-manifest.mjs --generate failed (exit=${res.status})${detail ? `: ${detail}` : ''}`);
+  }
+  return { generated: true, reason, manifestPath, version, commit };
+}
+
+/**
+ * Resolves the files atomically switched in Phase 2 without mutating ENTRY_FILES or plan.entryFiles.
+ * Includes dist/release-manifest.json when present so it switches atomically with build-info.json.
+ */
+export function resolvePhase2EntryFiles(distDir, entryFiles, preserveFiles = []) {
+  const preserveSet = new Set(preserveFiles);
+  const result = entryFiles.filter((f) => !preserveSet.has(f));
+  if (
+    !result.includes('release-manifest.json') &&
+    !preserveSet.has('release-manifest.json') &&
+    fs.existsSync(path.join(distDir, 'release-manifest.json'))
+  ) {
+    result.push('release-manifest.json');
+  }
+  return result;
 }
 
 function buildDeployPlan(distDir, defaults, opts = {}, keyPath = null, buildInfo = null, entryFiles = null) {
@@ -263,10 +348,11 @@ function executeDeploy(plan, keyPath) {
   const stagingDir = `/tmp/bw-deploy-${Date.now()}`;
 
   const started = Date.now();
+  const phase2Files = resolvePhase2EntryFiles(plan.distDir, plan.entryFiles, plan.preserveFiles);
   const local = localHashes(plan.distDir);
   const remote = parseRemoteHashes(runRemote(target, keyPath,
     `set -euo pipefail; mkdir -m 700 ${stagingDir}; cd ${remoteBase}; find . -type f -print0 | xargs -0 -r sha256sum -z`, true));
-  const exclude = [...plan.entryFiles, ...plan.preserveFiles];
+  const exclude = [...phase2Files, ...plan.preserveFiles];
   const delta = computeDeltaFiles(local, remote, { exclude });
   let archiveBytes = 0;
   if (delta.length) {
@@ -298,16 +384,16 @@ function executeDeploy(plan, keyPath) {
     eligibleFiles: [...local.keys()].filter(name => !exclude.includes(name)).length,
     deltaFiles: delta.length, archiveBytes, phase1Ms: Date.now() - started }));
 
-  // Phase 2: Atomic replace entry files (preserving preserveFiles e.g. privacy.html)
+  // Phase 2: Atomic replace entry files (plus release-manifest.json when present; preserving preserveFiles e.g. privacy.html)
   const scpEntry = spawnSync(
     'scp',
-    [...connectionOptions, '-i', keyPath, ...plan.entryFiles.map((f) => path.join(plan.distDir, f)), `${target}:${stagingDir}/`],
+    [...connectionOptions, '-i', keyPath, ...phase2Files.map((f) => path.join(plan.distDir, f)), `${target}:${stagingDir}/`],
     { stdio: 'inherit' },
   );
   if (scpEntry.status !== 0) {
     throw new Error(`SCP entry upload failed with exit code ${scpEntry.status}`);
   }
-  const replaceCmds = plan.entryFiles
+  const replaceCmds = phase2Files
     .map((f) => `sudo install -o www-data -g www-data -m 0644 ${stagingDir}/${f} ${remoteBase}/${f}.new && sudo mv -f ${remoteBase}/${f}.new ${remoteBase}/${f}`)
     .join(' && ');
   runRemote(target, keyPath, `set -euo pipefail; ${replaceCmds}`);
@@ -359,6 +445,7 @@ function main() {
     console.log(JSON.stringify(plan, null, 2));
     return;
   }
+  ensureDistReleaseManifest(opts.dist, buildInfo);
   executeDeploy(plan, keyPath);
   console.log(JSON.stringify({ ok: true, target: plan.target, baseUrl: plan.baseUrl }, null, 2));
 }

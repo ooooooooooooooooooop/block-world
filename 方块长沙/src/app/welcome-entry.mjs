@@ -3,7 +3,7 @@
  *
  * Guarantees:
  * - First click during preload immediately enters queued state with user-visible
- *   feedback ("已收到，准备好后自动进入") instead of being silently dropped.
+ *   feedback ("就绪后进造型（可跳过）") instead of being silently dropped.
  * - Concurrent/repeated clicks coalesce into a single start request.
  * - Failed loads or start rejections reset to a retryable state.
  * - Late ready()/fail() signals after dispose() are ignored.
@@ -14,7 +14,7 @@
  * Headless-safe: zero DOM globals, zero PointLight.
  */
 
-export const WELCOME_QUEUED_MESSAGE = '已收到，准备好后自动进入';
+export const WELCOME_QUEUED_MESSAGE = '就绪后进造型（可跳过）';
 
 export const WELCOME_ENTRY_PHASE = Object.freeze({
   IDLE: 'idle',
