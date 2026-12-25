@@ -8,7 +8,10 @@ import {
   buildAlignedStorefrontSigns,
   classifyStorefrontPalette,
   computeStorefrontEmissiveIntensity,
+  hasVerifiedOsmSource,
 } from './real-storefront-signs.mjs';
+
+export const OSM_SIGN_TEXTURE_ANISOTROPY = 4;
 
 const SEAT = 0.025; // Sink back face into the wall to avoid coplanar z-fighting.
 const MIN_SPAN_LENGTH = 3.0;
@@ -599,9 +602,30 @@ function resolveGroundElevation(sampleGroundY, worldX, worldZ, fallbackY) {
   return Number.isFinite(fallbackY) ? fallbackY : 0;
 }
 
-function createOsmSignCanvasTexture(THREE, displayName, palette, signWidthM, signHeightM) {
+function filterVerifiedOsmPois(pois) {
+  const rawList = Array.isArray(pois)
+    ? pois
+    : (pois && Array.isArray(pois.records) ? pois.records : []);
+  if (rawList.length === 0) return [];
+  const verified = [];
+  for (let i = 0; i < rawList.length; i++) {
+    const poi = rawList[i];
+    if (!hasVerifiedOsmSource(poi)) continue;
+    if (typeof poi.name !== 'string' || poi.name.trim().length === 0) continue;
+    verified.push(poi);
+  }
+  return verified;
+}
+
+export function createOsmSignCanvasTexture(THREE, displayName, palette, signWidthM, signHeightM) {
+  if (!THREE || typeof THREE.CanvasTexture !== 'function') return null;
+  const safeName = typeof displayName === 'string' ? displayName.trim() : '';
+  if (!safeName) return null;
+
   const doc = typeof globalThis !== 'undefined' ? globalThis.document : undefined;
   if (!doc || typeof doc.createElement !== 'function') return null;
+
+  const safePalette = palette && typeof palette === 'object' ? palette : {};
 
   let canvas;
   let ctx;
@@ -627,10 +651,10 @@ function createOsmSignCanvasTexture(THREE, displayName, palette, signWidthM, sig
 
   const w = canvas.width;
   const h = canvas.height;
-  const bgHex = palette.backgroundHex || '#1f3147';
-  const textHex = palette.textHex || '#ece6da';
-  const accentHex = palette.accentHex || '#b89452';
-  const signForm = palette.signForm || 'civic-plaque';
+  const bgHex = safePalette.backgroundHex || '#1f3147';
+  const textHex = safePalette.textHex || '#ece6da';
+  const accentHex = safePalette.accentHex || '#b89452';
+  const signForm = safePalette.signForm || 'civic-plaque';
 
   if ('imageSmoothingEnabled' in ctx) ctx.imageSmoothingEnabled = true;
   if ('imageSmoothingQuality' in ctx) ctx.imageSmoothingQuality = 'high';
@@ -678,20 +702,20 @@ function createOsmSignCanvasTexture(THREE, displayName, palette, signWidthM, sig
   }
 
   // 3. Antialiased Chinese typography auto-fitted inside frame
-  const fontFamily = palette.fontFamily || '"Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif';
-  const fontWeight = palette.fontWeight || 700;
-  const maxTextW = w - pad * 2 - 48;
+  const fontFamily = safePalette.fontFamily || '"Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif';
+  const fontWeight = safePalette.fontWeight || 700;
+  const maxTextW = Math.max(64, w - pad * 2 - 48);
   let fontSize = Math.round(h * 0.44);
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
 
-  while (fontSize > 28) {
+  while (fontSize > 18) {
     ctx.font = `${fontWeight} ${fontSize}px ${fontFamily}`;
     const measured = typeof ctx.measureText === 'function'
-      ? ctx.measureText(displayName)?.width
-      : displayName.length * fontSize;
+      ? ctx.measureText(safeName)?.width
+      : safeName.length * fontSize;
     if (!Number.isFinite(measured) || measured <= maxTextW) break;
-    fontSize = Math.max(28, Math.floor(fontSize * 0.88));
+    fontSize = Math.max(18, Math.floor(fontSize * 0.88));
   }
 
   ctx.font = `${fontWeight} ${fontSize}px ${fontFamily}`;
@@ -704,7 +728,7 @@ function createOsmSignCanvasTexture(THREE, displayName, palette, signWidthM, sig
     ctx.shadowOffsetY = 3;
   }
   ctx.fillStyle = textHex;
-  ctx.fillText(displayName, w * 0.5, h * 0.52);
+  ctx.fillText(safeName, w * 0.5, h * 0.52, maxTextW);
 
   if ('shadowColor' in ctx) {
     ctx.shadowColor = 'transparent';
@@ -712,13 +736,17 @@ function createOsmSignCanvasTexture(THREE, displayName, palette, signWidthM, sig
     ctx.shadowOffsetY = 0;
   }
 
-  if (typeof THREE.CanvasTexture !== 'function') return null;
   const texture = new THREE.CanvasTexture(canvas);
   if (THREE.LinearFilter !== undefined) {
     texture.magFilter = THREE.LinearFilter;
+  }
+  if (THREE.LinearMipmapLinearFilter !== undefined) {
+    texture.minFilter = THREE.LinearMipmapLinearFilter;
+  } else if (THREE.LinearFilter !== undefined) {
     texture.minFilter = THREE.LinearFilter;
   }
-  texture.generateMipmaps = false;
+  texture.generateMipmaps = true;
+  texture.anisotropy = OSM_SIGN_TEXTURE_ANISOTROPY;
   if (THREE.SRGBColorSpace !== undefined) {
     texture.colorSpace = THREE.SRGBColorSpace;
   }
@@ -750,17 +778,21 @@ export function createAlignedOsmSignGroup({
 
   const safeOriginX = Number.isFinite(originX) ? originX : 0;
   const safeOriginZ = Number.isFinite(originZ) ? originZ : 0;
+  const safeMaxSigns = Number.isFinite(maxSigns) ? Math.max(0, Math.floor(maxSigns)) : 32;
 
   const group = new THREE.Group();
   group.name = 'osm-aligned-storefront-signs';
 
-  const recipes = buildAlignedStorefrontSigns({
-    pois,
-    chunkBounds,
-    maxSigns,
-    hour,
-    weather,
-  });
+  const verifiedPois = filterVerifiedOsmPois(pois);
+  const recipes = safeMaxSigns > 0 && verifiedPois.length > 0
+    ? buildAlignedStorefrontSigns({
+        pois: verifiedPois,
+        chunkBounds,
+        maxSigns: safeMaxSigns,
+        hour,
+        weather,
+      })
+    : [];
 
   const sharedGeometries = [];
   const sharedEdgeMaterials = new Map();
@@ -1030,9 +1062,12 @@ export function createAlignedOsmSignGroup({
     mesh: entry.mesh,
   })));
 
+  const triangleCount = (publicSigns.length + steleBases.length) * 12;
+
   group.userData = {
     provenance: STOREFRONT_PROVENANCE,
     signCount: publicSigns.length,
+    triangleCount,
     updateLighting,
     dispose,
   };
@@ -1041,6 +1076,7 @@ export function createAlignedOsmSignGroup({
     group,
     signs: publicSigns,
     count: publicSigns.length,
+    triangleCount,
     provenance: STOREFRONT_PROVENANCE,
     updateLighting,
     dispose,

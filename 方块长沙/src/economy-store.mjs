@@ -1,11 +1,12 @@
 import {
   advanceDelivery, beginDelivery, beginFishingCast, beginVehicleRide, cancelDelivery, completeDelivery,
-  createEconomyState, creditNoodleShift, debitCityLife, debitFoodOrder, ECONOMY_CODES, economyResult,
-  endVehicleRide, equip, equipVehiclePart, keepCatch,
+  createEconomyState, creditNoodleShift, creditWholeYuanBonus, debitCityLife, debitFoodOrder, ECONOMY_CODES,
+  economyResult, endVehicleRide, equip, equipVehiclePart, keepCatch,
   purchase, readEconomyState, releaseCatch, rentVehicle, selectFishingGear, sellCatch, settle, settleSharedRide,
   startSharedRide, startTestDrive, tradeInVehicle, updateNightMarketPickup, use,
   endHomeLease, refreshHousingLeases, setHomeSpawn, settleDriverOrder, signHousingContract, updatePrivateGarage,
 } from './economy-core.mjs';
+import { settleNightMarketRushReward as settleNightMarketRushRewardCore } from './night-market.mjs';
 import {
   buyFurniture as buyFurnitureCore,
   furnitureSpec,
@@ -273,6 +274,95 @@ export function commitNoodleShiftPay(store, receipt, actorId) {
   return commitCityLife(store, state => creditNoodleShift(state, receipt, actorId));
 }
 
+function runNightMarketRushSettlement(state, input) {
+  const read = readEconomyState(state, { includeLedger: true });
+  if (!read.ok) return read;
+  const normalized = read.snapshot;
+  const currentCents = Number.isSafeInteger(normalized.nightMarketRushCents) ? normalized.nightMarketRushCents : 0;
+  const opts = typeof input === 'string'
+    ? { operationId: input }
+    : (isPlainObject(input) ? input : null);
+  if (!opts) {
+    return {
+      ...economyResult(C.INVALID_ID, normalized, []),
+      creditedYuan: 0,
+      wholeYuan: 0,
+      creditedCents: 0,
+      pendingCents: currentCents,
+    };
+  }
+
+  const { operationId, now, reason, meta } = opts;
+  const settled = settleNightMarketRushRewardCore(normalized, operationId);
+  if (!settled.ok) {
+    return {
+      ...economyResult(settled.code, normalized, []),
+      error: settled.error ?? settled.code,
+      creditedYuan: 0,
+      wholeYuan: 0,
+      creditedCents: 0,
+      pendingCents: currentCents,
+    };
+  }
+
+  if (settled.replayed) {
+    return {
+      ...economyResult(C.OK, normalized, []),
+      replayed: true,
+      creditedYuan: 0,
+      wholeYuan: 0,
+      creditedCents: 0,
+      pendingCents: settled.pendingCents,
+      rewardYuan: 0,
+      reward: settled.reward,
+    };
+  }
+
+  let finalSnapshot = settled.snapshot;
+  let creditedYuan = 0;
+  let receipt = null;
+  if (settled.wholeYuan > 0) {
+    const bonusMeta = {
+      ...(isPlainObject(meta) ? meta : {}),
+      ticketId: settled.reward.ticketId,
+      waveId: settled.reward.waveId,
+      creditedCents: settled.creditedCents,
+      pendingCents: settled.pendingCents,
+    };
+    const bonus = creditWholeYuanBonus(settled.snapshot, {
+      operationId,
+      amountYuan: settled.wholeYuan,
+      reason: typeof reason === 'string' && reason.trim() ? reason : '夜市爆单加奖',
+      meta: bonusMeta,
+      ...(now !== undefined ? { now } : {}),
+    });
+    if (!bonus.ok) {
+      return {
+        ...economyResult(bonus.code, normalized, []),
+        creditedYuan: 0,
+        wholeYuan: 0,
+        creditedCents: 0,
+        pendingCents: currentCents,
+      };
+    }
+    finalSnapshot = bonus.snapshot;
+    creditedYuan = bonus.creditedYuan;
+    receipt = bonus.receipt ?? null;
+  }
+
+  return {
+    ...economyResult(C.OK, finalSnapshot, []),
+    replayed: false,
+    creditedYuan,
+    wholeYuan: settled.wholeYuan,
+    creditedCents: settled.creditedCents,
+    pendingCents: settled.pendingCents,
+    rewardYuan: settled.creditedYuan,
+    reward: settled.reward,
+    ...(receipt ? { receipt } : {}),
+  };
+}
+
 function commitCityLife(store, update) {
   const run = cityLifeTransactions.get(store);
   return run ? run('readwrite', update) : Promise.resolve(economyResult(C.DB_UNAVAILABLE));
@@ -450,6 +540,9 @@ export function openEconomyStore(options = {}) {
     },
     getHomePlacements: {
       value: homeId => run('readonly', state => readHomePlacements(state, homeId)),
+    },
+    settleNightMarketRushReward: {
+      value: input => run('readwrite', state => runNightMarketRushSettlement(state, input)),
     },
     subscribe: {
       value: listener => {

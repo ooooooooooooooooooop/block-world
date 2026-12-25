@@ -171,7 +171,9 @@ function normalizeState(state) {
   }
   if (fishingLoadout && (!Object.hasOwn(FISHING_RODS, fishingLoadout.rodSku)
     || !Object.hasOwn(FISHING_BAITS, fishingLoadout.baitSku))) return null;
-  const { sharedRide } = state;
+  const { sharedRide, nightMarketRushCents } = state;
+  if (nightMarketRushCents !== undefined &&
+      (!Number.isSafeInteger(nightMarketRushCents) || nightMarketRushCents < 0)) return null;
   if (sharedRide != null && (!isRecord(sharedRide) || !isId(sharedRide.rideId) ||
       quoteSharedRideFee(sharedRide.kind, 0) === null || !isEpochMs(sharedRide.startedAt) ||
       !Object.hasOwn(state.operations, sharedRide.rideId) ||
@@ -338,6 +340,64 @@ export function updateNightMarketPickup(state, { operationId, action, playerPosi
   if (!next.replayed && action === 'pickup' && handsFull?.()) return economyResult('HANDS_FULL');
   return { ...economyResult(C.OK, next.snapshot, next.effect ? [{ type: 'night-market-food', ...next.effect }] : []),
     ticket: next.ticket, replayed: next.replayed };
+}
+
+export function creditWholeYuanBonus(state, input) {
+  state = normalizeState(state);
+  if (!state) return economyResult(C.INVALID_STATE);
+  if (!isRecord(input)) return economyResult(C.INVALID_ID, state);
+  const { operationId, amountYuan, reason, meta, now } = input;
+  if (!isId(operationId)) return economyResult(C.INVALID_ID, state);
+  if (!Number.isSafeInteger(amountYuan) || amountYuan <= 0) return economyResult(C.INVALID_OUTCOME, state);
+  const at = now === undefined ? Date.now() : now;
+  if (!isEpochMs(at)) return economyResult(C.INVALID_OUTCOME, state);
+  if (meta !== undefined && !isRecord(meta)) return economyResult(C.INVALID_OUTCOME, state);
+
+  const opKey = `night-market-bonus:${operationId}`;
+  if (Object.hasOwn(state.operations, opKey)) {
+    if (state.operations[opKey] !== 'night-market-bonus') {
+      return economyResult(C.DUPLICATE_OPERATION, state);
+    }
+    const previousReceipt = Object.hasOwn(state.receipts.operations, opKey)
+      ? state.receipts.operations[opKey]?.entry ?? null
+      : null;
+    return {
+      ...economyResult(C.OK, state, []),
+      replayed: true,
+      creditedYuan: 0,
+      ...(previousReceipt ? { receipt: previousReceipt } : {}),
+    };
+  }
+
+  const balance = state.balance + amountYuan;
+  if (!Number.isSafeInteger(balance)) return economyResult(C.AMOUNT_OVERFLOW, state);
+
+  const label = typeof reason === 'string' && reason.trim().length > 0 ? reason.trim() : '夜市爆单加奖';
+  const movementMeta = { ...(meta ?? {}), operationId, bonusOperationKey: opKey };
+  let snapshot;
+  try {
+    snapshot = recordMovement({
+      ...state,
+      balance,
+      operations: { ...state.operations, [opKey]: 'night-market-bonus' },
+    }, 'night-market-bonus', amountYuan, label, movementMeta, at);
+  } catch {
+    return economyResult(C.INVALID_OUTCOME, state);
+  }
+  const entry = snapshot.ledger.at(-1);
+  snapshot.receipts = {
+    ...state.receipts,
+    operations: {
+      ...state.receipts.operations,
+      [opKey]: { kind: 'night-market-bonus', entry },
+    },
+  };
+  return {
+    ...economyResult(C.OK, snapshot, []),
+    replayed: false,
+    creditedYuan: amountYuan,
+    receipt: entry,
+  };
 }
 
 export function creditNoodleShift(state, input, actorId) {

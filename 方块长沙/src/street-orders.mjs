@@ -8,22 +8,97 @@ export const STREET_ORDER_COOK_DURATION_SECONDS = 12;
 export const STREET_ORDER_COOK_TIMEOUT_SECONDS = 24;
 export const STREET_ORDER_READY_TIMEOUT_SECONDS = 20;
 export const STREET_ORDER_MAX_DURATION_SECONDS = 40;
+export const STREET_ORDER_TURNOVER_SECONDS = 84;
 
 const TARGET_HEAT = Object.freeze({min: 0.8, max: 1.12, ideal: 0.95, perfectTolerance: 0.1});
 const ORDER_REWARDS = ACTIVITIES['street-stall-order'].rewards;
+const NOMINAL_COOK_SECONDS = Number((STREET_ORDER_COOK_DURATION_SECONDS * TARGET_HEAT.ideal).toFixed(2));
+const MIN_COOK_SECONDS = Number((STREET_ORDER_COOK_DURATION_SECONDS * TARGET_HEAT.min).toFixed(2));
+const MAX_TARGET_COOK_SECONDS = Number((STREET_ORDER_COOK_DURATION_SECONDS * TARGET_HEAT.max).toFixed(2));
+const FASTEST_EXCELLENT_COOK_SECONDS = Number((STREET_ORDER_COOK_DURATION_SECONDS * (TARGET_HEAT.ideal - TARGET_HEAT.perfectTolerance)).toFixed(2));
+const EFFECTIVE_CYCLE_SECONDS = Number((NOMINAL_COOK_SECONDS + STREET_ORDER_TURNOVER_SECONDS).toFixed(2));
+const PACING_BASIS_NOTE = '单轮短单报酬按含等客/翻台间隔的现实工时折算（1 长沙币 = 1 元人民币），并非单锅无冷却常驻时薪。';
+
+export function computeStreetOrderCycleMetrics(activeDurationSeconds, rewardYuan, turnoverSeconds = STREET_ORDER_TURNOVER_SECONDS) {
+  const active = Number.isFinite(activeDurationSeconds) && activeDurationSeconds > 0 ? activeDurationSeconds : NOMINAL_COOK_SECONDS;
+  const turnover = Number.isFinite(turnoverSeconds) && turnoverSeconds >= 0 ? turnoverSeconds : STREET_ORDER_TURNOVER_SECONDS;
+  const reward = Number.isFinite(rewardYuan) && rewardYuan >= 0 ? rewardYuan : 0;
+  const effectiveCycleSeconds = Number((active + turnover).toFixed(3));
+  return Object.freeze({
+    activeDurationSeconds: Number(active.toFixed(3)),
+    turnoverSeconds: turnover,
+    effectiveCycleSeconds,
+    activeCookRpm: Math.round((reward / active) * 60),
+    effectiveRewardPerMinute: effectiveCycleSeconds > 0 ? Math.round((reward / effectiveCycleSeconds) * 60) : 0,
+    pricingScale: '1:1-cny-changsha',
+  });
+}
 
 export const STREET_ORDER_REWARD_PROFILE = Object.freeze({
   activityId: 'street-stall-order',
-  nominalDurationSeconds: Number((STREET_ORDER_COOK_DURATION_SECONDS * TARGET_HEAT.ideal).toFixed(2)),
-  minCompletionSeconds: Number((STREET_ORDER_COOK_DURATION_SECONDS * TARGET_HEAT.min).toFixed(2)),
+  pricingScale: '1:1-cny-changsha',
+  nominalDurationSeconds: NOMINAL_COOK_SECONDS,
+  minCompletionSeconds: MIN_COOK_SECONDS,
+  turnoverSeconds: STREET_ORDER_TURNOVER_SECONDS,
+  effectiveCycleSeconds: EFFECTIVE_CYCLE_SECONDS,
   minReward: ORDER_REWARDS.standard,
   standardReward: ORDER_REWARDS.good,
   maxReward: ORDER_REWARDS.excellent,
+  // Realistic Changsha odd-job RPM including customer wait & stall turnover interval.
   rewardPerMinuteRange: Object.freeze([
-    Math.round((ORDER_REWARDS.standard / (STREET_ORDER_COOK_DURATION_SECONDS * TARGET_HEAT.max)) * 60),
-    Math.round((ORDER_REWARDS.excellent / (STREET_ORDER_COOK_DURATION_SECONDS * (TARGET_HEAT.ideal - TARGET_HEAT.perfectTolerance))) * 60),
+    Math.round((ORDER_REWARDS.standard / (MAX_TARGET_COOK_SECONDS + STREET_ORDER_TURNOVER_SECONDS)) * 60),
+    Math.round((ORDER_REWARDS.excellent / (FASTEST_EXCELLENT_COOK_SECONDS + STREET_ORDER_TURNOVER_SECONDS)) * 60),
   ]),
+  // Raw active-cook-only RPM retained for audit transparency (not sustained continuous income).
+  activeCookRpmRange: Object.freeze([
+    Math.round((ORDER_REWARDS.standard / MAX_TARGET_COOK_SECONDS) * 60),
+    Math.round((ORDER_REWARDS.excellent / FASTEST_EXCELLENT_COOK_SECONDS) * 60),
+  ]),
+  pacingBasis: PACING_BASIS_NOTE,
 });
+
+// Zero-gate street short-order tiers discoverable on foot at balance === 0.
+export const STREET_ORDER_STARTER_TIERS = Object.freeze([
+  Object.freeze({
+    id: 'quick-hand-standard',
+    label: '街头顺手短单（标准出餐）',
+    outcome: 'standard',
+    rewardYuan: ORDER_REWARDS.standard,
+    activeCookSeconds: MAX_TARGET_COOK_SECONDS,
+    turnoverSeconds: STREET_ORDER_TURNOVER_SECONDS,
+    effectiveCycleSeconds: Number((MAX_TARGET_COOK_SECONDS + STREET_ORDER_TURNOVER_SECONDS).toFixed(2)),
+    requiresVehicle: false,
+    requiresUnlock: false,
+    firstCupTargets: Object.freeze(['stinky-tofu-large-15']),
+    pacingNote: '零门禁步行可接，含等客与翻台间隔约 97s，单单到手 15 长沙币（可买大份臭豆腐）。',
+  }),
+  Object.freeze({
+    id: 'quick-hand-good',
+    label: '街头顺手短单（火候到位）',
+    outcome: 'good',
+    rewardYuan: ORDER_REWARDS.good,
+    activeCookSeconds: MIN_COOK_SECONDS,
+    turnoverSeconds: STREET_ORDER_TURNOVER_SECONDS,
+    effectiveCycleSeconds: Number((MIN_COOK_SECONDS + STREET_ORDER_TURNOVER_SECONDS).toFixed(2)),
+    requiresVehicle: false,
+    requiresUnlock: false,
+    firstCupTargets: Object.freeze(['milk-tea-16', 'stinky-tofu-large-15']),
+    pacingNote: '零门禁步行可接，含等客与翻台间隔约 94s，单单到手 20 长沙币（可买首杯鲜奶茶或大份臭豆腐）。',
+  }),
+  Object.freeze({
+    id: 'quick-hand-excellent',
+    label: '街头顺手短单（地道出锅）',
+    outcome: 'excellent',
+    rewardYuan: ORDER_REWARDS.excellent,
+    activeCookSeconds: NOMINAL_COOK_SECONDS,
+    turnoverSeconds: STREET_ORDER_TURNOVER_SECONDS,
+    effectiveCycleSeconds: EFFECTIVE_CYCLE_SECONDS,
+    requiresVehicle: false,
+    requiresUnlock: false,
+    firstCupTargets: Object.freeze(['milk-tea-16', 'stinky-tofu-large-15']),
+    pacingNote: '零门禁步行可接，含等客与翻台间隔约 95s，单单到手 25 长沙币。',
+  }),
+]);
 
 const VALID_NOODLE_STYLES = new Set(NOODLE_STYLES.map(option => option.id));
 
@@ -196,7 +271,16 @@ function evaluateHeatQuality(heat, targetHeat) {
  * Free cooking via createFoodPlay().serve() remains unpaid self-serve.
  * Never binds to photography or group photos.
  */
-export function createStreetOrders({onChange, foodPlay = null, now = () => Date.now(), idPrefix = 'street-order'} = {}) {
+export function createStreetOrders({
+  onChange,
+  foodPlay = null,
+  now = () => Date.now(),
+  idPrefix = 'street-order',
+  turnoverCooldownSeconds = 0,
+} = {}) {
+  const cooldownSeconds = Number.isFinite(turnoverCooldownSeconds) && turnoverCooldownSeconds > 0
+    ? turnoverCooldownSeconds
+    : 0;
   let seq = 0;
   let phase = 'idle';
   let order = null;
@@ -207,6 +291,7 @@ export function createStreetOrders({onChange, foodPlay = null, now = () => Date.
   let elapsedSeconds = 0;
   let acceptedAt = null;
   let platedAt = null;
+  let lastCompletedAt = null;
   let heat = 0;
   let platedHeat = null;
   let noodleStyle = null;
@@ -214,6 +299,13 @@ export function createStreetOrders({onChange, foodPlay = null, now = () => Date.
   let lastCompleted = null;
   const settledIds = new Set();
   let state = makeSnapshot();
+
+  function getTurnoverRemainingSeconds() {
+    if (cooldownSeconds <= 0 || !Number.isFinite(lastCompletedAt)) return 0;
+    const elapsedSinceDone = (now() - lastCompletedAt) / 1000;
+    if (!Number.isFinite(elapsedSinceDone) || elapsedSinceDone < 0) return cooldownSeconds;
+    return Number(Math.max(0, cooldownSeconds - elapsedSinceDone).toFixed(3));
+  }
 
   function makeSnapshot() {
     const activeHeat = phase === 'ready' ? platedHeat : heat;
@@ -244,6 +336,8 @@ export function createStreetOrders({onChange, foodPlay = null, now = () => Date.
       noodleStyle,
       selections: Object.freeze([...selections]),
       lastCompleted,
+      turnoverCooldownSeconds: cooldownSeconds,
+      turnoverRemainingSeconds: getTurnoverRemainingSeconds(),
     });
   }
 
@@ -303,6 +397,7 @@ export function createStreetOrders({onChange, foodPlay = null, now = () => Date.
 
   function accept(spot, player, options = {}) {
     if (phase !== 'idle') return false;
+    if (getTurnoverRemainingSeconds() > 0) return false;
     if (typeof spot?.id !== 'string' || !spot.id || !validPosition(spot) || !validPosition(player)) return false;
     if (!Object.hasOwn(FOOD_RECIPES, spot.interactionKind)) return false;
     if (!withinRadius(spot, player, STREET_ORDER_RADIUS)) return false;
@@ -499,6 +594,12 @@ export function createStreetOrders({onChange, foodPlay = null, now = () => Date.
     const actualDurationSeconds = Math.max(elapsedSeconds, getWallElapsedSeconds(acceptedAt));
     const nominalDurationSeconds = STREET_ORDER_REWARD_PROFILE.nominalDurationSeconds;
     const rewardPerMinute = Math.round((evaluation.suggestedReward / actualDurationSeconds) * 60);
+    const cycleMetrics = computeStreetOrderCycleMetrics(
+      actualDurationSeconds,
+      evaluation.suggestedReward,
+      STREET_ORDER_TURNOVER_SECONDS,
+    );
+    const completedAt = now();
     const completedActivity = Object.freeze({
       activityId: STREET_ORDER_REWARD_PROFILE.activityId,
       settlementId: order.settlementId,
@@ -510,13 +611,19 @@ export function createStreetOrders({onChange, foodPlay = null, now = () => Date.
       qualityScore: evaluation.qualityScore,
       durationSeconds: Number(actualDurationSeconds.toFixed(3)),
       nominalDurationSeconds,
+      turnoverSeconds: cycleMetrics.turnoverSeconds,
+      effectiveCycleSeconds: cycleMetrics.effectiveCycleSeconds,
       suggestedReward: evaluation.suggestedReward,
       rewardPerMinute,
+      effectiveRewardPerMinute: cycleMetrics.effectiveRewardPerMinute,
+      pricingScale: cycleMetrics.pricingScale,
+      pacingBasis: PACING_BASIS_NOTE,
       requiresPhoto: false,
-      completedAt: now(),
+      completedAt,
     });
 
     settledIds.add(order.settlementId);
+    lastCompletedAt = completedAt;
     lastCompleted = completedActivity;
     resetActive();
     publish('complete', {completedActivity});

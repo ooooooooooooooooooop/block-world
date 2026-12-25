@@ -4,7 +4,7 @@ import test from 'node:test';
 import * as THREE from 'three';
 import {prepareRoadSection} from '../src/road-sections.mjs';
 import {createSourceModelKit} from '../src/source-model-sites.mjs';
-import {createStreetLife,streetLifeFootprint,streetLifePlacement,streetLifeStoolAnchors} from '../src/street-life.mjs';
+import {createStreetLife,resolveSignColors,streetLifeFootprint,streetLifePlacement,streetLifeStoolAnchors} from '../src/street-life.mjs';
 import {createWorld,disposeTree,sampleBaseTerrain} from '../src/world.mjs';
 import {COURT_PORTALS} from '../src/wuyi-place.mjs';
 import {addEyeLevelStreetscape} from '../src/eye-level-streetscape.mjs';
@@ -289,4 +289,126 @@ test('plastic stools reuse stall batches on checked pavement offsets, avoid corr
   disposeTree(root);
   assert.deepEqual(kit.getStoolAnchors(),[]);
   kit.dispose();
+});
+
+test('WP-01 signs use drawFittedText without horizontal squishing, enable mipmaps+anisotropy, emit double-sided mirrored quads, and apply district palettes',()=>{
+  const calls=[];
+  const canvasFactory=()=>{
+    const ctx={
+      font:'',
+      fillStyle:'',
+      strokeStyle:'',
+      lineWidth:1,
+      textAlign:'',
+      textBaseline:'',
+      fillRect(){},
+      strokeRect(){},
+      drawImage(){},
+      measureText(str){
+        const m=/([0-9.]+)px/.exec(String(this.font));
+        const px=m?Number(m[1]):16;
+        let width=0;
+        for(const ch of String(str))width+=ch.codePointAt(0)>=0x2e80?px:px*0.6;
+        return {width};
+      },
+      fillText(label,x,y,maxWidth){
+        const m=/([0-9.]+)px/.exec(String(this.font));
+        calls.push({label,font:this.font,size:m?Number(m[1]):NaN,x,y,maxWidth,fillStyle:this.fillStyle});
+      },
+    };
+    const canvas={width:0,height:0,getContext:()=>ctx};
+    ctx.canvas=canvas;
+    return canvas;
+  };
+
+  const kit=createStreetLife(catalog,{createCanvas:canvasFactory});
+  const entry={key:'wp01-all',originX:0,originZ:0,group:new THREE.Group()};
+  const signSpots=catalog.spots.filter(s=>['tea','tofu','noodles','neon'].includes(s.kind));
+  const root=kit.mountChunk(entry,signSpots.map(spot=>({spot,y:0,stools:[]})));
+  const mesh=root.children.find(o=>o.isMesh);
+  const atlas=mesh.material.map;
+
+  // 1. Mipmaps + anisotropy >= 4
+  assert.equal(atlas.generateMipmaps,true);
+  assert.equal(atlas.minFilter,THREE.LinearMipmapLinearFilter);
+  assert.equal(atlas.magFilter,THREE.LinearFilter);
+  assert.ok(atlas.anisotropy>=4,`anisotropy ${atlas.anisotropy} < 4`);
+
+  // 2. drawFittedText adaptive sizing without maxWidth horizontal squishing or hardcoded Microsoft YaHei
+  assert.equal(calls.length,13,'10 stalls + 3 neon rows = 13 sign labels');
+  for(const call of calls){
+    assert.equal(call.maxWidth,undefined,`label "${call.label}" must not pass maxWidth to fillText`);
+    assert.doesNotMatch(call.font,/Microsoft YaHei/,`label "${call.label}" must use typography font stack`);
+    assert.ok(Number.isFinite(call.size)&&call.size>0,call.label);
+  }
+  const shortCall=calls.find(c=>c.label==='解放西');
+  const longCall=calls.find(c=>c.label==='橘洲暴打柠·洲上店');
+  const midLongCall=calls.find(c=>c.label==='黄兴街热炸豆腐');
+  assert.ok(shortCall&&longCall&&midLongCall);
+  assert.ok(longCall.size<shortCall.size,`9-char label (${longCall.size}px) should scale smaller than 3-char label (${shortCall.size}px)`);
+  assert.ok(midLongCall.size<shortCall.size,`7-char label (${midLongCall.size}px) should scale smaller than 3-char label (${shortCall.size}px)`);
+
+  // 3. District palettes distinguish at least 3 groups across Changsha districts
+  const teaPalettes=new Set(
+    catalog.spots.filter(s=>s.kind==='tea').map(s=>resolveSignColors(s).join('|')),
+  );
+  assert.ok(teaPalettes.size>=4,`expected >=4 distinct tea district palettes, got ${teaPalettes.size}`);
+  const allDistrictPalettes=new Set(signSpots.map(s=>resolveSignColors(s).join('|')));
+  assert.ok(allDistrictPalettes.size>=6,`expected >=6 distinct district sign palettes, got ${allDistrictPalettes.size}`);
+  assert.deepEqual(resolveSignColors({district:'未知片区',kind:'tofu'}),['#af2927','#ffe47e']);
+
+  // 4. Double-sided sign geometry: front + back mirrored UV, opposite normals, +26 triangles city-wide
+  const singleSpot={...catalog.spots.find(s=>s.id==='wuyi-tea'),x:0,z:0,yaw:0};
+  const singleKit=createStreetLife({...catalog,spots:[singleSpot]},{createCanvas:canvasFactory});
+  const singleEntry={key:'wp01-single',originX:0,originZ:0,group:new THREE.Group()};
+  const singleRoot=singleKit.mountChunk(singleEntry,[{spot:singleSpot,y:0,stools:[]}]);
+  const singleGeom=singleRoot.children.find(o=>o.isMesh).geometry;
+  const finish=singleGeom.getAttribute('surfaceFinish');
+  const pos=singleGeom.getAttribute('position');
+  const norm=singleGeom.getAttribute('normal');
+  const uv=singleGeom.getAttribute('uv');
+  const signVerts=[];
+  for(let i=0;i<finish.count;i++){
+    if(Math.abs(finish.getX(i)-0.92)<1e-4&&Math.abs(finish.getW(i)-0.85)<1e-4)signVerts.push(i);
+  }
+  assert.equal(signVerts.length,8,'single stall sign emits 4 front + 4 back vertices');
+  const front=signVerts.slice(0,4),back=signVerts.slice(4,8);
+  // Front normal +Z, back normal -Z, and back sits behind front
+  for(const i of front)assert.ok(norm.getZ(i)>0.99);
+  for(const i of back)assert.ok(norm.getZ(i)<-0.99);
+  assert.ok(pos.getZ(back[0])<pos.getZ(front[0]),'back sign sits behind front sign');
+  // Front text reads left-to-right: smaller X has smaller U
+  assert.ok(pos.getX(front[0])<pos.getX(front[1])&&uv.getX(front[0])<uv.getX(front[1]));
+  // Back text reads left-to-right from behind (UV mirrored in X): larger X has smaller U
+  assert.ok(pos.getX(back[0])>pos.getX(back[1])&&uv.getX(back[0])<uv.getX(back[1]));
+
+  // Verify -4_0 chunk and all production chunks stay within <= 4500 triangles and 0 PointLight
+  const prodKit=createStreetLife(catalog,{createCanvas:canvasFactory});
+  let totalSignVerts=0;
+  for(const [key,{ix,iz}] of Object.entries(chunks)){
+    const surface=loadedSurface(key);
+    const placements=catalog.spots.filter(spot=>spotKey(spot)===key).map(spot=>({
+      spot,y:streetLifePlacement(spot,surface),surface,
+    }));
+    const chunkEntry={key,originX:ix*manifest.chunkSize,originZ:iz*manifest.chunkSize,group:new THREE.Group()};
+    const chunkRoot=prodKit.mountChunk(chunkEntry,placements);
+    const chunkMesh=chunkRoot.children.find(o=>o.isMesh);
+    const triangles=chunkMesh.geometry.index.count/3;
+    assert.ok(triangles>0&&triangles<=4500,`${key} triangles=${triangles} exceeds 4500`);
+    const chunkFinish=chunkMesh.geometry.getAttribute('surfaceFinish');
+    for(let i=0;i<chunkFinish.count;i++){
+      const e=chunkFinish.getX(i),r=chunkFinish.getW(i);
+      if((Math.abs(e-0.92)<1e-4||Math.abs(e-0.55)<1e-4)&&Math.abs(r-0.85)<1e-4)totalSignVerts++;
+    }
+    prodKit.releaseChunk(key);
+    disposeTree(chunkRoot);
+  }
+  // 13 signs * 8 vertices/sign = 104 sign vertices (52 triangles = +26 over single-sided)
+  assert.equal(totalSignVerts,104,'13 city signs * 8 vertices (front+back) = 104 sign vertices (+26 triangles)');
+
+  prodKit.dispose();
+  singleKit.dispose();
+  disposeTree(singleRoot);
+  kit.dispose();
+  disposeTree(root);
 });

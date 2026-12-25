@@ -301,8 +301,13 @@ export function createStreetToys(config = {}) {
         }
         continue;
       }
-      const action=effect.type==='burst-confetti'?'confetti':effect.type==='blow-bubbles'?'bubble':
-        effect.type==='play-street-sound'?'horn':'drink';
+      const action=effect.type==='burst-confetti'?'confetti'
+        :effect.type==='blow-bubbles'?'bubble'
+        :effect.type==='play-street-sound'?'horn'
+        :effect.type==='apply-drink-status'?'drink'
+        :effect.type==='use-street-toy'?(effect.gesture??product.effect.gesture??getLocalStreetToy(sku)?.gesture??null)
+        :null;
+      if (!action) continue;
       const recipient=actors.get(target)??resolveRecipient?.(target)??null;
       if (animate(local,action,sku,recipient)) {
         changed=true;

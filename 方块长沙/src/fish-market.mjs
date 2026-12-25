@@ -44,21 +44,23 @@ const acquisitionYuanPerJin = new Map([
 ]);
 const fishSpeciesV2 = new Set(FISHING_CATCH_POOL_V2.filter(({kind}) => kind === 'fish').map(({id}) => id));
 
-export function quoteFishMarketV2(catchItem) {
+export function quoteFishMarketV2(catchItem, context = null) {
   if (!catchItem || typeof catchItem !== 'object') return null;
-  const {id, speciesId = id, kind, weightG, weightGrams = weightG} = catchItem;
+  const { id, speciesId = id, kind, weightG, weightGrams = weightG } = catchItem;
   if ((kind !== undefined && kind !== 'fish') || !fishSpeciesV2.has(speciesId)
     || typeof weightGrams !== 'number' || !Number.isFinite(weightGrams) || weightGrams <= 0) return null;
   const pricePerJinYuan = acquisitionYuanPerJin.get(speciesId);
   if (pricePerJinYuan === undefined) return null;
-  const amount = Math.round(weightGrams * pricePerJinYuan / gramsPerJin);
+  const { appliedPremiumPercent } = resolveMarketPremium(context);
+  const rawYuan = weightGrams * pricePerJinYuan / gramsPerJin;
+  const amount = Math.round(rawYuan * ((100 + appliedPremiumPercent) / 100));
   return Number.isSafeInteger(amount) ? Math.max(1, amount) : null;
 }
 
 export function quoteFishSale(catchItem, context = {}, options = {}) {
   if (!catchItem || typeof catchItem !== 'object') return null;
   const ruleVersion = options?.ruleVersion === 2 || catchItem.ruleVersion === 2 ? 2 : 1;
-  if (ruleVersion === 2) return quoteFishMarketV2(catchItem);
+  if (ruleVersion === 2) return quoteFishMarketV2(catchItem, context);
   return quoteCatch(catchItem, context);
 }
 
@@ -93,32 +95,7 @@ export function getMarketSpecies(speciesId) {
   return marketSpecies.get(speciesId) ?? null;
 }
 
-// The catalog validates both measurements. The quote uses the recorded weight.
-export function quoteCatch(catchData, context = {}) {
-  if (!catchData || typeof catchData !== 'object') return null;
-  const { speciesId, weightG, lengthCm } = catchData;
-  const species = getMarketSpecies(speciesId);
-  if (!species || !isInRange(weightG, species.weightG) || !isInRange(lengthCm, species.lengthCm)) return null;
-  const rate = pricePerJin.get(species.id);
-  if (rate === undefined) return null;
-  const safeContext = context && typeof context === 'object' ? context : {};
-  const { shopId, weather } = safeContext;
-  // Morning buyers pay for freshness, and rain reduces the day's supply.
-  const premium = (stallPremium.get(shopId) ?? 0)
-    + (marketPremium.get(resolvePricingTimeBand(safeContext)) ?? 0)
-    + (weather === 'rain' ? 4 : 0);
-  const percent = Math.min(15, Math.max(-15, premium));
-  const basePrice = weightG * rate / gramsPerJin;
-  return Math.max(minimumSalePrice, Math.round(basePrice * ((100 + percent) / 100)));
-}
-
-export function explainCatchQuote(catchData, context = {}) {
-  if (!catchData || typeof catchData !== 'object') return null;
-  const { speciesId, weightG, lengthCm } = catchData;
-  const species = getMarketSpecies(speciesId);
-  if (!species || !isInRange(weightG, species.weightG) || !isInRange(lengthCm, species.lengthCm)) return null;
-  const rate = pricePerJin.get(species.id);
-  if (rate === undefined) return null;
+export function resolveMarketPremium(context = null) {
   const safeContext = context && typeof context === 'object' ? context : {};
   const { shopId = null, weather = 'clear' } = safeContext;
   const timeBand = resolvePricingTimeBand(safeContext);
@@ -127,10 +104,6 @@ export function explainCatchQuote(catchData, context = {}) {
   const weatherPremiumPercent = weather === 'rain' ? 4 : 0;
   const rawPremiumPercent = timePremiumPercent + stallPremiumPercent + weatherPremiumPercent;
   const appliedPremiumPercent = Math.min(15, Math.max(-15, rawPremiumPercent));
-  const weightJin = weightG / gramsPerJin;
-  const basePrice = weightG * rate / gramsPerJin;
-  const adjustedPrice = Math.round(basePrice * ((100 + appliedPremiumPercent) / 100));
-  const finalPrice = Math.max(minimumSalePrice, adjustedPrice);
 
   const breakdown = [];
   if (timePremiumPercent !== 0) {
@@ -159,40 +132,83 @@ export function explainCatchQuote(catchData, context = {}) {
   }
 
   return Object.freeze({
+    timeBand,
+    shopId,
+    weather,
+    timePremiumPercent,
+    stallPremiumPercent,
+    weatherPremiumPercent,
+    rawPremiumPercent,
+    appliedPremiumPercent,
+    clamped: rawPremiumPercent !== appliedPremiumPercent,
+    breakdown: Object.freeze(breakdown),
+  });
+}
+
+// The catalog validates both measurements. The quote uses the recorded weight.
+export function quoteCatch(catchData, context = {}) {
+  if (!catchData || typeof catchData !== 'object') return null;
+  const { speciesId, weightG, lengthCm } = catchData;
+  const species = getMarketSpecies(speciesId);
+  if (!species || !isInRange(weightG, species.weightG) || !isInRange(lengthCm, species.lengthCm)) return null;
+  const rate = pricePerJin.get(species.id);
+  if (rate === undefined) return null;
+  // Morning buyers pay for freshness, and rain reduces the day's supply.
+  const { appliedPremiumPercent } = resolveMarketPremium(context);
+  const basePrice = weightG * rate / gramsPerJin;
+  return Math.max(minimumSalePrice, Math.round(basePrice * ((100 + appliedPremiumPercent) / 100)));
+}
+
+export function explainCatchQuote(catchData, context = {}) {
+  if (!catchData || typeof catchData !== 'object') return null;
+  const { speciesId, weightG, lengthCm } = catchData;
+  const species = getMarketSpecies(speciesId);
+  if (!species || !isInRange(weightG, species.weightG) || !isInRange(lengthCm, species.lengthCm)) return null;
+  const rate = pricePerJin.get(species.id);
+  if (rate === undefined) return null;
+  const premium = resolveMarketPremium(context);
+  const weightJin = weightG / gramsPerJin;
+  const basePrice = weightG * rate / gramsPerJin;
+  const adjustedPrice = Math.round(basePrice * ((100 + premium.appliedPremiumPercent) / 100));
+  const finalPrice = Math.max(minimumSalePrice, adjustedPrice);
+
+  return Object.freeze({
     speciesId: species.id,
     speciesName: species.name,
     weightG,
     weightJin,
     pricePerJin: rate,
     basePrice,
-    timeBand,
-    shopId,
-    weather,
+    timeBand: premium.timeBand,
+    shopId: premium.shopId,
+    weather: premium.weather,
     factors: Object.freeze({
-      timePremiumPercent,
-      stallPremiumPercent,
-      weatherPremiumPercent,
-      rawPremiumPercent,
-      appliedPremiumPercent,
-      clamped: rawPremiumPercent !== appliedPremiumPercent,
+      timePremiumPercent: premium.timePremiumPercent,
+      stallPremiumPercent: premium.stallPremiumPercent,
+      weatherPremiumPercent: premium.weatherPremiumPercent,
+      rawPremiumPercent: premium.rawPremiumPercent,
+      appliedPremiumPercent: premium.appliedPremiumPercent,
+      clamped: premium.clamped,
     }),
-    breakdown: Object.freeze(breakdown),
+    breakdown: premium.breakdown,
     minimumFloorApplied: adjustedPrice < minimumSalePrice,
     finalPrice,
     pricingScale: '1:1-cny-changsha',
   });
 }
 
-export function explainFishMarketV2Quote(catchItem) {
+export function explainFishMarketV2Quote(catchItem, context = null) {
   if (!catchItem || typeof catchItem !== 'object') return null;
   const { id, speciesId = id, kind, weightG, weightGrams = weightG } = catchItem;
   if ((kind !== undefined && kind !== 'fish') || !fishSpeciesV2.has(speciesId)
     || typeof weightGrams !== 'number' || !Number.isFinite(weightGrams) || weightGrams <= 0) return null;
   const pricePerJinYuan = acquisitionYuanPerJin.get(speciesId);
   if (pricePerJinYuan === undefined) return null;
+  const premium = resolveMarketPremium(context);
   const weightJin = weightGrams / gramsPerJin;
   const rawYuan = weightGrams * pricePerJinYuan / gramsPerJin;
-  const rounded = Math.round(rawYuan);
+  const adjustedYuan = rawYuan * ((100 + premium.appliedPremiumPercent) / 100);
+  const rounded = Math.round(adjustedYuan);
   if (!Number.isSafeInteger(rounded)) return null;
   const finalPrice = Math.max(1, rounded);
   const species = speciesV2ById.get(speciesId);
@@ -203,6 +219,19 @@ export function explainFishMarketV2Quote(catchItem) {
     weightJin,
     acquisitionYuanPerJin: pricePerJinYuan,
     rawYuan,
+    timeBand: premium.timeBand,
+    shopId: premium.shopId,
+    weather: premium.weather,
+    appliedPremiumPercent: premium.appliedPremiumPercent,
+    factors: Object.freeze({
+      timePremiumPercent: premium.timePremiumPercent,
+      stallPremiumPercent: premium.stallPremiumPercent,
+      weatherPremiumPercent: premium.weatherPremiumPercent,
+      rawPremiumPercent: premium.rawPremiumPercent,
+      appliedPremiumPercent: premium.appliedPremiumPercent,
+      clamped: premium.clamped,
+    }),
+    breakdown: premium.breakdown,
     minimumFloorApplied: rounded < 1,
     finalPrice,
     pricingScale: '1:1-cny-changsha-wholesale',

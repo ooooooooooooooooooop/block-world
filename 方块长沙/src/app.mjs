@@ -114,6 +114,16 @@ let journey,hud,hudPresenter=null,bootOrchestrator=null,input,experience,npcConv
 const session=createPlaySession();
 let world,manifest,publicAreaCatalog,buildingHeightEvidence=null,pois=[],poiNarratives=null,poiNarrativesEn=null,npcDialogues=null,npcDialoguesV2=null,audioGuides=null,audioGuidesV2=null,audioGuidesEn=null,poiVisuals=null,pack6Art=null,walkStories=null,walkStoriesEn=null,walkRadioLang=getLocale()==='en'?'en':'zh',poiChronicles=null,dialoguePicker=null,sources={},report={},graph,mapData,selectedPoi,route,pendingRoute,auto=false,manualSimulation=false;
 let easterEggFeed=null;
+const EASTER_EGG_ACTIVITY_MAP=Object.freeze({walk:'walking',ride:'riding'});
+let recentEasterAction=null;
+function recordEasterEggAction(action,ttlMs=120000){
+  if(typeof action==='string'&&action)recentEasterAction={action,until:performance.now()+ttlMs};
+}
+function currentEasterEggAction(now=performance.now()){
+  if(!recentEasterAction)return null;
+  if(now>recentEasterAction.until){recentEasterAction=null;return null;}
+  return recentEasterAction.action;
+}
 let _easterEggLoadPromise=null;
 let _deliveryMod=null,_deliveryLoadPromise=null;
 let _foodPlayMod=null,_foodPlayLoadPromise=null;
@@ -1712,7 +1722,12 @@ async function consumeHeldFood(){
       ),
     );
     if(handoff&&matchesActiveOrder){
-      const res=await handoff.consumeHeld();
+      let res=await handoff.consumeHeld();
+      if(activeOrder.kind==='milk-tea'&&res?.ok)recordEasterEggAction('buy-milktea');
+      if(activeOrder.kind==='night-market'&&res?.ok&&(res.finished||res.ticketResult?.ticket?.status==='eaten')){
+        recordEasterEggAction('night-snack');
+        res=await settleNightMarketRushIfReady(activeOrder.operationId,res);
+      }
       if(!economyDisposed)syncStreetPlay();
       return res;
     }
@@ -1727,6 +1742,41 @@ async function consumeHeldFood(){
   const acted=world.actStreetPlay?.('bite');
   if(acted&&!economyDisposed)syncStreetPlay();
   return acted?economyResult(economyCodes.OK):economyResult('NO_HELD_FOOD');
+}
+
+async function settleNightMarketRushIfReady(operationId,result){
+  if(!result?.ok||!scooterSession?.commit)return result;
+  const rushOpId=result.order?.operationId??result.ticket?.operationId??result.ticketResult?.ticket?.operationId??operationId;
+  if(!rushOpId)return result;
+  const rushTicketId=`night-market:${rushOpId}`;
+  const latestSnapshot=result.snapshot??result.ticketResult?.snapshot??scooterSession.view?.()?.snapshot??phoneEconomy;
+  const ticketStatus=result.ticket?.status??result.ticketResult?.ticket?.status??latestSnapshot?.nightMarketTickets?.[rushTicketId]?.status;
+  const pendingRush=latestSnapshot?.nightMarketRushRewards?.[rushTicketId]??result.effects?.find(item=>item?.rushReward)?.rushReward??null;
+  if(ticketStatus!=='eaten'||!pendingRush||pendingRush.claimed)return result;
+  const rushRes=await scooterSession.commit(store=>store.settleNightMarketRushReward({operationId:rushOpId}));
+  if(!rushRes?.ok)return result;
+  if(!rushRes.replayed&&!economyDisposed){
+    const creditedYuan=Number(rushRes.creditedYuan??0);
+    const creditedCents=Number(rushRes.creditedCents??0);
+    const pendingCents=Number(rushRes.pendingCents??0);
+    if(creditedYuan>0){
+      toast(pendingCents>0
+        ?localizedText({
+          zh:`🌙 夜市爆单加奖已入账 +${creditedYuan} 长沙币（本次 +${(creditedCents/100).toFixed(2)} 元，零钱池余 ${(pendingCents/100).toFixed(2)} 元）`,
+          en:`🌙 Night market rush bonus credited: +${creditedYuan} Changsha Coins (+${(creditedCents/100).toFixed(2)} CNY, ${(pendingCents/100).toFixed(2)} CNY in change pool)`,
+        })
+        :localizedText({
+          zh:`🌙 夜市爆单加奖已入账 +${creditedYuan} 长沙币`,
+          en:`🌙 Night market rush bonus credited: +${creditedYuan} Changsha Coins`,
+        }));
+    }else if(creditedCents>0){
+      toast(localizedText({
+        zh:`🌙 夜市爆单加奖 +${(creditedCents/100).toFixed(2)} 元已存入零钱池（当前 ${(pendingCents/100).toFixed(2)}/1.00 元，满 1 元自动入账）`,
+        en:`🌙 Night market rush bonus +${(creditedCents/100).toFixed(2)} CNY saved to change pool (${(pendingCents/100).toFixed(2)}/1.00 CNY, auto-credits at 1 CNY)`,
+      }));
+    }
+  }
+  return {...result,rushSettlement:rushRes,...(rushRes.snapshot?{snapshot:rushRes.snapshot}:{})};
 }
 
 async function completeNightMarketPickup(action,operationId){
@@ -1794,8 +1844,12 @@ async function completeNightMarketPickup(action,operationId){
       type:'apply-drink-status',sku:'hot-milk-tea',target:'self',
     }]));
     toast(t(effect.moodNote));
+    recordEasterEggAction('night-snack');
+    result=await settleNightMarketRushIfReady(operationId,result);
     syncStreetPlay();
   }else if(result.ok&&action==='eat'&&!economyDisposed){
+    recordEasterEggAction('night-snack');
+    result=await settleNightMarketRushIfReady(operationId,result);
     syncStreetPlay();
   }
   return result;
@@ -4450,7 +4504,17 @@ function openNpc(result){
   const local=representativeDialogue(result.representativePlace,currentTime);
   const state=world.getState(),poiMap=new Map(pois.map(p=>[p.id,p])),zoneOpts={inWuyi:result.inWuyi,ambience:world.getAmbience()};
   const zoneId=npcDialoguesV2?resolveDialogueZoneV2(state,poiMap,zoneOpts):resolveDialogueZone(state,poiMap,zoneOpts);
-  const persona=resolveNpcPersona(result.npcSeed,result.role,zoneId),pickOptions={zoneId,role:persona,time:currentTime,weather:state.weather,npcSeed:result.npcSeed};
+  const persona=resolveNpcPersona(result.npcSeed,result.role,zoneId);
+  const npcClockHour=world.getClockState?.({roaming:true})?.hour??null;
+  const npcDistrict=districtAt(state,districtBoundaries)?.name||local?.label||DIALOGUE_ZONE_LABELS[zoneId]||null;
+  const npcHeld=getHeldFood();
+  const pickOptions={
+    zoneId,role:persona,time:currentTime,weather:state.weather,npcSeed:result.npcSeed,
+    hour:Number.isFinite(npcClockHour)?npcClockHour:null,
+    district:npcDistrict,
+    held:npcHeld?{kind:npcHeld.kind??null,sku:npcHeld.sku??npcHeld.id??null,name:npcHeld.name??null}:null,
+  };
+  recordEasterEggAction('talk-npc');
   const dialogue=dialoguePicker?.pick(pickOptions)??null;
   const roleLabel=dialogue?.role||persona.role||result.name;
   const roleKey=dialogue?.roleKey||persona.roleKey;
@@ -9150,7 +9214,7 @@ function tick(rafTimestamp){
     // interval. Publish it in the same frame before accepting another input.
     const walkStopped=auto&&!world.getTravelState().autoWalk;
     if(walkStopped){auto=false;syncRouteLocale();}
-    const rawVenue=session.started?world.getVenueInteraction?.():null;
+    const rawVenue=session.started&&explorationVisible()?world.getVenueInteraction?.():null;
     const venuePortalKey=rawVenue?`${rawVenue.inside?'in':'out'}:${rawVenue.venue?.portalId??rawVenue.venue?.id??''}`:'';
     const venueChanged=venuePortalKey!==lastVenuePortalKey;
     if(venueChanged)lastVenuePortalKey=venuePortalKey;
@@ -9223,15 +9287,18 @@ function tick(rafTimestamp){
           toast(localizedText({zh:'🌙 坡子街夜市正在爆单：双拼/三拼小单享 2%–3% 现做加奖',en:'🌙 Pozi Street night market rush: small 2–3% bonus on combo orders'}));
         }
         if(state.distanceMeters>12&&easterEggFeed){
+          const mappedActivity=EASTER_EGG_ACTIVITY_MAP[state.mobility?.mode]??state.mobility?.mode;
           const eggResult=easterEggFeed.evaluateTrigger({
             nowSeconds:now/1000,
             district:districtAt(state,districtBoundaries)?.name??null,
             hour:clockHour,
             weather:state.weather,
-            activity:state.mobility?.mode,
+            activity:mappedActivity,
+            recentAction:currentEasterEggAction(now),
           });
-          if(eggResult?.triggered&&eggResult.egg?.text){
-            toast(`💬 ${eggResult.egg.text}`);
+          const eggCopy=eggResult?.egg?.line??eggResult?.egg?.text??'';
+          if(eggResult?.triggered&&eggCopy){
+            toast(`💬 ${eggCopy}`);
           }
         }
       }

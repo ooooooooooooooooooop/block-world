@@ -141,6 +141,14 @@ const baseProducts = Object.defineProperty({
     { type: 'set-avatar-accessory', accessory: 'glow-bracelet' }, { slot: 'wrist' }),
   'bouncing-duck-hat': product('弹跳鸭帽', 35, 'wearable',
     { type: 'set-avatar-accessory', accessory: 'bouncing-duck-hat', animation: 'bounce' }, { slot: 'head' }),
+  'folding-stool': product('折叠小马扎', 25, 'reusable',
+    { type: 'use-street-toy', gesture: 'sit-stool' }),
+  'glow-wand': product('荧光应援棒', 18, 'reusable',
+    { type: 'use-street-toy', gesture: 'cheer-wave', particleKind: 'glow' }),
+  'mini-fan': product('便携小风扇', 35, 'reusable',
+    { type: 'use-street-toy', gesture: 'cool-breeze', particleKind: 'frost', status: 'cool', durationMs: 25_000 }),
+  'badminton-racket': product('街头羽毛球拍', 45, 'reusable',
+    { type: 'use-street-toy', gesture: 'racket-swing' }),
   ...FISHING_RODS,
   ...FISHING_BAITS,
   ...paidFishingRods,
@@ -205,12 +213,54 @@ function quotePrice(price, context, status) {
   return Math.max(1, Math.round(price * (100 + percent) / 100));
 }
 
-function activity(name, rewards) {
-  return Object.freeze({ name, rewards: Object.freeze(rewards) });
+export const STARTER_FIRST_CUP_TARGETS = Object.freeze({
+  pricingScale: '1:1-cny-changsha',
+  targetWindowSeconds: Object.freeze([90, 120]),
+  milkTeaYuan: 16,
+  largeStinkyTofuYuan: 15,
+});
+
+function activityPacing(spec) {
+  return Object.freeze({
+    pricingScale: '1:1-cny-changsha',
+    includesTurnover: true,
+    ...spec,
+    effectiveRpmRange: Object.freeze([...spec.effectiveRpmRange]),
+  });
+}
+
+function activity(name, rewards, pacing = null) {
+  return Object.freeze({
+    name,
+    rewards: Object.freeze(rewards),
+    ...(pacing ? { pacing: activityPacing(pacing) } : {}),
+  });
 }
 
 // Gameplay supplies a completed run's outcome. Only the catalog sets its payout.
+// Single-round payouts reflect realistic Changsha odd-job work including customer wait / turnover intervals,
+// not continuous back-to-back cooking RPM without cooldown.
 export const ACTIVITIES = Object.freeze({
-  'street-stall-order': activity('街头摊位短单', { standard: 15, good: 20, excellent: 25 }),
-  'street-skill-challenge': activity('街头技巧挑战', { standard: 20, good: 27, excellent: 35 }),
+  'street-stall-order': activity(
+    '街头摊位短单',
+    { standard: 15, good: 20, excellent: 25 },
+    {
+      activeSeconds: 11.4,
+      turnoverSeconds: 84,
+      effectiveCycleSeconds: 95.4,
+      effectiveRpmRange: [9, 16],
+      basisNote: '单轮短单报酬按含等客/翻台间隔的现实工时折算（1 长沙币 = 1 元人民币），非无冷却连续刷单常驻时薪。',
+    },
+  ),
+  'street-skill-challenge': activity(
+    '街头技巧挑战',
+    { standard: 20, good: 27, excellent: 35 },
+    {
+      activeSeconds: 15,
+      turnoverSeconds: 95,
+      effectiveCycleSeconds: 110,
+      effectiveRpmRange: [11, 19],
+      basisNote: '单轮街头技巧挑战按含围观聚客与休整间隔的现实工时折算（1 长沙币 = 1 元人民币），非无冷却连续刷单常驻时薪。',
+    },
+  ),
 });

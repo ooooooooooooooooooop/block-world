@@ -118,7 +118,7 @@ function setShirtTrim(trimColor, shirtColor) {
 function applyPlayerNightRim(mat, uniforms) {
   if (!mat || !uniforms) return mat;
   mat.userData.playerNightRim = true;
-  mat.customProgramCacheKey = () => 'player-night-rim-v1';
+  mat.customProgramCacheKey = () => 'player-night-rim-v2';
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uPlayerNightWeight = uniforms.uPlayerNightWeight;
     shader.vertexShader = shader.vertexShader
@@ -133,7 +133,9 @@ if (uPlayerNightWeight > 0.001) {
   float pFresnel = pow(1.0 - clamp(abs(dot(pNorm, pView)), 0.0, 1.0), 2.6);
   float pSkyMix = clamp(pNorm.y * 0.5 + 0.5, 0.0, 1.0);
   vec3 pRimTint = mix(vec3(0.98, 0.78, 0.52), vec3(0.56, 0.74, 0.96), pSkyMix);
-  totalEmissiveRadiance += diffuseColor.rgb * (0.14 * uPlayerNightWeight) + pRimTint * (pFresnel * 0.36 * uPlayerNightWeight);
+  float pBackFill = (0.24 + 0.06 * pSkyMix) * uPlayerNightWeight;
+  float pEdgeRim = pFresnel * 0.42 * uPlayerNightWeight;
+  totalEmissiveRadiance += diffuseColor.rgb * pBackFill + pRimTint * pEdgeRim;
 }`);
   };
   return mat;
@@ -696,11 +698,11 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
     leg.name = side < 0 ? 'leg-left' : 'leg-right';
     leg.position.set(side*.087,hipY,0);
     rig.add(leg);
-    box(leg,'trouser-leg',.143,.424,.164,0,-.183,0,trousers);
+    box(leg,'trouser-leg',.143,.417,.164,0,-.1795,0,trousers);
     const knee=new THREE.Group(), foot=new THREE.Group();
     knee.position.y=-THIGH;
     leg.add(knee);
-    box(knee,'trouser-cuff',.113,.409,.122,0,-.1585,0,trousers);
+    box(knee,'trouser-cuff',.111,.404,.120,0,-.161,0,trousers);
     foot.position.y=-SHIN;
     knee.add(foot);
     box(foot,'shoe',.125,isNpc?.065:.084,CHARACTER_BODY.shoeLength,0,(isNpc?.0515:.042)-ANKLE_Y,-.058,shoeUpper);

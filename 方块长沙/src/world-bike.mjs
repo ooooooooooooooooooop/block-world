@@ -6,6 +6,32 @@ import {
 import {ROAD_DRYING_SECONDS} from './city-weather.mjs';
 import {createDefaultVehicleMotion,FIXED_PHYSICS_STEP,MAX_FRAME_DT,vehicleProfile} from './scooter-contract.mjs';
 
+const VALID_FX_ROAD_SURFACES=new Set(['alley','street','avenue','road','asphalt','paved','wet-road','concrete']);
+const OFFROAD_FX_SURFACES=new Set(['offroad','grass','dirt','sand','mud','water','indoor','none','unpaved','gravel','earth','ground']);
+
+function classifyBikeRoadSurface(patch){
+  if(!patch?.allowed||!patch.bands?.length)return 'offroad';
+  const candidates=[
+    patch.metadata?.roadSurface,
+    patch.metadata?.surface,
+    patch.metadata?.groundType,
+    ...patch.bands.flatMap(band=>[
+      band?.road?.surface,
+      band?.road?.kind,
+      band?.section?.profile?.rawSourceValue,
+      band?.section?.profile?.texture,
+    ]),
+  ];
+  for(const raw of candidates){
+    if(typeof raw!=='string')continue;
+    const key=raw.trim().toLowerCase();
+    if(!key)continue;
+    if(OFFROAD_FX_SURFACES.has(key))return 'offroad';
+    if(VALID_FX_ROAD_SURFACES.has(key))return key;
+  }
+  return 'street';
+}
+
 export function createWorldBike({
     supportOwners,inWuyiApron,isGroundPatch,wuyiApronRide,pointInPolygon,waterHeightAt,clamp,
     findEntry,withinBounds,bounds,chunkBoundary,keyAt,
@@ -13,7 +39,7 @@ export function createWorldBike({
     player,refreshActorBodies,traceWalk,walkStep,standingSupport,ACTOR_HEIGHT,ACTOR_BODY,
     bike,bikeAhead,inflight,stride,footsteps,setAutoWalk,playerMade,
     onPositionReset,notifyState,riding,size,chunkSources,loadChunkKey,
-    bodyHeading,bikeState
+    bodyHeading,bikeState,onBikeBell=null
 }){
   // Continuous road wetness in [0, 1]. An explicit bikeState.roadWetness wins;
   // otherwise rain soaks the road gradually and it dries over ROAD_DRYING_SECONDS.
@@ -65,6 +91,7 @@ export function createWorldBike({
         }
         result={y,bands,allowed,
           bridge:metadata.kind==='native-bridge'||bands?.some(band=>band.road?.bridge),
+          roadSurface:classifyBikeRoadSurface({allowed,bands,metadata}),
           gx:((b[1]-a[1])*ez-dz*(c[1]-a[1]))/den,
           gz:(dx*(c[1]-a[1])-(b[1]-a[1])*ex)/den};
       }
@@ -99,7 +126,7 @@ export function createWorldBike({
   function bikeSite(point,heading,{moving=false,full=true,kind=mobility.vehicleKind}={}){
     const fx=Math.sin(heading),fz=-Math.cos(heading),rx=-fz,rz=fx;
     const scooter=kind==='scooter';
-    let cruise=Infinity,sprint=Infinity,y=null,groundPitch=0;
+    let cruise=Infinity,sprint=Infinity,y=null,groundPitch=0,roadSurface=null;
     for(const wheel of bikeBodyPoints(point,heading,kind)){
       const {radius}=wheel;
       const offsets=[[0,0]];
@@ -133,11 +160,14 @@ export function createWorldBike({
         if(center&&wheel.x===point.x&&wheel.z===point.z){
           y=patch.y;
           groundPitch=Math.atan(patch.gx*fx+patch.gz*fz);
+          roadSurface=patch.roadSurface??'street';
+        }else if(roadSurface===null){
+          roadSurface=patch.roadSurface??'street';
         }
         for(const band of patch.bands){cruise=Math.min(cruise,band.speedLimit);sprint=Math.min(sprint,band.sprintLimit);}
       }
     }
-    return {y:y??point.y,cruise,sprint,groundPitch};
+    return {y:y??point.y,cruise,sprint,groundPitch,roadSurface:roadSurface??'street'};
   }
 
   function movingActorHit(from,to,actor,startTime,endTime){
@@ -235,8 +265,8 @@ export function createWorldBike({
     bikeState.moveVelocity={x:0,z:0};player.jumpWasDown=false;bikeState.blocked=null;
     bike.unpark();
     mobility.parked=null;
-    emitNotice('滴，共享单车已解锁',{code:'bike-mount'});
-    setAutoWalk(false);syncBikeVisual(0);
+    emitNotice(profile.kind==='scooter'?'滴，电驴已启动':'滴，共享单车已解锁',{code:'bike-mount'});
+    setAutoWalk(false);syncBikeVisual(0,{braking:false,roadSurface:site.roadSurface??'street'});
     playerMade.root.position.copy(bike.root.position);
     playerMade.root.rotation.y=bike.root.rotation.y;
     playerMade.pose({mode:'bike',steer:mobility.steer,bikePitch:mobility.pitch,bikeLean:mobility.lean});
@@ -289,11 +319,16 @@ export function createWorldBike({
     updateBikeAhead();
   }
 
-  function ringBikeBell(){
+  function ringBikeBell(options=null){
     const now=Date.now();
     if(mobility.mode!=='ride'||bikeState.photoMode||now-bikeState.bellAt<450)return false;
     bikeState.bellAt=now;
-    notifyBikeBell(mobility,{x:player.x,y:player.groundY,z:player.z,heading:mobility.heading},7);
+    const origin={x:player.x,y:player.groundY,z:player.z,heading:mobility.heading};
+    notifyBikeBell(mobility,origin,7);
+    const bellCallback=typeof options==='function'?options:
+      typeof options?.onBikeBell==='function'?options.onBikeBell:
+      typeof onBikeBell==='function'?onBikeBell:null;
+    bellCallback?.({vehicleKind:mobility.vehicleKind,...origin});
     return true;
   }
 
@@ -309,10 +344,23 @@ export function createWorldBike({
     }
   }
 
-  function syncBikeVisual(distance){
+  function syncBikeVisual(distance,fx={}){
     bike.root.visible=riding();bike.root.position.set(player.x,player.y,player.z);
     bike.root.rotation.y=bodyHeading(Math.sin(mobility.heading),-Math.cos(mobility.heading));
-    bike.update({distance,steer:mobility.steer,lean:mobility.lean,pitch:mobility.pitch,nightWeight:bikeState.facadeGlowCurrent});
+    const pose={
+      distance,
+      steer:mobility.steer,
+      lean:mobility.lean,
+      pitch:mobility.pitch,
+      nightWeight:bikeState.facadeGlowCurrent,
+      speed:Number.isFinite(mobility.speed)?mobility.speed:0,
+      braking:Boolean(fx.braking),
+      wetness:currentRoadWetness(),
+      roadSurface:fx.roadSurface??'street',
+      turnSignal:fx.turnSignal??null,
+    };
+    if(Number.isFinite(fx.dt))pose.dt=fx.dt;
+    bike.update(pose);
   }
 
   function bikeBrakeZone(from,heading,travelHeading,speed,profile,wet,cached){
@@ -366,11 +414,12 @@ export function createWorldBike({
     const actors=refreshActorBodies();
     let from={x:player.x,y:player.groundY,z:player.z};
     let motion={...mobility,pitch:mobility.motionPitch};
-    let lookahead=bikeState.rideLookahead,distance=0,reason=null;
+    let lookahead=bikeState.rideLookahead,distance=0,reason=null,roadSurface=null;
     for(let elapsed=0;elapsed<frameDt-1e-9;elapsed+=interval){
       const duration=Math.min(frameDt-elapsed,interval),{heading,speed}=motion;
       const wet=advanceSurfaceWetness(duration);
       const site=bikeSite(from,heading,{full:false,kind});
+      roadSurface=site.reason?'offroad':(site.roadSurface??'street');
       const options={roadWetness:wet,wet:wet>=1,stopping,speedLimit:(command.run?site.sprint:site.cruise)??0};
       const predicted=stepVehicle(motion,command,duration,options);
       const travelHeading=predicted.heading+(scooter?predicted.slip:0);
@@ -414,7 +463,13 @@ export function createWorldBike({
     const {x,y,z}=from,travelHeading=mobility.heading+(scooter?mobility.slip??0:0);
     Object.assign(player,{x,y,z,groundY:y,safe:{x,y,z}});
     bikeState.moveVelocity={x:Math.sin(travelHeading)*mobility.speed,z:-Math.cos(travelHeading)*mobility.speed};
-    syncBikeVisual(distance);updateBikeAhead();
+    if(roadSurface===null){
+      const site=bikeSite(from,motion.heading,{full:false,kind});
+      roadSurface=site.reason?'offroad':(site.roadSurface??'street');
+    }
+    const braking=Boolean(stopping||command?.forward<0||command?.brake);
+    const turnSignal=command?.turnSignal??null;
+    syncBikeVisual(distance,{dt:frameDt,braking,roadSurface,turnSignal});updateBikeAhead();
     if(stopping){
       if(mobility.speed<=.35)finishBikeDismount();
     }else if(reason||mobility.stopReason!=='no-dismount')bikeNotice(reason);

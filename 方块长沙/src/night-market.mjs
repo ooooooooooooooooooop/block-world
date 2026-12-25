@@ -65,7 +65,9 @@ export const NIGHT_MARKET_TO_FOOD_PLAY_TOFU_EXTRAS = Object.freeze({
   cilantro: 'cilantro',
 });
 const fail = code => ({ ok: false, code });
-const failRush = (code, error = code) => ({ ok: false, code, creditedYuan: 0, error });
+const failRush = (code, error = code) => ({
+  ok: false, code, creditedYuan: 0, wholeYuan: 0, creditedCents: 0, pendingCents: 0, error,
+});
 const isPlainObject = value => Boolean(value && typeof value === 'object' && !Array.isArray(value));
 const validId = id => typeof id === 'string' && id.length > 0 && id.length <= 128 && id.trim() === id;
 const quotes = new WeakSet();
@@ -477,13 +479,35 @@ export function settleNightMarketRushReward(state, operationId) {
     return failRush('INVALID_RUSH_REWARD_AMOUNT', 'REWARD_AMOUNT_MISMATCH');
   }
 
-  if (reward.claimed) {
-    return { ok: true, code: 'OK', replayed: true, creditedYuan: 0, reward, snapshot: state };
+  const prevCents = state.nightMarketRushCents === undefined ? 0 : state.nightMarketRushCents;
+  if (!Number.isSafeInteger(prevCents) || prevCents < 0) {
+    return failRush('INVALID_RUSH_CENTS', 'INVALID_RUSH_CENTS');
   }
+
+  if (reward.claimed) {
+    return {
+      ok: true, code: 'OK', replayed: true,
+      creditedYuan: 0, wholeYuan: 0, creditedCents: 0, pendingCents: prevCents,
+      reward, snapshot: state,
+    };
+  }
+  const rewardCents = Math.round(amountYuan * 100);
+  const nextCents = prevCents + rewardCents;
+  if (!Number.isSafeInteger(nextCents)) {
+    return failRush('INVALID_RUSH_CENTS', 'RUSH_CENTS_OVERFLOW');
+  }
+  const wholeYuan = Math.floor(nextCents / 100);
+  const pendingCents = nextCents % 100;
   const settled = Object.freeze({ ...reward, claimed: true });
   return {
-    ok: true, code: 'OK', replayed: false, creditedYuan: amountYuan, reward: settled,
-    snapshot: { ...state, nightMarketRushRewards: { ...state.nightMarketRushRewards, [id]: settled } },
+    ok: true, code: 'OK', replayed: false,
+    creditedYuan: amountYuan, wholeYuan, creditedCents: rewardCents, pendingCents,
+    reward: settled,
+    snapshot: {
+      ...state,
+      nightMarketRushCents: pendingCents,
+      nightMarketRushRewards: { ...state.nightMarketRushRewards, [id]: settled },
+    },
   };
 }
 

@@ -14,17 +14,17 @@ export const CHANGSHA_NEON_PALETTE = Object.freeze({
 
 // Layered Wuyi commercial & Xiangjiang riverside skyline color themes:
 // primary (crown), accent (upper band / flow target), corner (vertical edge pins).
-const NEON_THEMES = Object.freeze({
+export const NEON_THEMES = Object.freeze({
   commercial: Object.freeze([
-    Object.freeze({ primary: CHANGSHA_NEON_PALETTE.warmAmberGold, accent: CHANGSHA_NEON_PALETTE.ifsMagenta, corner: CHANGSHA_NEON_PALETTE.ifsViolet }),
-    Object.freeze({ primary: CHANGSHA_NEON_PALETTE.ifsMagenta, accent: CHANGSHA_NEON_PALETTE.warmAmberGold, corner: CHANGSHA_NEON_PALETTE.xiangjiangCyan }),
-    Object.freeze({ primary: CHANGSHA_NEON_PALETTE.xiangjiangCyan, accent: CHANGSHA_NEON_PALETTE.ifsViolet, corner: CHANGSHA_NEON_PALETTE.warmAmberGold }),
+    Object.freeze({ primary: CHANGSHA_NEON_PALETTE.warmAmberGold, accent: CHANGSHA_NEON_PALETTE.xiangjiangCyan, corner: CHANGSHA_NEON_PALETTE.ifsMagenta }),
+    Object.freeze({ primary: CHANGSHA_NEON_PALETTE.warmAmberGold, accent: CHANGSHA_NEON_PALETTE.ifsMagenta, corner: CHANGSHA_NEON_PALETTE.xiangjiangCyan }),
+    Object.freeze({ primary: CHANGSHA_NEON_PALETTE.xiangjiangCyan, accent: CHANGSHA_NEON_PALETTE.warmAmberGold, corner: CHANGSHA_NEON_PALETTE.ifsViolet }),
     Object.freeze({ primary: CHANGSHA_NEON_PALETTE.warmAmberGold, accent: CHANGSHA_NEON_PALETTE.xiangjiangCyan, corner: CHANGSHA_NEON_PALETTE.ifsMagenta }),
   ]),
   office: Object.freeze([
-    Object.freeze({ primary: CHANGSHA_NEON_PALETTE.xiangjiangCyan, accent: CHANGSHA_NEON_PALETTE.warmAmberGold, corner: CHANGSHA_NEON_PALETTE.ifsViolet }),
     Object.freeze({ primary: CHANGSHA_NEON_PALETTE.warmAmberGold, accent: CHANGSHA_NEON_PALETTE.xiangjiangCyan, corner: CHANGSHA_NEON_PALETTE.warmAmberGold }),
-    Object.freeze({ primary: CHANGSHA_NEON_PALETTE.xiangjiangCyan, accent: CHANGSHA_NEON_PALETTE.ifsViolet, corner: CHANGSHA_NEON_PALETTE.xiangjiangCyan }),
+    Object.freeze({ primary: CHANGSHA_NEON_PALETTE.xiangjiangCyan, accent: CHANGSHA_NEON_PALETTE.warmAmberGold, corner: CHANGSHA_NEON_PALETTE.xiangjiangCyan }),
+    Object.freeze({ primary: CHANGSHA_NEON_PALETTE.warmAmberGold, accent: CHANGSHA_NEON_PALETTE.xiangjiangCyan, corner: CHANGSHA_NEON_PALETTE.ifsViolet }),
   ]),
 });
 
@@ -90,7 +90,7 @@ export function createNeonTrim(reliefRoot, {originX = 0, originZ = 0} = {}) {
       segments.push({start, end, lift, gain, role, isCrown: role === 'crown'});
       for (const [x,,z] of [start, end]) bounds.expandByPoint(new THREE.Vector2(x,z));
     }
-    for (const {start,end} of edges.crown) add(start,end,.08,family === 'commercial' ? 10 : 8, 'crown');
+    for (const {start,end} of edges.crown) add(start,end,.08,family === 'commercial' ? 7.0 : 5.8, 'crown');
     // Reserve the street-facing floors for existing fascia and authored signs.
     const top = edges.crown[0].start[1];
     let firstBand = Infinity, upperBand = -Infinity;
@@ -104,10 +104,10 @@ export function createNeonTrim(reliefRoot, {originX = 0, originZ = 0} = {}) {
       const length = Math.hypot(end[0]-start[0],end[2]-start[2]);
       if (length < 3) continue;
       const fraction = Math.min(.22, 2.4/length);
-      add(start,interpolate(start,end,fraction),.16,6.5,'band');
-      add(interpolate(end,start,fraction),end,.16,6.5,'band');
+      add(start,interpolate(start,end,fraction),.16,4.5,'band');
+      add(interpolate(end,start,fraction),end,.16,4.5,'band');
     }
-    for (const corner of edges.corners) add(corner,[corner[0],corner[1]+.32,corner[2]],.05,7.2,'corner');
+    for (const corner of edges.corners) add(corner,[corner[0],corner[1]+.32,corner[2]],.05,5.0,'corner');
     if (!segments.length) return [];
     const rooftopProgram = sampleRooftopLightProgram(id, {
       family,
@@ -166,7 +166,7 @@ export function createNeonTrim(reliefRoot, {originX = 0, originZ = 0} = {}) {
     if (rhythm.blueHourWarmth > 0) {
       color.lerp(WARM_AMBER_LINEAR, rhythm.blueHourWarmth * 0.14);
     }
-    const desiredPeak = THREE.MathUtils.clamp(segment.gain * rhythm.pulse, 6.0, 11.8);
+    const desiredPeak = THREE.MathUtils.clamp(segment.gain * rhythm.pulse, 3.5, 7.5);
     scaleColorToPeak(color, desiredPeak);
     mesh.setColorAt(index, color);
   }

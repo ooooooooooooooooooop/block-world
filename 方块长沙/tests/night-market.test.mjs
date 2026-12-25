@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import streetLife from '../data/street-life.json' with { type: 'json' };
 import {
   advanceNightMarketPickup, buildNightMarketFoodSpec, createNightMarketPickupTicket, isNearNightMarketStall,
-  NIGHT_MARKET_STALL, quoteNightMarketOrder, recordNightMarketPickup,
+  NIGHT_MARKET_STALL, quoteNightMarketOrder, recordNightMarketPickup, settleNightMarketRushReward,
 } from '../src/night-market.mjs';
 
 const { x, z } = NIGHT_MARKET_STALL;
@@ -186,4 +186,69 @@ test('buildNightMarketFoodSpec 精确映射三类夜市小吃的食品规格、�
 
   assert.equal(buildNightMarketFoodSpec({ ...tofuQuote, amount: 1 }).code, 'INVALID_FOOD_ORDER');
   assert.equal(buildNightMarketFoodSpec({ ...crayfishQuote, priceYuan: 9 }).code, 'INVALID_FOOD_ORDER');
+});
+
+test('WP-04: settleNightMarketRushReward 分币池 nightMarketRushCents 满 100 分结转整数元并校验非法分币池', () => {
+  const eatOrder = (state, order, opId) => {
+    const booked = recordNightMarketPickup(state, order, opId);
+    assert.equal(booked.ok, true);
+    const picked = advanceNightMarketPickup(booked.snapshot, { operationId: opId, action: 'pickup', playerPos: near });
+    assert.equal(picked.ok, true);
+    const eaten = advanceNightMarketPickup(picked.snapshot, { operationId: opId, action: 'eat' });
+    assert.equal(eaten.ok, true);
+    return eaten.snapshot;
+  };
+
+  // Sub-1-yuan rush reward stays in nightMarketRushCents with wholeYuan === 0.
+  const smallOrder = quote({ itemId: 'stinky-tofu', portionId: 'small', hour: 20 });
+  assert.ok(smallOrder.rushRewardYuan > 0 && smallOrder.rushRewardYuan < 1);
+  const firstEaten = eatOrder({}, smallOrder, 'pool-1');
+  const firstSettled = settleNightMarketRushReward(firstEaten, 'pool-1');
+  assert.equal(firstSettled.ok, true);
+  assert.equal(firstSettled.replayed, false);
+  const expectedFirstCents = Math.round(smallOrder.rushRewardYuan * 100);
+  assert.equal(firstSettled.wholeYuan, 0);
+  assert.equal(firstSettled.creditedCents, expectedFirstCents);
+  assert.equal(firstSettled.pendingCents, expectedFirstCents);
+  assert.equal(firstSettled.snapshot.nightMarketRushCents, expectedFirstCents);
+
+  // Replay does not double-count cents or alter pendingCents.
+  const firstReplay = settleNightMarketRushReward(firstSettled.snapshot, 'pool-1');
+  assert.equal(firstReplay.ok, true);
+  assert.equal(firstReplay.replayed, true);
+  assert.equal(firstReplay.wholeYuan, 0);
+  assert.equal(firstReplay.creditedYuan, 0);
+  assert.equal(firstReplay.creditedCents, 0);
+  assert.equal(firstReplay.pendingCents, expectedFirstCents);
+  assert.equal(firstReplay.snapshot, firstSettled.snapshot);
+
+  // Seed pool to 85 cents so the next small order crosses 100 cents and yields wholeYuan === 1.
+  const secondEaten = eatOrder({ ...firstSettled.snapshot, nightMarketRushCents: 85 }, smallOrder, 'pool-2');
+  const secondSettled = settleNightMarketRushReward(secondEaten, 'pool-2');
+  assert.equal(secondSettled.ok, true);
+  assert.equal(secondSettled.replayed, false);
+  assert.equal(secondSettled.wholeYuan, Math.floor((85 + expectedFirstCents) / 100));
+  assert.ok(secondSettled.wholeYuan >= 1);
+  assert.equal(secondSettled.pendingCents, (85 + expectedFirstCents) % 100);
+  assert.equal(secondSettled.snapshot.nightMarketRushCents, secondSettled.pendingCents);
+
+  // Large rush order (two-jin crayfish 168 yuan -> 3.36..5.04 yuan) yields multiple whole yuan directly.
+  const largeOrder = quote({ itemId: 'spicy-crayfish', portionId: 'two-jin', hour: 20 });
+  const largeEaten = eatOrder({}, largeOrder, 'pool-large');
+  const largeSettled = settleNightMarketRushReward(largeEaten, 'pool-large');
+  const largeCents = Math.round(largeOrder.rushRewardYuan * 100);
+  assert.equal(largeSettled.ok, true);
+  assert.equal(largeSettled.wholeYuan, Math.floor(largeCents / 100));
+  assert.ok(largeSettled.wholeYuan >= 3);
+  assert.equal(largeSettled.pendingCents, largeCents % 100);
+  assert.equal(largeSettled.snapshot.nightMarketRushCents, largeCents % 100);
+
+  // Rejects corrupted nightMarketRushCents (negative, float, NaN, overflow).
+  for (const badCents of [-1, 0.5, NaN, Infinity, Number.MAX_SAFE_INTEGER]) {
+    const bad = settleNightMarketRushReward({ ...firstEaten, nightMarketRushCents: badCents }, 'pool-1');
+    assert.equal(bad.ok, false, `badCents=${badCents} must fail`);
+    assert.equal(bad.code, 'INVALID_RUSH_CENTS');
+    assert.equal(bad.wholeYuan, 0);
+    assert.equal(bad.creditedCents, 0);
+  }
 });

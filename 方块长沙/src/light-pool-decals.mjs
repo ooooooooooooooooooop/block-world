@@ -106,7 +106,7 @@ export function createLightPoolDecals(parent, {capacity = LIGHT_POOL_CAPACITY, s
             fade *= 1.0 - smoothstep(fogNear, fogFar, vFogDepth);
           #endif
         #endif
-        gl_FragColor = vec4(vLampColor, lampGlow * fade * fade);
+        gl_FragColor = vec4(vLampColor, lampGlow * pow(max(fade, 0.0), 1.35));
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }
@@ -166,7 +166,7 @@ export function createLightPoolDecals(parent, {capacity = LIGHT_POOL_CAPACITY, s
       matrix.makeScale(radius,1,radius).setPosition(emitter.x,0,emitter.z);
       mesh.setMatrixAt(index,matrix);
       mesh.setColorAt(index,color.setHex(emitter.color).lerp(white,.24)
-        .multiplyScalar(THREE.MathUtils.clamp(emitter.intensity/180,.04,1)*.22));
+        .multiplyScalar(THREE.MathUtils.clamp(emitter.intensity/180,.04,1)*.46));
     }
     mesh.count = selected.length;
     mesh.visible = mesh.count > 0;

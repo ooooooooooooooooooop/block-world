@@ -213,8 +213,8 @@ test('R9-E lighting: 03:45 deep night and 05:19 dawn lift crushed blacks while c
   const noon = lighting.evidence().resolvedLights;
   assert.ok(noon.sunIntensity > deepNight.sunIntensity * 4, 'noon key light remains much brighter than night');
 
-  // Base CITY_LIGHTING.night constants remain intact for legacy profile parity.
-  assert.equal(CITY_LIGHTING.night.hemi, 0.18);
+  // Base CITY_LIGHTING.night constants aligned with R22 night ambient floor (0.26).
+  assert.equal(CITY_LIGHTING.night.hemi, 0.26);
   assert.equal(CITY_LIGHTING.night.key, 0.15);
 
   // Environment lighting modulates full-night additive light pool shoulder while keeping facade glow and zero PointLights.

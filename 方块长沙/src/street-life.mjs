@@ -9,6 +9,7 @@ import {emitTea} from './r20-tea.mjs';
 import {emitSnack} from './r20-snack.mjs';
 import {emitDocks} from './r20-docks.mjs';
 import {resolveFinish} from './r20-finish.mjs';
+import {drawFittedText} from './typography.mjs';
 
 const PALETTE = {
   wood: '#774533', dark: '#35272b', lacquer: '#8d313a', jade: '#315950',
@@ -22,6 +23,21 @@ const signColors = {
   tea:['#4c131d','#fff8d6'], tofu:['#af2927','#ffe47e'],
   noodles:['#805838','#fff0bf'], neon:['#52287f','#ffc7f6'],
 };
+const DISTRICT_SIGN_COLORS = {
+  五一广场: {tea:['#5b1420','#fff5d0'], tofu:['#a82422','#ffe47e'], noodles:['#7c4b2a','#fff0bf']},
+  黄兴中心广场: {tea:['#631a26','#fff2cc'], tofu:['#b8291e','#ffea85'], noodles:['#8a4b24','#fff2c9']},
+  解放西: {neon:['#3d1766','#ffb8f4']},
+  太平街: {tofu:['#7a231d','#ffe794'], noodles:['#2f4a43','#f7e9c4']},
+  坡子街: {tofu:['#9e241b','#ffdf6b'], noodles:['#6e3b1f','#ffedc2']},
+  开福金街: {noodles:['#6b4a26','#fff0bd']},
+  湘江风光带: {tea:['#184a54','#e8fbf4']},
+  橘子洲: {tea:['#8f3d12','#fff1b8']},
+  岳麓书院: {tea:['#234234','#f6eccd']},
+};
+
+export function resolveSignColors(spot) {
+  return DISTRICT_SIGN_COLORS[spot?.district]?.[spot?.kind] ?? signColors[spot?.kind] ?? signColors.tea;
+}
 const CELL_WIDTH = 256, CELL_HEIGHT = 64, ATLAS_COLUMNS = 4;
 const STOOL_KINDS = new Set(['tea','tofu','noodles']);
 const STOOL_SIZE = .38;
@@ -198,15 +214,38 @@ export function streetLifeStoolAnchors(spot,surface,baseY=null) {
   return Object.freeze(anchors);
 }
 
-function paintSign(ctx,index,label,colors,image) {
+function textContext(ctx,canvas) {
+  const hasCanvas=Boolean(ctx?.canvas);
+  const hasMeasure=typeof ctx?.measureText==='function';
+  if(hasCanvas&&hasMeasure)return ctx;
+  return new Proxy(ctx,{
+    get(target,prop,receiver){
+      if(prop==='canvas'&&!hasCanvas)return canvas;
+      if(prop==='measureText'&&!hasMeasure){
+        return value=>{
+          const match=/([0-9.]+)px/.exec(String(target.font??''));
+          const px=match?Number(match[1]):16;
+          let width=0;
+          for(const ch of String(value??''))width+=ch.codePointAt(0)>=0x2e80?px:px*0.6;
+          return {width};
+        };
+      }
+      const value=Reflect.get(target,prop,receiver);
+      return typeof value==='function'?value.bind(target):value;
+    },
+  });
+}
+
+function paintSign(ctx,canvas,index,label,colors,image) {
   const x=index%ATLAS_COLUMNS*CELL_WIDTH,y=Math.floor(index/ATLAS_COLUMNS)*CELL_HEIGHT;
   ctx.fillStyle=colors[0];ctx.fillRect(x,y,CELL_WIDTH,CELL_HEIGHT);
   if(image)ctx.drawImage(image,x+4,y+4,CELL_WIDTH-8,CELL_HEIGHT-8);
   if(label){
     if(image){ctx.fillStyle='#171219cc';ctx.fillRect(x+4,y+23,CELL_WIDTH-8,38);}
-    ctx.fillStyle=colors[1];ctx.textAlign='center';ctx.textBaseline='middle';
-    ctx.font='bold 44px "Microsoft YaHei", "PingFang SC", sans-serif';
-    ctx.fillText(label,x+CELL_WIDTH/2,y+(image?42:33),CELL_WIDTH-20);
+    const textBox=image
+      ? {x:x+6,y:y+23,width:CELL_WIDTH-12,height:38,padding:.14,weight:700,color:colors[1],maxHeight:.68}
+      : {x:x+6,y:y+4,width:CELL_WIDTH-12,height:CELL_HEIGHT-8,padding:.14,weight:700,color:colors[1],maxHeight:.64};
+    drawFittedText(textContext(ctx,canvas),label,textBox);
   }
   ctx.strokeStyle=colors[1];ctx.lineWidth=2;ctx.strokeRect(x+3,y+3,CELL_WIDTH-6,CELL_HEIGHT-6);
 }
@@ -248,7 +287,7 @@ function emitSpot(spot,box,wheel,sign,placeAnchor,stools=[],baseY=0) {
     for(const [i,x,h,w,color] of [[0,0,2.64,2.22,'violet'],[1,-.32,1.96,1.60,'red'],[2,.32,1.37,1.48,'mint']]){
       box('dark',x,h,0,w,.53,.37);
       box(color,x,h+.28,.11,w,.046,.17,{glow:true});
-      sign(i,x,h,.195,w-.10,.44);
+      sign(i,x,h,.195,w-.10,.44,-.195);
     }
     return;
   }
@@ -270,7 +309,7 @@ function emitSpot(spot,box,wheel,sign,placeAnchor,stools=[],baseY=0) {
   else box('brass',0,2.255,-d/2+.055,w-.16,.09,.05);
   const signWidth=tea?1.86:1.61;
   box(frame,0,2.345,d/2-.005,signWidth+.04,.31,.035);
-  sign(0,0,2.345,d/2+.013,signWidth,.29);
+  sign(0,0,2.345,d/2+.013,signWidth,.29,d/2-.023);
   if(tea){
     for(const x of [-1.12,1.12]){
       box('lacquer',x,2.30,d/2-.13,.20,.30,.21);
@@ -314,7 +353,7 @@ export function createStreetLife(catalog,{createCanvas=()=>document.createElemen
   for(const spot of spots){
     if(!SIGN_ROWS[spot.kind])continue;
     signs.set(spot.id,Array.from({length:SIGN_ROWS[spot.kind]},(_,i)=>({
-      index:0,label:i===0?spot.label:NEON_LABELS[i],colors:signColors[spot.kind],
+      index:0,label:i===0?spot.label:NEON_LABELS[i],colors:resolveSignColors(spot),
     })));
   }
   const tiles=[...signs.values()].flat();
@@ -330,9 +369,11 @@ export function createStreetLife(catalog,{createCanvas=()=>document.createElemen
     ctx=canvas.getContext('2d');
     atlas=new THREE.CanvasTexture(canvas);
     atlas.colorSpace=THREE.SRGBColorSpace;
-    atlas.generateMipmaps=false;
-    atlas.minFilter=atlas.magFilter=THREE.LinearFilter;
-    for(const tile of tiles)paintSign(ctx,tile.index,tile.overrideLabel??tile.label,tile.colors,tile.image);
+    atlas.generateMipmaps=true;
+    atlas.minFilter=THREE.LinearMipmapLinearFilter;
+    atlas.magFilter=THREE.LinearFilter;
+    atlas.anisotropy=4;
+    for(const tile of tiles)paintSign(ctx,canvas,tile.index,tile.overrideLabel??tile.label,tile.colors,tile.image);
     // The last tile supplies a white sample for the untextured parts.
     ctx.fillStyle='#fff';
     ctx.fillRect(tiles.length%ATLAS_COLUMNS*CELL_WIDTH,Math.floor(tiles.length/ATLAS_COLUMNS)*CELL_HEIGHT,CELL_WIDTH,CELL_HEIGHT);
@@ -363,7 +404,7 @@ export function createStreetLife(catalog,{createCanvas=()=>document.createElemen
       tile.image=image;
     }
     if(label!==undefined)tile.overrideLabel=label===null?undefined:String(label);
-    if(ctx){paintSign(ctx,tile.index,tile.overrideLabel??tile.label,tile.colors,tile.image);atlas.needsUpdate=true;}
+    if(ctx){paintSign(ctx,atlas.image,tile.index,tile.overrideLabel??tile.label,tile.colors,tile.image);atlas.needsUpdate=true;}
     return true;
   }
 
@@ -416,17 +457,28 @@ export function createStreetLife(catalog,{createCanvas=()=>document.createElemen
         dummy.scale.setScalar(1);dummy.updateMatrix();
         appendPart(bike?geometry.rim:geometry.wheel,dummy.matrix,PALETTE.iron);
       }
-      function sign(row,u,h,v,w,t){
+      function sign(row,u,h,v,w,t,backV=v-.002){
         const index=signs.get(spot.id)[row].index,base=positions.length/3;
         const col=index%ATLAS_COLUMNS,line=Math.floor(index/ATLAS_COLUMNS),a=atlas.image;
         const signEmissive=spot.kind==='tea'?0.92:0.55;
+        const nx=Math.sin(spot.yaw),nz=Math.cos(spot.yaw);
+        const u0=(col*CELL_WIDTH+2)/a.width,uSpan=(CELL_WIDTH-4)/a.width;
+        const vTop=1-(line*CELL_HEIGHT+2)/a.height,vSpan=(CELL_HEIGHT-4)/a.height;
         for(const [du,dh] of [[0,0],[1,0],[1,1],[0,1]]){
           positions.push(...local(u+w*(du-.5),h+t*(dh-.5),v));
-          normals.push(Math.sin(spot.yaw),0,Math.cos(spot.yaw));
+          normals.push(nx,0,nz);
           colors.push(1,1,1);finishes.push(signEmissive,signEmissive,signEmissive,.85);
-          uvs.push((col*CELL_WIDTH+2+du*(CELL_WIDTH-4))/a.width,1-(line*CELL_HEIGHT+2+(1-dh)*(CELL_HEIGHT-4))/a.height);
+          uvs.push(u0+du*uSpan,vTop-(1-dh)*vSpan);
         }
         indices.push(base,base+1,base+2,base,base+2,base+3);
+        const backBase=base+4;
+        for(const [du,dh,uvU] of [[1,0,0],[0,0,1],[0,1,1],[1,1,0]]){
+          positions.push(...local(u+w*(du-.5),h+t*(dh-.5),backV));
+          normals.push(-nx,0,-nz);
+          colors.push(1,1,1);finishes.push(signEmissive,signEmissive,signEmissive,.85);
+          uvs.push(u0+uvU*uSpan,vTop-(1-dh)*vSpan);
+        }
+        indices.push(backBase,backBase+1,backBase+2,backBase,backBase+2,backBase+3);
       }
       function placeAnchor(name,u,h,v,metadata){
         const anchor=new THREE.Group();

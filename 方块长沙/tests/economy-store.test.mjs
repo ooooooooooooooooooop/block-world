@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { openEconomyStore } from '../src/economy-store.mjs';
+import { createEconomyState, creditWholeYuanBonus } from '../src/economy-core.mjs';
+import { commitFoodOrder, commitNightMarketPickup, openEconomyStore } from '../src/economy-store.mjs';
+import { NIGHT_MARKET_STALL } from '../src/night-market.mjs';
 import { indexedDBFixture } from './delivery-ledger.test.mjs';
 
 const OFFLINE_DB = 'block-changsha-economy-offline';
@@ -293,4 +295,199 @@ test('aborted bait spending and sale roll back all fishing and wallet changes be
   assert.equal((await first.sellCatch(fish)).ok, true);
   first.close();
   second.close();
+});
+
+test('WP-04: creditWholeYuanBonus uses namespaced idempotency key, preserves integer balance, and returns effects: []', () => {
+  const base = {
+    ...createEconomyState(),
+    balance: 50,
+    operations: { 'op-same-id': 'night-market' },
+  };
+  const first = creditWholeYuanBonus(base, {
+    operationId: 'op-same-id',
+    amountYuan: 2,
+    reason: '夜市爆单加奖',
+    meta: { waveId: 'pozi-rush-n-120' },
+    now: 1_700_000_000_000,
+  });
+  assert.equal(first.ok, true);
+  assert.equal(first.code, 'ok');
+  assert.equal(first.replayed, false);
+  assert.equal(first.creditedYuan, 2);
+  assert.deepEqual(first.effects, []);
+  assert.equal(first.snapshot.balance, 52);
+  assert.equal(Number.isInteger(first.snapshot.balance), true);
+  assert.equal(first.snapshot.operations['op-same-id'], 'night-market');
+  assert.equal(first.snapshot.operations['night-market-bonus:op-same-id'], 'night-market-bonus');
+  assert.equal(first.snapshot.ledger.at(-1).kind, 'night-market-bonus');
+  assert.equal(first.snapshot.ledger.at(-1).amount, 2);
+  assert.equal(first.snapshot.ledger.at(-1).balanceAfter, 52);
+
+  // Idempotent replay does not credit again and explicitly returns effects: [].
+  const replay = creditWholeYuanBonus(first.snapshot, {
+    operationId: 'op-same-id',
+    amountYuan: 2,
+    now: 1_700_000_000_000,
+  });
+  assert.equal(replay.ok, true);
+  assert.equal(replay.replayed, true);
+  assert.equal(replay.creditedYuan, 0);
+  assert.deepEqual(replay.effects, []);
+  assert.equal(replay.snapshot.balance, 52);
+  assert.equal(replay.snapshot.ledger.length, first.snapshot.ledger.length);
+
+  // Rejects decimal, zero, negative, NaN, Infinity, overflow, bad ID, and bad state.
+  for (const badAmount of [0, -1, 0.24, 1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER]) {
+    const res = creditWholeYuanBonus(base, { operationId: `bad-${String(badAmount)}`, amountYuan: badAmount });
+    assert.equal(res.ok, false, `amountYuan=${badAmount} must be rejected`);
+    assert.deepEqual(res.effects, []);
+  }
+  assert.equal(creditWholeYuanBonus(base, { operationId: ' ', amountYuan: 1 }).code, 'invalid_id');
+  assert.equal(creditWholeYuanBonus(base, null).code, 'invalid_id');
+  assert.equal(creditWholeYuanBonus({ ...base, balance: 10.5 }, { operationId: 'x', amountYuan: 1 }).code, 'invalid_state');
+  assert.equal(
+    creditWholeYuanBonus({ ...base, nightMarketRushCents: -5 }, { operationId: 'x', amountYuan: 1 }).code,
+    'invalid_state',
+  );
+});
+
+test('WP-04: store.settleNightMarketRushReward pools cents, credits whole yuan atomically, and rolls back on abort', async () => {
+  const fixture = indexedDBFixture();
+  const store = openEconomyStore(fixture);
+  const near = () => ({ x: NIGHT_MARKET_STALL.x, z: NIGHT_MARKET_STALL.z });
+
+  // Fund player with 200 yuan.
+  for (let i = 0; i < 6; i++) {
+    await store.settle({ activityId: 'street-skill-challenge', settlementId: `nm-fund-${i}`, outcome: 'excellent' });
+  }
+  const startBalance = (await store.snapshot()).snapshot.balance;
+  assert.equal(Number.isInteger(startBalance), true);
+
+  // Helper to buy, pick up, and eat a night-market rush order at hour 20.
+  const buyAndEat = async (operationId, orderInput) => {
+    const paid = await commitFoodOrder(store, {
+      operationId,
+      kind: 'night-market',
+      order: { hour: 20, ...orderInput },
+      playerPosition: near,
+    });
+    assert.equal(paid.ok, true);
+    const picked = await commitNightMarketPickup(store, {
+      operationId,
+      action: 'pickup',
+      playerPosition: near,
+    });
+    assert.equal(picked.ok, true);
+    const eaten = await commitNightMarketPickup(store, {
+      operationId,
+      action: 'eat',
+      playerPosition: near,
+    });
+    assert.equal(eaten.ok, true);
+    return eaten;
+  };
+
+  // 1. Sub-1-yuan reward: enters nightMarketRushCents without polluting integer balance or ledger.
+  await buyAndEat('nm-small-1', { itemId: 'stinky-tofu', portionId: 'small', spiceId: 'mild' });
+  const beforeSmallSettle = (await store.snapshot()).snapshot;
+  const ledgerLenBefore = beforeSmallSettle.ledger.length;
+  const smallRes = await store.settleNightMarketRushReward({ operationId: 'nm-small-1' });
+  assert.equal(smallRes.ok, true);
+  assert.equal(smallRes.code, 'ok');
+  assert.equal(smallRes.replayed, false);
+  assert.equal(smallRes.creditedYuan, 0);
+  assert.equal(smallRes.wholeYuan, 0);
+  assert.ok(smallRes.creditedCents >= 20 && smallRes.creditedCents <= 30);
+  assert.equal(smallRes.pendingCents, smallRes.creditedCents);
+  assert.deepEqual(smallRes.effects, []);
+  assert.equal(smallRes.snapshot.balance, beforeSmallSettle.balance);
+  assert.equal(Number.isInteger(smallRes.snapshot.balance), true);
+  assert.equal(smallRes.snapshot.nightMarketRushCents, smallRes.pendingCents);
+  assert.equal(smallRes.snapshot.nightMarketRushRewards['night-market:nm-small-1'].claimed, true);
+  assert.equal(smallRes.snapshot.ledger.length, ledgerLenBefore);
+
+  // 2. Accumulate small orders until crossing 100 cents -> atomic +1 yuan wallet credit.
+  let totalCentsEarned = smallRes.creditedCents;
+  let totalWholeCredited = 0;
+  let crossedOpId = null;
+  for (let i = 2; i <= 6 && totalWholeCredited === 0; i++) {
+    const opId = `nm-small-${i}`;
+    await buyAndEat(opId, { itemId: 'stinky-tofu', portionId: 'small', spiceId: 'mild' });
+    const balBefore = (await store.snapshot()).snapshot.balance;
+    const res = await store.settleNightMarketRushReward({ operationId: opId });
+    assert.equal(res.ok, true);
+    assert.deepEqual(res.effects, []);
+    totalCentsEarned += res.creditedCents;
+    totalWholeCredited += res.creditedYuan;
+    assert.equal(res.snapshot.balance, balBefore + res.creditedYuan);
+    assert.equal(Number.isInteger(res.snapshot.balance), true);
+    assert.equal(res.snapshot.nightMarketRushCents, totalCentsEarned % 100);
+    if (res.creditedYuan > 0) {
+      crossedOpId = opId;
+      assert.equal(res.snapshot.operations[opId], 'night-market');
+      assert.equal(res.snapshot.operations[`night-market-bonus:${opId}`], 'night-market-bonus');
+      assert.equal(res.snapshot.ledger.at(-1).kind, 'night-market-bonus');
+      assert.equal(res.snapshot.ledger.at(-1).amount, res.creditedYuan);
+    }
+  }
+  assert.ok(totalWholeCredited >= 1 && crossedOpId !== null);
+
+  // 3. Replay on the crossed operation (both live and after reload) credits 0 and returns effects: [].
+  const liveReplay = await store.settleNightMarketRushReward({ operationId: crossedOpId });
+  assert.equal(liveReplay.ok, true);
+  assert.equal(liveReplay.replayed, true);
+  assert.equal(liveReplay.creditedYuan, 0);
+  assert.equal(liveReplay.creditedCents, 0);
+  assert.deepEqual(liveReplay.effects, []);
+
+  // 4. Atomic transaction abort rolls back claimed + nightMarketRushCents + balance + ledger, then retry succeeds.
+  await buyAndEat('nm-abort-1', { itemId: 'spicy-crayfish', portionId: 'one-jin', flavorId: 'garlic' });
+  const beforeAbort = (await store.snapshot()).snapshot;
+  fixture.beforeCommit((tx, draft) => {
+    assert.equal(draft.nightMarketRushRewards['night-market:nm-abort-1'].claimed, true);
+    assert.ok(draft.balance > beforeAbort.balance);
+    assert.equal(draft.operations['night-market-bonus:nm-abort-1'], 'night-market-bonus');
+    tx.abort();
+  });
+  const aborted = await store.settleNightMarketRushReward({ operationId: 'nm-abort-1' });
+  assert.equal(aborted.ok, false);
+  assert.equal(aborted.code, 'transaction_aborted');
+  assert.deepEqual(aborted.effects, []);
+  const afterAbort = (await store.snapshot()).snapshot;
+  assert.equal(afterAbort.balance, beforeAbort.balance);
+  assert.equal(afterAbort.nightMarketRushCents, beforeAbort.nightMarketRushCents);
+  assert.equal(afterAbort.nightMarketRushRewards['night-market:nm-abort-1'].claimed, false);
+  assert.equal(Object.hasOwn(afterAbort.operations, 'night-market-bonus:nm-abort-1'), false);
+
+  const retried = await store.settleNightMarketRushReward({ operationId: 'nm-abort-1' });
+  assert.equal(retried.ok, true);
+  assert.equal(retried.replayed, false);
+  assert.ok(retried.creditedYuan >= 1);
+  assert.equal(retried.snapshot.balance, beforeAbort.balance + retried.creditedYuan);
+  assert.equal(Number.isInteger(retried.snapshot.balance), true);
+  assert.deepEqual(retried.effects, []);
+
+  // Invalid inputs are cleanly rejected with effects: [].
+  const missing = await store.settleNightMarketRushReward({ operationId: 'non-existent' });
+  assert.equal(missing.ok, false);
+  assert.equal(missing.creditedYuan, 0);
+  assert.deepEqual(missing.effects, []);
+  const badInput = await store.settleNightMarketRushReward(null);
+  assert.equal(badInput.ok, false);
+  assert.equal(badInput.creditedYuan, 0);
+  assert.deepEqual(badInput.effects, []);
+
+  store.close();
+
+  // Reload persistence check.
+  const reloaded = openEconomyStore(fixture);
+  const reloadedReplay = await reloaded.settleNightMarketRushReward({ operationId: 'nm-abort-1' });
+  assert.equal(reloadedReplay.ok, true);
+  assert.equal(reloadedReplay.replayed, true);
+  assert.equal(reloadedReplay.creditedYuan, 0);
+  assert.equal(reloadedReplay.creditedCents, 0);
+  assert.deepEqual(reloadedReplay.effects, []);
+  assert.equal(reloadedReplay.snapshot.balance, retried.snapshot.balance);
+  assert.equal(reloadedReplay.snapshot.nightMarketRushCents, retried.snapshot.nightMarketRushCents);
+  reloaded.close();
 });

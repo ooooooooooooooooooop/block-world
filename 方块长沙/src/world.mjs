@@ -11,6 +11,7 @@ import {createWorldNpc} from './world-npc.mjs';
 import {createWorldBike} from './world-bike.mjs';
 import {createWorldPhoto} from './world-photo.mjs';
 import {createStreetLife,streetLifePlacement,streetLifeStoolAnchors} from './street-life.mjs';
+import {createAlignedOsmSignGroup} from './shopfront-kit.mjs';
 import {findNearestSharedDock} from './shared-dock-locator.mjs';
 import {createPlacementIndex} from './placement-index.mjs';
 import {compactRenderGeometry} from './exact-index.mjs';
@@ -2713,6 +2714,44 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     if (Number.isFinite(clock?.hour)) return clock.hour;
     return PRESET_HOURS[timeMode] ?? 12;
   }
+  const CHUNK_OSM_SIGN_MAX = 12;
+  function mountChunkOsmSigns(entry, sampleGroundY) {
+    const hasPoiCandidates = Array.isArray(pois) ? pois.length > 0 : Boolean(pois?.records?.length);
+    if (!hasPoiCandidates) {
+      entry.osmSigns = null;
+      return null;
+    }
+    const handle = createAlignedOsmSignGroup({
+      THREE,
+      pois,
+      chunkBounds: {
+        minX: entry.originX,
+        maxX: entry.originX + size,
+        minZ: entry.originZ,
+        maxZ: entry.originZ + size,
+      },
+      hour: currentNightCraftHour(),
+      weather,
+      maxSigns: CHUNK_OSM_SIGN_MAX,
+      originX: entry.originX,
+      originZ: entry.originZ,
+      sampleGroundY,
+    });
+    if (!handle || handle.count <= 0) {
+      handle?.dispose?.();
+      entry.osmSigns = null;
+      return null;
+    }
+    entry.osmSigns = handle;
+    entry.group.add(handle.group);
+    return handle;
+  }
+  function disposeChunkOsmSigns(entry) {
+    if (!entry?.osmSigns) return;
+    const handle = entry.osmSigns;
+    entry.osmSigns = null;
+    handle.dispose?.();
+  }
   function syncNightCraftLighting(force = false) {
     if (disposed) return;
     const hour = currentNightCraftHour();
@@ -2722,6 +2761,9 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       lastMetroNightGlowKey = metroKey;
       for (const updateMetroNightGlow of metroNightGlowUpdaters.values()) {
         updateMetroNightGlow(hour, weather);
+      }
+      for (const entry of entries.values()) {
+        entry.osmSigns?.updateLighting?.(hour, weather);
       }
     }
   }
@@ -5100,6 +5142,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     });
     if(sliced)yield;
     streetLife.mountChunk(entry,furnishedSpots);
+    mountChunkOsmSigns(entry,heightAt);
     emotePisBridge.mountChunkTransit(entry.key,entry.group,data,heightAt);
     const placeCorner=footprint=>streetLifePlacement(footprint,{...stoolSurface,
       blocked:(x,z,y)=>buildingAt(entry,x,z,y,ACTOR_BODY)});
@@ -5182,7 +5225,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     disposePreMergeWalkSurfaces(entry);
     entry.ambienceRegions?.dispose();entry.walkSurfaceIndex?.dispose();buildingDirectory.evictChunk(entry.key);placeBindings.release(entry.key);
     metroNightGlowUpdaters.delete(entry.key);
-    wuyiKit.releaseEntry(entry);sourceModelKit.releaseEntry(entry);nonGeoPropKit.releaseEntry(entry);streetLife.releaseChunk(entry.key);emotePisBridge.unmountChunkTransit(entry.key);
+    wuyiKit.releaseEntry(entry);sourceModelKit.releaseEntry(entry);nonGeoPropKit.releaseEntry(entry);streetLife.releaseChunk(entry.key);disposeChunkOsmSigns(entry);emotePisBridge.unmountChunkTransit(entry.key);
     disposeTree(entry.group,(_kind,id,release)=>{
       if(!entry.pipelineResources?.has(id)&&!entry.pooledGeometries?.has(id))release();
     });
@@ -6260,6 +6303,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       buildingDirectory.evictChunk(entry.key);placeBindings.release(entry.key);wuyiKit.releaseEntry(entry);sourceModelKit.releaseEntry(entry);nonGeoPropKit.releaseEntry(entry);
     }
     squareForegroundKit.releaseEntry(entry);
+    disposeChunkOsmSigns(entry);
     entry.r8SquareSource=null;
     worldRoot.remove(entry.group);
     if(!frameScheduler||!entry.pipelineResources)disposeTree(entry.group,(_kind,id,release)=>{
@@ -12628,7 +12672,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     }
   }
 
-  const {syncRealtimeClock,resetRealtimeClock,getClockState,applyClockLighting,setTimeFlow,setTimeOfDay:setClockTimeOfDay,setClockHour,restoreClock,setTime:setClockTime}=createWorldClock({
+  const {syncRealtimeClock,resetRealtimeClock,getClockState,applyClockLighting,setTimeFlow,setTimeOfDay:setClockTimeOfDay,setClockHour:setClockHourInner,restoreClock,setTime:setClockTime}=createWorldClock({
     realtimeHourFromDate,lighting,cityWater,cityClouds,traffic,archLighting,riverBoats,
     heritageKit,sourceModelKit,nonGeoPropKit,streetscapeKit,wuyiKit,environmentKit,streetLighting,cityBuildingKit,
     entries,setLandmarkTime,syncNpcPoses,prepareFrame,renderer,scene,camera,
@@ -12644,6 +12688,10 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   });
   function setTimeOfDay(hour) {
     setClockTimeOfDay(hour);
+    syncNightCraftLighting(true);
+  }
+  function setClockHour(...args) {
+    setClockHourInner(...args);
     syncNightCraftLighting(true);
   }
   function setTime(mode, notify = true, animate = true) {
@@ -13775,7 +13823,10 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     buildingDirectory.clear();
     renderPages.dispose();
     inflight.dispose();
-    for (const entry of entries.values()) releaseChunk(entry);
+    for (const entry of entries.values()) {
+      disposeChunkOsmSigns(entry);
+      releaseChunk(entry);
+    }
     artLayerHost.dispose();
     bufferUploads.reset();
     renderPages.root.removeFromParent();
@@ -14182,6 +14233,18 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     getStreetLifeSpots:{value:streetLife.getStreetLifeSpots},
     findNearbyStreetLife:{value:streetLife.findNearbyStreetLife},
     applyBrandSlot:{value:streetLife.applyBrandSlot},
+    getOsmSignSummary:{value:()=>{
+      let signCount=0,triangleCount=0,chunkCount=0;
+      const chunks=[];
+      for(const entry of entries.values()){
+        if(!entry.osmSigns||entry.osmSigns.count<=0)continue;
+        chunkCount++;
+        signCount+=entry.osmSigns.count;
+        triangleCount+=entry.osmSigns.triangleCount??0;
+        chunks.push({key:entry.key,count:entry.osmSigns.count,triangleCount:entry.osmSigns.triangleCount??0});
+      }
+      return {chunkCount,signCount,triangleCount,maxSignsPerChunk:CHUNK_OSM_SIGN_MAX,chunks};
+    }},
     getStreetPlayState:{value:getStreetPlayState},
     getNearestVehicle:{value:getNearestVehicle},
     getSharedRideCandidate:{value:(mode,id)=>vehicleCandidate(mode,id)},

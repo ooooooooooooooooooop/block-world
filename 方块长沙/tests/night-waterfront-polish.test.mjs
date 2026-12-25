@@ -153,7 +153,7 @@ test('neon-trim provides Changsha skyline color layers, bounded night breathing 
   assert.equal(reduced.pulse, 1);
   assert.equal(reduced.flowMix, 0);
 
-  // Layered instanced colors & updateRhythm retain HDR peak bounds [6, 12] and single-batch geometry.
+  // Layered instanced colors & updateRhythm retain HDR peak bounds [3.5, 7.5] and single-batch geometry.
   const span = (x, y) => ({ start: [x, y, 200], end: [x + 20, y, 200] });
   const root = new THREE.Group();
   root.userData.facadeReliefEdges = [
@@ -180,7 +180,7 @@ test('neon-trim provides Changsha skyline color layers, bounded night breathing 
     for (let i = 0; i < trim.mesh.count; i++) {
       trim.mesh.getColorAt(i, c);
       const peak = Math.max(c.r, c.g, c.b);
-      assert.ok(peak >= 6 && peak <= 12, `instance ${i} peak ${peak} outside [6, 12]`);
+      assert.ok(peak >= 3.5 && peak <= 7.5, `instance ${i} peak ${peak} outside [3.5, 7.5]`);
       out.push([c.r, c.g, c.b]);
     }
     return out;

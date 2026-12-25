@@ -2,7 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import * as THREE from 'three';
-import { createAlignedOsmSignGroup } from '../src/shopfront-kit.mjs';
+import {
+  OSM_SIGN_TEXTURE_ANISOTROPY,
+  createAlignedOsmSignGroup,
+  createOsmSignCanvasTexture,
+} from '../src/shopfront-kit.mjs';
 import { STOREFRONT_PROVENANCE } from '../src/real-storefront-signs.mjs';
 
 const REAL_POIS_PATH = new URL('../data/pois.json', import.meta.url);
@@ -119,7 +123,7 @@ test('updateLighting turns signs softly on at 19.05h blue hour, attenuates in ra
   handle.dispose();
 });
 
-test('CanvasTexture renders antialiased real Chinese text with LinearFilter and releases cleanly on dispose()', () => {
+test('CanvasTexture renders antialiased real Chinese text with mipmaps + anisotropy and releases cleanly on dispose()', () => {
   const drawnTexts = [];
   const createdContexts = [];
 
@@ -203,7 +207,10 @@ test('CanvasTexture renders antialiased real Chinese text with LinearFilter and 
       assert.ok(faceMat.map instanceof THREE.CanvasTexture, 'sign face must use CanvasTexture');
       assert.equal(faceMat.emissiveMap, faceMat.map, 'emissiveMap should reuse sign CanvasTexture');
       assert.equal(faceMat.map.magFilter, THREE.LinearFilter);
-      assert.equal(faceMat.map.minFilter, THREE.LinearFilter);
+      assert.equal(faceMat.map.minFilter, THREE.LinearMipmapLinearFilter);
+      assert.equal(faceMat.map.generateMipmaps, true, 'OSM sign CanvasTexture must enable generateMipmaps');
+      assert.equal(faceMat.map.anisotropy, 4, 'OSM sign CanvasTexture must set anisotropy = 4');
+      assert.equal(faceMat.map.colorSpace, THREE.SRGBColorSpace);
       assert.equal(s.mesh.userData.hasCanvasTexture, true);
 
       if (!patchedGeos.has(s.mesh.geometry)) {
@@ -237,6 +244,9 @@ test('CanvasTexture renders antialiased real Chinese text with LinearFilter and 
 
     // Idempotent second dispose & safe post-dispose updateLighting
     assert.doesNotThrow(() => handle.dispose());
+    assert.equal(geoDisposed, patchedGeos.size, 'second dispose must not double-dispose geometries');
+    assert.equal(matDisposed, patchedMats.size, 'second dispose must not double-dispose materials');
+    assert.equal(texDisposed, patchedTexs.size, 'second dispose must not double-dispose textures');
     const afterDispose = handle.updateLighting(19.05, 'clear');
     assert.equal(afterDispose.count, 0);
   } finally {
@@ -264,6 +274,149 @@ test('createAlignedOsmSignGroup rejects unverified, estimated, and fabricated PO
   assert.equal(handle.count, 0);
   assert.equal(handle.signs.length, 0);
   assert.equal(handle.group.children.length, 0);
+  handle.dispose();
+});
+
+test('WP-02 createOsmSignCanvasTexture: mipmap/anisotropy config, long Chinese fitting, and safe fallback on empty/invalid names', () => {
+  const drawn = [];
+  const prevDocument = globalThis.document;
+  globalThis.document = {
+    createElement(tag) {
+      if (tag !== 'canvas') return null;
+      return {
+        width: 0,
+        height: 0,
+        getContext(kind) {
+          if (kind !== '2d') return null;
+          return {
+            imageSmoothingEnabled: false,
+            imageSmoothingQuality: 'low',
+            fillStyle: '',
+            strokeStyle: '',
+            lineWidth: 1,
+            font: '',
+            textAlign: '',
+            textBaseline: '',
+            shadowColor: '',
+            shadowBlur: 0,
+            shadowOffsetX: 0,
+            shadowOffsetY: 0,
+            createLinearGradient() {
+              return { addColorStop() {} };
+            },
+            fillRect() {},
+            strokeRect() {},
+            measureText(text) {
+              const sizeMatch = /(\d+)px/.exec(this.font);
+              const px = sizeMatch ? Number(sizeMatch[1]) : 48;
+              return { width: String(text).length * px };
+            },
+            fillText(text, x, y, maxWidth) {
+              drawn.push({ text, font: this.font, maxWidth });
+            },
+          };
+        },
+      };
+    },
+  };
+
+  try {
+    assert.equal(OSM_SIGN_TEXTURE_ANISOTROPY, 4);
+
+    // Empty, whitespace, non-string, or missing THREE safely return null without throwing
+    for (const badName of ['', '   ', '\t\n', null, undefined, 42, {}]) {
+      assert.equal(createOsmSignCanvasTexture(THREE, badName, null, 3.6, 1.0), null);
+    }
+    assert.equal(createOsmSignCanvasTexture(null, '茶颜悦色', null, 3.6, 1.0), null);
+
+    // Normal & extra-long Chinese names render cleanly with mipmaps and anisotropy = 4
+    const texShort = createOsmSignCanvasTexture(THREE, '  坡子街火宫殿  ', null, 3.8, 1.0);
+    assert.ok(texShort instanceof THREE.CanvasTexture);
+    assert.equal(texShort.generateMipmaps, true);
+    assert.equal(texShort.minFilter, THREE.LinearMipmapLinearFilter);
+    assert.equal(texShort.magFilter, THREE.LinearFilter);
+    assert.equal(texShort.anisotropy, 4);
+    assert.equal(texShort.colorSpace, THREE.SRGBColorSpace);
+
+    const longName = '长沙市天心区坡子街老字号湘菜非遗风味体验总店';
+    const texLong = createOsmSignCanvasTexture(THREE, longName, { signForm: 'guofeng-plaque' }, 4.2, 1.0);
+    assert.ok(texLong instanceof THREE.CanvasTexture);
+    assert.equal(texLong.generateMipmaps, true);
+    assert.equal(texLong.minFilter, THREE.LinearMipmapLinearFilter);
+    assert.equal(texLong.anisotropy, 4);
+
+    assert.equal(drawn.length, 2);
+    assert.equal(drawn[0].text, '坡子街火宫殿');
+    assert.equal(drawn[1].text, longName);
+    assert.ok(Number.isFinite(drawn[1].maxWidth) && drawn[1].maxWidth > 0);
+
+    texShort.dispose();
+    texLong.dispose();
+  } finally {
+    if (prevDocument === undefined) {
+      delete globalThis.document;
+    } else {
+      globalThis.document = prevDocument;
+    }
+  }
+});
+
+test('WP-02 chunk-level gate: enforces maxSigns, filters mixed invalid/unverified records, respects triangle budget & zero PointLight', () => {
+  const realSample = REAL_POI_RECORDS.slice(0, 20);
+  const mixedPois = [
+    null,
+    undefined,
+    { id: 'node/990001', name: '   ', world: { x: 10, z: 20 }, source: 'osm' },
+    { id: 'node/990002', name: '', world: { x: 15, z: 25 }, source: 'osm' },
+    { id: 'node/990003', name: '非字符串坐标店', world: { x: Number.NaN, z: 25 }, source: 'osm' },
+    { id: 'unverified-1', name: '无来源虚构茶铺', world: { x: 20, z: 30 } },
+    { id: 'node/990004', name: '估算标记店铺', world: { x: 25, z: 35 }, source: 'osm', estimated: true },
+    ...realSample,
+  ];
+
+  const handle = createAlignedOsmSignGroup({
+    THREE,
+    pois: mixedPois,
+    chunkBounds: { minX: -4500, maxX: 4500, minZ: -4500, maxZ: 4500 },
+    maxSigns: 12,
+    hour: 19,
+    weather: 'clear',
+  });
+
+  assert.ok(handle.count > 0 && handle.count <= 12, `expected 1..12 signs, got ${handle.count}`);
+  for (const s of handle.signs) {
+    assert.ok(REAL_POI_BY_ID.has(s.poiId), `only real verified OSM POIs may be mounted: ${s.poiId}`);
+  }
+
+  // Count actual triangles across all meshes and instanced meshes in the group
+  let actualTriangles = 0;
+  let lightCount = 0;
+  handle.group.traverse((obj) => {
+    if (obj.isLight) lightCount++;
+    if (obj.isInstancedMesh && obj.geometry) {
+      const idxCount = obj.geometry.index ? obj.geometry.index.count : obj.geometry.attributes.position.count;
+      actualTriangles += (idxCount / 3) * obj.count;
+    } else if (obj.isMesh && obj.geometry) {
+      const idxCount = obj.geometry.index ? obj.geometry.index.count : obj.geometry.attributes.position.count;
+      actualTriangles += idxCount / 3;
+    }
+  });
+
+  assert.equal(lightCount, 0, 'zero lights allowed in OSM sign group');
+  assert.equal(handle.triangleCount, actualTriangles, 'reported triangleCount must match actual geometry');
+  assert.equal(handle.group.userData.triangleCount, actualTriangles);
+  assert.ok(actualTriangles <= 12 * 24, `single-chunk triangle count ${actualTriangles} exceeds 288 budget`);
+
+  // Non-positive maxSigns safely mounts zero signs
+  const emptyHandle = createAlignedOsmSignGroup({
+    THREE,
+    pois: REAL_POI_RECORDS,
+    maxSigns: 0,
+  });
+  assert.equal(emptyHandle.count, 0);
+  assert.equal(emptyHandle.triangleCount, 0);
+  emptyHandle.dispose();
+
   handle.dispose();
 });
 

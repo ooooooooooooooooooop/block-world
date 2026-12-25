@@ -98,6 +98,10 @@ export const ECONOMY_PRODUCT_DESCRIPTIONS = Object.freeze({
   'novelty-horn': '按响街头搞怪喇叭，和路人打个热闹招呼。',
   'glow-bracelet': '佩戴在手腕上的夜光手环，夜晚逛街更显眼。',
   'bouncing-duck-hat': '走路会跟着轻轻弹跳的小鸭帽，自在又俏皮。',
+  'folding-stool': '随身一折就坐，湘江边吹晚风、巷口排队嗦粉神器',
+  'glow-wand': '橘子洲烟花夜与解放西街头打 call 必备，自发光材质零点光源',
+  'mini-fan': '长沙火炉夏日续命小风扇，手持一按清风扑面',
+  'badminton-racket': '晚风微凉，小区楼下或操场边随时挥拍来一局',
   'rod-rental': '租一支入门竿，抛竿时消耗一次租用。',
   'bamboo-rod': '手感均衡的入门竹竿，买下后可反复使用。',
   'elastic-rod': '韧性更好，缓冲急冲鱼的爆发拉力，张力更容易稳住。',
@@ -993,7 +997,7 @@ export function createEconomyUi({
       </article>`;
     }
     const stock = owned => `<span class="economy-stock">${escape(t(owned ? '已拥有' : '未拥有'))}</span>`;
-    const choose = (sku, name) => button('select-vehicle', sku, selected === sku ? '已选用' : '选用', {
+    const choose = (sku, name) => button('select-vehicle', sku, selected === sku ? localizedText({ zh: '已选用', en: 'Selected' }) : '选用', {
       pressed: selected === sku, disabled: sku !== 'bike' && !usable, name,
     });
     const vehicles = VEHICLE_CATEGORIES.map(category => {
@@ -1124,7 +1128,8 @@ export function createEconomyUi({
                 ${availableVehicles.map(([vehicleId, purchaseId]) => `<option value="${escape(purchaseId)}">${escape(t(vehicleSpec(vehicleId).name))}</option>`).join('')}
               </select>${control('garage-park', `${id}|${slot.id}`, '归库停车', !usable || !availableVehicles.length)}`}</div>`;
       }).join('');
-      if (!inShop && !access) return '';
+      const pendingDeposit = Boolean(lease && !lease.depositRefunded);
+      if (!inShop && !access && !pendingDeposit) return '';
       return `<article class="economy-card">
         <h4>${escape(t(name))} · ${areaM2} m²</h4>
         <div class="economy-actions">${control('home-locate', id, '查看位置')}
@@ -1314,7 +1319,7 @@ export function createEconomyUi({
         <h3 class="economy-section-title">${escape(t('街头玩具与装扮'))}</h3>
         <div class="economy-grid">${streetCards}</div>
       </section>
-      <section class="economy-section" aria-label="${escape(t('钓具与饵料'))}">
+      <section id="fishing-gear-section" class="economy-section" aria-label="${escape(t('钓具与饵料'))}">
         <h3 class="economy-section-title">${escape(t('钓具与饵料'))}</h3>
         <p class="economy-note">${escape(localizedText({
           zh: `租竿一次 + 普通饵一包首付 ${initialCost}。普通饵每份折合 ${portionCost} 元，成功开竿耗一份，不重复收费。`,
@@ -1399,9 +1404,37 @@ export function createEconomyUi({
       }).join('')
       : `<p class="empty-note">${escape(t('背包还是空的，去街头小店逛逛吧。'))}</p>`;
 
-    const hasOwnedVehicles = Boolean(snapshot?.ownedVehicles?.length || Object.values(snapshot?.vehicles ?? {}).some(Boolean));
-    const hasOwnedHousing = Boolean(snapshot?.housing?.lease || snapshot?.leases?.length);
-    const hasAnyInventoryAsset = ownedStreetEntries.length > 0 || fishingLoadoutCards.length > 0 || basketEntries.length > 0 || hasOwnedVehicles || hasOwnedHousing;
+    const nowMs = Date.now();
+    const vehiclePurchaseIds = snapshot?.vehiclePurchaseIds ?? {};
+    const rental = snapshot?.vehicleRental;
+    const hasActiveVehicleRental = Boolean(
+      rental?.kind
+      && resolveUniversalVehicleEntitlement({ vehicleRental: rental }, rental.kind, nowMs).kind === rental.kind,
+    );
+    const hasOwnedVehicleItem = Object.keys(VEHICLE_CATALOG).some(sku => sku !== 'bike' && (inventory[sku] ?? 0) > 0);
+    const hasOwnedVehiclePart = Object.entries(VEHICLE_PRODUCTS).some(
+      ([sku, item]) => item.kind === 'vehicle-part' && (inventory[sku] ?? 0) > 0,
+    );
+    const hasOwnedVehicles = Boolean(
+      Object.values(vehiclePurchaseIds).some(id => typeof id === 'string' && id.length > 0)
+      || hasActiveVehicleRental
+      || hasOwnedVehicleItem
+      || hasOwnedVehiclePart,
+    );
+    const hasOwnedHousing = Boolean(
+      Object.values(snapshot?.homes ?? {}).some(contract => {
+        if (!contract) return false;
+        if (contract.owned) return true;
+        const lease = contract.lease;
+        if (!lease) return false;
+        const leaseStatus = evaluateLeaseStatus(lease, nowMs, snapshot?.lastSeenMs);
+        return Boolean(leaseStatus.canUseGarage || !lease.depositRefunded);
+      })
+      || Object.values(snapshot?.vehicleLocations ?? {}).some(location => location?.state === 'custody')
+      || Boolean(snapshot?.homeSpawnId),
+    );
+    const housingMarkup = hasOwnedHousing ? renderHousing(false, usable) : '';
+    const hasAnyInventoryAsset = ownedStreetEntries.length > 0 || fishingLoadoutCards.length > 0 || basketEntries.length > 0 || hasOwnedVehicles || Boolean(housingMarkup);
     inventoryPanel.innerHTML = `<header class="panel-header">
       <div class="economy-header-meta">
         <div>
@@ -1415,9 +1448,9 @@ export function createEconomyUi({
     <div class="economy-body">
       <p class="economy-status" role="status" aria-live="polite" data-tone="${escape(status.tone)}">${escape(status.text)}</p>
       ${renderLedger()}
-      ${hasAnyInventoryAsset ? '' : `<p class="empty-note" data-inventory-empty="true">${escape(t('背包目前空空如也，去街头小店、茶铺或车行逛逛吧。'))}</p>`}
+      ${hasAnyInventoryAsset ? '' : `<p class="empty-note" data-inventory-empty="true">${escape(t('背包还是空的，去街头小店逛逛吧。'))}</p>`}
       ${hasOwnedVehicles ? vehicleSectionsMarkup(renderVehicleSections(false, usable)) : ''}
-      ${hasOwnedHousing ? renderHousing(false, usable) : ''}
+      ${housingMarkup}
       ${fishingLoadoutCards ? `<section class="economy-section" aria-label="${escape(t('钓具搭配'))}">
         <h3 class="economy-section-title">${escape(t('钓具搭配'))}</h3>
         <div class="economy-grid">${fishingLoadoutCards}</div>
@@ -1614,6 +1647,18 @@ export function createEconomyUi({
       render();
       if (!result.ok) shopPanel?.querySelector?.('.economy-status')?.scrollIntoView?.({ block: 'nearest' });
       return result;
+    }
+    if (action === 'open-fishing-gear') {
+      teaShopMode = false;
+      teaAnchorId = null;
+      openPanel = 'shop';
+      if (shopPanel) shopPanel.hidden = false;
+      if (inventoryPanel) inventoryPanel.hidden = true;
+      render();
+      const fishingSection = shopPanel?.querySelector?.('#fishing-gear-section');
+      fishingSection?.scrollIntoView?.({ block: 'start' });
+      focusableElements(fishingSection)[0]?.focus?.({ preventScroll: true });
+      return economyResult(C.OK);
     }
     if (action === 'open-service') {
       if (!SERVICE_SHOPS.some(({id})=>id===targetId)) return economyResult(C.INVALID_ID);

@@ -12,11 +12,12 @@ import {
   normalizeVehicleLoadout, resolveVehicleEntitlement, SCOOTER_PERFORMANCE_PARTS, VEHICLE_PART_SLOTS,
 } from '../src/scooter-contract.mjs';
 
-test('the eight launch products have base coin prices and executable effects', () => {
+test('the launch products and Changsha street toys have base coin prices and executable effects', () => {
   assert.deepEqual(CURRENCY, { id: 'changsha-coin', name: '长沙币' });
   const prices = {
     'confetti-cannon': 15, 'funny-mask': 48, 'hot-milk-tea': 16, 'iced-drink': 15,
     'bubble-wand': 18, 'novelty-horn': 25, 'glow-bracelet': 12, 'bouncing-duck-hat': 35,
+    'folding-stool': 25, 'glow-wand': 18, 'mini-fan': 35, 'badminton-racket': 45,
   };
   const toys = Object.entries(PRODUCTS).filter(([, item]) =>
     ['consumable', 'wearable', 'reusable'].includes(item.kind));
@@ -35,7 +36,7 @@ test('the eight launch products have base coin prices and executable effects', (
     return effect.type;
   });
   assert.deepEqual(new Set(effects), new Set([
-    'burst-confetti', 'set-avatar-accessory', 'apply-drink-status', 'blow-bubbles', 'play-street-sound',
+    'burst-confetti', 'set-avatar-accessory', 'apply-drink-status', 'blow-bubbles', 'play-street-sound', 'use-street-toy',
   ]));
   assert.deepEqual(Object.entries(PRODUCTS).filter(([, item]) => item.giftable).map(([sku]) => sku),
     ['hot-milk-tea', 'iced-drink']);

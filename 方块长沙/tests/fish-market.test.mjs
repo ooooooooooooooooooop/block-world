@@ -111,11 +111,18 @@ test('quoteFishSale and sellCatch handle legacy v1 crayfish at dufu-fishing with
   assert.equal(expectedLegacyQuote, 5);
   assert.equal(quoteFishSale(legacyCrayfish, dufuContext), expectedLegacyQuote);
 
-  // V2 fish strictly uses quoteFishMarketV2.
-  const expectedV2Quote = quoteFishMarketV2(v2BlackCarp);
-  assert.equal(expectedV2Quote, 56);
-  assert.equal(quoteFishSale({ ...v2BlackCarp, ruleVersion: 2 }, dufuContext), expectedV2Quote);
-  assert.equal(quoteFishSale(v2BlackCarp, dufuContext, { ruleVersion: 2 }), expectedV2Quote);
+  // V2 fish strictly uses quoteFishMarketV2 with dynamic pricing context (dufu morning +8%: 55.5 * 1.08 = 59.94 -> 60).
+  const expectedV2Quote = quoteFishMarketV2(v2BlackCarp, dufuContext);
+  assert.equal(expectedV2Quote, 60);
+  assert.equal(quoteFishSale({ ...v2BlackCarp, ruleVersion: 2 }, dufuContext), 60);
+  assert.equal(quoteFishSale(v2BlackCarp, dufuContext, { ruleVersion: 2 }), 60);
+
+  // Dynamic market context differentiates peak (morning + rain + taiping-stall, clamped +15%) vs trough (midday + clear + riverside-kiosk, -7%).
+  const morningRainTaiping = { shopId: 'taiping-stall', hour: 8, weather: 'rain' };
+  const middayClearRiverside = { shopId: 'riverside-kiosk', hour: 13, weather: 'clear' };
+  assert.equal(quoteFishMarketV2(v2BlackCarp, morningRainTaiping), 64);
+  assert.equal(quoteFishMarketV2(v2BlackCarp, middayClearRiverside), 52);
+  assert.ok(quoteFishMarketV2(v2BlackCarp, morningRainTaiping) > quoteFishMarketV2(v2BlackCarp, middayClearRiverside));
 
   // V2 non-fish or invalid records must NEVER downgrade to v1 quoteCatch.
   assert.equal(quoteFishSale({ ...legacyCrayfish, ruleVersion: 2 }, dufuContext), null);

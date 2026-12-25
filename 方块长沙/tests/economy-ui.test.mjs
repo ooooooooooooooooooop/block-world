@@ -751,13 +751,13 @@ test('rod-rental allows repeat rentals while permanent rods stay owned, and dufu
   assert.equal(legacyExpected, 5);
   assert.equal(legacyPaid, legacyExpected);
 
-  // 5. Sell v2 black-carp at dufu-fishing: UI displayed quote === expectedUnitPrice === ledger payout (56).
+  // 5. Sell v2 black-carp at dufu-fishing: UI displayed quote === expectedUnitPrice === ledger payout (60).
   const balanceBeforeV2Sell = state.balance;
   const sellV2Res = await ui.handleAction('sell-catch', 'v2-black-carp-1');
   assert.equal(sellV2Res.ok, true);
   const v2Expected = recordedExpectedPrices.find(item => item.catchId === 'v2-black-carp-1').expectedUnitPrice;
   const v2Paid = state.balance - balanceBeforeV2Sell;
-  assert.equal(v2Expected, 56);
+  assert.equal(v2Expected, 60);
   assert.equal(v2Paid, v2Expected);
 
   // 6. Duplicate sell attempt is rejected.
@@ -896,4 +896,145 @@ test('night-market panel night-eat does not falsely report 已吃完 on first bi
   assert.match(html3, /已吃完。/);
 
   ui.dispose();
+});
+
+test('WP-03: inventory reads real vehiclePurchaseIds, vehicleRental and homes fields and hides expired/empty assets', () => {
+  const doc = makeMockDoc();
+  const bag = doc.getElementById('inventory-panel');
+  const ui = createEconomyUi({
+    doc,
+    onHousingAction: async () => ({ ok: true, code: ECONOMY_CODES.OK }),
+  });
+  try {
+    // 1. Empty state: no vehicles, no housing, shows empty note
+    const emptyState = createEconomyState();
+    ui.render(emptyState);
+    assert.match(bag.innerHTML, /data-inventory-empty="true"/);
+    assert.doesNotMatch(bag.innerHTML, /id="private-garage"/);
+    assert.doesNotMatch(bag.innerHTML, /data-vehicle-category=/);
+
+    // 2. Purchased vehicle (vehiclePurchaseIds + inventory)
+    const purchased = purchase(
+      { ...createEconomyState(), balance: 3000 },
+      { operationId: 'wp03-buy-bike', sku: 'folding-bike', quantity: 1 },
+    );
+    assert.equal(purchased.ok, true);
+    assert.equal(purchased.snapshot.vehiclePurchaseIds['folding-bike'], 'wp03-buy-bike');
+    ui.render(purchased.snapshot);
+    assert.doesNotMatch(bag.innerHTML, /data-inventory-empty="true"/);
+    assert.match(bag.innerHTML, /data-sku="folding-bike"/);
+    assert.match(bag.innerHTML, /大布·对半折/);
+
+    // 3. Active vehicleRental renders in inventory; expired vehicleRental does not
+    const nowMs = Date.now();
+    const rented = rentVehicle(
+      { ...createEconomyState(), balance: 500 },
+      { operationId: 'wp03-rent-scooter', vehicleId: 'scooter', mode: 'day-rent', nowMs },
+    );
+    assert.equal(rented.ok, true);
+    ui.render(rented.snapshot);
+    assert.doesNotMatch(bag.innerHTML, /data-inventory-empty="true"/);
+    assert.match(bag.innerHTML, /data-sku="scooter"/);
+
+    const expiredRentalState = {
+      ...createEconomyState(),
+      vehicleRental: { kind: 'scooter', mode: 'day-rent', expiresAt: nowMs - 60_000 },
+    };
+    ui.render(expiredRentalState);
+    assert.match(bag.innerHTML, /data-inventory-empty="true"/);
+    assert.doesNotMatch(bag.innerHTML, /data-sku="scooter"/);
+
+    // 4. Owned home and active leased home render in #private-garage; refunded expired lease does not
+    const leasedHomeState = {
+      ...createEconomyState(),
+      homes: {
+        'taiping-loft': {
+          owned: false,
+          lease: { mode: 'monthly', startedAt: nowMs - 3_600_000, expiresAt: nowMs + 86_400_000, deposit: 1850, depositRefunded: false },
+        },
+      },
+    };
+    ui.render(leasedHomeState);
+    assert.doesNotMatch(bag.innerHTML, /data-inventory-empty="true"/);
+    assert.match(bag.innerHTML, /id="private-garage"/);
+    assert.match(bag.innerHTML, /太平街老城青年公寓/);
+    assert.match(bag.innerHTML, /data-economy-action="home-end" data-sku="taiping-loft"/);
+
+    const ownedHomeState = {
+      ...createEconomyState(),
+      homes: {
+        'wuyi-studio': { owned: true },
+      },
+    };
+    ui.render(ownedHomeState);
+    assert.doesNotMatch(bag.innerHTML, /data-inventory-empty="true"/);
+    assert.match(bag.innerHTML, /id="private-garage"/);
+    assert.match(bag.innerHTML, /五一商圈精装一居/);
+    assert.match(bag.innerHTML, /data-economy-action="home-spawn" data-sku="wuyi-studio"/);
+
+    const endedLeaseState = {
+      ...createEconomyState(),
+      homes: {
+        'taiping-loft': {
+          owned: false,
+          lease: { mode: 'nightly', startedAt: nowMs - 172_800_000, expiresAt: nowMs - 86_400_000, deposit: 200, depositRefunded: true },
+        },
+      },
+    };
+    ui.render(endedLeaseState);
+    assert.match(bag.innerHTML, /data-inventory-empty="true"/);
+    assert.doesNotMatch(bag.innerHTML, /id="private-garage"/);
+  } finally {
+    ui.dispose();
+  }
+});
+
+test('WP-03: handleAction(open-fishing-gear) opens shop fishing gear section without UNKNOWN_SKU even from teaShopMode', async () => {
+  const doc = makeMockDoc();
+  const shop = doc.getElementById('shop-panel');
+  let scrolledBlock = null;
+  let focusedFishingControl = false;
+  const mockFishingControl = {
+    hidden: false,
+    focus() {
+      focusedFishingControl = true;
+    },
+  };
+  const mockFishingSection = {
+    scrollIntoView(opts) {
+      scrolledBlock = opts?.block ?? 'default';
+    },
+    querySelectorAll() {
+      return [mockFishingControl];
+    },
+  };
+  shop.querySelector = selector => (selector === '#fishing-gear-section' ? mockFishingSection : null);
+
+  const ui = createEconomyUi({
+    doc,
+    getLocationContext: () => ({ atShop: false, atDealer: false, atFishMarket: false }),
+  });
+  try {
+    ui.render({ ...createEconomyState(), balance: 100 });
+    // Enter teaShopMode first to ensure open-fishing-gear exits tea-only view
+    ui.openTeaMenu('wuyi-tea');
+    assert.doesNotMatch(shop.innerHTML, /id="fishing-gear-section"/);
+
+    const result = await ui.handleAction('open-fishing-gear');
+    assert.equal(result.ok, true);
+    assert.equal(result.code, ECONOMY_CODES.OK);
+    assert.equal(ui.getState().openPanel, 'shop');
+    assert.equal(ui.getState().errorCode, null);
+    assert.equal(shop.hidden, false);
+    assert.equal(doc.getElementById('inventory-panel').hidden, true);
+    assert.equal(scrolledBlock, 'start');
+    assert.equal(focusedFishingControl, true);
+    assert.match(shop.innerHTML, /id="fishing-gear-section"/);
+    assert.match(shop.innerHTML, /data-sku="rod-rental"/);
+    assert.match(shop.innerHTML, /data-sku="plain-bait-pack"/);
+    assert.doesNotMatch(shop.innerHTML, /data-sku="(?:basic-rod|plain-bait)"/);
+    assert.doesNotMatch(shop.innerHTML, /商品不存在/);
+  } finally {
+    ui.dispose();
+  }
 });

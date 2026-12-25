@@ -36,7 +36,7 @@ test('neon uses commerce and office edge records, retains HDR, and is chunk-owne
     const color = new THREE.Color();
     mesh.getColorAt(i,color);
     const peak = Math.max(color.r,color.g,color.b);
-    assert.ok(peak >= 6 && peak <= 12);
+    assert.ok(peak >= 3.5 && peak <= 7.5);
   }
   const ray = new THREE.Raycaster(new THREE.Vector3(10,34.08,2),new THREE.Vector3(0,0,-1));
   assert.deepEqual(ray.intersectObject(root,true),[]);
