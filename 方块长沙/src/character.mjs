@@ -1099,7 +1099,7 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
     const lit=isNpc&&appearance?.nightGlow&&handGlow&&!photographing&&mode!=='stand'&&mode!=='wave';
     const recipeStride=(root.userData.peopleVisual??recipe).stride;
     const swing=-Math.cos(phase)*gait.arm*recipeStride*(isNpc?.30:1);
-    const sway=gaitActive&&!reducedMotion&&quality!=='low'?Math.sin(phase)*(isNpc?.018:.036):0;
+    const sway=gaitActive&&!reducedMotion&&quality!=='low'?Math.sin(phase)*(isNpc?.018:.022):0;
     torso.rotation.y=cycling?reachYaw:sway?-sway:0;
     pelvis.rotation.y=sway;
     contact.spread=gait.range*2;
@@ -1136,8 +1136,9 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
       const raise=gesture==='sip'||gesture==='blow'||gesture==='horn';
       const clap=trick?.action==='clap';
       const swimArmX=swimming?Math.sin(phase+i*Math.PI)*1.15+.65:0;
-      const ax=swimming?swimArmX:clap?1.32:raise?1.48:gesture==='gift'?1.57:(carrying||toyHand)&&i===1?(photographing?1.08:.66):jumping?(i?.45:1.20):photographing&&i===0?.83:open&&i===1?.48:lit&&i===0?.31:
-        (i?-1:1)*(swing+idleSway);
+      const armSwing=isNpc?swing:swing*(run?.68:.42);
+      const ax=swimming?swimArmX:clap?1.32:raise?1.48:gesture==='gift'?1.57:(carrying||toyHand)&&i===1?(photographing?1.08:.66):jumping?(i?.26:.52):photographing&&i===0?.83:open&&i===1?.48:lit&&i===0?.31:
+        (i?-1:1)*(armSwing+idleSway);
       const az=swimming?side*.35:clap?-side*.52*trickLift:jumping?(i?.20:-.20):wave?2.35+Math.sin(phase*2)*.10:(restAngle?side*Math.PI/36:0);
       const gripBlend=(open&&i===1||lit&&i===0||swimming)?1:blend;
       if(gripBlend===1){arm.rotation.x=ax;arm.rotation.z=az;}
@@ -1169,9 +1170,9 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
         continue;
       }
       const swimLegX=swimming?Math.sin(phase*2+i*Math.PI)*.32-.25:0;
-      leg.rotation.x+=((swimming?swimLegX:seated?Math.PI/2:jumping?(i?.46:.82):walking?swing*.55*(i?1:-1):side*restAngle)-leg.rotation.x)*blend;
+      leg.rotation.x+=((swimming?swimLegX:seated?Math.PI/2:jumping?(i?.32:.56):walking?swing*.55*(i?1:-1):side*restAngle)-leg.rotation.x)*blend;
       leg.rotation.y=leg.rotation.z=0;
-      knee.rotation.x=swimming?-.22:seated?-Math.PI/2:jumping?(i?-.99:-1.27):0;
+      knee.rotation.x=swimming?-.22:seated?-Math.PI/2:jumping?(i?-.68:-.92):0;
       knee.rotation.y=knee.rotation.z=0;
       foot.rotation.set(restAngle?-side*restAngle:0,0,0);
     }

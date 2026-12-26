@@ -559,6 +559,21 @@ export function createCityLighting(scene, sun, { renderer, materials, cascades, 
         const dayKeyTarget = weather === 'rain' ? p.key : dayCfg.key * 0.96 * (weather === 'mist' ? 0.82 : 1.0) * (continuous ? keyScale : 1);
         sun.intensity = THREE.MathUtils.lerp(sun.intensity, dayKeyTarget, dayW * 0.65);
         renderer.toneMappingExposure = THREE.MathUtils.lerp(renderer.toneMappingExposure, dayCfg.exposure * 0.985, dayW);
+        // Restrained daytime & golden-hour sky clarity lift for clear weather (leaves night/rain locks untouched).
+        if (weather === 'clear' && activeArtProfile.profileId !== NEXT_GEN5_DUSK_PROFILE_ID) {
+          const duskW = THREE.MathUtils.clamp(Number(p.sunsetBand) || 0, 0, 1);
+          const clearDayW = dayW * (1 - duskW);
+          const clearDuskW = dayW * duskW;
+          if (clearDayW > 0.001) {
+            sharedSkyUniforms.top.value.lerp(routeBScratchColorA.setHex(0x2482d6), clearDayW * 0.18);
+            sharedSkyUniforms.horizon.value.lerp(routeBScratchColorB.setHex(0xaddff4), clearDayW * 0.12);
+          }
+          if (clearDuskW > 0.001) {
+            sharedSkyUniforms.top.value.lerp(routeBScratchColorA.setHex(0x3a5d9e), clearDuskW * 0.24);
+            sharedSkyUniforms.horizon.value.lerp(routeBScratchColorB.setHex(0xf8ba7e), clearDuskW * 0.16);
+            sharedSkyUniforms.uSunsetBand.value = Math.min(1, sharedSkyUniforms.uSunsetBand.value + clearDuskW * 0.08);
+          }
+        }
       }
       if (nightW > 0.001) {
         const tier = activeArtProfile.qualityTier === 'ultra' ? 'high' : (activeArtProfile.qualityTier || 'high');

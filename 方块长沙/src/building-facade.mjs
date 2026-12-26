@@ -734,7 +734,7 @@ export function configureSharpFacadeTexture(texture,{maxAnisotropy=8,pixelArt=fa
 }
 
 export function useFacadeAtlas(material,{layers,palette,rows=FACADE_ATLAS.rows,emissiveMap=null,nightGlow=0.0,enhancedFacades=false,colorStrength=1.0,nightStrength=1.0,commercialNightBoost=0,skyUniforms=null,facadeOrigin={value:new THREE.Vector2()},contactLook=null,visualQuality={value:FACADE_VISUAL_QUALITY.medium},referencePalette=null,maxAnisotropy=8}){
-  configureSharpFacadeTexture(material?.map,{maxAnisotropy,pixelArt:true});
+  configureSharpFacadeTexture(material?.map,{maxAnisotropy,pixelArt:false});
   configureSharpFacadeTexture(layers,{maxAnisotropy,pixelArt:true});
   configureSharpFacadeTexture(emissiveMap,{maxAnisotropy,pixelArt:true});
   const {columns,tileSize,padding,innerSize}=FACADE_ATLAS,cityAtlasRows={value:rows};
@@ -1516,6 +1516,23 @@ function writeFacadeContactHeight(geometry,{entry,baseElevation,sampleGround,gro
   geometry.setAttribute('facadeContactHeight',new THREE.BufferAttribute(heights,1));
 }
 
+const OSM_SUPPRESSED_SHOPFRONT_KINDS = new Set(['shop-fascia', 'shop-fascia-trim', 'shop-glyph', 'blade-sign', 'blade-bracket']);
+const DEFAULT_OSM_SIGN_ANCHOR_RADIUS = 8;
+
+function normalizeOsmSignAnchors(osmSignAnchors) {
+  if (!Array.isArray(osmSignAnchors) || osmSignAnchors.length === 0) return [];
+  const anchors = [];
+  for (const a of osmSignAnchors) {
+    if (!a || typeof a !== 'object') continue;
+    const x = Number.isFinite(a.worldX) ? a.worldX : Number.isFinite(a.x) ? a.x : Array.isArray(a.position) ? a.position[0] : a.position?.x;
+    const z = Number.isFinite(a.worldZ) ? a.worldZ : Number.isFinite(a.z) ? a.z : Array.isArray(a.position) ? a.position[2] : a.position?.z;
+    if (!Number.isFinite(x) || !Number.isFinite(z)) continue;
+    const radius = Number.isFinite(a.radius) && a.radius > 0 ? a.radius : DEFAULT_OSM_SIGN_ANCHOR_RADIUS;
+    anchors.push({ x, z, radius });
+  }
+  return anchors;
+}
+
 export function createBuildingKit({surfaces,rules=FACADE_RULES,catalog=BUILDING_ASSETS,createMaterial=createCityMaterial,materialDefaults,facadeVariants=null,facadeRows=FACADE_ATLAS.rows,facadeReferences=null,facadeEmissive,enhancedFacades=false,facadeLookOptions=null,commercialNightBoost=0,skyUniforms=null,contactQuality=null,facadeV2=false,voxelEdgePatch=null,maxAnisotropy=8}={}) {
   const facadeScratch={array:new Float32Array(0)};
   const palette=createBuildingMaterialPalette();
@@ -1562,7 +1579,7 @@ export function createBuildingKit({surfaces,rules=FACADE_RULES,catalog=BUILDING_
   };
   return {
     material,
-    create(building,geometry,y,entry,dimensions=resolveBuildingDimensions(building),{sampleGround,exteriorPlan=null,architecturalTrim=false,shopfrontClearance}={}) {
+    create(building,geometry,y,entry,dimensions=resolveBuildingDimensions(building),{sampleGround,exteriorPlan=null,architecturalTrim=false,shopfrontClearance,osmSignAnchors}={}) {
       addBuildingFoundation(geometry,{building,entry,dimensions,baseElevation:y,sampleGround});
       const exteriorComposition=clipBuildingExterior(geometry,{plan:exteriorPlan,entry,baseElevation:y});
       const footprint=building.facadeFootprint??building.sourceFootprint??building,rings=[footprint.polygon,...(footprint.holes??[])].map(r=>r.map(([x,z])=>[x-entry.originX,z-entry.originZ]));
@@ -1602,12 +1619,23 @@ export function createBuildingKit({surfaces,rules=FACADE_RULES,catalog=BUILDING_
       const hasCrownPodiumAwning=!building.structure&&
         (asset.family==='commercial'||asset.family==='office'||asset.family==='mixed'||asset.family==='hotel')&&
         (dimensions.minHeightMeters??0)<=0.05&&dimensions.heightMeters>=5.5;
+      const normalizedOsmAnchors=normalizeOsmSignAnchors(osmSignAnchors);
+      const shopfrontPlanner=ctx=>{
+        const boxes=planShopfrontKit(hasCrownPodiumAwning?{...ctx,skipAwning:true}:ctx);
+        if(!normalizedOsmAnchors.length||!Array.isArray(boxes)||!boxes.length)return boxes;
+        return boxes.filter(box=>{
+          if(!OSM_SUPPRESSED_SHOPFRONT_KINDS.has(box?.kind))return true;
+          const cx=box.centre?.[0],cz=box.centre?.[2];
+          if(!Number.isFinite(cx)||!Number.isFinite(cz))return true;
+          return !normalizedOsmAnchors.some(anchor=>Math.hypot(cx-anchor.x,cz-anchor.z)<=anchor.radius);
+        });
+      };
       const relief=surfaceMode===1&&architecturalTrim&&facadeLook&&!building.structure&&!exteriorPlan&&
         !building.facadeOverride&&!building.sourceConflict&&!building.assetSource?.conflict
         ?planFacadeRelief(building,{baseElevation:y,dimensions,roof,layout,rules,roofDetails,
           office:asset.family==='office',seed:facadeLook.seed,
           family:asset.family,storefront,
-          attachmentPlanners:storefront?[ctx=>planShopfrontKit(hasCrownPodiumAwning?{...ctx,skipAwning:true}:ctx)]:[],
+          attachmentPlanners:storefront?[shopfrontPlanner]:[],
           clearanceY:dimensions.minHeightMeters>0?dimensions.minHeightMeters:storefront?Math.max(4.6,layout.baseTop??0):3.05})
         :null;
       if(relief&&(relief.bands.length||relief.details.length)){

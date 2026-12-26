@@ -122,7 +122,12 @@ test('useFacadeAtlas and createBuildingKit apply sharp mipmap and anisotropy set
   );
   t.after(() => material.dispose());
 
-  for (const tex of [atlas, roles, emissiveMap]) {
+  assert.equal(atlas.minFilter, THREE.LinearMipmapLinearFilter);
+  assert.equal(atlas.magFilter, THREE.LinearFilter);
+  assert.equal(atlas.generateMipmaps, true);
+  assert.equal(atlas.anisotropy, 8);
+
+  for (const tex of [roles, emissiveMap]) {
     assert.equal(tex.minFilter, THREE.LinearMipmapLinearFilter);
     assert.equal(tex.magFilter, THREE.NearestFilter);
     assert.equal(tex.generateMipmaps, true);
@@ -132,7 +137,7 @@ test('useFacadeAtlas and createBuildingKit apply sharp mipmap and anisotropy set
   const kit = createBuildingKit({ surfaces, facadeEmissive: emissiveMap, maxAnisotropy: 5 });
   t.after(() => kit.dispose());
   assert.equal(kit.material.map.minFilter, THREE.LinearMipmapLinearFilter);
-  assert.equal(kit.material.map.magFilter, THREE.NearestFilter);
+  assert.equal(kit.material.map.magFilter, THREE.LinearFilter);
   assert.equal(kit.material.map.anisotropy, 5);
   assert.equal(roles.anisotropy, 5);
   assert.equal(emissiveMap.anisotropy, 5);

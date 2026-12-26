@@ -283,3 +283,28 @@ test('R12 WP4: index.html and styles.css satisfy dual-viewport, anti-clip, stick
   assert.match(css, /#phone-app-title:focus[\s\S]*?outline:\s*none/);
   assert.match(css, /#phone-app-content\s+#delivery-offers\s+button\.delivery-offer-card:focus-visible\s*\{[^}]*outline:\s*2px\s+solid/);
 });
+
+test('WP-U2: joystick outer-ring auto-sprint coexists with touch-jump and hides #touch-sprint on touch devices', async t => {
+  const f = inputFixture();
+  t.after(() => f.input.dispose());
+
+  // Outer-ring joystick push (dy = -50 > 44.16) triggers run without touching #touch-sprint
+  f.pointer(f.pad, 'pointerdown', 1, 0, 50, 50);
+  f.pointer(f.pad, 'pointermove', 1, 5, 50, 0);
+  f.pointer(f.jump, 'pointerdown', 2, 10);
+  const mid = f.input.sample();
+  assert.equal(mid.analog, true);
+  assert.equal(mid.forward, 1);
+  assert.equal(mid.run, true);
+  assert.equal(mid.jump, true);
+
+  f.pointer(f.jump, 'pointerup', 2, 20);
+  f.pointer(f.pad, 'pointerup', 1, 25, 50, 0);
+  const end = f.input.sample();
+  assert.equal(end.forward, 0);
+  assert.equal(end.run, false);
+  assert.equal(end.jump, false);
+
+  const css = await readFile(new URL('../styles.css', import.meta.url), 'utf8');
+  assert.match(css, /\[data-touch\]\s+#touch-sprint\s*\{\s*display:\s*none\s*!important;\s*\}/);
+});

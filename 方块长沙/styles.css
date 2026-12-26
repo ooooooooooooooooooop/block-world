@@ -6963,17 +6963,27 @@ body[data-touch][data-play-mode="explore"][data-panel=""]:not(.photo-mode) #phon
   padding: 6px;
   box-sizing: border-box;
 }
+[data-touch] #touch-sprint {
+  display: none !important;
+}
 [data-touch] #touch-actions {
   right: var(--safe-right);
   bottom: calc(var(--r13-phone-bottom) + var(--r13-phone-size) + var(--r13-control-gap));
-  display: grid;
-  grid-template-columns: repeat(2, minmax(56px, auto));
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
   gap: var(--r13-control-gap);
-  align-items: stretch;
 }
-[data-touch] #route-card,
-[data-touch] #street-life-bar {
+[data-touch] #route-card {
   bottom: calc(var(--r13-phone-bottom) + var(--r13-phone-size) + var(--r13-control-gap) + 112px);
+}
+[data-touch] #street-life-bar {
+  left: auto;
+  right: 12px;
+  transform: none;
+  bottom: calc(var(--r13-phone-bottom, 16px) + var(--r13-phone-size, 56px) + 64px);
+  max-width: min(74vw, 280px);
+  padding: 6px 10px;
 }
 
 /* 5. Creator graffiti bottom row clears Next button; Taxi bottom button clears footer & Home bar; Economy panels block bleed-through; Toast hidden state */

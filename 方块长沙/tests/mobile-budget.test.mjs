@@ -100,7 +100,7 @@ test('mobile profiles cover Safari, 4 GB Android, missing memory and fine-pointe
   assert.deepEqual(android, {mobile: true, weak: true, quality: 'low', antialias: false, maxDpr: 1,
     maxPixels: 900_000, maxChunks: 9, geometryHighBytes: 64 * MIB, geometryLowBytes: 48 * MIB,
     textureHighBytes: 48 * MIB, textureLowBytes: 36 * MIB});
-  assert.deepEqual(safari, {...android, weak: false, antialias: true, maxDpr: 1.5, maxPixels: 1_150_000, maxChunks: 12,
+  assert.deepEqual(safari, {...android, weak: false, antialias: true, maxDpr: 2.0, maxPixels: 1_850_000, maxChunks: 12,
     geometryHighBytes: 80 * MIB, geometryLowBytes: 64 * MIB});
   assert.deepEqual(detectMobileRenderProfile({isMobileUA: false, coarsePointer: false, maxTouchPoints: 10,
     shortSidePx: 800, deviceMemoryGb: 16}), {mobile: false, quality: 'high'});
@@ -166,9 +166,9 @@ test('frame P95 lowers one tier per 3 s and restores one per 30 s of active stab
   };
   assert.equal(frames(49, 60), 0);
   assert.equal(frames(1, 60), 1);
-  assert.equal(governor.getSnapshot().maxDpr, 1.25);
+  assert.equal(governor.getSnapshot().maxDpr, 1.5);
   assert.equal(frames(50, 60), 2);
-  assert.equal(governor.getSnapshot().maxDpr, 1);
+  assert.equal(governor.getSnapshot().maxDpr, 1.25);
   assert.equal(frames(599, 50), 2);
   assert.equal(frames(1, 50), 1);
   assert.equal(frames(300, 50), 1);

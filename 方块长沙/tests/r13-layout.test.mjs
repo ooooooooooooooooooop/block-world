@@ -133,6 +133,16 @@ test('styles.css mobile touch controls and phone toggle share safe-area geometry
   assert.ok(jumpRect.x - (sprintRect.x + sprintRect.width) >= 8);
 });
 
+test('WP-U2: styles.css hides #touch-sprint on touch, stacks #touch-actions cleanly above #phone-toggle, and docks #street-life-bar compactly at bottom-right', () => {
+  const r13Section = css.slice(css.indexOf('/* === R13 WP-C:'));
+  assert.match(r13Section, /\[data-touch\]\s+#touch-sprint\s*\{\s*display:\s*none\s*!important;\s*\}/);
+  assert.match(r13Section, /\[data-touch\]\s+#touch-actions\s*\{[\s\S]*?flex-direction:\s*column;[\s\S]*?align-items:\s*flex-end;/);
+  assert.match(
+    r13Section,
+    /\[data-touch\]\s+#street-life-bar\s*\{[\s\S]*?left:\s*auto;[\s\S]*?right:\s*12px;[\s\S]*?transform:\s*none;[\s\S]*?max-width:\s*min\(74vw,\s*280px\);/,
+  );
+});
+
 test('styles.css enforces creator/taxi bottom clearance, economy modal bleed-through blocking, and strict toast hidden state', () => {
   const r13Section = css.slice(css.indexOf('/* === R13 WP-C:'));
   // Creator graffiti bottom row clears Next button

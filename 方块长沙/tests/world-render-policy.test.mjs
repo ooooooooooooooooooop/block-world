@@ -33,19 +33,19 @@ test('iPhone and normal Android start sharp while weak phones keep native CSS re
   const android=detectMobileRenderProfile({isMobileUA:true,deviceMemoryGb:8});
   const weak=detectMobileRenderProfile({isMobileUA:true,deviceMemoryGb:4});
   assert.deepEqual(iphone,android);
-  assert.deepEqual([iphone.maxDpr,iphone.maxPixels,iphone.antialias],[1.5,1_150_000,true]);
+  assert.deepEqual([iphone.maxDpr,iphone.maxPixels,iphone.antialias],[2.0,1_850_000,true]);
   assert.deepEqual([weak.maxDpr,weak.antialias],[1,false]);
   const normalGovernor=createMobileMemoryGovernor(iphone), weakGovernor=createMobileMemoryGovernor(weak);
   for(let i=0;i<50;i++){
     normalGovernor.sampleFrame(60);
     weakGovernor.sampleFrame(60);
   }
-  assert.equal(normalGovernor.getSnapshot().maxDpr,1.25);
+  assert.equal(normalGovernor.getSnapshot().maxDpr,1.5);
   for(let i=0;i<50;i++){
     normalGovernor.sampleFrame(60);
     weakGovernor.sampleFrame(60);
   }
-  assert.equal(normalGovernor.getSnapshot().maxDpr,1);
+  assert.equal(normalGovernor.getSnapshot().maxDpr,1.25);
   assert.equal(weakGovernor.getSnapshot().maxDpr,1);
   weakGovernor.planEviction({fixedBytes:{geometryBytes:65*1024**2}});
   assert.equal(weakGovernor.getSnapshot().maxDpr,.9);

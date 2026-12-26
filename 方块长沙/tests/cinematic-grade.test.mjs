@@ -374,14 +374,34 @@ test('WP-A4 GEN4_DAY_GRADE_KEYFRAMES and g4f_cinematicDayGrade deliver 8.5h/13h/
   assert.ok(sh85[2] > sh85[0], `expected cool shadow at 8.5h, got ${sh85}`);
   assert.ok(hi85[0] > hi85[2], `expected warm highlight at 8.5h, got ${hi85}`);
 
-  // 13.0h Midday Neutral: much closer to neutral than 8.5h and 17h
+  // 13.0h Midday Daylight: clean neutral-cool shadow, gentle warm highlight aligned with Gen5, noticeably less warm than 8.5h/17h
   const sh13 = sampleGradeGray(13.0, 5);
   const md13 = sampleGradeGray(13.0, 16);
   const hi13 = sampleGradeGray(13.0, 26);
   assert.ok(sh13[2] >= sh13[0], `expected neutral-cool shadow at 13h, got ${sh13}`);
   assert.ok(Math.abs(md13[0] - md13[2]) < 0.01, `expected neutral midday midtone at 13h, got ${md13}`);
-  assert.ok(Math.abs(hi13[0] - hi13[2]) < 0.015, `expected near-neutral midday highlight at 13h, got ${hi13}`);
+  assert.ok(Math.abs(hi13[0] - hi13[2]) < 0.025, `expected gently warm midday highlight at 13h, got ${hi13}`);
   assert.ok((hi85[0] - hi85[2]) > (hi13[0] - hi13[2]) + 0.02, '8.5h should be noticeably warmer in highlights than 13h');
+
+  // v0.8.5 WP-A keyframe contract: midday de-grayed and dusk split-tone enhanced with soft shoulder preserved
+  const kf12 = GEN4_DAY_GRADE_KEYFRAMES.find((k) => k.hour === 12.0);
+  const kf14 = GEN4_DAY_GRADE_KEYFRAMES.find((k) => k.hour === 14.0);
+  const kf17 = GEN4_DAY_GRADE_KEYFRAMES.find((k) => k.hour === 17.0);
+  const kf185 = GEN4_DAY_GRADE_KEYFRAMES.find((k) => k.hour === 18.5);
+  assert.ok(kf12.saturation >= 0.88 && kf12.saturation <= 0.90);
+  assert.ok(kf14.saturation >= 0.88 && kf14.saturation <= 0.90);
+  assert.equal(kf12.cool, 0.010);
+  assert.equal(kf12.warm, 0.014);
+  assert.equal(kf14.cool, 0.010);
+  assert.equal(kf14.warm, 0.014);
+  assert.equal(kf17.saturation, 0.94);
+  assert.equal(kf17.warm, 0.032);
+  assert.equal(kf17.cool, 0.018);
+  assert.ok(kf17.shoulderStart <= 0.75 && kf17.shoulderStrength >= 0.30);
+  assert.equal(kf185.saturation, 0.92);
+  assert.equal(kf185.warm, 0.026);
+  assert.equal(kf185.cool, 0.024);
+  assert.ok(kf185.shoulderStart <= 0.75 && kf185.shoulderStrength >= 0.30);
 
   // 17.0h Golden Hour: cool shadow (B > R), strong warm highlight (R > B) > 13h
   const sh17 = sampleGradeGray(17.0, 5);

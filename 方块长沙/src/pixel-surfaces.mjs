@@ -339,7 +339,7 @@ export function prefetchExternalTextureManifest(baseUrl='./data/texture-manifest
   return promise;
 }
 
-export function createPixelPalette({anisotropy=1,pixelArt=false}={}) {
+export function createPixelPalette({anisotropy=4,pixelArt=false}={}) {
   const textures=new Map(),overrides=new Map();
   let externalTexturesLoaded=0,facadeAtlasRows=3,facadeMeta=null,facadeEmissiveAtlas=null;
   const getPixels=kind=>overrides.get(kind)??surfacePixels(kind);

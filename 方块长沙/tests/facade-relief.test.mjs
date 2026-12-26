@@ -164,3 +164,46 @@ test('attachmentPlanners receive frozen ctx and glow boxes route to city-facade-
   disposeTree(chunk.root);
   disposeTree(chunk.root);
 });
+
+test('osmSignAnchors suppresses shop-fascia, shop-glyph, and blade-sign near anchors while keeping shop-pier and shutter-box', () => {
+  const surfaces = createPixelPalette();
+  const kit = createBuildingKit({
+    surfaces,
+    enhancedFacades: true,
+    facadeV2: true,
+    facadeReferences: surfaces.getFacadeMeta().references,
+  });
+  const commercialBuilding = { id: 2, polygon, tags: { building: 'commercial' } };
+  const baseEntry = { originX: 1000, originZ: 2000 };
+  const { geometry: g1 } = createBuildingGeometry(commercialBuilding, baseEntry, options.dimensions);
+  const meshBase = kit.create(commercialBuilding, g1, 40, baseEntry, options.dimensions, { architecturalTrim: true });
+  assert.ok(meshBase);
+  const baseDetails = baseEntry.facadeReliefPlans[0].details;
+  const suppressedKinds = new Set(['shop-fascia', 'shop-glyph', 'blade-sign']);
+  const retainedKinds = new Set(['shop-pier', 'shutter-box']);
+  assert.ok(baseDetails.some(b => suppressedKinds.has(b.kind)), 'expected commercial baseline to contain shopfront sign boxes');
+  assert.ok(baseDetails.some(b => retainedKinds.has(b.kind)), 'expected commercial baseline to contain shop-pier/shutter-box');
+
+  // Place an OSM sign anchor covering the entire south wall (z = 2000, x = 1000..1024)
+  const anchoredEntry = { originX: 1000, originZ: 2000 };
+  const { geometry: g2 } = createBuildingGeometry(commercialBuilding, anchoredEntry, options.dimensions);
+  const meshAnchored = kit.create(commercialBuilding, g2, 40, anchoredEntry, options.dimensions, {
+    architecturalTrim: true,
+    osmSignAnchors: [{ worldX: 1012, worldZ: 2000, radius: 14 }],
+  });
+  assert.ok(meshAnchored);
+  const anchoredDetails = anchoredEntry.facadeReliefPlans[0].details;
+  const southSignBoxes = anchoredDetails.filter(
+    b => suppressedKinds.has(b.kind) && Math.hypot(b.centre[0] - 1012, b.centre[2] - 2000) <= 14
+  );
+  assert.equal(southSignBoxes.length, 0, 'shop-fascia/shop-glyph/blade-sign within anchor radius must be suppressed');
+  assert.ok(
+    anchoredDetails.some(b => retainedKinds.has(b.kind) && Math.hypot(b.centre[0] - 1012, b.centre[2] - 2000) <= 14),
+    'shop-pier and shutter-box within anchor radius must be preserved'
+  );
+
+  g1.dispose();
+  g2.dispose();
+  kit.dispose();
+  surfaces.dispose();
+});

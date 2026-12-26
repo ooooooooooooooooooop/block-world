@@ -211,10 +211,10 @@ export const WATER_PALETTE = Object.freeze({
 });
 
 export const WATER_QUALITY_CONFIG = Object.freeze({
-  low: Object.freeze({ waveLayers: 1, bankLights: false, pixelLayer3: false, shadowMaskGlint: false }),
-  medium: Object.freeze({ waveLayers: 2, bankLights: true, pixelLayer3: false, shadowMaskGlint: true }),
-  high: Object.freeze({ waveLayers: 3, bankLights: true, pixelLayer3: true, shadowMaskGlint: true }),
-  ultra: Object.freeze({ waveLayers: 3, bankLights: true, pixelLayer3: true, shadowMaskGlint: true }),
+  low: Object.freeze({ waveLayers: 1, bankLights: false, pixelLayer3: false, shadowMaskGlint: false, glintScale: 1.0, reflBoost: 0.0 }),
+  medium: Object.freeze({ waveLayers: 2, bankLights: true, pixelLayer3: false, shadowMaskGlint: true, glintScale: 1.24, reflBoost: 0.12 }),
+  high: Object.freeze({ waveLayers: 3, bankLights: true, pixelLayer3: true, shadowMaskGlint: true, glintScale: 1.0, reflBoost: 0.0 }),
+  ultra: Object.freeze({ waveLayers: 3, bankLights: true, pixelLayer3: true, shadowMaskGlint: true, glintScale: 1.0, reflBoost: 0.0 }),
 });
 
 function replaceExact(source, anchor, replacement, label) {
@@ -243,6 +243,8 @@ uniform vec3 uWaterShallow;
 uniform vec3 uWaterDeep;
 uniform float uGlintStrength;
 uniform float uGlintPower;
+uniform float uQualityGlintScale;
+uniform float uQualityReflBoost;
 uniform float uBankStrength;
 uniform int uSourceBankCount;
 uniform vec4 uSourceBanks[${BANK_SEGMENT_LIMIT}];
@@ -409,7 +411,8 @@ function buildWaterFragmentBody(config) {
         }
       }
     }
-    vec3 wColor = mix(wLitBase, wSkyRefl, wFresnel);
+    float wReflFresnel = min(wFresnel + uQualityReflBoost * (1.0 - clamp(wNdv, 0.0, 1.0)), 0.82);
+    vec3 wColor = mix(wLitBase, wSkyRefl, wReflFresnel);
     ${config.waveLayers >= 3 ? 'diffuseColor.a = 1.0 - uWaterSSR * wFresnel * (1.0-planarWeight);' : ''}
 
     vec3 wHalfVec = wV + uSunDir;
@@ -432,7 +435,7 @@ function buildWaterFragmentBody(config) {
     float wChop = mix(0.86, 0.68 + 0.32 * (0.5 + 0.5 * sin(wChopA) * cos(wChopB)), wChopFade);
     float wSparkle = (1.0 + 0.34 * wMicroFade * sin(wMicroPhase)) * wChop;
     float wGlintFresnel = mix(0.34, 1.0, smoothstep(0.04, 0.52, wFresnel));
-    float wGlintRaw = wSpec * wSparkle * uGlintStrength * wGlintFresnel * wGlintShadow * wGlintFade;
+    float wGlintRaw = wSpec * wSparkle * uGlintStrength * uQualityGlintScale * wGlintFresnel * wGlintShadow * wGlintFade;
     float wGlint = wGlintRaw / (1.0 + wGlintRaw * 2.0);
     wColor += uKeyColor * wGlint;
 
@@ -574,6 +577,8 @@ export function createCityWater({ material, quality = 'medium', rippleParent = n
     uWaterDeep: { value: new THREE.Color() },
     uGlintStrength: { value: 0 },
     uGlintPower: { value: 72.0 },
+    uQualityGlintScale: { value: config.glintScale },
+    uQualityReflBoost: { value: config.reflBoost },
     uBankStrength: { value: 0 },
     uSourceBankCount: { value: 0 },
     uSourceBanks: { value: Array.from({length:BANK_SEGMENT_LIMIT},()=>new THREE.Vector4()) },
@@ -889,6 +894,8 @@ export function createCityWater({ material, quality = 'medium', rippleParent = n
     if (!Object.hasOwn(WATER_QUALITY_CONFIG, nextQuality) || nextQuality === currentQuality) return;
     currentQuality = nextQuality;
     config = WATER_QUALITY_CONFIG[currentQuality];
+    uniforms.uQualityGlintScale.value = config.glintScale;
+    uniforms.uQualityReflBoost.value = config.reflBoost;
     if (!config.bankLights) syncArchReflections(null);
     material.needsUpdate = true;
   }

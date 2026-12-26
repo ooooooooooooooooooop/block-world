@@ -138,3 +138,31 @@ test('390x640 touch coordinates activate the 108px pad and a separate look finge
   assert.equal(f.pad.capture.size+f.canvas.capture.size,0);
   f.input.dispose();
 });
+
+test('WP-U2: outer joystick ring triggers auto-sprint without polluting joystickVector and clears on release/cancel', () => {
+  assert.deepEqual(Object.keys(joystickVector(0, -80, 32)).sort(), ['forward', 'right']);
+  const f = fixture({ padSize: 100 });
+  // Normal ring: dy = -42 <= max(32 * 1.38, 44) = 44.16 -> walk only
+  f.pointer(f.pad, 'pointerdown', 1, 50, 50);
+  f.pointer(f.pad, 'pointermove', 1, 50, 8);
+  assert.equal(f.input.sample().forward, 1);
+  assert.equal(f.input.sample().run, false);
+
+  // Outer ring: dy = -50 > 44.16 -> auto-sprint
+  f.pointer(f.pad, 'pointermove', 1, 50, 0);
+  assert.equal(f.input.sample().forward, 1);
+  assert.equal(f.input.sample().run, true);
+
+  // Pull back inside threshold -> sprint clears while walking continues
+  f.pointer(f.pad, 'pointermove', 1, 50, 12);
+  assert.equal(f.input.sample().forward, 1);
+  assert.equal(f.input.sample().run, false);
+
+  // Outer ring again then pointercancel -> both move and sprint clear cleanly
+  f.pointer(f.pad, 'pointermove', 1, 50, -5);
+  assert.equal(f.input.sample().run, true);
+  f.pointer(f.pad, 'pointercancel', 1, 50, -5);
+  assert.equal(f.input.sample().forward, 0);
+  assert.equal(f.input.sample().run, false);
+  f.input.dispose();
+});

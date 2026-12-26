@@ -660,26 +660,25 @@ def check_r12_mobile_portrait_creator_and_touch(
         )
         controls_visible = all(
             touch_rects.get(k, {}).get("visible") and touch_rects.get(k, {}).get("inViewport")
-            for k in ("touch-move", "touch-sprint", "touch-jump")
+            for k in ("touch-move", "touch-jump")
         )
+        sprint_button_hidden = not touch_rects.get("touch-sprint", {}).get("visible")
 
-        # Dispatch real native multi-touch events via CDP Input.dispatchTouchEvent
+        # Dispatch real native touch events via CDP Input.dispatchTouchEvent
         cdp = ctx.new_cdp_session(page)
         pr = touch_rects["touch-move"]["rect"]
-        sr = touch_rects["touch-sprint"]["rect"]
         jr = touch_rects["touch-jump"]["rect"]
         pad_cx = pr["left"] + pr["width"] / 2.0
         pad_cy = pr["top"] + pr["height"] / 2.0
         pad_up_y = pad_cy - pr["height"] * 0.42
-        spr_cx = sr["left"] + sr["width"] / 2.0
-        spr_cy = sr["top"] + sr["height"] / 2.0
+        pad_sprint_y = pad_cy - pr["height"] * 0.50
         jmp_cx = jr["left"] + jr["width"] / 2.0
         jmp_cy = jr["top"] + jr["height"] / 2.0
 
         def get_pos() -> dict[str, float]:
             return page.evaluate("() => { const s = window.__game.world.getState(); return { x: s.x, y: s.y, z: s.z }; }")
 
-        # 1) Walk only for 1.8s with finger 1 on joystick
+        # 1) Walk only for 1.8s with finger 1 on joystick inner/normal ring
         w0 = get_pos()
         cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": pad_cx, "y": pad_cy, "id": 1}]})
         cdp.send("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [{"x": pad_cx, "y": pad_up_y, "id": 1}]})
@@ -689,29 +688,16 @@ def check_r12_mobile_portrait_creator_and_touch(
         walk_dist = round(math.hypot(w1["x"] - w0["x"], w1["z"] - w0["z"]), 2)
         page.wait_for_timeout(350)
 
-        # 2) Concurrent joystick (finger 1) + sprint (finger 2) for 1.8s
+        # 2) Auto-sprint by pulling joystick (finger 1) to outer ring for 1.8s
         s0 = get_pos()
         cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": pad_cx, "y": pad_cy, "id": 1}]})
-        cdp.send("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [{"x": pad_cx, "y": pad_up_y, "id": 1}]})
-        cdp.send(
-            "Input.dispatchTouchEvent",
-            {
-                "type": "touchStart",
-                "touchPoints": [
-                    {"x": pad_cx, "y": pad_up_y, "id": 1},
-                    {"x": spr_cx, "y": spr_cy, "id": 2},
-                ],
-            },
-        )
-        page.wait_for_timeout(120)
-        sprint_pressed_during = page.locator("#touch-sprint").get_attribute("aria-pressed") == "true"
-        page.wait_for_timeout(1680)
+        cdp.send("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [{"x": pad_cx, "y": pad_sprint_y, "id": 1}]})
+        page.wait_for_timeout(1800)
         # Cancel all touches -> verify zero sticky keys
         cdp.send("Input.dispatchTouchEvent", {"type": "touchCancel", "touchPoints": []})
         page.wait_for_timeout(100)
         s1 = get_pos()
         sprint_dist = round(math.hypot(s1["x"] - s0["x"], s1["z"] - s0["z"]), 2)
-        sprint_cleared = page.locator("#touch-sprint").get_attribute("aria-pressed") == "false"
         page.wait_for_timeout(350)
 
         # 3) Tap touch-jump (finger 3) and sample max Y liftoff & landing
@@ -733,8 +719,7 @@ def check_r12_mobile_portrait_creator_and_touch(
             "ok": True,
             "walkDist": walk_dist,
             "sprintDist": sprint_dist,
-            "sprintPressedDuring": sprint_pressed_during,
-            "sprintClearedAfterCancel": sprint_cleared,
+            "sprintButtonHidden": sprint_button_hidden,
             "jumpPressedDuring": jump_pressed_during,
             "jumpClearedAfterUp": jump_cleared,
             "baseY": round(base_y, 3),
@@ -748,11 +733,10 @@ def check_r12_mobile_portrait_creator_and_touch(
 
         touch_ok = (
             controls_visible
+            and sprint_button_hidden
             and bool(touch_motion.get("ok"))
             and float(touch_motion.get("walkDist", 0)) >= 2.0
             and float(touch_motion.get("sprintDist", 0)) > float(touch_motion.get("walkDist", 0))
-            and bool(touch_motion.get("sprintPressedDuring"))
-            and bool(touch_motion.get("sprintClearedAfterCancel"))
             and bool(touch_motion.get("jumpPressedDuring"))
             and bool(touch_motion.get("jumpClearedAfterUp"))
             and float(touch_motion.get("jumpDeltaY", 0)) >= R12_THRESHOLDS["touch_jump_height_min_m"]

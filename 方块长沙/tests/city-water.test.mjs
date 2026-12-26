@@ -413,6 +413,15 @@ test('city-water H1 反过曝门禁：收紧太阳高光瓣、压制平面高光
     assert.match(shader, /float wGlintFresnel = mix\(/);
     assert.match(shader, /float wGlint = wGlintRaw \/ \(1\.0 \+ wGlintRaw \*/);
     assert.match(shader, /float wChop = mix\(/);
+    // v0.8.5 WP-A: medium tier enhances glint/reflection clarity while high/ultra/low keep baseline 1.0/0.0
+    assert.equal(water.uniforms.uQualityGlintScale.value, 1.0);
+    assert.equal(water.uniforms.uQualityReflBoost.value, 0.0);
+    water.setQuality('medium');
+    assert.ok(water.uniforms.uQualityGlintScale.value > 1.1 && water.uniforms.uQualityGlintScale.value <= 1.3);
+    assert.ok(water.uniforms.uQualityReflBoost.value > 0 && water.uniforms.uQualityReflBoost.value <= 0.16);
+    water.setQuality('low');
+    assert.equal(water.uniforms.uQualityGlintScale.value, 1.0);
+    assert.equal(water.uniforms.uQualityReflBoost.value, 0.0);
   } finally {
     water.dispose();
   }

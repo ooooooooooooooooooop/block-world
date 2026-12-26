@@ -42,17 +42,17 @@ const GEN5_CINEMATIC_KEYFRAMES = Object.freeze([
 
 export const GEN4_DAY_GRADE_KEYFRAMES = Object.freeze([
   // 05:30 Early Dawn Daylight: cool misty shadows, soft warm horizon highlights
-  Object.freeze({ hour: 5.5,  lift: Object.freeze([0, 0, 0]), gamma: 1.008, gain: Object.freeze([1.012, 1.000, 0.986]), saturation: 0.82, hue: -1.0, cool: 0.013, warm: 0.015, shoulderStart: 0.74, shoulderStrength: 0.28 }),
+  Object.freeze({ hour: 5.5,  lift: Object.freeze([0, 0, 0]), gamma: 1.008, gain: Object.freeze([1.014, 1.000, 0.984]), saturation: 0.88, hue: -1.0, cool: 0.016, warm: 0.019, shoulderStart: 0.74, shoulderStrength: 0.28 }),
   // 08:30 Clear Morning: crisp cool shadows, clear warm morning sunlight
-  Object.freeze({ hour: 8.5,  lift: Object.freeze([0, 0, 0]), gamma: 1.006, gain: Object.freeze([1.018, 1.002, 0.976]), saturation: 0.82, hue: -0.5, cool: 0.011, warm: 0.020, shoulderStart: 0.75, shoulderStrength: 0.26 }),
-  // 12:00 Midday Neutral: clean daylight, subtle cool shadow, neutral highlight
-  Object.freeze({ hour: 12.0, lift: Object.freeze([0, 0, 0]), gamma: 1.000, gain: Object.freeze([1.001, 1.000, 0.998]), saturation: 0.78, hue: 0.0,  cool: 0.004, warm: 0.004, shoulderStart: 0.77, shoulderStrength: 0.22 }),
-  // 14:00 Early Afternoon Neutral
-  Object.freeze({ hour: 14.0, lift: Object.freeze([0, 0, 0]), gamma: 1.000, gain: Object.freeze([1.002, 1.000, 0.997]), saturation: 0.78, hue: 0.0,  cool: 0.005, warm: 0.005, shoulderStart: 0.77, shoulderStrength: 0.22 }),
-  // 17:00 Golden Hour: cool shadow separation, rich warm sunlight highlights
-  Object.freeze({ hour: 17.0, lift: Object.freeze([0, 0, 0]), gamma: 1.012, gain: Object.freeze([1.028, 1.000, 0.964]), saturation: 0.84, hue: 1.0,  cool: 0.014, warm: 0.026, shoulderStart: 0.72, shoulderStrength: 0.34 }),
-  // 18:30 Late Dusk Edge: deeper cool shadows, warm amber highlights
-  Object.freeze({ hour: 18.5, lift: Object.freeze([0, 0, 0]), gamma: 1.014, gain: Object.freeze([1.014, 0.998, 0.980]), saturation: 0.83, hue: -1.0, cool: 0.017, warm: 0.021, shoulderStart: 0.72, shoulderStrength: 0.32 }),
+  Object.freeze({ hour: 8.5,  lift: Object.freeze([0, 0, 0]), gamma: 1.006, gain: Object.freeze([1.022, 1.002, 0.972]), saturation: 0.90, hue: -0.5, cool: 0.013, warm: 0.025, shoulderStart: 0.75, shoulderStrength: 0.26 }),
+  // 12:00 Midday Daylight: clean neutral-cool shadows, gentle warm highlights (aligned with Gen5)
+  Object.freeze({ hour: 12.0, lift: Object.freeze([0, 0, 0]), gamma: 1.000, gain: Object.freeze([1.000, 1.000, 0.998]), saturation: 0.88, hue: 0.0,  cool: 0.010, warm: 0.014, shoulderStart: 0.77, shoulderStrength: 0.22 }),
+  // 14:00 Early Afternoon Daylight: crisp natural saturation and balanced cool/warm separation
+  Object.freeze({ hour: 14.0, lift: Object.freeze([0, 0, 0]), gamma: 1.000, gain: Object.freeze([1.001, 1.000, 0.997]), saturation: 0.89, hue: 0.0,  cool: 0.010, warm: 0.014, shoulderStart: 0.77, shoulderStrength: 0.22 }),
+  // 17:00 Golden Hour: cool shadow separation, rich warm sunlight highlights with soft shoulder
+  Object.freeze({ hour: 17.0, lift: Object.freeze([0, 0, 0]), gamma: 1.012, gain: Object.freeze([1.032, 1.001, 0.960]), saturation: 0.94, hue: 1.0,  cool: 0.018, warm: 0.032, shoulderStart: 0.72, shoulderStrength: 0.34 }),
+  // 18:30 Late Dusk / Blue Hour Edge: deeper cobalt shadows, warm amber highlights with soft shoulder
+  Object.freeze({ hour: 18.5, lift: Object.freeze([0, 0, 0]), gamma: 1.014, gain: Object.freeze([1.016, 0.997, 0.978]), saturation: 0.92, hue: -1.0, cool: 0.024, warm: 0.026, shoulderStart: 0.72, shoulderStrength: 0.32 }),
 ]);
 
 function normalizeGradeHour(hour) {

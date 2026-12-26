@@ -7586,6 +7586,23 @@ function bindStreetActionInput(listen){
     finishFishingPress({cancel:!enabled()});
   },{capture:true});
 }
+function hasStandaloneTouchInteractTarget(){
+  if(!explorationVisible())return false;
+  const primaryDelivery=resolvePrimaryDeliveryInteractForCurrentFrame();
+  if(primaryDelivery?.consume&&primaryDelivery.label)return true;
+  const npc=world.getInteractionCandidate?.();
+  if(npc)return true;
+  const candidate=world.getPlaceInteractionCandidate?.();
+  const kind=candidate?.place?.kind;
+  if(!kind)return false;
+  if(isMobileDevice&&(kind==='metro'||kind==='foyer'))return false;
+  return kind==='guidepost'||kind==='bench'||kind==='memorial'||kind==='landmark-guide'||kind==='metro'||kind==='foyer';
+}
+function syncTouchInteractButton(hasStreetBarActions){
+  const btn=$('touch-interact');
+  if(!btn)return;
+  btn.hidden=Boolean(hasStreetBarActions)||!hasStandaloneTouchInteractTarget();
+}
 function syncStreetPlay(){
   const bar=$('street-life-bar');
   if(!bar)return;
@@ -7598,7 +7615,7 @@ function syncStreetPlay(){
     lastVenuePortalKey='';
   }
   updateFishingMeter(document,state?.spot?.interactionKind==='river-fishing'?state.river:null);
-  if(!state){lastUnifiedInteractionFrame=null;bar.hidden=true;return;}
+  if(!state){lastUnifiedInteractionFrame=null;bar.hidden=true;syncTouchInteractButton(false);return;}
   const frame=lastUnifiedInteractionFrame=interactionFrame(state);
   state.interactionFrame=frame;
   const {buttons,line:streetLine}=streetControls(state);
@@ -7618,6 +7635,7 @@ function syncStreetPlay(){
   const foodLine=preparedFood?.until>performance.now() ? t(preparedFood.moodNote) : '';
   const line=[streetLine,foodLine].filter(Boolean).join(' · ');
   bar.hidden=!buttons.length&&!line;
+  syncTouchInteractButton(!bar.hidden&&buttons.length>0);
   const status=$('street-life-line');
   status.hidden=!line;
   if(status.textContent!==line)status.textContent=line;
@@ -7914,7 +7932,8 @@ function updateInteractionHint(){
   }
   const npc=world.getInteractionCandidate(),candidate=npc?null:world.getPlaceInteractionCandidate();
   if(restingBenchId&&candidate?.place.id!==restingBenchId)clearRest();
-  const action=npc?t('聊聊长沙'):{metro:t('查看出入口'),foyer:t('查看出入口'),guidepost:t('查看路牌'),bench:t('小憩'),memorial:t('阅读纪念铭牌'),'landmark-guide':candidate?.place.name}[candidate?.place.kind];
+  const suppressMobileFakePlaceHint=Boolean(isMobileDevice&&(candidate?.place?.kind==='metro'||candidate?.place?.kind==='foyer'));
+  const action=npc?t('聊聊长沙'):suppressMobileFakePlaceHint?undefined:{metro:t('查看出入口'),foyer:t('查看出入口'),guidepost:t('查看路牌'),bench:t('小憩'),memorial:t('阅读纪念铭牌'),'landmark-guide':candidate?.place.name}[candidate?.place.kind];
   const bench=candidate?.place.kind==='bench'?candidate.place:null;
   const note=bench?.proceduralPublicFurniture?` · ${bench.basis}`:bench?.estimated?t(' · 景点设施位置按地图道路边缘估算'):'';
   const message=restingBenchId?t('小憩片刻 · 移动即可起身')+note:action&&action+note;
@@ -7931,6 +7950,8 @@ function updateInteractionHint(){
     }
   }
   hint.hidden=!message;
+  const streetBar=$('street-life-bar');
+  syncTouchInteractButton(Boolean(streetBar&&!streetBar.hidden&&$('street-life-actions')?.children?.length));
 }
 
 function reportScooterResult(task){

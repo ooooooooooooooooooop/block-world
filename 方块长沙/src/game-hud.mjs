@@ -3388,10 +3388,11 @@ function createBuildingPlateElement(doc) {
   if (plate.style) {
     Object.assign(plate.style, {
       position: 'fixed',
-      left: '16px',
-      bottom: '20px',
+      top: 'calc(env(safe-area-inset-top, 0px) + 152px)',
+      left: '12px',
+      bottom: 'auto',
       maxWidth: 'min(320px, calc(100vw - 32px))',
-      padding: '10px 14px',
+      padding: '4px 10px',
       borderRadius: '12px',
       background: 'linear-gradient(145deg, rgba(20, 18, 15, 0.86), rgba(13, 12, 10, 0.78))',
       border: '1px solid rgba(212, 175, 102, 0.44)',
@@ -3403,6 +3404,7 @@ function createBuildingPlateElement(doc) {
       zIndex: '18',
       display: 'grid',
       gap: '4px',
+      transition: 'opacity 260ms ease',
     });
   }
   const usageEl = doc.createElement('span');
@@ -4708,6 +4710,7 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
   let signature='',statsSignature='',poiVisuals=null,pack6Art=initialPack6Art,lastTime='day';
   let outdoorMinimapDisplay=null;
   let buildingPlateSignature=null,buildingPlateMounted=false,buildingPlateNode=null;
+  let buildingPlateBuildingId=null,buildingPlateFadeTimer=null;
   const selectedChapters=new Map();
   const listeners=new AbortController();
   const rideHud=createRideHud({
@@ -4825,28 +4828,52 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
     }
     return created;
   }
+  function clearBuildingPlateFadeTimer(){
+    if(buildingPlateFadeTimer!==null){
+      clearTimeout(buildingPlateFadeTimer);
+      buildingPlateFadeTimer=null;
+    }
+  }
   function updateBuildingPlate(buildingInfo){
     const locale=getLocale();
     const model=formatBuildingPlate(buildingInfo,locale);
+    const nextBuildingId=model
+      ?(buildingInfo?.buildingId??buildingInfo?.id??`${model.buildingKind}\x1f${model.title}`)
+      :null;
     const nextSig=model
-      ? `${locale}\x1f1\x1f${model.buildingKind}\x1f${model.usage}\x1f${model.title}\x1f${model.shopsLine}\x1f${model.interiorLine}`
+      ? `${locale}\x1f1\x1f${nextBuildingId}\x1f${model.buildingKind}\x1f${model.usage}\x1f${model.title}\x1f${model.shopsLine}\x1f${model.interiorLine}`
       : '';
     if(nextSig===buildingPlateSignature)return model;
     buildingPlateSignature=nextSig;
     if(!model){
+      clearBuildingPlateFadeTimer();
+      buildingPlateBuildingId=null;
       const plate=buildingPlateNode??$('building-plate');
       if(plate){
         if(plate.hidden!==true)plate.hidden=true;
+        if(plate.style&&plate.style.opacity!=='0')plate.style.opacity='0';
         if(plate.dataset&&plate.dataset.buildingPlateState!=='hidden')plate.dataset.buildingPlateState='hidden';
       }
       return null;
     }
     const plate=ensureBuildingPlateNode();
     if(!plate)return model;
+    const buildingChanged=nextBuildingId!==buildingPlateBuildingId;
+    buildingPlateBuildingId=nextBuildingId;
     if(plate.hidden!==false)plate.hidden=false;
     if(plate.dataset){
-      if(plate.dataset.buildingPlateState!=='visible')plate.dataset.buildingPlateState='visible';
+      if(buildingChanged&&plate.dataset.buildingPlateState!=='visible')plate.dataset.buildingPlateState='visible';
       if(plate.dataset.buildingKind!==model.buildingKind)plate.dataset.buildingKind=model.buildingKind;
+    }
+    if(buildingChanged){
+      clearBuildingPlateFadeTimer();
+      if(plate.style)plate.style.opacity='1';
+      buildingPlateFadeTimer=setTimeout(()=>{
+        buildingPlateFadeTimer=null;
+        if(plate.style)plate.style.opacity='0';
+        if(plate.dataset)plate.dataset.buildingPlateState='faded';
+      },3500);
+      buildingPlateFadeTimer?.unref?.();
     }
     const usageEl=plate.querySelector?.('[data-building-plate-usage]');
     const titleEl=plate.querySelector?.('[data-building-plate-title]');
@@ -5229,13 +5256,14 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
       rideHud.dispose();
       listeners.abort();miniBase=null;miniRoute=[];miniTrail=[];
       cachedStreetRaw=null;cachedMergedMini=null;
+      clearBuildingPlateFadeTimer();
       if(buildingPlateMounted&&buildingPlateNode){
         buildingPlateNode.remove?.();
       }else{
         const plate=$('building-plate');
         if(plate&&!plate.hidden)plate.hidden=true;
       }
-      buildingPlateNode=null;buildingPlateMounted=false;buildingPlateSignature=null;
+      buildingPlateNode=null;buildingPlateMounted=false;buildingPlateSignature=null;buildingPlateBuildingId=null;
       const canvas=$('mini-map');canvas.width=canvas.height=0;
       updateNextStopLabel($('mini-next-stop'),null);
     },

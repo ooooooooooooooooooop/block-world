@@ -316,8 +316,8 @@ test('quality tiers preserve city photography, navigation and resource ownership
   try {
     for(const mode of ['low','medium','high']){
       phone.setQuality(mode);
-      assert.equal(ratio,1.5);
-      assert.equal(pixels,585*1266);
+      assert.equal(ratio,2.0);
+      assert.equal(pixels,780*1688);
     }
   } finally { phone.dispose(); }
 });

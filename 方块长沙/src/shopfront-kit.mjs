@@ -617,7 +617,198 @@ function filterVerifiedOsmPois(pois) {
   return verified;
 }
 
-export function createOsmSignCanvasTexture(THREE, displayName, palette, signWidthM, signHeightM) {
+function shadeHexColor(hex, factor) {
+  if (typeof hex !== 'string') return '#1f3147';
+  const match = /^#([0-9a-fA-F]{6})$/.exec(hex.trim());
+  if (!match) return hex;
+  const num = parseInt(match[1], 16);
+  const r = clampNum(Math.round(((num >> 16) & 0xff) * factor), 0, 255);
+  const g = clampNum(Math.round(((num >> 8) & 0xff) * factor), 0, 255);
+  const b = clampNum(Math.round((num & 0xff) * factor), 0, 255);
+  return `#${((1 << 24) | (r << 16) | (g << 8) | b).toString(16).slice(1)}`;
+}
+
+function getPreResolvedAnchor(preResolvedAnchors, poiId) {
+  if (!preResolvedAnchors || !poiId) return null;
+  if (typeof preResolvedAnchors.get === 'function') {
+    return preResolvedAnchors.get(poiId) || null;
+  }
+  if (typeof preResolvedAnchors === 'object' && Object.prototype.hasOwnProperty.call(preResolvedAnchors, poiId)) {
+    return preResolvedAnchors[poiId] || null;
+  }
+  return null;
+}
+
+function polygonSignedArea2XZ(polygon) {
+  let area2 = 0;
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+    const p1 = polygon[j];
+    const p2 = polygon[i];
+    if (!p1 || !p2) continue;
+    const x1 = p1[0];
+    const z1 = p1[1];
+    const x2 = p2[0];
+    const z2 = p2[1];
+    if (!Number.isFinite(x1) || !Number.isFinite(z1) || !Number.isFinite(x2) || !Number.isFinite(z2)) continue;
+    area2 += x1 * z2 - x2 * z1;
+  }
+  return area2;
+}
+
+/**
+ * Resolves the 3D mount position and yaw for a real OSM storefront sign:
+ * 1. Reuse `preResolvedAnchors` if present for `poiId`.
+ * 2. Snap outward (+0.25m along exterior wall normal) to nearest building within 10m.
+ * 3. Orient tangent to nearest road within 16m on a street pole.
+ * 4. Fall back to deterministic cardinal yaw at the real POI coordinate.
+ */
+export function resolveOsmSignMount({
+  recipe = null,
+  poiId: rawPoiId,
+  worldX: rawWorldX,
+  worldZ: rawWorldZ,
+  signForm: rawSignForm,
+  buildings = null,
+  roads = null,
+  preResolvedAnchors = null,
+} = {}) {
+  const src = recipe && typeof recipe === 'object' ? recipe : null;
+  const poiId = src?.poiId ?? rawPoiId ?? '';
+  const worldX = Number.isFinite(src?.worldX) ? src.worldX : (Number.isFinite(rawWorldX) ? rawWorldX : 0);
+  const worldZ = Number.isFinite(src?.worldZ) ? src.worldZ : (Number.isFinite(rawWorldZ) ? rawWorldZ : 0);
+  const signForm = src?.palette?.signForm ?? src?.signForm ?? rawSignForm;
+  const isStele = signForm === 'granite-stele';
+
+  const cached = getPreResolvedAnchor(preResolvedAnchors, poiId);
+  if (cached && typeof cached === 'object') {
+    const cx = Number.isFinite(cached.worldX) ? cached.worldX : (Number.isFinite(cached.x) ? cached.x : worldX);
+    const cz = Number.isFinite(cached.worldZ) ? cached.worldZ : (Number.isFinite(cached.z) ? cached.z : worldZ);
+    const cyaw = Number.isFinite(cached.yaw)
+      ? cached.yaw
+      : ((hashSignId(poiId) & 1) === 0 ? 0 : Math.PI * 0.5);
+    const mountKind = cached.mountKind || 'pre-resolved';
+    return {
+      worldX: cx,
+      worldZ: cz,
+      yaw: cyaw,
+      mountKind,
+      supportKind: cached.supportKind || (isStele ? 'stele-plinth' : (mountKind === 'wall' ? 'wall-bracket' : 'pole')),
+      wallNormal: Array.isArray(cached.wallNormal) ? cached.wallNormal : null,
+      distanceM: Number.isFinite(cached.distanceM) ? cached.distanceM : 0,
+    };
+  }
+
+  // 1. Priority: snap +0.25m along exterior normal of nearest building wall within 10m
+  if (Array.isArray(buildings) && buildings.length > 0) {
+    let bestDist = 10;
+    let bestSnap = null;
+    for (let bIdx = 0; bIdx < buildings.length; bIdx++) {
+      const building = buildings[bIdx];
+      const poly = building?.polygon;
+      if (!Array.isArray(poly) || poly.length < 3) continue;
+      const area2 = polygonSignedArea2XZ(poly);
+      if (Math.abs(area2) < 1e-6) continue;
+      const outSign = area2 >= 0 ? 1 : -1;
+
+      for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+        const a = poly[j];
+        const b = poly[i];
+        if (!a || !b) continue;
+        const ax = a[0];
+        const az = a[1];
+        const bx = b[0];
+        const bz = b[1];
+        if (!Number.isFinite(ax) || !Number.isFinite(az) || !Number.isFinite(bx) || !Number.isFinite(bz)) continue;
+
+        const dx = bx - ax;
+        const dz = bz - az;
+        const lenSq = dx * dx + dz * dz;
+        if (lenSq < 1e-6) continue;
+        const len = Math.sqrt(lenSq);
+        const t = clampNum(((worldX - ax) * dx + (worldZ - az) * dz) / lenSq, 0, 1);
+        const cx = ax + t * dx;
+        const cz = az + t * dz;
+        const dist = Math.hypot(worldX - cx, worldZ - cz);
+        if (dist <= bestDist) {
+          bestDist = dist;
+          const nx = outSign * (dz / len);
+          const nz = outSign * (-dx / len);
+          bestSnap = {
+            worldX: cx + nx * 0.25,
+            worldZ: cz + nz * 0.25,
+            yaw: Math.atan2(nx, nz),
+            mountKind: 'wall',
+            supportKind: isStele ? 'stele-plinth' : 'wall-bracket',
+            wallNormal: [nx, nz],
+            distanceM: dist,
+          };
+        }
+      }
+    }
+    if (bestSnap) return bestSnap;
+  }
+
+  // 2. Secondary: orient tangent to nearest road within 16m on a street pole
+  if (Array.isArray(roads) && roads.length > 0) {
+    let bestRoadDist = 16;
+    let bestRoadYaw = null;
+    for (let rIdx = 0; rIdx < roads.length; rIdx++) {
+      const pts = roads[rIdx]?.points;
+      if (!Array.isArray(pts) || pts.length < 2) continue;
+      for (let i = 0; i < pts.length - 1; i++) {
+        const a = pts[i];
+        const b = pts[i + 1];
+        if (!a || !b) continue;
+        const ax = a[0];
+        const az = a.length >= 3 ? a[2] : a[1];
+        const bx = b[0];
+        const bz = b.length >= 3 ? b[2] : b[1];
+        if (!Number.isFinite(ax) || !Number.isFinite(az) || !Number.isFinite(bx) || !Number.isFinite(bz)) continue;
+
+        const dx = bx - ax;
+        const dz = bz - az;
+        const lenSq = dx * dx + dz * dz;
+        if (lenSq < 1e-6) continue;
+        const len = Math.sqrt(lenSq);
+        const t = clampNum(((worldX - ax) * dx + (worldZ - az) * dz) / lenSq, 0, 1);
+        const cx = ax + t * dx;
+        const cz = az + t * dz;
+        const dist = Math.hypot(worldX - cx, worldZ - cz);
+        if (dist <= bestRoadDist) {
+          bestRoadDist = dist;
+          const tx = dx / len;
+          const tz = dz / len;
+          bestRoadYaw = Math.atan2(-tz, tx);
+        }
+      }
+    }
+    if (bestRoadYaw !== null) {
+      return {
+        worldX,
+        worldZ,
+        yaw: bestRoadYaw,
+        mountKind: 'pole',
+        supportKind: isStele ? 'stele-plinth' : 'pole',
+        wallNormal: null,
+        distanceM: bestRoadDist,
+      };
+    }
+  }
+
+  // 3. Fallback: deterministic cardinal street orientation at real POI coordinate
+  const yawStep = hashSignId(poiId) & 1;
+  return {
+    worldX,
+    worldZ,
+    yaw: yawStep === 0 ? 0 : Math.PI * 0.5,
+    mountKind: 'fallback',
+    supportKind: isStele ? 'stele-plinth' : 'pole',
+    wallNormal: null,
+    distanceM: Infinity,
+  };
+}
+
+export function createOsmSignCanvasTexture(THREE, displayName, palette, signWidthM, signHeightM, maxAnisotropy = null) {
   if (!THREE || typeof THREE.CanvasTexture !== 'function') return null;
   const safeName = typeof displayName === 'string' ? displayName.trim() : '';
   if (!safeName) return null;
@@ -639,8 +830,9 @@ export function createOsmSignCanvasTexture(THREE, displayName, palette, signWidt
       2.0,
       6.0,
     );
-    const height = 256;
-    const width = Math.round(clampNum(height * aspect, 512, 1024) / 16) * 16;
+    const height = aspect > 4.0 ? 512 : 256;
+    const maxWidth = aspect > 4.0 ? 2048 : 1024;
+    const width = Math.round(clampNum(height * aspect, 512, maxWidth) / 16) * 16;
     canvas.width = width;
     canvas.height = height;
     ctx = canvas.getContext('2d');
@@ -662,8 +854,9 @@ export function createOsmSignCanvasTexture(THREE, displayName, palette, signWidt
   // 1. Backing fill with subtle vertical shading
   if (typeof ctx.createLinearGradient === 'function') {
     const grad = ctx.createLinearGradient(0, 0, 0, h);
-    grad.addColorStop(0, bgHex);
-    grad.addColorStop(1, bgHex);
+    grad.addColorStop(0, shadeHexColor(bgHex, 1.14));
+    grad.addColorStop(0.5, bgHex);
+    grad.addColorStop(1, shadeHexColor(bgHex, 0.78));
     ctx.fillStyle = grad;
   } else {
     ctx.fillStyle = bgHex;
@@ -746,7 +939,12 @@ export function createOsmSignCanvasTexture(THREE, displayName, palette, signWidt
     texture.minFilter = THREE.LinearFilter;
   }
   texture.generateMipmaps = true;
-  texture.anisotropy = OSM_SIGN_TEXTURE_ANISOTROPY;
+  const resolvedAnisotropy = Number.isFinite(maxAnisotropy)
+    ? Math.max(1, Math.min(OSM_SIGN_TEXTURE_ANISOTROPY, maxAnisotropy))
+    : OSM_SIGN_TEXTURE_ANISOTROPY;
+  texture.anisotropy = OSM_SIGN_TEXTURE_ANISOTROPY === resolvedAnisotropy
+    ? OSM_SIGN_TEXTURE_ANISOTROPY
+    : resolvedAnisotropy;
   if (THREE.SRGBColorSpace !== undefined) {
     texture.colorSpace = THREE.SRGBColorSpace;
   }
@@ -771,6 +969,10 @@ export function createAlignedOsmSignGroup({
   originX = 0,
   originZ = 0,
   sampleGroundY = null,
+  buildings = null,
+  roads = null,
+  preResolvedAnchors = null,
+  maxAnisotropy = null,
 } = {}) {
   if (!THREE || typeof THREE.Group !== 'function') {
     throw new TypeError('createAlignedOsmSignGroup requires a valid THREE namespace');
@@ -800,7 +1002,9 @@ export function createAlignedOsmSignGroup({
   const textures = [];
   const signEntries = [];
   const steleBases = [];
+  const signSupports = [];
   let steleInstancedMesh = null;
+  let supportInstancedMesh = null;
   let disposed = false;
 
   if (recipes.length > 0) {
@@ -837,6 +1041,7 @@ export function createAlignedOsmSignGroup({
         palette,
         recipe.signWidthM,
         recipe.signHeightM,
+        maxAnisotropy,
       );
       if (texture) textures.push(texture);
 
@@ -871,17 +1076,21 @@ export function createAlignedOsmSignGroup({
       mesh.name = `osm-sign:${recipe.poiId}`;
       mesh.scale.set(recipe.signWidthM, recipe.signHeightM, boardDepth);
 
-      const groundY = resolveGroundElevation(sampleGroundY, recipe.worldX, recipe.worldZ, recipe.worldY);
-      const localX = recipe.worldX - safeOriginX;
-      const localZ = recipe.worldZ - safeOriginZ;
+      const mount = resolveOsmSignMount({
+        recipe,
+        buildings,
+        roads,
+        preResolvedAnchors,
+      });
+      const groundY = resolveGroundElevation(sampleGroundY, mount.worldX, mount.worldZ, recipe.worldY);
+      const localX = mount.worldX - safeOriginX;
+      const localZ = mount.worldZ - safeOriginZ;
       const localY = groundY + recipe.mountHeightM;
 
       mesh.position.set(localX, localY, localZ);
-      // Deterministic cardinal street orientation; both front & back faces are readable.
-      const yawStep = hashSignId(recipe.poiId) & 1;
-      const yaw = yawStep === 0 ? 0 : Math.PI * 0.5;
+      const yaw = mount.yaw;
       mesh.rotation.y = yaw;
-      mesh.castShadow = true;
+      mesh.castShadow = isStele;
       mesh.receiveShadow = true;
 
       mesh.userData = {
@@ -893,6 +1102,10 @@ export function createAlignedOsmSignGroup({
         worldX: recipe.worldX,
         worldY: groundY,
         worldZ: recipe.worldZ,
+        mountWorldX: mount.worldX,
+        mountWorldZ: mount.worldZ,
+        mountKind: mount.mountKind,
+        supportKind: mount.supportKind,
         signWidthM: recipe.signWidthM,
         signHeightM: recipe.signHeightM,
         mountHeightM: recipe.mountHeightM,
@@ -933,6 +1146,30 @@ export function createAlignedOsmSignGroup({
           d: boardDepth + 0.22,
           yaw,
         });
+      } else if (mount.mountKind === 'wall') {
+        const bracketW = Math.min(0.32, recipe.signWidthM * 0.35);
+        const bracketH = Math.min(0.24, recipe.signHeightM * 0.35);
+        const bracketD = 0.34;
+        signSupports.push({
+          x: localX - Math.sin(yaw) * 0.16,
+          y: localY,
+          z: localZ - Math.cos(yaw) * 0.16,
+          w: bracketW,
+          h: bracketH,
+          d: bracketD,
+          yaw,
+        });
+      } else {
+        const poleH = Math.max(0.35, recipe.mountHeightM - recipe.signHeightM * 0.5 + 0.05);
+        signSupports.push({
+          x: localX,
+          y: groundY + poleH * 0.5,
+          z: localZ,
+          w: 0.14,
+          h: poleH,
+          d: 0.14,
+          yaw,
+        });
       }
     }
 
@@ -965,6 +1202,37 @@ export function createAlignedOsmSignGroup({
         steleInstancedMesh.instanceMatrix.needsUpdate = true;
       }
       group.add(steleInstancedMesh);
+    }
+
+    // Batch all non-stele sign supports (wall brackets / street poles) into 1 InstancedMesh (<= 1 box per sign).
+    if (signSupports.length > 0 && typeof THREE.InstancedMesh === 'function') {
+      const supportGeo = new THREE.BoxGeometry(1, 1, 1);
+      sharedGeometries.push(supportGeo);
+      const supportMat = new THREE.MeshStandardMaterial({
+        color: 0x43484f,
+        roughness: 0.62,
+        metalness: 0.42,
+      });
+      sharedEdgeMaterials.set('__sign-support__', supportMat);
+
+      supportInstancedMesh = new THREE.InstancedMesh(supportGeo, supportMat, signSupports.length);
+      supportInstancedMesh.name = 'osm-sign-supports';
+      supportInstancedMesh.castShadow = false;
+      supportInstancedMesh.receiveShadow = true;
+
+      const dummy = new THREE.Object3D();
+      for (let i = 0; i < signSupports.length; i++) {
+        const s = signSupports[i];
+        dummy.position.set(s.x, s.y, s.z);
+        dummy.rotation.set(0, s.yaw, 0);
+        dummy.scale.set(s.w, s.h, s.d);
+        dummy.updateMatrix();
+        supportInstancedMesh.setMatrixAt(i, dummy.matrix);
+      }
+      if (supportInstancedMesh.instanceMatrix) {
+        supportInstancedMesh.instanceMatrix.needsUpdate = true;
+      }
+      group.add(supportInstancedMesh);
     }
   }
 
@@ -1038,6 +1306,11 @@ export function createAlignedOsmSignGroup({
     }
     steleInstancedMesh = null;
 
+    if (supportInstancedMesh && typeof supportInstancedMesh.dispose === 'function') {
+      supportInstancedMesh.dispose();
+    }
+    supportInstancedMesh = null;
+
     if (typeof group.clear === 'function') {
       group.clear();
     }
@@ -1062,7 +1335,7 @@ export function createAlignedOsmSignGroup({
     mesh: entry.mesh,
   })));
 
-  const triangleCount = (publicSigns.length + steleBases.length) * 12;
+  const triangleCount = (publicSigns.length + steleBases.length + signSupports.length) * 12;
 
   group.userData = {
     provenance: STOREFRONT_PROVENANCE,

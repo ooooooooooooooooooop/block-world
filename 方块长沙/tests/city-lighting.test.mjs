@@ -558,6 +558,18 @@ test('WP-V0814-03: rain-night converges hemi/fill (including district boost) and
   assert.equal(CITY_LIGHTING.night.fill, 0.012);
   assert.equal(scene.getObjectsByProperty('isPointLight', true).length, 0);
 
+  // v0.8.5 WP-A: clear daytime/dusk sky clarity lift applies on next-gen4-preview without affecting rain or night locks
+  lighting.setTimeOfDay(12, 'clear');
+  const clearNoonTop = lighting.atmosphereUniforms.top.value.clone();
+  const baseDayTop = new THREE.Color(CITY_LIGHTING.day.top);
+  assert.ok(clearNoonTop.b >= baseDayTop.b - 0.02 && clearNoonTop.r <= baseDayTop.r, 'clear noon sky zenith stays crisp blue');
+  lighting.setTimeOfDay(17.5, 'clear');
+  assert.ok(lighting.atmosphereUniforms.uSunsetBand.value > CITY_LIGHTING.sunset.sunsetBand, 'clear sunset band gets restrained cinematic boost');
+  lighting.setTimeOfDay(22, 'clear');
+  const recheckedClearNight = lighting.evidence().resolvedLights;
+  assert.ok(Math.abs(recheckedClearNight.hemiIntensity - 0.64 * 1.16) < 1e-6, 'clear night hemi lock remains exact');
+  assert.ok(renderer.toneMappingExposure <= 1.07, 'night exposure lock <= 1.07');
+
   lighting.dispose();
   materials.dispose();
 });

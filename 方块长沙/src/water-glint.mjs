@@ -22,7 +22,7 @@ const DEFAULT_CUSTOM_PROGRAM_CACHE_KEY = THREE.Material.prototype.customProgramC
 export const WATER_GLINT_QUALITY_TIERS = Object.freeze({
   ultra: Object.freeze({ enabled: true, windLayers: 3, sparkle: true, gain: 1.0 }),
   high: Object.freeze({ enabled: true, windLayers: 3, sparkle: true, gain: 1.0 }),
-  medium: Object.freeze({ enabled: true, windLayers: 2, sparkle: true, gain: 0.85 }),
+  medium: Object.freeze({ enabled: true, windLayers: 2, sparkle: true, gain: 0.95 }),
   low: Object.freeze({ enabled: false, windLayers: 0, sparkle: false, gain: 0 }),
 });
 
@@ -314,7 +314,7 @@ export function applyWaterGlint(material, options = {}) {
     uWG_WindDir: { value: new THREE.Vector2(Math.sin(0.42), Math.cos(0.42)) },
     uWG_WindAmp: { value: computeDayWindLayer({ qualityTier: tierName, windSpeed: 1.0 }).windAmplitude },
     uWG_Roughness: { value: clampFinite(roughness, 0.02, 1.0, G4_WATER_DAY_PARAMS.glintRoughness) },
-    uWG_SparkleGain: { value: tier.sparkle ? clampFinite(sparkleGain, 0, 4, 1) : 0 },
+    uWG_SparkleGain: { value: tier.sparkle ? clampFinite(sparkleGain, 0, 4, tier.gain) : 0 },
     uWG_SparkleCell: { value: G4_WATER_DAY_PARAMS.sparkleCellMeters },
   };
 
@@ -421,7 +421,7 @@ export function applyWaterGlint(material, options = {}) {
       state.windLayers = nextTier.windLayers;
       uniforms.uWG_WindLayers.value = nextTier.windLayers;
       uniforms.uWG_SparkleGain.value = nextTier.sparkle
-        ? clampFinite(next.sparkleGain, 0, 4, uniforms.uWG_SparkleGain.value || 1)
+        ? clampFinite(next.sparkleGain, 0, 4, next.sparkleGain === undefined ? nextTier.gain : (uniforms.uWG_SparkleGain.value || nextTier.gain))
         : 0;
       if (next.roughness !== undefined) {
         uniforms.uWG_Roughness.value = clampFinite(next.roughness, 0.02, 1.0, G4_WATER_DAY_PARAMS.glintRoughness);

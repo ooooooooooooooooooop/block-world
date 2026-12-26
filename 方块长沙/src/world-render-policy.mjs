@@ -17,7 +17,7 @@ export function detectMobileRenderProfile({isMobileUA, isAppleMobile, coarsePoin
   const weak = Number.isFinite(deviceMemoryGb) ? deviceMemoryGb <= 4 : !isAppleMobile;
   return {
     mobile, weak, quality: 'low', antialias: !weak,
-    maxDpr: weak ? 1 : 1.5, maxPixels: weak ? 900_000 : 1_150_000, maxChunks: weak ? 9 : 12,
+    maxDpr: weak ? 1 : 2.0, maxPixels: weak ? 900_000 : 1_850_000, maxChunks: weak ? 9 : 12,
     geometryHighBytes: (weak ? 64 : 80) * MIB,
     geometryLowBytes: (weak ? 48 : 64) * MIB,
     textureHighBytes: 48 * MIB,
@@ -29,7 +29,7 @@ export function detectMobileRenderProfile({isMobileUA, isAppleMobile, coarsePoin
 export function createMobileMemoryGovernor(profile) {
   if (!profile?.mobile) throw new TypeError('A mobile render profile is required');
 
-  const dprTiers = profile.weak ? [1, 1, .9] : [1.5, 1.25, 1];
+  const dprTiers = profile.weak ? [1, 1, .9] : [2.0, 1.5, 1.25];
   let tier = 0;
   let frameSamples = [];
   let sampleMs = 0;

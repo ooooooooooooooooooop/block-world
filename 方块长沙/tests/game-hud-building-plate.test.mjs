@@ -338,3 +338,60 @@ test('contains zero forbidden tourism/modal terms, zero PointLight, and zero req
   assert.doesNotMatch(plateBlock, /PointLight|requestAnimationFrame|showModal|alert\(|confirm\(/);
   assert.doesNotMatch(plateBlock, forbiddenPattern);
 });
+
+test('WP-U2: building-plate docks below top-left minimap, fades out after 3.5s without resetting on same buildingId ticks, and cleans up on dispose', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const doc = createMockHudDocument({ withExistingPlate: false });
+  withMockDocument(doc, () => {
+    const hud = createGameHud({ getJourney: () => null });
+    try {
+      hud.updateBuildingPlate({
+        buildingId: 'osm-1001',
+        buildingName: '平和堂商厦',
+        buildingKind: 'commercial',
+      });
+      const plate = doc.getElementById('building-plate');
+      assert.ok(plate);
+      assert.equal(plate.style.top, 'calc(env(safe-area-inset-top, 0px) + 152px)');
+      assert.equal(plate.style.left, '12px');
+      assert.equal(plate.style.bottom, 'auto');
+      assert.equal(plate.style.padding, '4px 10px');
+      assert.equal(plate.style.transition, 'opacity 260ms ease');
+      assert.equal(plate.style.opacity, '1');
+      assert.equal(plate.dataset.buildingPlateState, 'visible');
+
+      // 500ms ticks with the same buildingId must NOT reset the 3500ms fade timer
+      t.mock.timers.tick(2000);
+      hud.update({
+        nearbyBuilding: {
+          buildingId: 'osm-1001',
+          buildingName: '平和堂商厦',
+          buildingKind: 'commercial',
+        },
+      });
+      assert.equal(plate.style.opacity, '1');
+
+      // Advancing remaining 1500ms (total 3500ms) fades out the plate
+      t.mock.timers.tick(1500);
+      assert.equal(plate.style.opacity, '0');
+      assert.equal(plate.dataset.buildingPlateState, 'faded');
+
+      // Switching to a new buildingId restores opacity and starts a fresh 3500ms window
+      hud.updateBuildingPlate({
+        buildingId: 'osm-2002',
+        buildingName: '长沙国金中心',
+        buildingKind: 'office',
+      });
+      assert.equal(plate.style.opacity, '1');
+      assert.equal(plate.dataset.buildingPlateState, 'visible');
+
+      // Disposing before 3500ms clears the pending timer safely
+      t.mock.timers.tick(1000);
+      hud.dispose();
+      t.mock.timers.tick(4000);
+      assert.equal(plate.style.opacity, '1');
+    } finally {
+      hud.dispose();
+    }
+  });
+});

@@ -228,7 +228,8 @@ function addOneExit(group, entry, sample, m, sign, exit) {
   const baseYValue = sample(entry, exit.x, exit.z);
   if(!Number.isFinite(baseYValue))throw new Error(`Entrance ${exit.id} has no terrain datum`);
   const baseY=baseYValue+.1;
-  const roofBottom = baseY + 3.72;
+  const plinthTop = baseY + (profile.topRise ?? 0.48);
+  const roofBottom = plinthTop + 4.05;
   const roofWidth = profile.width + 0.8;
   const roofLength = profile.approach + profile.length + 0.8;
   const roofCenter = (profile.length - profile.approach) / 2;
@@ -265,7 +266,7 @@ function addOneExit(group, entry, sample, m, sign, exit) {
   }
 
   const headerAlong = -1.95;
-  const headerBottom = baseY + 2.72;
+  const headerBottom = plinthTop + 3.05;
   const header = addBox(group, entry, exit, heading, m.dark, 0, headerBottom,
     headerAlong, profile.width - 0.7, 0.82, 0.2);
   header.userData.metroGlowRole = 'totem-header';

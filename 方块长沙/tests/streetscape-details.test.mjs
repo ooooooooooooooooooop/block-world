@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { createCityClouds } from '../src/city-clouds.mjs';
-import { createStreetscapeKit } from '../src/streetscape-details.mjs';
+import { createStreetscapeKit, shouldSkipGenericStreetscape } from '../src/streetscape-details.mjs';
 import { createPlanarIndex } from '../src/planar-index.mjs';
 
 function ecologyFixture({ heightAt = () => 10, amend = () => {}, ...options } = {}) {
@@ -281,4 +281,96 @@ test('R175 released road corridors stay free of neighbouring streetscape volumes
     }
   }
   assert.ok(checked>0);disposeTree(group);kit.dispose();
+});
+
+test('shouldSkipGenericStreetscape filters non-commercial families and osmSigns suppresses nearby generic signs', () => {
+  assert.equal(shouldSkipGenericStreetscape(null), false);
+  assert.equal(shouldSkipGenericStreetscape({}), false);
+  assert.equal(shouldSkipGenericStreetscape({ family: 'unknown' }), false);
+  assert.equal(shouldSkipGenericStreetscape({ family: 'commercial' }), false);
+  assert.equal(shouldSkipGenericStreetscape({ family: 'office' }), false);
+  for (const fam of ['residential', 'house', 'civic', 'school', 'hospital', 'industrial']) {
+    assert.equal(shouldSkipGenericStreetscape({ family: fam }), true, `expected ${fam} to be skipped`);
+  }
+
+  const kit = createStreetscapeKit({
+    surfaces: { texture: () => null },
+    createMaterial: (color, opts = {}) => new THREE.MeshLambertMaterial({ color, ...opts }),
+  });
+
+  // Residential building skips generic signs/awnings, while commercial building keeps them
+  const makeEntry = (buildings, osmSigns) => ({
+    key: 'dedup',
+    originX: 0,
+    originZ: 0,
+    terrain: { size: 200 },
+    group: new THREE.Group(),
+    roads: [],
+    buildings,
+    ...(osmSigns ? { osmSigns } : {}),
+  });
+
+  // Polygon walls have midpoints at (20,10), (30,18), (20,26), (10,18); choose coords so signs/awnings spawn reliably
+  const commercialBuilding = {
+    id: 'com1',
+    family: 'commercial',
+    minY: 10,
+    maxY: 26,
+    polygon: [[10, 10], [30, 10], [30, 26], [10, 26]],
+  };
+  const residentialBuilding = {
+    id: 'res1',
+    family: 'residential',
+    minY: 10,
+    maxY: 26,
+    polygon: [[10, 10], [30, 10], [30, 26], [10, 26]],
+  };
+
+  const comResult = kit.buildChunkDetails(makeEntry([commercialBuilding]), { heightAt: () => 10, eyeLevelStreetscape: false });
+  const resResult = kit.buildChunkDetails(makeEntry([residentialBuilding]), { heightAt: () => 10, eyeLevelStreetscape: false });
+  assert.ok(comResult.counts.signs > 0 || comResult.counts.accents > 0, 'commercial building should have generic signs/awnings');
+  assert.equal(resResult.counts.signs, 0, 'residential building must skip generic signs');
+  assert.equal(resResult.counts.accents, 0, 'residential building must skip generic awnings');
+  assert.ok(resResult.counts.roofs === comResult.counts.roofs, 'residential building must preserve rooftop details');
+  assert.ok(comResult.counts.drawCalls <= 7);
+
+  // Suppress all 4 walls of commercialBuilding via osmSigns anchors
+  const wallAnchors = [
+    { worldX: 20, worldZ: 10, radius: 6 },
+    { worldX: 30, worldZ: 18, radius: 6 },
+    { worldX: 20, worldZ: 26, radius: 6 },
+    { worldX: 10, worldZ: 18, radius: 6 },
+  ];
+  const suppressedResult = kit.buildChunkDetails(makeEntry([commercialBuilding]), {
+    heightAt: () => 10,
+    eyeLevelStreetscape: false,
+    osmSigns: wallAnchors,
+  });
+  assert.equal(suppressedResult.counts.signs, 0, 'osmSigns must suppress overlapping generic signs');
+  assert.equal(suppressedResult.counts.accents, 0, 'osmSigns must suppress overlapping generic awnings');
+  assert.ok(suppressedResult.counts.drawCalls <= 7);
+
+  // Verify day/sunset/night emissive calibration on streetscape-sign via both setTime and setLightingSample
+  const signMesh = comResult.group.getObjectByName('streetscape-sign');
+  if (signMesh) {
+    assert.equal(signMesh.material.emissiveIntensity, 0.0);
+    kit.setTime('sunset');
+    assert.ok(Math.abs(signMesh.material.emissiveIntensity - 0.28) < 1e-6);
+    kit.setTime('night');
+    assert.ok(Math.abs(signMesh.material.emissiveIntensity - 0.48) < 1e-6);
+    kit.setTime('day');
+    assert.equal(signMesh.material.emissiveIntensity, 0.0);
+
+    kit.setLightingSample({ time: 'sunset', pmrem: { a: 'sunset', b: 'sunset', weight: 0 } });
+    assert.ok(Math.abs(signMesh.material.emissiveIntensity - 0.28) < 1e-6);
+    kit.setLightingSample({ time: 'night', pmrem: { a: 'night', b: 'night', weight: 0 } });
+    assert.ok(Math.abs(signMesh.material.emissiveIntensity - 0.48) < 1e-6);
+    kit.setLightingSample({ time: 'day', pmrem: { a: 'day', b: 'day', weight: 0 } });
+    assert.equal(signMesh.material.emissiveIntensity, 0.0);
+  }
+
+  disposeTree(comResult.group);
+  disposeTree(resResult.group);
+  disposeTree(suppressedResult.group);
+  kit.dispose();
 });

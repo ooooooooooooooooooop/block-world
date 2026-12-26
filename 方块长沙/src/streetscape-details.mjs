@@ -26,6 +26,45 @@ const gates = [
   { name:'都正街', key:'-3_1', sourceKey:'node/1955293032', road:'185008691', anchor:[-2332.41,1023.81] },
 ];
 const lanternLevel = {day:0,sunset:.32,night:.78};
+const NON_COMMERCIAL_STREETSCAPE_FAMILIES = new Set([
+  'residential', 'house', 'apartments', 'dormitory',
+  'civic', 'school', 'hospital', 'university', 'college', 'kindergarten', 'public', 'museum', 'fire_station',
+  'industrial', 'warehouse', 'manufacture', 'factory', 'hangar', 'barn', 'garage', 'shed',
+  'shelter', 'roof', 'carport',
+]);
+const DEFAULT_OSM_SIGN_SUPPRESSION_RADIUS = 8;
+
+export function shouldSkipGenericStreetscape(building) {
+  if (!building || typeof building !== 'object') return false;
+  if (building.noStreetscape) return true;
+  const rawFamily = typeof building.family === 'string' && building.family.trim() !== ''
+    ? building.family
+    : (typeof building.tags?.building === 'string' ? building.tags.building : '');
+  const family = rawFamily.trim().toLowerCase();
+  return family !== '' && NON_COMMERCIAL_STREETSCAPE_FAMILIES.has(family);
+}
+
+function normalizeOsmSignAnchors(osmSigns) {
+  const list = Array.isArray(osmSigns) ? osmSigns : (Array.isArray(osmSigns?.signs) ? osmSigns.signs : []);
+  const anchors = [];
+  for (const s of list) {
+    if (!s || typeof s !== 'object') continue;
+    const x = Number.isFinite(s.worldX) ? s.worldX : Number.isFinite(s.x) ? s.x : Array.isArray(s.position) ? s.position[0] : s.position?.x;
+    const z = Number.isFinite(s.worldZ) ? s.worldZ : Number.isFinite(s.z) ? s.z : Array.isArray(s.position) ? s.position[2] : s.position?.z;
+    if (!Number.isFinite(x) || !Number.isFinite(z)) continue;
+    const radius = Number.isFinite(s.radius) && s.radius > 0 ? s.radius : DEFAULT_OSM_SIGN_SUPPRESSION_RADIUS;
+    anchors.push({ x, z, radius });
+  }
+  return anchors;
+}
+
+function isSuppressedByOsmSign(x, z, anchors) {
+  if (!anchors.length) return false;
+  for (const anchor of anchors) {
+    if (Math.hypot(x - anchor.x, z - anchor.z) <= anchor.radius) return true;
+  }
+  return false;
+}
 const memorialLabels = [
   ...Object.values(MEMORIAL_FACADES).map(site=>site.name),
   ...gates.map(gate=>gate.name),
@@ -1089,7 +1128,7 @@ export function createStreetscapeKit(options) {
   const matSign = new THREE.MeshLambertMaterial({
     color: 0xffffff,
     emissive: 0xffd28a,
-    emissiveIntensity: 0.18,
+    emissiveIntensity: 0.0,
   });
   const matHistoric = new THREE.MeshLambertMaterial({color:0xffffff,emissive:0xe94c27,emissiveIntensity:0});
   streetscapeMaterials.applyHistoricMaterial(matHistoric);
@@ -1101,26 +1140,18 @@ export function createStreetscapeKit(options) {
 
   let timeMode = 'day';
   let ecologyEvidence = { chunks: 0, instances: 0, drawCalls: 0 };
+  const signColors = {day:0xffd28a,sunset:0xffc97a,night:0xffe0a8};
+  const signLevel = {day:0.0,sunset:0.28,night:0.48};
+  const signBlend = new THREE.Color();
   function setTime(mode) {
     if (!['day', 'sunset', 'night'].includes(mode)) return;
     timeMode = mode;
     matHistoric.emissiveIntensity = lanternLevel[mode];
     accentGlow.value = lanternLevel[mode];
-    if (mode === 'night') {
-      matSign.emissive.setHex(0xffe0a8);
-      matSign.emissiveIntensity = 0.95;
-    } else if (mode === 'sunset') {
-      matSign.emissive.setHex(0xffc97a);
-      matSign.emissiveIntensity = 0.52;
-    } else {
-      matSign.emissive.setHex(0xffd28a);
-      matSign.emissiveIntensity = 0.16;
-    }
+    matSign.emissive.setHex(signColors[mode]);
+    matSign.emissiveIntensity = signLevel[mode];
   }
 
-  const signColors = {day:0xffd28a,sunset:0xffc97a,night:0xffe0a8};
-  const signLevel = {day:.16,sunset:.52,night:.95};
-  const signBlend = new THREE.Color();
   function setLightingSample(sample) {
     timeMode = sample.time;
     const {a,b,weight} = sample.pmrem;
@@ -1130,7 +1161,7 @@ export function createStreetscapeKit(options) {
     accentGlow.value = matHistoric.emissiveIntensity;
   }
 
-  function* buildChunkDetailsSteps(entry, { heightAt, buildingsAt, waterAt, roadHeight, reserved, ecologyAllowed, ecologyEnabled = true, naturalEcology=false, eyeLevelStreetscape = true, eyeLevelReserved = reserved, greenAreas = entry.landuse ?? [], surfaceAt, memorials, taipingGate, deferAccents = false } = {}, { sliced = true } = {}) {
+  function* buildChunkDetailsSteps(entry, { heightAt, buildingsAt, waterAt, roadHeight, reserved, ecologyAllowed, ecologyEnabled = true, naturalEcology=false, eyeLevelStreetscape = true, eyeLevelReserved = reserved, greenAreas = entry.landuse ?? [], surfaceAt, memorials, taipingGate, deferAccents = false, osmSigns = entry.osmSigns } = {}, { sliced = true } = {}) {
     const group = new THREE.Group();
     group.name = `streetscape-${entry.key}`;
     group.userData = { decorativeVisual: true, estimated: true, role: 'expressive-streetscape-visual' };
@@ -1247,7 +1278,7 @@ export function createStreetscapeKit(options) {
       if (totalLen < 16) continue;
 
       // 1a) Crosswalk stripes near road ends (for roads >= 24m)
-      if (totalLen >= 24 && markings.length < 420 && allowsMotorMarkings(road)) {
+      if (totalLen >= 24 && markings.length < 220 && allowsMotorMarkings(road)) {
         for (const endIdx of [0, pts.length - 1]) {
           const p0 = pts[endIdx];
           const node=road.nativeNodeIds?.[endIdx],station=road.stations?.[endIdx];
@@ -1267,6 +1298,7 @@ export function createStreetscapeKit(options) {
           const stripeSpan = Math.max(2.6, Math.min(roadHalf * 1.65, 11));
           const stripeCount = Math.max(4, Math.min(8, Math.floor(stripeSpan / 1.15)));
           function addMark(distance,offset,width,length){
+            if(markings.length>=220)return;
             const x=p0.x+tx*distance+nx*offset,z=p0.z+tz*distance+nz*offset;
             if(!inside(x,z,Math.hypot(width,length)/2))return;
             const heights=[];
@@ -1292,8 +1324,8 @@ export function createStreetscapeKit(options) {
         for(let i=1;i<pts.length;i++){
           const a=pts[i-1],b=pts[i],dx=b.x-a.x,dz=b.z-a.z,len=Math.hypot(dx,dz);
           const tx=dx/len,tz=dz/len;
-          for(let d=8;d<len-8 && laneMarks.length<160;d+=12){
-            for(let lane=1;lane<lanes && laneMarks.length<160;lane++){
+          for(let d=8;d<len-8 && laneMarks.length<200;d+=12){
+            for(let lane=1;lane<lanes && laneMarks.length<200;lane++){
               const offset=roadHalf*(2*lane/lanes-1);
               const x=a.x+tx*d-tz*offset,z=a.z+tz*d+tx*offset;
               if(!inside(x,z,1.6))continue;
@@ -1440,6 +1472,7 @@ export function createStreetscapeKit(options) {
     }
 
     // 2) Building storefront awnings, glowing Changsha signs & rooftop silhouette boxes
+    const osmSignAnchors = normalizeOsmSignAnchors(osmSigns);
     let bldgWork = 0;
     for (const b of entry.buildings ?? []) {
       if (sliced && ++bldgWork >= 4) { bldgWork = 0; yield; }
@@ -1487,7 +1520,7 @@ export function createStreetscapeKit(options) {
       }
 
       // 2b) Ground-floor awnings & glowing street signs along long outer walls
-      if (accents.length < 520 || signs.length < 280) {
+      if (!shouldSkipGenericStreetscape(b) && (accents.length < 520 || signs.length < 280)) {
         for (let i = 0; i < ring.length; i += 1) {
           const p0 = ring[i];
           const p1 = ring[(i + 1) % ring.length];
@@ -1509,6 +1542,7 @@ export function createStreetscapeKit(options) {
           const yaw = Math.atan2(dx, dz);
           const radius=Math.hypot(Math.min(edgeLen*.62,7.5)/2,1.25);
           if(!inside(midX,midZ,radius)||reserved?.(midX,midZ,baseY+3,radius,4.3))continue;
+          if(isSuppressedByOsmSign(midX,midZ,osmSignAnchors))continue;
           const seed = hash2D(midX, midZ, 211);
 
           // Storefront angled awning

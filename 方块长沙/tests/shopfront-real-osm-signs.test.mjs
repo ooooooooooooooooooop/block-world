@@ -6,6 +6,7 @@ import {
   OSM_SIGN_TEXTURE_ANISOTROPY,
   createAlignedOsmSignGroup,
   createOsmSignCanvasTexture,
+  resolveOsmSignMount,
 } from '../src/shopfront-kit.mjs';
 import { STOREFRONT_PROVENANCE } from '../src/real-storefront-signs.mjs';
 
@@ -424,4 +425,217 @@ test('source guard: zero PointLight and zero requestAnimationFrame in src/shopfr
   const source = fs.readFileSync(SHOPFRONT_KIT_PATH, 'utf8');
   assert.equal(/\bPointLight\b/.test(source), false, 'shopfront-kit.mjs must contain zero PointLight');
   assert.equal(/\brequestAnimationFrame\b/.test(source), false, 'shopfront-kit.mjs must contain zero requestAnimationFrame');
+});
+
+test('WP-B resolveOsmSignMount & shadow guard: wall-snap +0.25m, road-tangent pole, preResolvedAnchors, and !stele castShadow=false', () => {
+  const buildings = [
+    {
+      polygon: [
+        [0, 0],
+        [20, 0],
+        [20, 20],
+        [0, 20],
+      ],
+    },
+  ];
+  const roads = [
+    {
+      points: [
+        [0, 0, -30],
+        [40, 0, -30],
+      ],
+    },
+  ];
+
+  // 1. Within 10m of south wall (z=0, exterior normal [0, -1]) -> snap to z = -0.25, yaw = PI
+  const wallMount = resolveOsmSignMount({
+    poiId: 'node/1',
+    worldX: 10,
+    worldZ: -4,
+    buildings,
+    roads,
+  });
+  assert.equal(wallMount.mountKind, 'wall');
+  assert.equal(wallMount.supportKind, 'wall-bracket');
+  assert.ok(Math.abs(wallMount.worldX - 10) < 1e-6);
+  assert.ok(Math.abs(wallMount.worldZ - (-0.25)) < 1e-6);
+  assert.ok(Math.abs(Math.sin(wallMount.yaw)) < 1e-6 && Math.cos(wallMount.yaw) < -0.99);
+
+  // 2. Outside 10m from building, within 16m of road -> road-tangent pole
+  const poleMount = resolveOsmSignMount({
+    poiId: 'node/2',
+    worldX: 15,
+    worldZ: -24,
+    buildings,
+    roads,
+  });
+  assert.equal(poleMount.mountKind, 'pole');
+  assert.equal(poleMount.supportKind, 'pole');
+  assert.equal(poleMount.worldX, 15);
+  assert.equal(poleMount.worldZ, -24);
+
+  // 3. preResolvedAnchors takes precedence
+  const preResolvedAnchors = new Map([
+    ['node/1', { worldX: 99, worldZ: 88, yaw: 1.25, mountKind: 'wall', supportKind: 'wall-bracket' }],
+  ]);
+  const cachedMount = resolveOsmSignMount({
+    poiId: 'node/1',
+    worldX: 10,
+    worldZ: -4,
+    buildings,
+    roads,
+    preResolvedAnchors,
+  });
+  assert.equal(cachedMount.worldX, 99);
+  assert.equal(cachedMount.worldZ, 88);
+  assert.equal(cachedMount.yaw, 1.25);
+
+  // 4. Fallback when no buildings/roads
+  const fallbackMount = resolveOsmSignMount({ poiId: 'node/3', worldX: 5, worldZ: 6 });
+  assert.equal(fallbackMount.mountKind, 'fallback');
+  assert.equal(fallbackMount.worldX, 5);
+  assert.equal(fallbackMount.worldZ, 6);
+
+  // 5. Group-level shadow, batched osm-sign-supports InstancedMesh, triangle budget <= 288, and dispose()
+  const pois = REAL_POI_RECORDS.slice(0, 12);
+  const handle = createAlignedOsmSignGroup({
+    THREE,
+    pois,
+    chunkBounds: { minX: -50000, maxX: 50000, minZ: -50000, maxZ: 50000 },
+    maxSigns: 12,
+    buildings,
+    roads,
+  });
+
+  let supportMesh = null;
+  let stelePlinthMesh = null;
+  let actualTriangles = 0;
+  handle.group.traverse((obj) => {
+    if (obj.name === 'osm-sign-supports') supportMesh = obj;
+    if (obj.name === 'osm-residential-stele-plinths') stelePlinthMesh = obj;
+    if (obj.isInstancedMesh && obj.geometry) {
+      const idxCount = obj.geometry.index ? obj.geometry.index.count : obj.geometry.attributes.position.count;
+      actualTriangles += (idxCount / 3) * obj.count;
+    } else if (obj.isMesh && obj.geometry) {
+      const idxCount = obj.geometry.index ? obj.geometry.index.count : obj.geometry.attributes.position.count;
+      actualTriangles += idxCount / 3;
+    }
+  });
+
+  for (const s of handle.signs) {
+    const isStele = s.mesh.userData.signForm === 'granite-stele';
+    assert.equal(s.mesh.castShadow, isStele, 'non-stele sign must set castShadow=false to avoid floating shadows');
+  }
+  if (stelePlinthMesh) {
+    assert.equal(stelePlinthMesh.castShadow, true);
+  }
+  if (supportMesh) {
+    assert.equal(supportMesh.isInstancedMesh, true);
+    assert.equal(supportMesh.castShadow, false);
+    assert.equal(supportMesh.name.startsWith('osm-sign:'), false);
+    assert.ok(supportMesh.count <= handle.count);
+  }
+  assert.equal(handle.triangleCount, actualTriangles);
+  assert.ok(handle.triangleCount <= 288, `triangleCount ${handle.triangleCount} must stay <= 288`);
+
+  if (supportMesh) {
+    let supportGeoDisposed = 0;
+    let supportMatDisposed = 0;
+    const origGeoDispose = supportMesh.geometry.dispose.bind(supportMesh.geometry);
+    const origMatDispose = supportMesh.material.dispose.bind(supportMesh.material);
+    supportMesh.geometry.dispose = () => { supportGeoDisposed++; origGeoDispose(); };
+    supportMesh.material.dispose = () => { supportMatDisposed++; origMatDispose(); };
+    handle.dispose();
+    assert.equal(supportGeoDisposed, 1);
+    assert.equal(supportMatDisposed, 1);
+    handle.dispose();
+    assert.equal(supportGeoDisposed, 1);
+    assert.equal(supportMatDisposed, 1);
+  } else {
+    handle.dispose();
+  }
+});
+
+test('WP-B canvas clarity & anisotropy guard: aspect > 4.0 expands to 2048px, real vertical gradient, and safe maxAnisotropy fallback', () => {
+  const createdCanvases = [];
+  const gradientStops = [];
+  const prevDocument = globalThis.document;
+  globalThis.document = {
+    createElement(tag) {
+      if (tag !== 'canvas') return null;
+      const canvas = {
+        width: 0,
+        height: 0,
+        getContext(kind) {
+          if (kind !== '2d') return null;
+          return {
+            imageSmoothingEnabled: false,
+            imageSmoothingQuality: 'low',
+            fillStyle: '',
+            strokeStyle: '',
+            lineWidth: 1,
+            font: '',
+            textAlign: '',
+            textBaseline: '',
+            shadowColor: '',
+            shadowBlur: 0,
+            shadowOffsetX: 0,
+            shadowOffsetY: 0,
+            createLinearGradient() {
+              const stops = [];
+              gradientStops.push(stops);
+              return {
+                addColorStop(offset, color) {
+                  stops.push([offset, color]);
+                },
+              };
+            },
+            fillRect() {},
+            strokeRect() {},
+            measureText(text) {
+              return { width: String(text).length * 40 };
+            },
+            fillText() {},
+          };
+        },
+      };
+      createdCanvases.push(canvas);
+      return canvas;
+    },
+  };
+
+  try {
+    // Wide fascia (aspect 5.0 > 4.0) expands canvas width to 2048px
+    const wideTex = createOsmSignCanvasTexture(THREE, '长沙坡子街老字号湘菜馆', { backgroundHex: '#203040' }, 5.0, 1.0, 2);
+    assert.ok(wideTex instanceof THREE.CanvasTexture);
+    assert.equal(createdCanvases[0].width, 2048);
+    assert.equal(wideTex.anisotropy, 2);
+
+    // Non-identical vertical gradient stops (fixes same-color dead gradient)
+    assert.ok(gradientStops[0].length >= 2);
+    assert.notEqual(gradientStops[0][0][1], gradientStops[0][gradientStops[0].length - 1][1]);
+
+    // NaN / undefined maxAnisotropy safely falls back to OSM_SIGN_TEXTURE_ANISOTROPY (4)
+    const nanTex = createOsmSignCanvasTexture(THREE, '茶颜悦色', null, 3.6, 1.0, Number.NaN);
+    assert.ok(nanTex instanceof THREE.CanvasTexture);
+    assert.equal(nanTex.anisotropy, OSM_SIGN_TEXTURE_ANISOTROPY);
+    assert.equal(Number.isNaN(nanTex.anisotropy), false);
+
+    // Clamps high maxAnisotropy to OSM_SIGN_TEXTURE_ANISOTROPY (4) and low to 1
+    const highTex = createOsmSignCanvasTexture(THREE, '文和友', null, 3.6, 1.0, 16);
+    const lowTex = createOsmSignCanvasTexture(THREE, '火宫殿', null, 3.6, 1.0, 0);
+    assert.equal(highTex.anisotropy, OSM_SIGN_TEXTURE_ANISOTROPY);
+    assert.equal(lowTex.anisotropy, 1);
+
+    wideTex.dispose();
+    nanTex.dispose();
+    highTex.dispose();
+    lowTex.dispose();
+  } finally {
+    if (prevDocument === undefined) {
+      delete globalThis.document;
+    } else {
+      globalThis.document = prevDocument;
+    }
+  }
 });

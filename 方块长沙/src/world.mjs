@@ -2736,6 +2736,9 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       originX: entry.originX,
       originZ: entry.originZ,
       sampleGroundY,
+      buildings: entry.buildings,
+      roads: entry.roads,
+      maxAnisotropy: renderer?.capabilities?.getMaxAnisotropy?.(),
     });
     if (!handle || handle.count <= 0) {
       handle?.dispose?.();
@@ -10840,6 +10843,42 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       }
       return {type:'vehicle-detour',points:chosen.points,arrivalTolerance:.12,side:chosen.side};
     }
+    // Single-step retreat onto the nearest non-carriageway sidewalk/pedestrian
+    // surface when multi-step detour candidates are all blocked.
+    let bestSidewalk=null;
+    const probeAxes=[[rx,rz]];
+    const vAlign=(cos*rx-sin*rz)<0?-1:1;
+    const vRx=cos*vAlign,vRz=-sin*vAlign;
+    if(Math.abs(vRx*rx+vRz*rz)<0.92)probeAxes.push([vRx,vRz]);
+    for(const [ax,az] of probeAxes){
+      for(const sign of sides){
+        const hysteresisPenalty=sign===preferredSide?0:1.25;
+        for(const stepMag of [0.9,1.5,2.2,3.0,4.0,5.2,6.6]){
+          const probe={x:from.x+ax*stepMag*sign,z:from.z+az*stepMag*sign};
+          const leg=bodyWalk(from,probe,{checkVehicles:true});
+          if(!leg.allowed||actorPathBlocked(from,leg.last,actors,MOVE_SPEED))continue;
+          const pt=leg.last;
+          const moved=Math.hypot(pt.x-from.x,pt.z-from.z);
+          if(moved<0.4)continue;
+          const surf=nearestRoadSurface(findEntry(pt.x,pt.z),pt.x,pt.z,pt.y);
+          if(surf?.role==='carriageway')continue;
+          const vClear=minVehicleClearance(pt);
+          const score=moved-Math.min(vClear,3.0)*1.2+hysteresisPenalty;
+          if(!bestSidewalk||score<bestSidewalk.score){
+            bestSidewalk={score,points:[pt],side:sign};
+          }
+          break;
+        }
+      }
+    }
+    if(bestSidewalk){
+      if(bestSidewalk.side){
+        autoDetourSide=bestSidewalk.side;
+        autoSide=bestSidewalk.side;
+        autoDetourSideLockUntil=autoWalkClockSec+2.5;
+      }
+      return {type:'vehicle-detour',points:bestSidewalk.points,arrivalTolerance:.12,side:bestSidewalk.side};
+    }
     return null;
   }
 
@@ -11572,7 +11611,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       command.jump=false;
     }
     if(!passengerView&&!wasRiding&&!suppressJump)for(const down of input.jumpEdges??[command.jump]){
-      if(down&&!player.jumpWasDown&&player.jumpOffset===0)player.jumpVelocity=4.2;
+      if(down&&!player.jumpWasDown&&player.jumpOffset===0)player.jumpVelocity=5.8;
       player.jumpWasDown=down;
     }
     player.jumpWasDown = command.jump;
@@ -11711,7 +11750,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     }
     if (player.jumpVelocity !== 0) {
       const nextOffset = player.jumpOffset + player.jumpVelocity * dt;
-      player.jumpVelocity -= 10.5 * dt;
+      const jumpGravity = player.jumpVelocity > 0 ? 15.5 : 20.0;
+      player.jumpVelocity -= jumpGravity * dt;
       if (nextOffset <= 0) { player.jumpOffset = 0; player.jumpVelocity = 0; }
       else player.jumpOffset = nextOffset;
     }

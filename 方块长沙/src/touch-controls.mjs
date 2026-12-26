@@ -74,6 +74,7 @@ export function bindTouchControls({ canvas, pad, listen, getContext, onLook, onM
   const knob = pad.querySelector('span');
   let move = null, look = null;
   let vector = joystickVector(0, 0, 1);
+  let sprinting = false;
   const coarse = win.matchMedia('(pointer: coarse)');
   let usedTouch = false;
   function activate() {
@@ -88,6 +89,7 @@ export function bindTouchControls({ canvas, pad, listen, getContext, onLook, onM
   }, { capture: true });
 
   function stopMove() {
+    sprinting = false;
     if (!move) return;
     const { id } = move;
     move = null;
@@ -120,11 +122,14 @@ export function bindTouchControls({ canvas, pad, listen, getContext, onLook, onM
   listen(pad, 'pointermove', e => {
     if (e.pointerId !== move?.id || !getContext().movement || !move) return;
     const dx = e.clientX - move.x, dy = e.clientY - move.y;
+    const rawDist = Math.hypot(dx, dy);
+    const sprintThreshold = Math.max(move.radius * 1.38, pad.clientWidth * 0.44);
+    sprinting = rawDist > sprintThreshold;
     const next = joystickVector(dx, dy, move.radius);
     const wasMoving = Boolean(vector.forward || vector.right);
     const isMoving = Boolean(next.forward || next.right);
     vector = next;
-    const scale = Math.min(1, move.radius / (Math.hypot(dx, dy) || 1));
+    const scale = Math.min(1, move.radius / (rawDist || 1));
     knob.style.transform = `translate(${dx * scale}px, ${dy * scale}px)`;
     if (isMoving && !wasMoving) onMove?.();
     if (!isMoving && wasMoving) onStop?.();
@@ -155,6 +160,7 @@ export function bindTouchControls({ canvas, pad, listen, getContext, onLook, onM
   listen(win, 'pagehide', reset);
   return {
     get vector() { return vector; },
+    get isSprinting() { return sprinting; },
     clear: reset,
     reset,
     dispose() { reset(); doc.body.removeAttribute('data-touch'); },

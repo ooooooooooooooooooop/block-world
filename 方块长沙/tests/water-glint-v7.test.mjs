@@ -327,7 +327,9 @@ test('fragment implements world-space wind ripple layers, GGX microfacet glint, 
   assert.equal(medium.uniforms.uWG_WindLayers.value, 2);
   assert.equal(low.uniforms.uWG_WindLayers.value, 0);
   assert.equal(WATER_GLINT_QUALITY_TIERS.ultra.windLayers, 3);
+  assert.equal(WATER_GLINT_QUALITY_TIERS.medium.gain, 0.95);
   assert.ok(high.uniforms.uWG_SparkleGain.value > 0);
+  assert.equal(medium.uniforms.uWG_SparkleGain.value, 0.95);
   assert.equal(low.uniforms.uWG_SparkleGain.value, 0);
 
   // Wind amplitude scales monotonically with speed and direction follows the heading convention.

@@ -342,7 +342,7 @@ export function bindGameInput({ canvas, movePad, getContext, getModal, onAction,
   listen(doc, 'visibilitychange', clear);
   function movement(held, context) {
     const analog = context.movement && touch?.vector;
-    const run = Boolean(context.movement && (held.has('ShiftLeft') || held.has('ShiftRight') || held.has('touch-sprint')));
+    const run = Boolean(context.movement && (held.has('ShiftLeft') || held.has('ShiftRight') || held.has('touch-sprint') || touch?.isSprinting));
     const scooter = context.mobility?.mode === 'ride' && context.mobility.vehicleKind === 'scooter';
     const actions = {
       run,
