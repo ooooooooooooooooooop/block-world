@@ -74,41 +74,45 @@ export function routeProjections(graph, position, radius=graph.snapRadius??150,{
 }
 
 class MinHeap {
-  items = [];
-  push(item) {
-    const a = this.items; a.push(item);
-    let i = a.length - 1;
+  ids = [];
+  costs = [];
+  push(id, cost) {
+    const { ids, costs } = this;
+    let i = ids.length;
     while (i > 0) {
       const p = (i - 1) >> 1;
-      if (a[p].cost <= item.cost) break;
-      a[i] = a[p]; i = p;
+      if (costs[p] <= cost) break;
+      ids[i] = ids[p]; costs[i] = costs[p]; i = p;
     }
-    a[i] = item;
+    ids[i] = id; costs[i] = cost;
   }
-  pop() {
-    const a = this.items;
-    if (!a.length) return null;
-    const root = a[0], tail = a.pop();
-    if (a.length) {
+  removeRoot() {
+    const { ids, costs } = this;
+    const tailId = ids.pop(), tailCost = costs.pop();
+    if (ids.length) {
       let i = 0;
       while (true) {
         const left = i * 2 + 1, right = left + 1;
-        if (left >= a.length) break;
-        const child = right < a.length && a[right].cost < a[left].cost ? right : left;
-        if (a[child].cost >= tail.cost) break;
-        a[i] = a[child]; i = child;
+        if (left >= ids.length) break;
+        const child = right < ids.length && costs[right] < costs[left] ? right : left;
+        if (costs[child] >= tailCost) break;
+        ids[i] = ids[child]; costs[i] = costs[child]; i = child;
       }
-      a[i] = tail;
+      ids[i] = tailId; costs[i] = tailCost;
     }
-    return root;
   }
-  get size() { return this.items.length; }
+  get size() { return this.ids.length; }
 }
+
+// Keep the public graph and callback objects unchanged. Only graphs constructed
+// here have dense slots. Copies and externally assembled graphs use their IDs.
+const graphIndexes = new WeakMap();
 
 /** Build a graph using only explicitly supplied road nodes and edges. */
 function* graphConstruction(graphData) {
   const nodes = new Map();
   const adjacency = new Map();
+  const slots = new Map(), ids = [], outgoing = [];
   let processed=0;
   for (const row of graphData?.nodes ?? []) {
     if(++processed%128===0)yield;
@@ -116,9 +120,14 @@ function* graphConstruction(graphData) {
     const [id, x, y, z, meta={}] = row;
     if (id == null || ![x, y, z].every((v) => Number.isFinite(Number(v))) || nodes.has(id)) continue;
     const node = { ...meta, id, x: Number(x), y: Number(y), z: Number(z) };
-    nodes.set(id, node); adjacency.set(id, []);
+    const links = [];
+    slots.set(id, ids.length);
+    ids.push(id);
+    outgoing.push(links);
+    nodes.set(id, node); adjacency.set(id, links);
   }
   const edges = [];
+  const endpoints = Array.isArray(graphData?.edges) ? new Uint32Array(2 * graphData.edges.length) : [];
   const grid = new Map();
   for (const row of graphData?.edges ?? []) {
     if(++processed%128===0)yield;
@@ -130,14 +139,19 @@ function* graphConstruction(graphData) {
     if (!Number.isFinite(weight) || weight < 0) continue;
     const edge = { ...meta, id: edges.length, from, to, fromId, toId, distance: weight, forward: true, reverse: direction !== true && direction !== 'forward' };
     edges.push(edge);
+    const fromSlot = slots.get(fromId), toSlot = slots.get(toId);
+    endpoints[2 * edge.id] = fromSlot;
+    endpoints[2 * edge.id + 1] = toSlot;
     addEdgeToGrid(grid, edge);
-    adjacency.get(fromId).push({ id: toId, distance: weight, edgeId:edge.id, forward:true });
-    if (edge.reverse) adjacency.get(toId).push({ id: fromId, distance: weight, edgeId:edge.id, forward:false });
+    outgoing[fromSlot].push({ id: toId, distance: weight, edgeId:edge.id, forward:true });
+    if (edge.reverse) outgoing[toSlot].push({ id: fromId, distance: weight, edgeId:edge.id, forward:false });
   }
-  return {
+  const graph = {
     nodes, adjacency, edges, edgeGrid: grid,
     snapRadius: Number.isFinite(graphData?.snapRadius) ? Math.max(0, graphData.snapRadius) : 150,
   };
+  graphIndexes.set(graph, { ids, outgoing, endpoints });
+  return graph;
 }
 
 // Synchronous data loading and cooperative overlays share identical graph rules.
@@ -170,6 +184,45 @@ const edgePoint=(edge,t)=>t===0?pointOf(edge.from):t===1?pointOf(edge.to):{
   ...(edge.network?{network:edge.network}:{}),...(edge.network==='local'?{spaceId:edge.from.spaceId,level:edge.from.level===edge.to.level?edge.from.level:undefined}:{}),
 };
 const routeSegment=(edge,fromT,toT)=>({edgeId:edge.id,sourceEdge:edge.sourceEdge,network:edge.network,record:edge.record,...(edge.sourceBinding?{sourceBinding:edge.sourceBinding,physicalValidation:edge.physicalValidation}:{}),fromT,toT,from:edgePoint(edge,fromT),to:edgePoint(edge,toT),distance:Math.abs(toT-fromT)*edge.distance});
+
+// Search-local state: concurrent routes and the secondary departure pass may
+// share topology, but never costs or parents. A signed 1-based edge encodes
+// direction, with zero reserved for a seed.
+class IndexedSearch {
+  constructor(index, customCost) {
+    const n = index.ids.length;
+    // Preserve JS addition/comparison semantics even for non-numeric callback results.
+    this.costs = (customCost ? new Array(n) : new Float64Array(n)).fill(Infinity);
+    this.parents = new Uint32Array(n);
+    this.via = new Int32Array(n);
+    this.order = new Uint32Array(n);
+    this.size = 0;
+  }
+  get(slot) { return this.costs[slot]; }
+  has(slot) { return this.costs[slot] !== Infinity; }
+  set(slot, cost, parent, edge) {
+    if (!this.has(slot)) this.order[this.size++] = slot;
+    this.costs[slot] = cost;
+    if (edge) {
+      this.parents[slot] = parent;
+      this.via[slot] = edge.forward ? edge.edgeId + 1 : -edge.edgeId - 1;
+    }
+  }
+  previous(slot) {
+    const via = this.via[slot];
+    return via ? { id: this.parents[slot], edgeId: Math.abs(via) - 1, forward: via > 0 } : null;
+  }
+  *keys() { yield* this.order.subarray(0, this.size); }
+}
+
+class IdSearch extends Map {
+  parents = new Map();
+  set(id, cost, parent, edge) {
+    if (edge) this.parents.set(id, { id: parent, edgeId: edge.edgeId, forward: edge.forward });
+    return super.set(id, cost);
+  }
+  previous(id) { return this.parents.get(id); }
+}
 
 /** Dijkstra between projections that lie on explicit graph edges. */
 function* routeSearch(graph, startPosition, targetPosition,{maxStartVertical=.9,maxTargetVertical=.9,maxStartDistance=4,startAccept,targetAccept=()=>true,targetRadius=graph?.snapRadius??150,segmentAccept=()=>true,edgeCost=null,allStarts=false,compareByTotalDistance=false,maxTargetSnapDistance=Infinity,interactionRadius=Infinity,targetEndTrace=null,requireClearEnd=false}={}) {
@@ -248,9 +301,12 @@ function* routeSearch(graph, startPosition, targetPosition,{maxStartVertical=.9,
   };
 
   let processed = 0;
+  const index = graphIndexes.get(graph);
+  const endpointKey = (edge, to) => index ? index.endpoints[2 * edge.id + Number(to)] : (to ? edge.toId : edge.fromId);
+  const neighborKey = (link) => index ? index.endpoints[2 * link.edgeId + Number(link.forward)] : link.id;
+  const idOf = (key) => index ? index.ids[key] : key;
   function* searchFromStarts(starts, useApproachCost) {
-    const distances = new Map();
-    const previous = new Map();
+    const distances = index ? new IndexedSearch(index, typeof edgeCost === 'function') : new IdSearch();
     const seeds = new Map();
     const heap = new MinHeap();
     const startsByEdge = new Map();
@@ -260,26 +316,30 @@ function* routeSearch(graph, startPosition, targetPosition,{maxStartVertical=.9,
       bucket.push(departure);
     }
     const approachCost = (c) => (useApproachCost ? c.distance : 0);
-    const seed = (id, cost, segment, departure) => {
-      if (cost >= (distances.get(id) ?? Infinity)) return;
-      distances.set(id, cost); seeds.set(id, { segment, departure }); previous.delete(id); heap.push({ id, cost });
+    const seed = (key, cost, segment, departure) => {
+      if (cost >= (distances.get(key) ?? Infinity)) return;
+      distances.set(key, cost); seeds.set(key, { segment, departure }); heap.push(key, cost);
     };
     for (const departure of starts) {
       const { edge, t } = departure, cost = approachCost(departure);
-      if (edge.forward && segmentAccept(edge, t, 1)) seed(edge.toId, cost + weightOf(edge, (1 - t) * edge.distance), routeSegment(edge, t, 1), departure);
-      if (edge.reverse && segmentAccept(edge, t, 0)) seed(edge.fromId, cost + weightOf(edge, t * edge.distance), routeSegment(edge, t, 0), departure);
+      if (edge.forward && segmentAccept(edge, t, 1)) seed(endpointKey(edge, true), cost + weightOf(edge, (1 - t) * edge.distance), routeSegment(edge, t, 1), departure);
+      if (edge.reverse && segmentAccept(edge, t, 0)) seed(endpointKey(edge, false), cost + weightOf(edge, t * edge.distance), routeSegment(edge, t, 0), departure);
     }
     while (heap.size) {
-      const current = heap.pop();
-      if (current.cost !== distances.get(current.id)) continue;
-      for (const edge of graph.adjacency.get(current.id) ?? []) {
+      const current = heap.ids[0], cost = heap.costs[0];
+      heap.removeRoot();
+      if (cost !== distances.get(current)) continue;
+      const links = index ? index.outgoing[current] : graph.adjacency.get(current);
+      for (const edge of links ?? []) {
         if (++processed % 128 === 0) yield;
         const graphEdge = graph.edges[edge.edgeId];
         if (!segmentAccept(graphEdge, edge.forward ? 0 : 1, edge.forward ? 1 : 0)) continue;
-        const nextCost = current.cost + weightOf(graphEdge, edge.distance);
-        if (nextCost >= (distances.get(edge.id) ?? Infinity)) continue;
-        distances.set(edge.id, nextCost); previous.set(edge.id, { id: current.id, edgeId: edge.edgeId, forward: edge.forward }); seeds.delete(edge.id);
-        heap.push({ id: edge.id, cost: nextCost });
+        const nextCost = cost + weightOf(graphEdge, edge.distance);
+        const next = neighborKey(edge);
+        if (nextCost >= (distances.get(next) ?? Infinity)) continue;
+        distances.set(next, nextCost, current, edge);
+        seeds.delete(next);
+        heap.push(next, nextCost);
       }
     }
 
@@ -368,7 +428,8 @@ function* routeSearch(graph, startPosition, targetPosition,{maxStartVertical=.9,
       if (target.edge.forward && segmentAccept(target.edge, 0, target.t)) targetOptions.push({ id: target.edge.fromId, cost: weightOf(target.edge, target.t * target.edge.distance), fromT: 0 });
       if (target.edge.reverse && segmentAccept(target.edge, 1, target.t)) targetOptions.push({ id: target.edge.toId, cost: weightOf(target.edge, (1 - target.t) * target.edge.distance), fromT: 1 });
       for (const option of targetOptions) {
-        const routeCost = distances.get(option.id);
+        const key = endpointKey(target.edge, option.fromT === 1);
+        const routeCost = distances.get(key);
         if (!Number.isFinite(routeCost)) continue;
         const total = routeCost + option.cost;
         if (bestTarget && !endTraceCache) {
@@ -379,9 +440,9 @@ function* routeSearch(graph, startPosition, targetPosition,{maxStartVertical=.9,
             if (Math.abs(target.horizontalDistance - bestTarget.horizontalDistance) <= 1e-7 && total >= bestRoute.distance - 1e-7) continue;
           }
         }
-        const ids = [option.id];
+        const ids = [key];
         while (!seeds.has(ids[ids.length - 1])) {
-          const parent = previous.get(ids[ids.length - 1]);
+          const parent = distances.previous(ids[ids.length - 1]);
           if (parent == null) { ids.length = 0; break; }
           ids.push(parent.id);
         }
@@ -389,9 +450,9 @@ function* routeSearch(graph, startPosition, targetPosition,{maxStartVertical=.9,
         ids.reverse();
         const rootId = ids[0];
         const { segment, departure } = seeds.get(rootId);
-        const points = dedupePoints([departure.point, ...ids.map((id) => pointOf(graph.nodes.get(id))), target.point]);
-        const segments = [segment, ...ids.slice(1).map((id) => { const p = previous.get(id); return routeSegment(graph.edges[p.edgeId], p.forward ? 0 : 1, p.forward ? 1 : 0); }), routeSegment(target.edge, option.fromT, target.t)];
-        consider(target, { departure, distance: total, points, segments, startNodeId: rootId, targetNodeId: option.id });
+        const points = dedupePoints([departure.point, ...ids.map((id) => pointOf(graph.nodes.get(idOf(id)))), target.point]);
+        const segments = [segment, ...ids.slice(1).map((id) => { const p = distances.previous(id); return routeSegment(graph.edges[p.edgeId], p.forward ? 0 : 1, p.forward ? 1 : 0); }), routeSegment(target.edge, option.fromT, target.t)];
+        consider(target, { departure, distance: total, points, segments, startNodeId: idOf(rootId), targetNodeId: option.id });
       }
     }
     return { bestRoute, bestTarget, bestFallbackRoute, bestFallbackTarget, bestBlockedLeg, rejectedEndGapCount, rejectedEndTraceCount, distances, starts, approachCost };
@@ -407,8 +468,8 @@ function* routeSearch(graph, startPosition, targetPosition,{maxStartVertical=.9,
     } else if (!outcome.bestFallbackRoute && secondary.bestFallbackRoute) {
       outcome = secondary;
     } else if (secondary.distances.size) {
-      for (const [id, cost] of secondary.distances) {
-        if (!outcome.distances.has(id)) outcome.distances.set(id, cost);
+      for (const id of secondary.distances.keys()) {
+        if (!outcome.distances.has(id)) outcome.distances.set(id, secondary.distances.get(id));
       }
       outcome.starts = qualifiedStarts;
     }
@@ -494,13 +555,14 @@ function* routeSearch(graph, startPosition, targetPosition,{maxStartVertical=.9,
       if (departure.edge.forward && segmentAccept(departure.edge, departure.t, 1)) considerReachableSpan(departure.edge, departure.t, 1);
       if (departure.edge.reverse && segmentAccept(departure.edge, departure.t, 0)) considerReachableSpan(departure.edge, 0, departure.t);
     }
-    for (const nodeId of distances.keys()) {
+    for (const key of distances.keys()) {
       if (++processed % 256 === 0) yield;
+      const nodeId = idOf(key);
       const node = graph.nodes.get(nodeId);
       if (!node) continue;
       considerReachablePoint(node);
       for (const adj of graph.adjacency.get(nodeId) ?? []) {
-        if (!distances.has(adj.id)) continue;
+        if (!distances.has(neighborKey(adj))) continue;
         const edge = graph.edges[adj.edgeId];
         if (!edge || horizontalDistance(node, targetPosition) - edge.distance >= closestDist) continue;
         if (!segmentAccept(edge, adj.forward ? 0 : 1, adj.forward ? 1 : 0)) continue;
