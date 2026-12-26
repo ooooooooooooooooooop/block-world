@@ -56,6 +56,8 @@ def profile(name):
  if any(n in text for n in ['MONSTER','RAY-BAN']):return 'eyewear'
  if text=='APPLE':return 'electronics'
  return 'gallery'
+# Only these specific L1 wall segments have an estimated open doorway.
+OPEN_ENTRIES={f'ifs-indoor-l1-{area}-0' for area in (145552,145593,145595,145599,145600)}
 fronts=[];cuts=[];counts={};excluded=[]
 for index,level in enumerate(labels):
  public=unary_union([Polygon(r['polygon'],r['holes']) for f in plan['floors'] if f['level']==level for r in f['regions']])
@@ -107,6 +109,9 @@ for index,level in enumerate(labels):
       sourceAreaId=a['id'],sourcePointId=a.get('PointID'),sourceShopId=a.get('ShopID'),
       start=p,end=q,nx=nx,nz=nz,depth=depth,pocket=record(rectangle),profile=profile(a['ShopName']),sign=False,
       dimensionsEstimated=True,identityBasis='Current ShopName; AreaName is legacy and is not consumed')
+    if uid in OPEN_ENTRIES:
+     if depth<1.25 or math.dist(p,q)<5:raise ValueError(f'Unsafe open entry: {uid}')
+     f.update(openEntry=True,doorWidth=2.4)
     made.append(f);pockets.append(rectangle)
   if made:
    max(made,key=lambda f:math.dist(f['start'],f['end']))['sign']=True
@@ -127,6 +132,8 @@ for index,level in enumerate(labels):
     if not result.is_valid:raise ValueError('Invalid showcase pocket result')
     cuts.append(dict(level=level,sourcePolygon=r['polygon'],sourceHoles=r.get('holes',[]),regions=[record(p) for p in parts(result,'Polygon') if p.area>.001]))
  counts[level]=dict(tenants=len({f['sourceAreaId'] for f in level_fronts}),fronts=len(level_fronts),metres=sum(math.dist(f['start'],f['end']) for f in level_fronts),pocketM2=mask.area)
+missing=OPEN_ENTRIES-{f['id'] for f in fronts}
+if missing:raise ValueError(f'Missing open entries: {sorted(missing)}')
 model=dict(id='ifs-indoor-retail-l1-l4',buildingId=plan['buildingId'],mapVersion=version,source=plan['source'],
  sourcePlanSha256=sha256(plan_path.read_bytes()).hexdigest(),calibration=calibration,
  appearanceReference='https://www.benoy.com/wp-content/uploads/2026/07/L3799_N48.jpg',

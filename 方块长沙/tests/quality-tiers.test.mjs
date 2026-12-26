@@ -121,12 +121,14 @@ test('quality tiers preserve city photography, navigation and resource ownership
     await settle();
     world.render();
   };
+  world.setClockHour(22,{playing:false,immediate:true});
+  world.setWeather('clear');
   world.setCameraMode('first');
   await settle();
   world.render();
   const sun=sunIn(scene);
   const tiers={
-    low:[.85,1632,1600,false,2048],
+    low:[1.25,1632,1600,false,2048],
     medium:[1.25,6000,2100,true,1024],
     high:[1.5,6000,2600,true,2048],
   };
@@ -148,7 +150,7 @@ test('quality tiers preserve city photography, navigation and resource ownership
   assert.equal(ratio,.75);
   deviceRatio(2);
   world.resize();
-  assert.equal(ratio,.85);
+  assert.equal(ratio,tiers.low[0]);
   const fog=scene.fog;
   scene.fog=null;
   world.render();
@@ -196,10 +198,12 @@ test('quality tiers preserve city photography, navigation and resource ownership
     const low={...mainPass(scene,camera),pixels};
     camera.far=6000;
     camera.updateProjectionMatrix();
-    const old={...mainPass(scene,camera),pixels:canvas.width*canvas.height};
+    const old={...mainPass(scene,camera),pixels};
     world.render();
     assert.equal(camera.far,1632);
-    assert.ok(low.pixels<old.pixels,name);
+    // Low and medium share the 1.25 DPR cap. Isolate clipping at equal resolution.
+    assert.equal(low.pixels,1600*1000,name);
+    assert.equal(low.pixels,medium.pixels,name);
     for (const key of ['calls','triangles']) {
       assert.ok(low[key]<=medium[key],JSON.stringify({name,key,medium,low}));
       assert.ok(low[key]<=old[key],JSON.stringify({name,key,old,low}));

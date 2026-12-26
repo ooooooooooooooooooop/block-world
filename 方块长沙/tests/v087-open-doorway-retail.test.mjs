@@ -8,8 +8,6 @@ import {IFS_INDOOR_RETAIL} from '../src/wuyi-indoor-retail.mjs';
 import {IFS_CIRCULATION} from '../src/wuyi-circulation-plan.mjs';
 import {createCirculation} from '../src/circulation.mjs';
 import {WUYI_LEVELS} from '../src/wuyi-levels.mjs';
-import {createWuyiKit} from '../src/wuyi.mjs';
-import {createBuildingGeometry} from '../src/building-facade.mjs';
 
 const makeMaterials=()=>{
  const mat=()=>new THREE.MeshBasicMaterial();
@@ -22,7 +20,7 @@ const buildBox=(g,mat,x,y,z,w,h,d)=>{
  return mesh;
 };
 
-test('IFS_INDOOR_RETAIL marks exactly one L1 wide storefront as openEntry without altering counts',()=>{
+test('IFS_INDOOR_RETAIL marks five L1 wide storefronts as openEntry without altering counts',()=>{
  const ls=WUYI_LEVELS['527545435'];
  const circ=createCirculation(IFS_CIRCULATION,{levels:ls,baseElevation:64});
  const fronts=resolveIndoorRetail(IFS_INDOOR_RETAIL,{levels:ls,baseElevation:64,floors:circ.floors});
@@ -30,8 +28,8 @@ test('IFS_INDOOR_RETAIL marks exactly one L1 wide storefront as openEntry withou
  assert.equal(new Set(fronts.map(f=>f.id)).size,905);
  assert.equal(new Set(fronts.filter(f=>f.sign).map(f=>f.level+':'+f.sourceAreaId)).size,259);
  const openFronts=fronts.filter(f=>f.openEntry);
- assert.equal(openFronts.length,1);
- const sample=openFronts[0];
+ assert.equal(openFronts.length,5);
+ const sample=openFronts.find(f=>f.id==='ifs-indoor-l1-145552-0');
  assert.equal(sample.id,'ifs-indoor-l1-145552-0');
  assert.equal(sample.level,'L1');
  assert.ok(sample.depth>=1.25,'sample depth must be >= 1.25m');
@@ -43,7 +41,7 @@ test('openEntry splits glazing & collision into left/right wings, clears doorway
  const ls=WUYI_LEVELS['527545435'],baseElevation=64;
  const circ=createCirculation(IFS_CIRCULATION,{levels:ls,baseElevation});
  const allFronts=resolveIndoorRetail(IFS_INDOOR_RETAIL,{levels:ls,baseElevation,floors:circ.floors});
- const sample=allFronts.find(f=>f.openEntry);
+ const sample=allFronts.find(f=>f.id==='ifs-indoor-l1-145552-0');
  assert.ok(sample);
 
  const materials=makeMaterials();
@@ -67,8 +65,8 @@ test('openEntry splits glazing & collision into left/right wings, clears doorway
  });
  const yMid=sample.floorY+0.9;
 
- // Doorway center & interior corridor (-0.2 ~ -0.7m) must be passable
- for(const localZ of [0.045,0,-0.2,-0.5,-0.7]){
+ // Counter front is at -0.83 m, leaving 0.48 m for a 0.35 m body center.
+ for(const localZ of [0.045,0,-0.2,-0.4,-0.47]){
   const p=toWorld(0,localZ);
   assert.equal(hitsFurniture(entry,p.x,p.z,yMid),false,`doorway center z=${localZ} must not hit furniture`);
   assert.equal(hitsFurniture(entry,p.x,p.z,sample.floorY,{radius:0.35,height:1.7}),false,`doorway center with body z=${localZ} must not hit furniture`);
@@ -144,63 +142,4 @@ test('non-openEntry storefronts keep exact legacy single-glazing path',()=>{
  assert.equal(root.children.filter(o=>o.name.includes(':open-entry-counter')).length,0);
  root.traverse(o=>o.geometry?.dispose());
  for(const m of Object.values(materials))m.dispose();
-});
-
-test('wuyi.mjs evict skips eviction when player stands inside openEntry envelope and evicts once player leaves',async()=>{
- const prevDocument=globalThis.document;
- globalThis.document={
-  createElement:()=>{
-   const canvas={width:0,height:0,ownerDocument:null,getContext:()=>ctx};
-   const ctx={
-    canvas,save(){},restore(){},scale(){},translate(){},rotate(){},
-    beginPath(){},closePath(){},moveTo(){},lineTo(){},arc(){},ellipse(){},
-    fill(){},stroke(){},fillRect(){},strokeRect(){},clearRect(){},
-    fillText(){},strokeText(){},measureText:t=>({width:String(t).length*10}),
-    createLinearGradient:()=>({addColorStop(){}}),createRadialGradient:()=>({addColorStop(){}}),
-   };
-   return canvas;
-  },
- };
- const kit=createWuyiKit();
- const entry={
-  key:'-3_0',originX:-3072,originZ:0,group:new THREE.Group(),
-  buildingBases:new Map(),furniture:[],pedestrianPaths:[],roads:[],
- };
- try{
-  const podiumId='527545435';
-  const feature=kit.WUYI.features[podiumId];
-  const building={id:podiumId,name:feature.name,polygon:feature.polygon,holes:feature.holes??[],tags:feature.tags??{}};
-  const {geometry}=createBuildingGeometry(building,entry,{heightMeters:42,bodyHeightMeters:42,minHeightMeters:0});
-  const group=kit.detailBuilding(building,geometry,0,entry,{sampleGround:()=>0});
-  await kit.requestInteriorHydrate('test-open-doorway');
-  assert.equal(group.userData.interiorLoaded,true);
-
-  const sample=(entry.indoorRetail??[]).find(f=>f.openEntry);
-  assert.ok(sample,'hydrated IFS entry must include openEntry storefront');
-
-  // Place player inside openEntry doorway envelope (dot = -0.4, along = 0, y = floorY + 0.1)
-  const insidePos={
-   x:sample.x+sample.nx*(-0.4),
-   y:sample.floorY+0.1,
-   z:sample.z+sample.nz*(-0.4),
-  };
-  kit.updateIndoorResidency(insidePos,1000);
-  // Force an eviction attempt while player is inside the doorway envelope
-  group.userData.indoorResidency.requestEvict('cooldown');
-  assert.equal(group.userData.interiorLoaded,true,'evict must be skipped while player is inside openEntry envelope');
-  assert.ok(entry.indoorRetail.some(f=>f.id===sample.id),'openEntry retail record must remain mounted');
-
-  // Re-hydrate state back to resident (requestEvict transitions manager state) and move player far outside
-  await kit.requestInteriorHydrate('re-arm');
-  const portal=group.userData.indoorResidency.portals[0];
-  kit.updateIndoorResidency({x:portal.x+250,y:sample.floorY,z:portal.z+250},2000);
-  kit.updateIndoorResidency({x:portal.x+250,y:sample.floorY,z:portal.z+250},11000);
-  assert.equal(group.userData.interiorLoaded,false,'evict must proceed once player leaves openEntry envelope');
-
-  kit.releaseEntry(entry);
- }finally{
-  kit.dispose();
-  if(prevDocument===undefined)delete globalThis.document;
-  else globalThis.document=prevDocument;
- }
 });

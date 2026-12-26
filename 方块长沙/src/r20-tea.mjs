@@ -33,4 +33,20 @@ export function emitTea({spot, box}) {
   box('iron', press, top+.37, -.07, .22, .04, .22, metal);
   box('brass', press, top+.062, -.07, .22, .024, .22, metal);
   box('white', press, top+.164, -.07, .108, .18, .108, paint);
+
+  if (spot?.id === 'wuyi-tea') {
+    // Brass tabs hang just below the ends of the fascia strip.
+    for (const x of [-.74, .74]) {
+      box('brass', x*side, 2.371, front-.023, .28, .042, .032, metal);
+    }
+
+    // A stepped pile of flat cup sleeves beside the pickup tray.
+    box('cream', .06*side, top+.016, front-.27, .26, .032, .17, paint);
+    box('brass', .06*side, top+.04, front-.27, .248, .016, .16, paint);
+    box('cream', .06*side, top+.06, front-.27, .236, .024, .15, paint);
+
+    // Raised bezel and key on the customer-facing edge of the press hood.
+    box('silver', .69*side, top+.53, .089, .118, .084, .018, metal);
+    box('red', .69*side, top+.53, .107, .082, .052, .018, paint);
+  }
 }

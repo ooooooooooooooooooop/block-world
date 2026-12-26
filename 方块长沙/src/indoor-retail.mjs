@@ -213,7 +213,13 @@ export function renderIndoorRetail(fronts,entry,{materials:m,box:buildBox,sign,v
    const counter=box(group,m.stone,0,0,counterZ,counterW,.88,counterDepth);
    counter.name=f.id+':open-entry-counter';
    counter.userData.floorAnchorId=f.floorAnchor.id;
-   box(group,m.wood,0,.88,counterZ,counterW+.04,.04,counterDepth);
+   const topWidth=counterW+.04,topHeight=.04;
+   box(group,m.wood,0,.88,counterZ,topWidth,topHeight,counterDepth);
+   entry.furniture.push({
+    x:f.x+f.nx*counterZ,z:f.z+f.nz*counterZ,alongX:f.nz,alongZ:-f.nx,
+    halfAlong:topWidth/2,halfAcross:counterDepth/2,minY:f.floorY,maxY:f.floorY+.88+topHeight,
+    kind:'open-entry-counter',storefrontId:f.id,
+   });
    const wingLen=(w-doorWidth)/2,wingHalf=wingLen/2;
    if(wingHalf>.02){
     for(const side of[-1,1]){

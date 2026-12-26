@@ -162,6 +162,48 @@ function finiteDistance3D(from, pos, fallback = Infinity) {
   return Math.hypot(pos.x - from.x, dy, pos.z - from.z);
 }
 
+// Both static fashion shops and OSM convenience stores sell goods. The broader
+// retail-shop category also includes tea and food counters.
+const RETAIL_ENTRANCES = new Set(['fashion', 'convenience']);
+
+function entranceScore(candidate, pos, from, view, length) {
+  const dx = pos.x - from.x, dz = pos.z - from.z;
+  const range = Math.hypot(dx, dz);
+  if (!Number.isFinite(range) || range <= 1e-6) return null;
+  const dot = (dx / range) * (view.x / length) + (dz / range) * (view.z / length);
+  return candidate.distance - 1.7 * Math.max(0, Math.min(1, dot)) ** 6;
+}
+
+function rankEntrances(sorted, positions, from, venue, place, viewDir, previousTargetId, maxLevelDifference) {
+  if (place.available === false || place.visible === false
+      || place.place.available === false || place.place.visible === false) return null;
+  const shop = sorted.findIndex(c => c.action === 'venue-enter');
+  const metro = sorted.findIndex(c => c.action === 'place-interact');
+  if (shop < 0 || metro < 0) return null;
+
+  const door = venue.door;
+  const anchor = positions.get(sorted[metro]);
+  const sameLevel = y => y === undefined || (Number.isFinite(y) && Number.isFinite(from?.y)
+    && Math.abs(y - from.y) <= maxLevelDifference);
+  if (![from?.x, from?.z, door?.x, door?.z, anchor?.x, anchor?.z].every(Number.isFinite)
+      || !sameLevel(anchor.y) || !sameLevel(venue.doorWorld?.y ?? door.y)) return null;
+
+  const view = typeof viewDir === 'function' ? viewDir() : viewDir;
+  if (![view?.x, view?.z].every(Number.isFinite) || (view.y !== undefined && !Number.isFinite(view.y))) return null;
+  const length = Math.hypot(view.x, view.z);
+  if (!Number.isFinite(length) || length <= 1e-6) return null;
+  const shopScore = entranceScore(sorted[shop], door, from, view, length);
+  const metroScore = entranceScore(sorted[metro], anchor, from, view, length);
+  if (shopScore === null || metroScore === null) return null;
+
+  // Exchange only these slots, preserving the existing stall vs. door comparison.
+  const hold = INTERACTION_STABILITY_RULES.switchHysteresisMeters;
+  const preferMetro = previousTargetId === sorted[metro].targetId ? metroScore < shopScore + hold
+    : previousTargetId === sorted[shop].targetId ? metroScore + hold <= shopScore : metroScore < shopScore;
+  if (preferMetro) [sorted[shop], sorted[metro]] = [sorted[metro], sorted[shop]];
+  return shop === 0 ? Object.freeze({ x: from.x, y: from.y, z: from.z }) : null;
+}
+
 /**
  * Unifies keyboard, touch, and HUD interaction candidates for a single frame.
  * Every candidate carries { action, targetId, label, distance, reason, kind, priority, value, available }.
@@ -170,6 +212,8 @@ function finiteDistance3D(from, pos, fallback = Infinity) {
 export function resolveUnifiedInteractionFrame({
   from = null,
   yaw = 0,
+  viewDir = null,
+  previousTargetId = null,
   explicitSelection = null,
   delivery = null,
   venue = null,
@@ -331,6 +375,7 @@ export function resolveUnifiedInteractionFrame({
       kind: 'place-object',
       priority: UNIFIED_INTERACTION_PRIORITY['place-object'],
       value: placeCandidate.place.id ?? null,
+      position: pos,
     });
   }
 
@@ -378,6 +423,11 @@ export function resolveUnifiedInteractionFrame({
     || facing(b) - facing(a) || a.distance - b.distance
     || (a.targetId < b.targetId ? -1 : a.targetId > b.targetId ? 1 : 0));
 
+  const entranceOrigin = !hasExplicit && !venue?.inside && placeCandidate?.place?.kind === 'metro'
+    && RETAIL_ENTRANCES.has(venue?.venue?.kind)
+    ? rankEntrances(sorted, candidatePositions, from, venue.venue, placeCandidate, viewDir, previousTargetId, maxLevelDifference)
+    : null;
+
   // A separate exit button remains available anywhere. Only the world knows the physical threshold.
   const first = sorted[0];
   const primary = (hasExplicit && (!first || !matches(first) || nowSec > explicitSelection.expiresAtSec))
@@ -386,6 +436,7 @@ export function resolveUnifiedInteractionFrame({
   return Object.freeze({
     nowSec,
     primary,
+    ...(entranceOrigin ? { entranceOrigin } : {}),
     candidates: Object.freeze(sorted),
     hasConflict,
     switchableActions: Object.freeze(sorted.map(c => Object.freeze({

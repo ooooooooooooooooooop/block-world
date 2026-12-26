@@ -49,7 +49,7 @@ test('L5 wire #2: boot() orchestrates non-blocking background DAG stages via cre
   const idxPrefetchTex = bootBody.indexOf("prefetchExternalTextureManifest('./data/texture-manifest.json')");
   const idxManifest = bootBody.indexOf("const manifestPromise=loadJson('./data/world-manifest.json');");
   const idxTick = bootBody.indexOf('scheduleTick();');
-  const idxCreateOrchestrator = bootBody.indexOf('bootOrchestrator=createBootOrchestrator();');
+  const idxCreateOrchestrator = bootBody.indexOf('bootOrchestrator=createBootOrchestrator({navigationStartMs:0});');
   const idxBgPromise = bootBody.indexOf('backgroundSystemsPromise=(async()=>{');
   const idxEnvStage = bootBody.indexOf("bootOrchestrator.registerStage('env-integrity'");
   const idxTexStage = bootBody.indexOf("bootOrchestrator.registerStage('texture-prefetch'");

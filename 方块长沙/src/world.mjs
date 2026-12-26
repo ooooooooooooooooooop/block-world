@@ -8248,12 +8248,17 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   }
 
   const streetViewDir=new THREE.Vector3();
+  function streetViewDirection(){
+    const {x,z}=camera.getWorldDirection(streetViewDir);
+    return Object.freeze({x,z});
+  }
+  Object.defineProperty(getStreetPlayState,'viewDirection',{value:streetViewDirection});
   function streetCandidate(){
     if(riding()||photoMode||player.jumpOffset>0)return null;
     const vehicle=vehicleCandidate();
     if(vehicle)return vehicle;
     const candidates=streetCandidateList();
-    const viewDir=candidates.length>1?camera.getWorldDirection(streetViewDir):null;
+    const viewDir=candidates.length>1?streetViewDirection():null;
     const chosen=selectPrimaryStreetCandidate(candidates,{previousId:lastStreetCandidateId,viewDir});
     lastStreetCandidateId=chosen?.id??null;
     return chosen;

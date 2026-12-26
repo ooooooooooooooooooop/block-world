@@ -22,12 +22,14 @@ def rejected(fn):
 test('identity samples one visible shortcut, sends real E and rejects a stale shop target',()=>python(`
 for stale in (False,True):
     tea, hospital=Mock(),Mock()
+    diag=dict(venue=None,npc=None,place=None,spot=None,toysBlocked=False)
     tea.locator.return_value.evaluate.return_value=dict(
         active=dict(action='tea-menu',targetId='wuyi-tea'),action='tea-menu',
-        target='wuyi-fashion' if stale else 'wuyi-tea',text='E Tea')
+        target='wuyi-fashion' if stale else 'wuyi-tea',text='E Tea',diag=diag)
     tea.locator.return_value.get_attribute.return_value='wuyi-tea'
     hospital.locator.return_value.evaluate.return_value=dict(
-        active=dict(action='venue-enter',targetId='venue:h'),action='venue-enter',target='venue:h',text='E Enter')
+        active=dict(action='venue-enter',targetId='venue:h'),action='venue-enter',target='venue:h',text='E Enter',
+        diag=dict(diag,venue=dict(id='h',portalId='venue:h',inside=False)))
     hospital.evaluate.side_effect=[dict(id='h',portalId='venue:h'),'h']
     with patch.object(gate,'_ready'), patch.object(gate,'_new_page',return_value=hospital), patch.object(gate,'_walk'), patch.object(gate,'_press'):
         result=gate.probe_interaction_identity(dict(_r16_session=dict(desktop_page=tea,base_url='local')))

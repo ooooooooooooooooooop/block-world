@@ -1189,6 +1189,26 @@ body[data-panel]:not([data-panel=""]) :is(#topbar,#compass,#minimap-button,#tool
   font-size:13px; line-height:1.35; overflow-wrap:anywhere;
 }
 #street-life-actions { display:flex; flex-wrap:wrap; justify-content:center; gap:4px; }
+/* v0.8.9 WP-3: Keep the existing touch dock and let secondary actions wrap above E. */
+#street-life-bar:where(:has(> #street-life-actions > button[aria-keyshortcuts="E"])) {
+  width: 320px;
+  max-width: calc(100vw - 32px);
+}
+#street-life-actions:has(> button[aria-keyshortcuts="E"]) {
+  gap: 8px;
+}
+#street-life-actions:has(> button[aria-keyshortcuts="E"]) > button[aria-keyshortcuts="E"] {
+  order: 1;
+  flex: 0 0 100%;
+  box-sizing: border-box;
+  min-height: 48px;
+}
+#street-life-actions:has(> button[aria-keyshortcuts="E"]) > button:not([aria-keyshortcuts="E"]) {
+  order: 0;
+}
+[data-touch] #street-life-actions:has(> button[aria-keyshortcuts="E"]) > button:not([aria-keyshortcuts="E"]) {
+  min-height: 44px;
+}
 #street-life-actions button {
   min-width:40px; min-height:40px; max-width:100%; padding:5px 9px;
   border:1px solid #b79762; border-radius:6px; background:#243f3e;

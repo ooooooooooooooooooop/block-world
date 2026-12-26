@@ -7498,8 +7498,13 @@ function interactionFrame(streetSnap=world.getStreetPlayState?.(),{explicitSelec
   const fallback=local?{id:`${local.action}:${local.value??''}`,label:local.label}:null;
   const npcSnap=world.getInteractionCandidate?.()??null;
   const placeSnap=world.getPlaceInteractionCandidate?.()??null;
+  const previous=lastUnifiedInteractionFrame?.entranceOrigin;
+  const continuous=previous&&nowSec<=lastUnifiedInteractionFrame.primary.expiresAtSec
+    &&Math.abs(pose.y-previous.y)<=.9&&Math.hypot(pose.x-previous.x,pose.z-previous.z)<=3;
   return resolveUnifiedInteractionFrame({
     from:pose,yaw:pose?.yaw??0,
+    viewDir:world.getStreetPlayState?.viewDirection,
+    previousTargetId:continuous&&!explicitSelection?lastUnifiedInteractionFrame.primary.targetId:null,
     delivery:deliverySnap,venue:venueSnap?.inside?{...venueSnap,allowIndependentExit:true}:venueSnap,
     fishing:streetSnap?.spot?.interactionKind==='river-fishing'||streetSnap?.candidate?.interactionKind==='river-fishing'
       ?{spotId:(streetSnap.spot??streetSnap.candidate).id,active:Boolean(streetSnap.spot),inCircle:true,hasPaidGear:Boolean(fishingLoadout?.rodSku&&fishingLoadout?.baitSku)}

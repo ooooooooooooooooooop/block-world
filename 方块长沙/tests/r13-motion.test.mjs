@@ -72,9 +72,9 @@ test('R13-A1: findRoute skips blocked closer projection and selects physically r
   const start = { x: 0, y: 62, z: 0 };
   const target = { x: 25, y: 62, z: 2.5 };
 
-  const route = findRoute(graph, start, target, {
-    interactionRadius: 3.5,
-    maxTargetSnapDistance: 12,
+  const routeWithRadius = (interactionRadius, maxTargetSnapDistance = 12) => findRoute(graph, start, target, {
+    interactionRadius,
+    maxTargetSnapDistance,
     targetEndTrace: (endPoint, tgt) => {
       // Fence blocks crossing from z < 1 toward target, while z >= 5 is open.
       if (endPoint.z < 1) {
@@ -84,9 +84,16 @@ test('R13-A1: findRoute skips blocked closer projection and selects physically r
     },
   });
 
+  const route = routeWithRadius(2.4);
   assert.equal(route.reachable, true);
   assert.ok(route.targetRoadPosition.z > 5.5, 'should pick the open entrance road at z=6');
   assert.equal(route.routeDiagnostics.rejectedEndTraceCount >= 1, true);
+
+  // At exactly 2.5 m the blocked near road already permits interaction.
+  const near = routeWithRadius(2.5, 3); // Exclude the fully walkable road 3.5 m away.
+  assert.equal(near.reachable, true);
+  assert.equal(near.targetRoadPosition.z, 0);
+  assert.equal(near.exactTargetReached, false);
 });
 
 test('R13-A1: multi-candidate real entrance search picks accessible entrance and preserves reason/alternative when all fail', async () => {
