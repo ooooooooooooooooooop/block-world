@@ -106,10 +106,14 @@ export function createLightPoolDecals(parent, {capacity = LIGHT_POOL_CAPACITY, s
             fade *= 1.0 - smoothstep(fogNear, fogFar, vFogDepth);
           #endif
         #endif
-        float halo = pow(max(fade, 0.0), 1.35) * 0.56;
-        float core = pow(max(fade, 0.0), 3.2) * 0.48;
-        vec3 tint = mix(vLampColor * vec3(1.04, 0.90, 0.74), vec3(1.0, 0.96, 0.86), core * 0.42);
-        gl_FragColor = vec4(tint, lampGlow * (halo + core));
+        float halo = pow(max(fade, 0.0), 1.35) * 0.48;
+        float core = pow(max(fade, 0.0), 3.2) * 0.29;
+        float warmth = smoothstep(0.0, 0.16, vLampColor.r - vLampColor.b);
+        vec3 haloTint = vLampColor * mix(vec3(1.0), vec3(1.03, 0.91, 0.77), warmth);
+        vec3 coreTint = vLampColor * mix(vec3(1.0), vec3(1.08, 0.76, 0.48), warmth);
+        vec3 tint = mix(haloTint, coreTint, 1.0 - smoothstep(0.0, 0.64, radius));
+        float skirt = 1.0 - smoothstep(0.76, 1.0, radius);
+        gl_FragColor = vec4(tint, lampGlow * (halo + core) * skirt);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }

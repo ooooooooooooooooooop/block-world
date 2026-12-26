@@ -139,7 +139,7 @@ test('WP-U2: styles.css hides #touch-sprint on touch, stacks #touch-actions clea
   assert.match(r13Section, /\[data-touch\]\s+#touch-actions\s*\{[\s\S]*?flex-direction:\s*column;[\s\S]*?align-items:\s*flex-end;/);
   assert.match(
     r13Section,
-    /\[data-touch\]\s+#street-life-bar\s*\{[\s\S]*?left:\s*auto;[\s\S]*?right:\s*12px;[\s\S]*?transform:\s*none;[\s\S]*?max-width:\s*min\(74vw,\s*280px\);/,
+    /\[data-touch\]\s+#street-life-bar\s*\{[^}]*left:\s*auto;[^}]*right:\s*12px;[^}]*transform:\s*none;[^}]*max-width:\s*min\(calc\(100vw\s+-\s+138px\),\s*280px\);/,
   );
 });
 

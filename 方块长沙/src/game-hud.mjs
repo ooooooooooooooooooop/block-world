@@ -3303,12 +3303,16 @@ function extractBuildingPlateShops(info, isEn) {
   return names;
 }
 
+function plateBuildingName(buildingInfo, isEn) {
+  return isEn
+    ? cleanPlateText(buildingInfo.buildingNameEn || buildingInfo.nameEn || buildingInfo.buildingName || buildingInfo.name)
+    : cleanPlateText(buildingInfo.buildingName || buildingInfo.name);
+}
+
 export function formatBuildingPlate(buildingInfo, locale = getLocale()) {
   if (!buildingInfo || typeof buildingInfo !== 'object') return null;
   const isEn = locale === 'en';
-  const buildingName = isEn
-    ? cleanPlateText(buildingInfo.buildingNameEn || buildingInfo.nameEn || buildingInfo.buildingName || buildingInfo.name)
-    : cleanPlateText(buildingInfo.buildingName || buildingInfo.name);
+  const buildingName = plateBuildingName(buildingInfo, isEn);
   const communityName = isEn
     ? cleanPlateText(buildingInfo.communityNameEn || buildingInfo.communityName)
     : cleanPlateText(buildingInfo.communityName);
@@ -4282,6 +4286,18 @@ export function createStreetDiscoveryHud({
   let snapshotReads = 0;
   let lastState = null;
 
+  const phoneToggle = doc?.getElementById?.('phone-toggle');
+  let unread = false;
+  function setUnread(value) {
+    if (unread === value) return;
+    unread = value;
+    if (value) phoneToggle?.classList?.add?.('has-unread');
+    else phoneToggle?.classList?.remove?.('has-unread');
+  }
+  phoneToggle?.addEventListener?.('click', () => {
+    if (unread) dismiss();
+  }, { signal: controller.signal });
+
   function nowMs(context) {
     if (Number.isFinite(context?.nowMs)) return context.nowMs;
     const value = Number(now());
@@ -4330,7 +4346,8 @@ export function createStreetDiscoveryHud({
     }
   }
 
-  function hideBar() {
+  function hideBar(keepUnread = false) {
+    setUnread(keepUnread);
     lastModel = null;
     lastRenderSig = '';
     if (expanded) {
@@ -4343,6 +4360,7 @@ export function createStreetDiscoveryHud({
   function ensureBarNode(locale) {
     const existing = barNode ?? doc?.getElementById?.('street-discovery-bar');
     if (existing) {
+      if (!barNode) existing.addEventListener?.('click', handleBarClick, { signal: controller.signal });
       barNode = existing;
       itemsEl = existing.querySelector?.('[data-street-discovery-items]') ?? itemsEl;
       closeBtn = existing.querySelector?.('[data-street-discovery-close]') ?? closeBtn;
@@ -4392,12 +4410,17 @@ export function createStreetDiscoveryHud({
     return bar;
   }
 
-  function renderModel(model, locale) {
+  function renderModel(model, locale, showBar = true) {
     if (!model) {
       hideBar();
       return null;
     }
     const bar = ensureBarNode(locale);
+    if (!showBar) {
+      hideBar(true);
+      return model;
+    }
+    setUnread(false);
     if (!bar) return model;
     const compact = model.compact;
     const sig = `${locale}\x1f${compact ? '1' : '0'}\x1f${model.offer ? `${model.offer.id}:${model.offer.text}` : ''}\x1e${model.place ? `${model.place.id}:${model.place.text}` : ''}`;
@@ -4632,7 +4655,7 @@ export function createStreetDiscoveryHud({
 
     const throttled = lastPollAt !== null && minIntervalMs > 0 && currentMs - lastPollAt < minIntervalMs;
     if (throttled) {
-      return renderModel(formatStreetLifeModel(lastSelection, { locale, compact: resolveCompact() }), locale);
+      return renderModel(formatStreetLifeModel(lastSelection, { locale, compact: resolveCompact() }), locale, context.showBar === true);
     }
 
     let snapshot = null;
@@ -4658,7 +4681,7 @@ export function createStreetDiscoveryHud({
       return null;
     }
 
-    return renderModel(formatStreetLifeModel(lastSelection, { locale, compact: resolveCompact() }), locale);
+    return renderModel(formatStreetLifeModel(lastSelection, { locale, compact: resolveCompact() }), locale, context.showBar === true);
   }
 
   function dismiss() {
@@ -4690,6 +4713,7 @@ export function createStreetDiscoveryHud({
     dispose() {
       if (disposed) return;
       disposed = true;
+      setUnread(false);
       controller.abort();
       if (barMounted && barNode) barNode.remove?.();
       else if (barNode) barNode.hidden = true;
@@ -4840,12 +4864,15 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
     const nextBuildingId=model
       ?(buildingInfo?.buildingId??buildingInfo?.id??`${model.buildingKind}\x1f${model.title}`)
       :null;
+    const streetBar=model&&$('street-life-bar');
+    const name=streetBar&&!streetBar.hidden&&plateBuildingName(buildingInfo,locale==='en');
+    const suppressedByStreetBar=Boolean(name&&$('street-life-line')?.textContent?.includes(name));
     const nextSig=model
-      ? `${locale}\x1f1\x1f${nextBuildingId}\x1f${model.buildingKind}\x1f${model.usage}\x1f${model.title}\x1f${model.shopsLine}\x1f${model.interiorLine}`
+      ? `${locale}\x1f${suppressedByStreetBar}\x1f${nextBuildingId}\x1f${model.buildingKind}\x1f${model.usage}\x1f${model.title}\x1f${model.shopsLine}\x1f${model.interiorLine}`
       : '';
     if(nextSig===buildingPlateSignature)return model;
     buildingPlateSignature=nextSig;
-    if(!model){
+    if(!model||suppressedByStreetBar){
       clearBuildingPlateFadeTimer();
       buildingPlateBuildingId=null;
       const plate=buildingPlateNode??$('building-plate');
@@ -4854,7 +4881,7 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
         if(plate.style&&plate.style.opacity!=='0')plate.style.opacity='0';
         if(plate.dataset&&plate.dataset.buildingPlateState!=='hidden')plate.dataset.buildingPlateState='hidden';
       }
-      return null;
+      return model;
     }
     const plate=ensureBuildingPlateNode();
     if(!plate)return model;
@@ -4904,6 +4931,12 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
   }
   function update(state){
     lastHudState=state;
+    const minimap=$('minimap-button');
+    const hour=state?.clock?.hour;
+    const nightMode=String(Number.isFinite(hour)?hour<6||hour>=19:state?.time==='night');
+    for(const node of [minimap,globalThis.document?.body]){
+      if(node?.dataset&&node.dataset.nightMode!==nightMode)node.dataset.nightMode=nightMode;
+    }
     if(state&&Object.hasOwn(state,'nearbyBuilding'))updateBuildingPlate(state.nearbyBuilding);
     const drinkLine=$('drink-status');
     if(drinkLine){
@@ -5076,7 +5109,6 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
       photoMode:Boolean(state.photoMode),
       movable:state.canMove!==false,
     });
-    const minimap=$('minimap-button');
     if(inside&&outdoorMinimapDisplay===null){
       outdoorMinimapDisplay=minimap.style.display;
       minimap.style.display='none';

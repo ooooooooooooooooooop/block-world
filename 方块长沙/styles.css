@@ -7547,3 +7547,150 @@ body.photo-mode #street-discovery-bar {
     max-width: 100%;
   }
 }
+
+/* v0.8.7 WP-A: Global UI Architecture & Visual Unification */
+:root {
+  --hud-glass: rgba(15, 22, 31, 0.72);
+  --hud-blur: blur(10px);
+  --hud-edge: 1px solid rgba(255, 255, 255, 0.14);
+  --hud-shadow: 0 4px 14px rgba(5, 12, 20, 0.18);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --hud-glass: #0f161f;
+    --hud-blur: none;
+  }
+}
+
+:is(body, body[data-touch]) #topbar,
+#topbar #minimap-button,
+#hud-balance,
+#hud-sound-button,
+#street-life-bar {
+  background: var(--hud-glass);
+  border: var(--hud-edge);
+  box-shadow: var(--hud-shadow);
+  -webkit-backdrop-filter: var(--hud-blur);
+  backdrop-filter: var(--hud-blur);
+}
+
+/* The plate renderer supplies inline paint. Leave its positioning and visibility intact. */
+#building-plate {
+  background: var(--hud-glass) !important;
+  border: var(--hud-edge) !important;
+  box-shadow: var(--hud-shadow) !important;
+  -webkit-backdrop-filter: var(--hud-blur) !important;
+  backdrop-filter: var(--hud-blur) !important;
+}
+
+#topbar #minimap-button {
+  box-shadow: none;
+}
+
+#topbar #minimap-button[data-night-mode="true"],
+body[data-night-mode="true"] #topbar #minimap-button,
+#topbar:has(#world-time:is([data-time-phase="夜晚"], [data-time-phase="深夜"])) #minimap-button {
+  border-color: #293949;
+  filter: brightness(0.78) saturate(0.78) sepia(0.08);
+}
+
+#topbar #world-time {
+  pointer-events: auto;
+  padding-inline: 0;
+  font-size: clamp(10px, 1.1vw, 12px);
+  letter-spacing: -0.035em;
+  word-spacing: -0.12em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#world-time .hud-clock-sep {
+  word-spacing: -0.18em;
+}
+
+#hud-balance #hud-currency-rate {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+body[data-play-mode="explore"][data-panel=""]:not(.photo-mode) #hud-sound-button {
+  gap: 4px;
+  padding-inline: 9px;
+}
+
+#hud-sound-button[data-sound-state="on"] svg {
+  color: #a3ebc2;
+}
+
+#hud-sound-button > * {
+  pointer-events: none;
+}
+
+body:has(#smartphone-shell[open]) #hud-sound-button {
+  visibility: hidden;
+}
+
+#phone-toggle.has-unread::after {
+  content: "";
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #ffce73;
+  box-shadow: 0 0 0 2px #17212c;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  #phone-toggle.has-unread::after {
+    animation: hud-unread-pulse 2.4s ease-in-out infinite;
+  }
+}
+
+@keyframes hud-unread-pulse {
+  50% { opacity: 0.72; transform: scale(0.85); }
+}
+
+#street-life-bar {
+  border-radius: 14px;
+}
+
+#street-life-line {
+  background: transparent;
+  color: #f6f3eb;
+}
+
+#street-life-actions button[data-street-action] {
+  border: var(--hud-edge);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.05);
+  color: #f6f3eb;
+}
+
+#street-life-actions button[data-street-action][aria-keyshortcuts="E"],
+#street-life-actions button[data-street-action][aria-pressed="true"] {
+  background: #f2ce89;
+  color: #19232d;
+  font-weight: 700;
+}
+
+#street-life-actions button[data-street-action]:is(:hover, :focus-visible) {
+  border-color: #ffe3ae;
+  background: #ffe3ae;
+  color: #19232d;
+}
+
+[data-touch] #street-life-bar {
+  max-width: min(calc(100vw - 138px), 280px);
+}

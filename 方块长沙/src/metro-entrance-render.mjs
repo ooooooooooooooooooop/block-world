@@ -107,8 +107,12 @@ export function evaluateMetroEntranceNightGlow(hour, weather = 'clear') {
   });
 }
 
-export function applyMetroEntranceNightGlow(materials = null, hour = 12, weather = 'clear') {
+export function applyMetroEntranceNightGlow(materials = null, hour = 12, weather = 'clear', signMaterials = null) {
   const glow = evaluateMetroEntranceNightGlow(hour, weather);
+  const signIntensity = round4(0.68 * glow.totemGlow);
+  for (const mat of signMaterials ?? []) {
+    mat.emissiveIntensity = signIntensity;
+  }
   if (!materials || typeof materials !== 'object') return glow;
 
   const r = 0.92 + (1.0 - 0.92) * glow.warmBias;
@@ -221,7 +225,7 @@ function roundedRoof(width, length, radius, depth) {
   return geometry;
 }
 
-function addOneExit(group, entry, sample, m, sign, exit) {
+function addOneExit(group, entry, sample, m, sign, exit, signMaterials) {
   const profile = exit.profile;
   const heading = Math.atan2(exit.dx, exit.dz);
   const widthScale=profile.width/6.4;
@@ -294,8 +298,24 @@ function addOneExit(group, entry, sample, m, sign, exit) {
     const labels=items.map(l=>{const width=l.width*scale,out={...l,width,lateral:cursor+width/2};cursor+=width+.15*scale;return out;});
     for (const label of labels) {
       const point = tilePoint(entry, exit, label.lateral*widthScale, headerAlong - 0.115);
-      sign(group, label.text, point.x, signY, point.z,
-        label.width*widthScale, 0.48, faceYaw, label.bg, '#f5f6f4');
+      const board = sign(
+        group, label.text, point.x, signY, point.z,
+        label.width * widthScale, 0.48, faceYaw,
+        label.bg, '#f5f6f4', true
+      );
+      board?.traverse?.(node => {
+        const source = node.material;
+        if (!source?.map || !source.emissive) return;
+        const mat = source.clone();
+        mat.emissive.setHex(0xffffff);
+        mat.emissiveMap = source.map;
+        mat.emissiveIntensity = 0;
+        delete mat.userData.immutablePooled;
+        mat.userData.worldShared = false;
+        if (source.map?.userData) source.map.userData.worldShared = true;
+        node.material = mat;
+        signMaterials.add(mat);
+      });
     }
   }
 
@@ -417,16 +437,17 @@ function addOneExit(group, entry, sample, m, sign, exit) {
 export function decorateMetroEntrances(group, entry, sample, m, sign, exits, size=entry?.terrain?.size??1024, options=null) {
   if (!group || !entry || typeof sample !== 'function' || !m) return;
   if (!Array.isArray(entry.furniture)) entry.furniture = [];
+  const signMaterials = new Set();
   if (Array.isArray(exits)) {
     for (const exit of exits) {
-      if (isEligible(entry, exit, size)){addOneExit(group, entry, sample, m, sign, exit);entry.surfaceMetroEvidence??=[];entry.surfaceMetroEvidence.push(exit);}
+      if (isEligible(entry, exit, size)){addOneExit(group, entry, sample, m, sign, exit, signMaterials);entry.surfaceMetroEvidence??=[];entry.surfaceMetroEvidence.push(exit);}
     }
   }
   if (options && typeof options === 'object' && Number.isFinite(options.hour)) {
-    applyMetroEntranceNightGlow(m, options.hour, options.weather);
+    applyMetroEntranceNightGlow(m, options.hour, options.weather, signMaterials);
   }
   if (group.userData && typeof group.userData === 'object') {
     group.userData.updateMetroNightGlow = (hour = 12, weather = 'clear') =>
-      applyMetroEntranceNightGlow(m, hour, weather);
+      applyMetroEntranceNightGlow(m, hour, weather, signMaterials);
   }
 }

@@ -136,6 +136,14 @@ if (uPlayerNightWeight > 0.001) {
   float pBackFill = (0.24 + 0.06 * pSkyMix) * uPlayerNightWeight;
   float pEdgeRim = pFresnel * 0.42 * uPlayerNightWeight;
   totalEmissiveRadiance += diffuseColor.rgb * pBackFill + pRimTint * pEdgeRim;
+  vec3 pWorldNorm = inverseTransformDirection(pNorm, viewMatrix);
+  float pTop = max(0.0, pWorldNorm.y);
+  float pDown = max(0.0, -pWorldNorm.y);
+  float pVertical = 1.0 - abs(pWorldNorm.y);
+  float pFacing = clamp(abs(dot(pNorm, pView)), 0.0, 1.0);
+  vec3 pSkyLight = vec3(0.54, 0.71, 0.96) * (0.105 * pTop);
+  vec3 pStreetBounce = vec3(1.0, 0.68, 0.39) * (0.035 * pDown + 0.016 * pVertical * pFacing);
+  totalEmissiveRadiance += (pSkyLight + pStreetBounce) * uPlayerNightWeight;
 }`);
   };
   return mat;

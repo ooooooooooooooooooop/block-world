@@ -238,6 +238,7 @@ function fixture(options = {}) {
     ? options.snapshot
     : { offers: [OFFER], places: [SHOP] };
   const doc = new FakeDocument();
+  doc.body.appendChild(Object.assign(doc.createElement('button'), { id: 'phone-toggle' }));
   const clock = { t: nowStart };
   const opened = [];
   let snap = snapshot;
@@ -261,7 +262,7 @@ function fixture(options = {}) {
     items: () => doc.getElementById('street-discovery-bar')?.querySelectorAll('.street-discovery-item') ?? [],
     closeBtn: () => doc.getElementById('street-discovery-bar')?.querySelector('[data-street-discovery-close]') ?? null,
     detail: () => doc.getElementById('street-discovery-detail'),
-    step(ms) { clock.t += ms; return hud.update({ x: 0, z: 0 }, { movable: true }); },
+    step(ms, ctx = {}) { clock.t += ms; return hud.update({ x: 0, z: 0 }, { movable: true, ...ctx }); },
     cleanup() { hud.dispose(); if (getLocale() !== DEFAULT_LOCALE) setLocale(DEFAULT_LOCALE); },
   };
 }
@@ -270,19 +271,19 @@ test('无数据不占位：无单无店、空快照或非法快照不创建信�
   for (const empty of [null, undefined, {}, { offers: [], places: [] }, { offers: 'bad', places: null }]) {
     const f = fixture({ snapshot: empty });
     t.after(() => f.cleanup());
-    assert.equal(f.step(0), null);
+    assert.equal(f.step(0, { showBar: true }), null);
     assert.equal(f.bar(), null, '空数据不得挂载信息条 DOM');
     assert.equal(f.hud.getState().visible, false);
   }
 
   const f = fixture({ snapshot: { offers: [], places: [], balance: 0 } });
   t.after(() => f.cleanup());
-  assert.equal(f.step(0), null);
+  assert.equal(f.step(0, { showBar: true }), null);
   assert.equal(f.bar(), null);
 
   // 零余额玩家照样看到跑腿报酬与真实商品价格
   f.setSnapshot({ offers: [OFFER], places: [SHOP], balance: 0 });
-  const model = f.step(600);
+  const model = f.step(600, { showBar: true });
   assert.ok(model);
   assert.equal(f.hud.getState().visible, true);
   assert.match(f.bar().text, /顺路跑腿 · 巷口跑腿 · 直线 86 米 · 报酬 4.75 币/);
@@ -294,17 +295,17 @@ test('无数据不占位：无单无店、空快照或非法快照不创建信�
 test('远单保留真实直线距离与未取状态，缺直距不宣称距离，过滤预付/非步行/过期单', t => {
   const f = fixture({ snapshot: { offers: [FAR_OFFER], places: [] } });
   t.after(() => f.cleanup());
-  f.step(0);
+  f.step(0, { showBar: true });
   assert.match(f.bar().text, /顺路跑腿 · 远郊配送站 · 直线 1.3 公里 · 报酬 9.5 币/);
 
   f.setSnapshot({ offers: [{ ...OFFER, id: 'o2', name: '近处顺路单', distanceM: 850, ready: false }], places: [] });
-  f.step(500);
+  f.step(500, { showBar: true });
   assert.match(f.bar().text, /直线 850 米 · 报酬 4.75 币/);
   assert.doesNotMatch(f.bar().text, /附近|可接|秒/);
 
   // 缺直距时不显示距离标签
   f.setSnapshot({ offers: [{ ...OFFER, id: 'o3', distanceM: null }], places: [] });
-  f.step(500);
+  f.step(500, { showBar: true });
   assert.equal(f.items()[0].textContent, '顺路跑腿 · 巷口跑腿 · 报酬 4.75 币');
   assert.doesNotMatch(f.bar().text, /直线/);
 
@@ -314,7 +315,7 @@ test('远单保留真实直线距离与未取状态，缺直距不宣称距离�
     { ...OFFER, expired: true }, { ...OFFER, rewardYuan: NaN }, { ...OFFER, rewardYuan: -1 },
   ]) {
     f.setSnapshot({ offers: [bad], places: [] });
-    f.step(500);
+    f.step(500, { showBar: true });
     assert.equal(f.hud.getState().visible, false, `无效单不得展示: ${JSON.stringify(bad)}`);
   }
 });
@@ -323,31 +324,36 @@ test('无价只显示店名、不猜价，零价是真实价格，文本经 text
   for (const priceYuan of [undefined, null, NaN, -5, Infinity, '3']) {
     const f = fixture({ snapshot: { offers: [], places: [{ ...SHOP, priceYuan }] } });
     t.after(() => f.cleanup());
-    f.step(0);
+    f.step(0, { showBar: true });
     assert.equal(f.items()[0].textContent, '街角豆浆店');
     assert.doesNotMatch(f.bar().text, /undefined|NaN|null|币/);
   }
 
   const zero = fixture({ snapshot: { offers: [], places: [{ ...SHOP, item: '白粥', priceYuan: 0 }] } });
   t.after(() => zero.cleanup());
-  zero.step(0);
+  zero.step(0, { showBar: true });
   assert.equal(zero.items()[0].textContent, '街角豆浆店 · 白粥 0 币');
 
   const xss = fixture({ snapshot: { offers: [{ ...OFFER, name: '<img src=x onerror=alert(1)>' }], places: [] } });
   t.after(() => xss.cleanup());
-  xss.step(0);
+  xss.step(0, { showBar: true });
   assert.equal(xss.bar().querySelectorAll('img').length, 0);
   assert.ok(xss.bar().text.includes('<img src=x onerror=alert(1)>'));
 });
 
-test('余额旁可见「1 长沙币 = 1 元人民币」，中英文与无障碍控件同步切换，无键盘占用', t => {
+test('余额复用收起的汇率说明，中英文与无障碍控件同步切换，无键盘占用', t => {
   const f = fixture();
   t.after(() => f.cleanup());
+  const balance = f.doc.getElementById('hud-balance');
+  const initialRate = Object.assign(f.doc.createElement('span'), { id: 'hud-currency-rate', hidden: true });
+  balance.setAttribute('aria-describedby', initialRate.id);
+  balance.appendChild(initialRate);
   const sentinel = f.doc.activeElement;
-  f.step(0);
-  const rate = f.doc.getElementById('hud-currency-rate');
-  assert.ok(rate, '余额旁应存在汇率说明节点');
-  assert.equal(rate.parentElement, f.doc.getElementById('hud-balance'));
+  f.step(0, { showBar: true });
+  const rate = f.doc.getElementById(balance.getAttribute('aria-describedby'));
+  assert.equal(rate, initialRate);
+  assert.equal(rate.parentElement, balance);
+  assert.equal(rate.hidden, true);
   assert.equal(rate.textContent, '1 长沙币 = 1 元人民币');
 
   assert.equal(f.doc.activeElement, sentinel, '呈现不得抢焦点');
@@ -369,7 +375,7 @@ test('余额旁可见「1 长沙币 = 1 元人民币」，中英文与无障碍�
 
   setLocale('en');
   f.hud.resetLocale();
-  f.step(500);
+  f.step(500, { showBar: true });
   assert.equal(getLocale(), 'en');
   assert.match(f.bar().text, /Errand · 巷口跑腿 · 86 m straight · Reward 4.75 coins/);
   assert.match(f.bar().text, /街角豆浆店 · 热豆浆 3 coins/);
@@ -377,14 +383,14 @@ test('余额旁可见「1 长沙币 = 1 元人民币」，中英文与无障碍�
   assert.equal(f.closeBtn().getAttribute('aria-label'), 'Dismiss street info');
 
   setLocale('zh');
-  f.step(500);
+  f.step(500, { showBar: true });
   assert.match(f.bar().text, /顺路跑腿 · 巷口跑腿 · 直线 86 米 · 报酬 4.75 币/);
 });
 
 test('关闭后本次不再出现，关闭键不触发 openStreetDetail，dispose 清理挂载节点', t => {
   const f = fixture();
   t.after(() => f.cleanup());
-  f.step(0);
+  f.step(0, { showBar: true });
   assert.equal(f.bar().hidden, false);
   f.closeBtn().click();
   assert.equal(f.hud.getState().dismissed, true);
@@ -392,7 +398,7 @@ test('关闭后本次不再出现，关闭键不触发 openStreetDetail，dispos
   assert.deepEqual(f.opened, [], '关闭不得打开详情页');
 
   f.setSnapshot({ offers: [{ ...OFFER, id: 'new-offer', name: '新出现的单' }], places: [SHOP] });
-  for (let i = 0; i < 10; i++) f.step(600);
+  for (let i = 0; i < 10; i++) f.step(600, { showBar: true });
   assert.equal(f.hud.getState().visible, false, '关闭后本次会话不得再次出现');
   assert.equal(f.hud.getState().dismissed, true);
 
@@ -415,17 +421,17 @@ test('180 秒生命周期：锚定首次可移动时刻，超时仅撤信息条�
   assert.equal(f.reads, 0, '未可移动时不拉取街区快照');
 
   f.clock.t = 60000;
-  f.hud.update({ x: 0, z: 0 }, { movable: true });
+  f.hud.update({ x: 0, z: 0 }, { movable: true, showBar: true });
   assert.equal(f.hud.getState().firstMovableAt, 60000);
   assert.equal(f.bar().hidden, false);
 
   f.clock.t = 60000 + STREET_DISCOVERY_TTL_MS - 1;
-  f.hud.update({ x: 0, z: 0 }, { movable: true });
+  f.hud.update({ x: 0, z: 0 }, { movable: true, showBar: true });
   assert.equal(f.hud.getState().visible, true, '179.999 秒仍在 180 秒窗口内');
   assert.equal(f.hud.getState().expired, false);
 
   f.clock.t = 60000 + STREET_DISCOVERY_TTL_MS;
-  f.hud.update({ x: 0, z: 0 }, { movable: true });
+  f.hud.update({ x: 0, z: 0 }, { movable: true, showBar: true });
   assert.equal(f.hud.getState().expired, true, '满 180 秒准时过期');
   assert.equal(f.bar().hidden, true, '超时仅撤下信息条');
   assert.deepEqual(f.opened, []);
@@ -435,7 +441,7 @@ test('180 秒生命周期：锚定首次可移动时刻，超时仅撤信息条�
   assert.equal(f.doc.getElementById('hud-currency-rate')?.textContent, '1 长沙币 = 1 元人民币');
   // 超时后即使点击残留或后续帧也不再弹出、不触发详情
   f.closeBtn()?.click?.();
-  for (let i = 0; i < 20; i++) f.step(1000);
+  for (let i = 0; i < 20; i++) f.step(1000, { showBar: true });
   assert.equal(f.hud.getState().visible, false);
   assert.deepEqual(f.opened, []);
 });
@@ -460,7 +466,7 @@ test('活动单、交互提示、导航、室内、地下、拍照、面板与�
   for (const [label, apply] of cases) {
     const f = fixture();
     t.after(() => f.cleanup());
-    f.step(0);
+    f.step(0, { showBar: true });
     assert.equal(f.bar().hidden, false, `${label} 前置条件应可见`);
 
     apply(f);
@@ -485,7 +491,7 @@ test('活动单、交互提示、导航、室内、地下、拍照、面板与�
     if (f.doc.activeElement !== f.doc.body) f.doc.activeElement = f.doc.body;
     f.context = {};
     f.clock.t += 600;
-    f.hud.update({ canMove: true }, { movable: true });
+    f.hud.update({ canMove: true }, { movable: true, showBar: true });
     assert.equal(f.bar().hidden, false, `${label} 解除后信息条应恢复`);
   }
 });
@@ -495,7 +501,7 @@ test('避让期间不拉取全城快照（无扫描放大），且 180 秒时钟
   t.after(() => f.cleanup());
   f.hud.update({ canMove: true }, { movable: true, panelOpen: true });
   assert.equal(f.reads, 0, '面板打开期间直接跳过快照读取');
-  f.step(500);
+  f.step(500, { showBar: true });
   assert.equal(f.reads, 1);
 
   // 面板打开跨过 180 秒，关闭面板时已过期不弹出
@@ -503,14 +509,14 @@ test('避让期间不拉取全城快照（无扫描放大），且 180 秒时钟
   f.hud.update({ canMove: true }, { movable: true, panelOpen: true });
   assert.equal(f.hud.getState().expired, true);
   f.clock.t += 500;
-  f.hud.update({ canMove: true }, { movable: true });
+  f.hud.update({ canMove: true }, { movable: true, showBar: true });
   assert.equal(f.hud.getState().visible, false);
 });
 
 test('HUD 更新节流：高频调用不每帧扫描快照、不重复重建按钮，500ms 后按 HUD 节拍刷新', t => {
   const f = fixture({ nowStart: 0 });
   t.after(() => f.cleanup());
-  f.step(0);
+  f.step(0, { showBar: true });
   const firstButtons = f.items();
   for (let ms = 16; ms < 480; ms += 16) {
     f.clock.t = ms;
@@ -521,7 +527,7 @@ test('HUD 更新节流：高频调用不每帧扫描快照、不重复重建按�
   assert.deepEqual(f.items(), firstButtons, '签名未变时不替换按钮节点（避免焦点抖动）');
 
   f.clock.t = 501;
-  f.hud.update({ canMove: true }, { movable: true });
+  f.hud.update({ canMove: true }, { movable: true, showBar: true });
   assert.equal(f.reads, 2, '到达 500ms HUD 节拍后才重新读取快照');
 });
 
@@ -530,7 +536,7 @@ test('老档无新增弹出：isNewCharacter=false、预存进度存档、Journe
   for (const flag of [false, () => false]) {
     const f = fixture({ isNewCharacter: flag });
     t.after(() => f.cleanup());
-    f.step(0);
+    f.step(0, { showBar: true });
     assert.equal(f.bar(), null, '老档不得创建信息条 DOM');
     assert.equal(f.doc.getElementById('hud-currency-rate'), null, '老档余额 DOM 保持原样');
   }
@@ -552,29 +558,47 @@ test('老档无新增弹出：isNewCharacter=false、预存进度存档、Journe
   // 3) Journey 已有历史足迹（如继续旅程恢复）
   const j = fixture({ getJourney: () => ({ snapshot: () => ({ distance: 1500, visited: ['poi-1'] }) }) });
   t.after(() => j.cleanup());
-  j.step(0);
+  j.step(0, { showBar: true });
   assert.equal(j.hud.getState().eligible, false);
   assert.equal(j.bar(), null);
 
   // 4) 快照返回老档/回归标记（未显式配置布尔时）
   const s = fixture({ snapshot: { offers: [OFFER], places: [SHOP], isNewCharacter: false } });
   t.after(() => s.cleanup());
-  s.step(0);
+  s.step(0, { showBar: true });
   assert.equal(s.hud.getState().eligible, false);
   assert.equal(s.hud.getState().visible, false);
 
-  // 对照组：新角色无历史无本地进度，正常出现
+  // 新角色资格与进城展示分开验证，手机入口可独立承接未读提示。
   const fresh = fixture({ storage: { getItem: () => null }, getJourney: () => ({ snapshot: () => ({ distance: 0, photos: {}, discoveries: {} }) }) });
   t.after(() => fresh.cleanup());
+  const phone = fresh.doc.getElementById('phone-toggle');
+  const bar = Object.assign(fresh.doc.createElement('aside'), { id: 'street-discovery-bar', hidden: true });
+  const items = fresh.doc.createElement('div');
+  items.dataset.streetDiscoveryItems = '';
+  bar.appendChild(items);
+  fresh.doc.querySelector('.ride-hud').appendChild(bar);
   fresh.step(0);
   assert.equal(fresh.hud.getState().eligible, true);
-  assert.equal(fresh.bar().hidden, false);
+  assert.equal(fresh.bar(), bar);
+  assert.equal(bar.hidden, true);
+  assert.equal(fresh.hud.getState().visible, false);
+  assert.equal(phone.hidden, false);
+  assert.equal(phone.classList.contains('has-unread'), true);
+  assert.deepEqual(fresh.opened, []);
+  fresh.step(500, { showBar: true });
+  assert.equal(bar.hidden, false);
+  assert.equal(phone.classList.contains('has-unread'), false);
+  assert.equal(fresh.items().length, 2);
+  assert.equal(bar.listeners.get('click')?.length, 1);
+  fresh.items()[0].click();
+  assert.deepEqual(fresh.opened, [['offer', OFFER.id]]);
 });
 
 test('窄屏 390×844 只留一行摘要和关闭键，主动展开后完整信息可读且不依赖 title，触控命中达标', t => {
   const f = fixture({ viewport: { width: 390, height: 844, coarsePointer: true } });
   t.after(() => f.cleanup());
-  const model = f.step(0);
+  const model = f.step(0, { showBar: true });
   assert.equal(model.compact, true);
   const bar = f.bar();
   assert.equal(bar.dataset.layout, 'compact');
@@ -632,7 +656,7 @@ test('点击重新查 ID：目标过期或资格失效时刷新信息条而不�
   let current = { offers: [OFFER], places: [SHOP] };
   const f = fixture({ snapshot: () => current });
   t.after(() => f.cleanup());
-  f.step(0);
+  f.step(0, { showBar: true });
 
   // 点击时重新拉取最新快照：报酬更新后仍能按 ID 找到并打开
   current = { offers: [{ ...OFFER, rewardYuan: 6.25 }], places: [SHOP] };
@@ -658,7 +682,7 @@ test('点击重新查 ID：目标过期或资格失效时刷新信息条而不�
   current = { offers: [{ ...OFFER, id: 'offer-near', upfrontYuan: 3, walkable: true }], places: [] };
   f.hud.resetLocale();
   f.clock.t += 600;
-  f.step(0);
+  f.step(0, { showBar: true });
   f.opened.length = 0;
   current = { offers: [{ ...OFFER, upfrontYuan: 3 }], places: [] };
   f.items()[0]?.click?.();
