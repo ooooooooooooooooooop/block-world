@@ -287,7 +287,7 @@ export function createWindowBandAtlas({
   const texture = new THREE.DataTexture(data, safeW, safeH, THREE.RGBAFormat);
   texture.wrapS = THREE.RepeatWrapping;
   texture.wrapT = THREE.ClampToEdgeWrapping;
-  texture.magFilter = THREE.NearestFilter;
+  texture.magFilter = THREE.LinearFilter;
   texture.minFilter = THREE.LinearFilter;
   texture.needsUpdate = true;
   texture.userData.bandCount = safeBands;

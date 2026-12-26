@@ -273,13 +273,13 @@ export function createVenueInstance(THREE, {
       piece('baseboard', direction * (side - 0.1), 0.11, 0, 0.05, 0.22, depth, accent, { surface: 'wood' });
       piece('front-wall', direction * (side + 0.82) / 2, height / 2, front,
         side - 0.82, height, 0.16, dark, { solid: true, surface: 'matte' });
-      piece('door-jamb', direction * 0.78, 1.15, front - 0.02, 0.11, 2.3, 0.17, accent, { surface: 'wood' });
+      piece('door-jamb', direction * 0.78, 1.3, front - 0.02, 0.11, 2.6, 0.17, accent, { surface: 'wood' });
     }
-    piece('exit-door', 0, 1.1, front, 1.64, 2.2, 0.16, light, { solid: true, surface: 'wood' });
-    piece('door-glazing', 0, 1.52, front - 0.09, 1.12, 0.64, 0.025, 0xb6d3d5, { surface: 'glass' });
+    piece('exit-door', 0, 1.25, front, 1.64, 2.5, 0.16, light, { solid: true, surface: 'wood' });
+    piece('door-glazing', 0, 1.72, front - 0.09, 1.12, 0.64, 0.025, 0xb6d3d5, { surface: 'glass' });
     piece('door-handle', 0.52, 1, front - 0.13, 0.19, 0.055, 0.085, dark, { surface: 'metal' });
-    piece('exit-lintel', 0, (height + 2.2) / 2, front, 1.64, height - 2.2, 0.16, accent, { surface: 'wood' });
-    piece('exit-sign-glow', 0, 2.34, front - 0.11, 0.72, 0.13, 0.04, 0xdff7e2, { glow: true });
+    piece('exit-lintel', 0, (height + 2.5) / 2, front, 1.64, height - 2.5, 0.16, accent, { surface: 'wood' });
+    piece('exit-sign-glow', 0, 2.64, front - 0.11, 0.72, 0.13, 0.04, 0xdff7e2, { glow: true });
     piece('entry-threshold', 0, 0.008, front - 0.14, 1.64, 0.016, 0.2, 0x8f887d, { surface: 'stone' });
     piece('entry-mat', 0, 0.012, front - 0.78, 1.55, 0.024, 1, accent, { surface: 'fabric' });
     polish.addContactShadow('entry-mat-shadow', 0, front - 0.78, 1.72, 1.15, { opacity: 0.18 });

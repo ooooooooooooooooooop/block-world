@@ -1313,6 +1313,9 @@ export function resolveWallSlideStep({
   }
   let headOn = false;
   let tangentialSign = 0;
+  let nOutX = 0;
+  let nOutZ = 0;
+  let hasNormal = false;
   if (typeof clearance === 'function') {
     const h = 0.001;
     const gx = clearance(nx + h, nz) - clearance(nx - h, nz);
@@ -1324,8 +1327,9 @@ export function resolveWallSlideStep({
       const invLen = 1 / Math.sqrt(normSq);
       const tUnitX = tx * invLen;
       const tUnitZ = tz * invLen;
-      const nOutX = gx * invLen;
-      const nOutZ = gz * invLen;
+      nOutX = gx * invLen;
+      nOutZ = gz * invLen;
+      hasNormal = true;
       const along = mdx * tUnitX + mdz * tUnitZ;
       const tangentialRatio = Math.abs(along) / mLen;
       if (tangentialRatio <= WALL_SLIDE_HEAD_ON_RATIO) {
@@ -1374,6 +1378,46 @@ export function resolveWallSlideStep({
           reason: 'corner-deflection',
         };
       }
+    }
+  }
+  // Residual tangential velocity projection when primary & corner probes fail:
+  // project velocity onto surface tangent vT = v - (v·nOut)*nOut; if |vT| > 0.05,
+  // try a single 0.25*moveDt damped short-step probe validated by moveIssue.
+  // If still blocked, only attenuate velocity without forcing position.
+  if (hasNormal) {
+    const vx0 = mdx / moveDt;
+    const vz0 = mdz / moveDt;
+    const vDotN = vx0 * nOutX + vz0 * nOutZ;
+    const vtx = vx0 - vDotN * nOutX;
+    const vtz = vz0 - vDotN * nOutZ;
+    const vtMag = Math.hypot(vtx, vtz);
+    if (vtMag > 0.05) {
+      const probeX = x + vtx * 0.25 * moveDt;
+      const probeZ = z + vtz * 0.25 * moveDt;
+      const tDirX = vtx / vtMag;
+      const tDirZ = vtz / vtMag;
+      if (
+        Math.hypot(probeX - x, probeZ - z) > 1e-6
+        && !moveIssue(probeX, probeZ)
+        && !moveIssue(probeX + tDirX * 0.004, probeZ + tDirZ * 0.004)
+      ) {
+        return {
+          slid: true,
+          x: probeX,
+          z: probeZ,
+          vx: (probeX - x) / moveDt,
+          vz: (probeZ - z) / moveDt,
+          reason: 'tangent-residual',
+        };
+      }
+      return {
+        slid: false,
+        x,
+        z,
+        vx: vtx * 0.25,
+        vz: vtz * 0.25,
+        reason: 'blocked',
+      };
     }
   }
   return { slid: false, x, z, vx: 0, vz: 0, reason: 'blocked' };
@@ -1779,7 +1823,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   let residentGeometryBytes=0;
   const fogCullMargin = 32;
   const QUALITY_PRESETS = {
-    low: { maxDpr: 0.85, shadows: false, shadowIntervalMs: Infinity, fogNear: 450, fogFar: 1600, cameraFar: 6000, waterWaves: 1, waterBankLights: false },
+    low: { maxDpr: 1.25, shadows: false, shadowIntervalMs: Infinity, fogNear: 450, fogFar: 1600, cameraFar: 6000, waterWaves: 1, waterBankLights: false },
     medium: { maxDpr: 1.25, shadows: true, shadowIntervalMs: 200, fogNear: 600, fogFar: 2100, cameraFar: 6000, waterWaves: 2, waterBankLights: true },
     high: { maxDpr: 1.5, shadows: true, shadowIntervalMs: mobile?120:260, fogNear: 700, fogFar: 2600, cameraFar: 6000, waterWaves: 3, waterBankLights: true },
     ultra: { maxDpr: 2.0, shadows: true, shadowIntervalMs: 200, fogNear: 820, fogFar: 3200, cameraFar: 6000, waterWaves: 4, waterBankLights: true },
@@ -5001,8 +5045,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         if(y==null)continue;
         streetLifePlacements.push({spot,y});
         // Match the roof tiers and the sign frame in street-life.mjs.
-        const roofSlabTop=2.30+spot.depth*.13;
-        const singleTierTop=Math.max(roofSlabTop+.14,2.50);
+        const roofSlabTop=2.56+spot.depth*.13;
+        const singleTierTop=Math.max(roofSlabTop+.14,2.76);
         const collider={
           id:spot.id,kind:'street-life',x:spot.x,z:spot.z,minY:y-.2,
           maxY:y+({tea:roofSlabTop+.24,tofu:singleTierTop,noodles:singleTierTop,neon:2.95,river:1.2,'scooter-dock':.87,'bike-dock':1.025}[spot.kind]),
@@ -7043,7 +7087,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         const dx=stall.x-door.x,dz=stall.z-door.z;
         const along=dx*Math.cos(door.yaw)-dz*Math.sin(door.yaw);
         const across=dx*Math.sin(door.yaw)+dz*Math.cos(door.yaw);
-        const canopyY=stall.y-y+2.30+stall.depth*.13;
+        const canopyY=stall.y-y+2.56+stall.depth*.13;
         const rise=canopyY-2.53;
         doorAwning.position.set(along/2,2.53+rise/2,across/2);
         doorAwning.rotation.z=Math.atan(rise/(along||1));
@@ -11686,10 +11730,11 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       // not skip a thin rail or column. Keep each probe below 14 cm.
       let nextY;
       refreshActorBodies();
+      const jumpAllowed = player.jumpOffset > 0 || command.jump;
       const moveIssue=(x,z)=>{
         let issue=null;
         const walk=traceWalk({x:player.x,y:player.groundY,z:player.z},{x,z},{probeStep:(from,to)=>{
-          const result=supportedWalkStep(from,to,{jump:command.jump,loadMissing:true});issue=result.issue;return result;
+          const result=supportedWalkStep(from,to,{jump:jumpAllowed,loadMissing:true});issue=result.issue;return result;
         }});
         if(!walk.allowed)return issue??{code:walk.reason,message:'前方通道暂不可通行。'};
         const from={x:player.x,y:player.y,z:player.z},to={x,y:walk.last.y+player.jumpOffset,z};
@@ -11710,6 +11755,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       // Keep tangential motion along a wall, railing, pillar or actor, with the same collision
       // predicate checking each candidate. Steps, ledges, water and missing data never slide,
       // and head-on pushes stop cleanly without sideways drift.
+      let residualSlideVelocity = null;
       if(issue&&!auto&&WALL_SLIDE_ALLOWED_CODES.has(issue.code)){
         const radius=ACTOR_BODY.radius,feet=player.groundY;
         let clearance=null;
@@ -11732,10 +11778,12 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         });
         if(slide.slid){
           nx=slide.x;nz=slide.z;moveVelocity={x:slide.vx,z:slide.vz};issue=null;
+        }else if(slide.reason==='blocked'&&(Math.abs(slide.vx)>1e-6||Math.abs(slide.vz)>1e-6)){
+          residualSlideVelocity={x:slide.vx,z:slide.vz};
         }
       }
       if (issue) {
-        moveVelocity={x:0,z:0};moving=false;blocked=issue;
+        moveVelocity=residualSlideVelocity??{x:0,z:0};moving=false;blocked=issue;
         if(['chunk-unavailable','missing-chunk','outside-bounds','missing-terrain'].includes(issue.code)&&
           (previousBlock?.code!==issue.code||previousBlock.key!==issue.key))emitNotice(issue.message,issue);
       }
@@ -11748,12 +11796,22 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         onWalkStep?.(from,{x:nx,z:nz},{questPassageSpaceId:questPassageSpaceId(),distanceWalked:player.distanceWalked});
       }
     }
+    const prevJumpOffset = player.jumpOffset;
     if (player.jumpVelocity !== 0) {
       const nextOffset = player.jumpOffset + player.jumpVelocity * dt;
       const jumpGravity = player.jumpVelocity > 0 ? 15.5 : 20.0;
       player.jumpVelocity -= jumpGravity * dt;
       if (nextOffset <= 0) { player.jumpOffset = 0; player.jumpVelocity = 0; }
       else player.jumpOffset = nextOffset;
+    }
+    const justLanded = prevJumpOffset > 0 && player.jumpOffset === 0;
+    if (justLanded || (player.jumpOffset > 0 && !moving)) {
+      const support = standingSupport({ x: player.x, y: player.groundY, z: player.z }, { maxVertical: 0.9, maxStep: 0.9 });
+      if (support && Number.isFinite(support.y)) {
+        player.groundY = support.y;
+        player.groundSampledHit = true;
+        player.safe = { x: player.x, y: player.groundY, z: player.z };
+      }
     }
     player.y = player.groundY + player.jumpOffset;
     playerMade.root.position.set(player.x, player.y, player.z);

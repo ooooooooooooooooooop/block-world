@@ -38,7 +38,7 @@ const DISTRICT_SIGN_COLORS = {
 export function resolveSignColors(spot) {
   return DISTRICT_SIGN_COLORS[spot?.district]?.[spot?.kind] ?? signColors[spot?.kind] ?? signColors.tea;
 }
-const CELL_WIDTH = 256, CELL_HEIGHT = 64, ATLAS_COLUMNS = 4;
+const CELL_WIDTH = 512, CELL_HEIGHT = 128, ATLAS_COLUMNS = 4;
 const STOOL_KINDS = new Set(['tea','tofu','noodles']);
 const STOOL_SIZE = .38;
 const STOOL_MAX_COUNT = 2;
@@ -239,15 +239,15 @@ function textContext(ctx,canvas) {
 function paintSign(ctx,canvas,index,label,colors,image) {
   const x=index%ATLAS_COLUMNS*CELL_WIDTH,y=Math.floor(index/ATLAS_COLUMNS)*CELL_HEIGHT;
   ctx.fillStyle=colors[0];ctx.fillRect(x,y,CELL_WIDTH,CELL_HEIGHT);
-  if(image)ctx.drawImage(image,x+4,y+4,CELL_WIDTH-8,CELL_HEIGHT-8);
+  if(image)ctx.drawImage(image,x+8,y+8,CELL_WIDTH-16,CELL_HEIGHT-16);
   if(label){
-    if(image){ctx.fillStyle='#171219cc';ctx.fillRect(x+4,y+23,CELL_WIDTH-8,38);}
+    if(image){ctx.fillStyle='#171219cc';ctx.fillRect(x+8,y+46,CELL_WIDTH-16,76);}
     const textBox=image
-      ? {x:x+6,y:y+23,width:CELL_WIDTH-12,height:38,padding:.14,weight:700,color:colors[1],maxHeight:.68}
-      : {x:x+6,y:y+4,width:CELL_WIDTH-12,height:CELL_HEIGHT-8,padding:.14,weight:700,color:colors[1],maxHeight:.64};
+      ? {x:x+12,y:y+46,width:CELL_WIDTH-24,height:76,padding:.14,weight:700,color:colors[1],maxHeight:.68}
+      : {x:x+12,y:y+8,width:CELL_WIDTH-24,height:CELL_HEIGHT-16,padding:.14,weight:700,color:colors[1],maxHeight:.64};
     drawFittedText(textContext(ctx,canvas),label,textBox);
   }
-  ctx.strokeStyle=colors[1];ctx.lineWidth=2;ctx.strokeRect(x+3,y+3,CELL_WIDTH-6,CELL_HEIGHT-6);
+  ctx.strokeStyle=colors[1];ctx.lineWidth=4;ctx.strokeRect(x+6,y+6,CELL_WIDTH-12,CELL_HEIGHT-12);
 }
 
 function emitSpot(spot,box,wheel,sign,placeAnchor,stools=[],baseY=0) {
@@ -297,7 +297,7 @@ function emitSpot(spot,box,wheel,sign,placeAnchor,stools=[],baseY=0) {
   const frame=tea?'lacquer':'wood';
   const counterWidth=tea?2.56:tofu?2.05:1.55;
   const counterX=tea||tofu?0:-.34;
-  const counterTop=.92, canopyBottom=2.30;
+  const counterTop=.92, canopyBottom=2.56;
   const canopyThickness=d*.13, canopyTop=canopyBottom+canopyThickness;
   for(const x of [-w/2+.14,w/2-.14])for(const z of [-d/2+.12,d/2-.12])
     box(frame,x,canopyBottom/2,z,.1,canopyBottom,.10);
@@ -306,14 +306,14 @@ function emitSpot(spot,box,wheel,sign,placeAnchor,stools=[],baseY=0) {
   box(frame,0,canopyBottom+canopyThickness/2,0,w,canopyThickness,d);
   box(tea?'jade':tofu?'lacquer':'wood',0,canopyTop+.07,-.08,w-.16,.14,d-.22);
   if(tea)box('jade',0,canopyTop+.19,-.14,w-.46,.10,d-.46);
-  else box('brass',0,2.255,-d/2+.055,w-.16,.09,.05);
+  else box('brass',0,2.515,-d/2+.055,w-.16,.09,.05);
   const signWidth=tea?1.86:1.61;
-  box(frame,0,2.345,d/2-.005,signWidth+.04,.31,.035);
-  sign(0,0,2.345,d/2+.013,signWidth,.29,d/2-.023);
+  box(frame,0,2.605,d/2-.005,signWidth+.04,.31,.035);
+  sign(0,0,2.605,d/2+.013,signWidth,.29,d/2-.023);
   if(tea){
     for(const x of [-1.12,1.12]){
-      box('lacquer',x,2.30,d/2-.13,.20,.30,.21);
-      box('brass',x,2.30,d/2-.015,.12,.17,.027,{glow:true});
+      box('lacquer',x,2.56,d/2-.13,.20,.30,.21);
+      box('brass',x,2.56,d/2-.015,.12,.17,.027,{glow:true});
     }
     emitTea({spot,box,wheel});
   }else{

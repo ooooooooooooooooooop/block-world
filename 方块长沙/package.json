@@ -1,6 +1,6 @@
 {
   "name": "block-changsha",
-  "version": "0.8.5",
+  "version": "0.8.6",
   "private": true,
   "type": "module",
   "scripts": {
@@ -25,6 +25,7 @@
     "test:browser": "node scripts/run-browser-tests.mjs",
     "test:real-walk": "python scripts/r11-real-walk.py",
     "guard:architecture": "node scripts/guard/architecture-guard.mjs",
+    "guard:ux": "node scripts/guard/ux-redline-guard.mjs",
     "dispatch:prepare": "node scripts/guard/dispatch-check.mjs prepare",
     "dispatch:finish": "node scripts/guard/dispatch-check.mjs finish",
     "guard:probe-policy": "python -B scripts/guard/probe-policy.py --mode enforce",
@@ -38,7 +39,7 @@
     "release:manifest": "node scripts/ops/release-manifest.mjs",
     "status:snapshot": "node scripts/ops/status-snapshot.mjs",
     "ops:invite": "node scripts/ops/issue-beta-invite.mjs",
-    "verify": "node scripts/guard/architecture-guard.mjs && npm test && npm run build && node scripts/guard/repo-guard.mjs --all && npm run perf:contract",
+    "verify": "node scripts/guard/architecture-guard.mjs && npm test && npm run build && node scripts/guard/repo-guard.mjs --all && npm run perf:contract && node scripts/guard/ux-redline-guard.mjs",
     "perf:contract": "node --test tests/perf-contract.test.mjs",
     "verify:release": "npm run verify && node -e \"if (require('./dist/build-info.json').rawSourceVerified !== true) throw Error('Release requires verified raw OSM')\" && npm run test:browser && python scripts/r11-real-walk.py",
     "data": "python scripts/prepare_project.py",

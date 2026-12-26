@@ -786,7 +786,7 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
  const indoorMaterials={floor:indoorFloor,wall:interiorWall,ceiling:interiorCeiling,back:glow,metal:facadeMetal,glass:paneGlass,light:facadeLight,stone:cream,wood,display:indoorDisplay,mannequin:indoorMannequin};
  const claddingMaterials={podiumStone,podiumGlass,heiwadoWhite,heiwadoGlass,dark,pavement,facadeMetal,facadePale,facadeLight,interiorWall,interiorCeiling};
  const retailMaterials={pavement,cream,dark,trim,clearGlass:paneGlass,gradientGlass,wood,glow,red,orange,aqua,retailMarble:retailMarbleMaterial};
- const buildings=new Map(),objects=new Map(),siteRoots=[],lampPositions=[],releasedEntries=new WeakSet(),indoorResidencies=new Map();let currentEnvironmentTime='day',disposed=false,labelsVisible=true,fallbackReliefUnitBox=null;
+ const buildings=new Map(),objects=new Map(),siteRoots=[],lampPositions=[],releasedEntries=new WeakSet(),indoorResidencies=new Map();let currentEnvironmentTime='day',disposed=false,labelsVisible=true,fallbackReliefUnitBox=null,lastResidencyPlayerPos=null;
  function registerIndoorResidency(entry,manager){
   if(!indoorResidencies.has(entry))indoorResidencies.set(entry,[]);
   indoorResidencies.get(entry).push(manager);
@@ -794,6 +794,7 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
   return manager;
  }
  function updateIndoorResidency(playerPos,nowMs=Date.now()){
+  if(playerPos&&Number.isFinite(playerPos.x)&&Number.isFinite(playerPos.z))lastResidencyPlayerPos={x:playerPos.x,y:Number.isFinite(playerPos.y)?playerPos.y:null,z:playerPos.z};
   for(const managers of indoorResidencies.values())for(const manager of managers)manager.update(playerPos,nowMs);
  }
  function requestInteriorHydrate(reason='explicit'){
@@ -1093,8 +1094,16 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
       optimizeAsyncSubtrees([clad,circGroup,retailGroup],entry,sharedUnitBox);
       return {id,roots:[clad,circGroup,retailGroup]};
      },
-     evict:({reason})=>{
+     evict:({reason,playerPos}={})=>{
       if(reason==='dispose'||disposed||releasedEntries.has(entry)||!objects.get(id)?.has(group))return;
+      const pos=playerPos??lastResidencyPlayerPos;
+      if(pos&&Number.isFinite(pos.x)&&Number.isFinite(pos.z)&&(entry.indoorRetail??[]).some(f=>{
+       if(!f?.openEntry)return false;
+       const dx=pos.x-f.x,dz=pos.z-f.z;
+       const dot=dx*f.nx+dz*f.nz,along=dx*f.nz-dz*f.nx;
+       const inY=!Number.isFinite(pos.y)||(pos.y>=f.floorY-.5&&pos.y<=f.topY+.5);
+       return inY&&dot>=-f.depth-.6&&dot<=.8&&Math.abs(along)<=f.width/2+.6;
+      }))return;
       for(const label of currentClad.userData._facadeLabels??[]){group.remove(label);disposeOwnedSubtree(label);}
       group.remove(currentClad);disposeOwnedSubtree(currentClad);
       clearMountedInterior();

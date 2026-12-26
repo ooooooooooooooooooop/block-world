@@ -180,7 +180,7 @@ export function buildStationNameSign(options = {}) {
   const stationName = typeof opts.stationName === 'string' && opts.stationName ? opts.stationName : '五一广场';
   const stationNameEn = typeof opts.stationNameEn === 'string' ? opts.stationNameEn : 'Wuyi Square';
   const lineRef = typeof opts.lineRef === 'string' ? opts.lineRef : '1';
-  const mountHeight = finiteOr(opts.height, 2.8);
+  const mountHeight = finiteOr(opts.height, 3.30);
 
   const root = new THREE.Group();
   root.name = `metro-station-sign-${stationName}`;

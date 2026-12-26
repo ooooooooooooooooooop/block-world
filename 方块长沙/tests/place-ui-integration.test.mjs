@@ -106,7 +106,7 @@ test('the place navigation button plans the nearby POI and an old request cannot
   assert.equal(f.get('route-phase').textContent,'步行前往');
 });
 
-test('the guide selected by the world supplies both the hint and the E panel',()=>{
+test('the guide selected by the world hides the auto hint while keeping the E panel',()=>{
   const f=fixture(),place={kind:'landmark-guide',id:'landmark',name:'Guide title',
     basis:'Estimated from the assembled entrance',description:'Architecture description'};
   f.world.npc=true;
@@ -114,7 +114,8 @@ test('the guide selected by the world supplies both the hint and the E panel',()
   f.world.getInteractionCandidate=()=>null;
   f.world.interact=()=>({found:false,placeCandidate:{place}});
   f.api.updateInteractionHint();
-  assert.ok(f.get('npc-hint').children.join('').includes(place.name));
+  assert.equal(f.get('npc-hint').hidden,true);
+  assert.equal((f.get('npc-hint').children??[]).join(''),'');
   f.calls.length=0;
   f.key('KeyE');
   assert.equal(f.session.panel,'place-panel');

@@ -53,7 +53,7 @@ export function resolveIndoorRetail(plan,{levels,baseElevation,floors}){
 // each window is a shallow display pocket, with physical glazing at its front;
 // tenant identity is never inferred from a random facade colour or old name.
 export function addIndoorSignBatches(signs,doc=globalThis.document,{pool=null}={}) {
- const tileWidth=512,tileHeight=64,maxAtlasWidth=2048,gap=2;
+ const tileWidth=512,tileHeight=128,maxAtlasWidth=2048,gap=2;
  if(!signs.length)return;
  const renderPool=pool??getDefaultIndoorSignPool();
  const family=fontStack(doc);
@@ -150,6 +150,9 @@ export function renderIndoorRetail(fronts,entry,{materials:m,box:buildBox,sign,v
     group.position.z-f.nx*x+f.nz*z,group.rotation.y,sx,sy,sz);
   };
   const w=f.width,h=f.height,d=f.depth;
+  const openEntry=Boolean(f.openEntry);
+  const doorWidth=openEntry?Math.min(w-.4,Math.max(2.2,Number(f.doorWidth)||2.4)):0;
+  const doorHalf=doorWidth/2;
   ownVisibleSurface(box(group,m.floor,0,-.05,-d/2,w,.05,d),{id:f.id+':floor-finish',priority:2,level:f.level,anchor:f.floorAnchor,source:f.source});
   // Adjacent fronts of one tenant share the Boolean pocket union. Its actual
   // solid boundary supplies rear/side walls; independent rectangular room
@@ -161,8 +164,25 @@ export function renderIndoorRetail(fronts,entry,{materials:m,box:buildBox,sign,v
   box(group,m.light,0,h-.1,-d*.5,w-.16,.035,.1);
   for(const side of[-1,1])box(group,m.metal,side*(w/2-.045),0,.02,.09,h,.10);
   const panelCount=Math.max(1,Math.ceil(w/3.4));
-  for(let i=1;i<panelCount;i++)box(group,m.metal,-w/2+w*i/panelCount,0,.028,.045,h-.67,.07);
-  const glass=new THREE.Mesh(new THREE.PlaneGeometry(w-.12,h-.70),m.glass);glass.position.set(0,(h-.70)/2+.025,.045);group.add(glass);
+  for(let i=1;i<panelCount;i++){
+   const mx=-w/2+w*i/panelCount;
+   if(openEntry&&Math.abs(mx)<doorHalf+.05)continue;
+   box(group,m.metal,mx,0,.028,.045,h-.67,.07);
+  }
+  if(openEntry){
+   for(const side of[-1,1])box(group,m.metal,side*(doorHalf+.03),0,.028,.06,h-.67,.09);
+   const wingGlassW=(w-doorWidth)/2-.06;
+   if(wingGlassW>.05){
+    for(const side of[-1,1]){
+     const wingGlass=new THREE.Mesh(new THREE.PlaneGeometry(wingGlassW,h-.70),m.glass);
+     wingGlass.position.set(side*(doorHalf+wingGlassW/2),(h-.70)/2+.025,.045);
+     wingGlass.name=f.id+':glass-wing:'+(side<0?'left':'right');
+     group.add(wingGlass);
+    }
+   }
+  }else{
+   const glass=new THREE.Mesh(new THREE.PlaneGeometry(w-.12,h-.70),m.glass);glass.position.set(0,(h-.70)/2+.025,.045);group.add(glass);
+  }
   // One wordmark per source unit prevents its name repeating on every edge.
   if(f.sign){
    if(visibility)signs.push({level,front:{...f,localX:group.position.x,localZ:group.position.z}});
@@ -171,6 +191,7 @@ export function renderIndoorRetail(fronts,entry,{materials:m,box:buildBox,sign,v
   const displays=Math.max(1,Math.min(4,Math.floor(w/4)));
   for(let i=0;i<displays;i++){
    const x=(i-(displays-1)/2)*Math.min(3.5,w/(displays+.3)),z=-d*.54;
+   if(openEntry&&Math.abs(x)<doorHalf+.45)continue;
    const pedestal=box(group,m.stone,x,0,z,Math.min(1.65,w/(displays+.5)),.18,.6);pedestal.name=f.id+':display-base:'+i;pedestal.userData.floorAnchorId=f.floorAnchor.id;
    if(f.profile==='accessories'||f.profile==='eyewear'){
     box(group,m.wood,x,.175,z,1.35,.62,.48);
@@ -187,8 +208,23 @@ export function renderIndoorRetail(fronts,entry,{materials:m,box:buildBox,sign,v
     for(const side of[-1,1])box(group,m.mannequin,x+side*.28,1.02,z,.10,.43,.13);
    }
   }
-  entry.furniture.push({x:f.x+f.nx*.045,z:f.z+f.nz*.045,alongX:f.nz,alongZ:-f.nx,halfAlong:w/2,halfAcross:.065,minY:f.floorY,maxY:f.topY,kind:'indoor-retail-glazing',storefrontId:f.id});
-  entry.indoorRetail.push({...f,showcaseOnly:true});
+  if(openEntry){
+   const counterW=Math.min(doorWidth-.2,2.2),counterDepth=.34,counterZ=-1.00;
+   const counter=box(group,m.stone,0,0,counterZ,counterW,.88,counterDepth);
+   counter.name=f.id+':open-entry-counter';
+   counter.userData.floorAnchorId=f.floorAnchor.id;
+   box(group,m.wood,0,.88,counterZ,counterW+.04,.04,counterDepth);
+   const wingLen=(w-doorWidth)/2,wingHalf=wingLen/2;
+   if(wingHalf>.02){
+    for(const side of[-1,1]){
+     const localCenter=side*(doorHalf+wingHalf);
+     entry.furniture.push({x:f.x+f.nz*localCenter+f.nx*.045,z:f.z-f.nx*localCenter+f.nz*.045,alongX:f.nz,alongZ:-f.nx,halfAlong:wingHalf,halfAcross:.065,minY:f.floorY,maxY:f.topY,kind:'indoor-retail-glazing',storefrontId:f.id,wing:side<0?'left':'right'});
+    }
+   }
+  }else{
+   entry.furniture.push({x:f.x+f.nx*.045,z:f.z+f.nz*.045,alongX:f.nz,alongZ:-f.nx,halfAlong:w/2,halfAcross:.065,minY:f.floorY,maxY:f.topY,kind:'indoor-retail-glazing',storefrontId:f.id});
+  }
+  entry.indoorRetail.push({...f,showcaseOnly:!openEntry});
   // Keep source instances as data, but submit their static geometry together.
   // Existing material batching can now merge all shared trim/display meshes;
   // adding another unit does not require a separate set of draw calls.

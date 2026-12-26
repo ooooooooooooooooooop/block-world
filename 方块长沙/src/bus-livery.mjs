@@ -47,20 +47,20 @@ function createRouteBadgeTexture(label, colourHex, doc) {
   if (doc && typeof doc.createElement === 'function') {
     const canvas = doc.createElement('canvas');
     if (canvas && typeof canvas.getContext === 'function') {
-      canvas.width = 256;
-      canvas.height = 96;
+      canvas.width = 512;
+      canvas.height = 192;
       const ctx = canvas.getContext('2d');
       if (ctx) {
         ctx.fillStyle = '#141920';
         ctx.fillRect(0, 0, canvas.width, canvas.height);
         ctx.fillStyle = colourHex;
-        ctx.fillRect(6, 6, canvas.width - 12, 10);
-        ctx.fillRect(6, canvas.height - 16, canvas.width - 12, 10);
+        ctx.fillRect(12, 12, canvas.width - 24, 20);
+        ctx.fillRect(12, canvas.height - 32, canvas.width - 24, 20);
         ctx.fillStyle = '#ffcf5c';
-        ctx.font = 'bold 42px sans-serif';
+        ctx.font = 'bold 84px sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(label, canvas.width / 2, canvas.height / 2 + 2, canvas.width - 24);
+        ctx.fillText(label, canvas.width / 2, canvas.height / 2 + 4, canvas.width - 48);
         const tex = new THREE.CanvasTexture(canvas);
         tex.colorSpace = THREE.SRGBColorSpace;
         tex.userData = { label, colour: colourHex };

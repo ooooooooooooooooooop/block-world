@@ -106,7 +106,7 @@ export function prepareNonGeoProp(scene, definition, { anisotropy = 1, timeMode 
   const configureTexture = texture => {
     if (!texture) return;
     texture.colorSpace = THREE.SRGBColorSpace;
-    texture.magFilter = THREE.NearestFilter;
+    texture.magFilter = THREE.LinearFilter;
     texture.minFilter = THREE.LinearMipmapLinearFilter;
     texture.anisotropy = anisotropy;
     texture.needsUpdate = true;

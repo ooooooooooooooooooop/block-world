@@ -263,17 +263,17 @@ export function createBusStopKit({
 
   // Columns & base plates
   for (const x of [-2.1, 2.1]) {
-    addBox(shelterGroup, `shelter-column-${x < 0 ? 'l' : 'r'}`, 0.14, 2.65, 0.14, x, 1.325, -0.68, steelDarkMat);
+    addBox(shelterGroup, `shelter-column-${x < 0 ? 'l' : 'r'}`, 0.14, 2.95, 0.14, x, 1.475, -0.68, steelDarkMat);
     addBox(shelterGroup, `shelter-foot-${x < 0 ? 'l' : 'r'}`, 0.3, 0.08, 0.3, x, 0.04, -0.68, steelDarkMat);
   }
   // Sloped canopy roof + aluminum fascia + emissive under-strip (0 PointLight)
-  const roof = addBox(shelterGroup, 'shelter-canopy', 4.9, 0.14, 1.85, 0, 2.72, 0.05, steelDarkMat);
+  const roof = addBox(shelterGroup, 'shelter-canopy', 4.9, 0.14, 1.85, 0, 3.02, 0.05, steelDarkMat);
   roof.rotation.x = 0.05;
-  addBox(shelterGroup, 'shelter-fascia', 4.94, 0.16, 0.06, 0, 2.74, 0.96, roofTrimMat);
-  addBox(shelterGroup, 'shelter-soffit-strip', 4.3, 0.03, 0.14, 0, 2.63, 0.18, canopyLightStripMat);
+  addBox(shelterGroup, 'shelter-fascia', 4.94, 0.16, 0.06, 0, 3.04, 0.96, roofTrimMat);
+  addBox(shelterGroup, 'shelter-soffit-strip', 4.3, 0.03, 0.14, 0, 2.93, 0.18, canopyLightStripMat);
   // Tempered glass windbreak & framing
-  addBox(shelterGroup, 'shelter-glass-back', 4.04, 2.05, 0.04, 0, 1.48, -0.68, glassBackMat);
-  addBox(shelterGroup, 'shelter-top-rail', 4.2, 0.08, 0.08, 0, 2.52, -0.68, steelDarkMat);
+  addBox(shelterGroup, 'shelter-glass-back', 4.04, 2.35, 0.04, 0, 1.63, -0.68, glassBackMat);
+  addBox(shelterGroup, 'shelter-top-rail', 4.2, 0.08, 0.08, 0, 2.82, -0.68, steelDarkMat);
   addBox(shelterGroup, 'shelter-bottom-rail', 4.2, 0.08, 0.08, 0, 0.44, -0.68, steelDarkMat);
   // Waiting bench (seat slats + backrest + legs)
   addBox(shelterGroup, 'shelter-bench-seat', 2.2, 0.07, 0.42, -0.45, 0.48, -0.34, benchWoodMat);

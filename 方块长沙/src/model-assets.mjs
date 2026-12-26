@@ -69,7 +69,7 @@ export async function createModelLibrary(catalog, {load, anisotropy = 1} = {}) {
       if (materialMap.has(original)) return materialMap.get(original);
       const map = original.map;
       if (map) {
-        map.colorSpace = THREE.SRGBColorSpace; map.magFilter = THREE.NearestFilter;
+        map.colorSpace = THREE.SRGBColorSpace; map.magFilter = THREE.LinearFilter;
         map.minFilter = THREE.LinearMipmapLinearFilter; map.anisotropy = anisotropy; map.needsUpdate = true; textures.add(map);
       }
       const material = new THREE.MeshLambertMaterial({name: original.name, color: original.color, map, side: original.side,

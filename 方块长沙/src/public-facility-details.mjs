@@ -33,7 +33,7 @@ export const PUBLIC_FACILITY_SPECS=freezeDeep({
   dimensions:{
    length:3.60,
    depth:1.55,
-   height:2.68,
+   height:3.09,
    canopyThickness:0.14,
    postWidth:0.11,
    lightboxWidth:1.15,

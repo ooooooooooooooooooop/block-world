@@ -7933,7 +7933,7 @@ function updateInteractionHint(){
   const npc=world.getInteractionCandidate(),candidate=npc?null:world.getPlaceInteractionCandidate();
   if(restingBenchId&&candidate?.place.id!==restingBenchId)clearRest();
   const suppressMobileFakePlaceHint=Boolean(isMobileDevice&&(candidate?.place?.kind==='metro'||candidate?.place?.kind==='foyer'));
-  const action=npc?t('聊聊长沙'):suppressMobileFakePlaceHint?undefined:{metro:t('查看出入口'),foyer:t('查看出入口'),guidepost:t('查看路牌'),bench:t('小憩'),memorial:t('阅读纪念铭牌'),'landmark-guide':candidate?.place.name}[candidate?.place.kind];
+  const action=npc?t('聊聊长沙'):suppressMobileFakePlaceHint?undefined:{metro:t('查看出入口'),foyer:t('查看出入口'),guidepost:t('查看路牌'),bench:t('小憩'),memorial:t('阅读纪念铭牌')}[candidate?.place.kind];
   const bench=candidate?.place.kind==='bench'?candidate.place:null;
   const note=bench?.proceduralPublicFurniture?` · ${bench.basis}`:bench?.estimated?t(' · 景点设施位置按地图道路边缘估算'):'';
   const message=restingBenchId?t('小憩片刻 · 移动即可起身')+note:action&&action+note;

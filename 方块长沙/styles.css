@@ -6982,8 +6982,14 @@ body[data-touch][data-play-mode="explore"][data-panel=""]:not(.photo-mode) #phon
   right: 12px;
   transform: none;
   bottom: calc(var(--r13-phone-bottom, 16px) + var(--r13-phone-size, 56px) + 64px);
-  max-width: min(74vw, 280px);
-  padding: 6px 10px;
+  max-width: min(calc(100vw - 138px), 280px);
+  padding: 6px 8px;
+}
+[data-touch] #street-life-actions {
+  flex-wrap: wrap;
+}
+[data-touch] #street-life-actions button {
+  padding: 4px 7px;
 }
 
 /* 5. Creator graffiti bottom row clears Next button; Taxi bottom button clears footer & Home bar; Economy panels block bleed-through; Toast hidden state */

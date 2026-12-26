@@ -72,7 +72,7 @@ export function createHeritageKit({surfaces=null,createMaterial=createCityMateri
    const map=new THREE.DataTexture(data,size,size);
    map.name='heritage-'+kind+'-finish';
    map.wrapS=map.wrapT=THREE.RepeatWrapping;
-   map.magFilter=THREE.NearestFilter;map.minFilter=THREE.NearestMipmapLinearFilter;
+   map.magFilter=THREE.LinearFilter;map.minFilter=THREE.NearestMipmapLinearFilter; // 粗糙度/凹凸贴图过滤优化
    map.generateMipmaps=true;map.needsUpdate=true;
    textures.push(map);
    finishes.set(kind,{roughness:kind==='wood'?.85:.98,roughnessMap:map,bumpMap:map,bumpScale:kind==='wood'?.025:.045});

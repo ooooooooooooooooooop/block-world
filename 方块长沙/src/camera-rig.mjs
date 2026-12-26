@@ -371,7 +371,7 @@ export function createThirdPersonRig(camera) {
   const ray = new THREE.Raycaster();
   ray.layers.enable(SCENIC_QUERY_LAYER);
   let distance = null, evidence = null, lastQuery = null, smoothedFovDelta = 0;
-  let smoothedShoulder = 0, smoothedLift = 0;
+  let smoothedShoulder = 0, smoothedLift = 0, overheadCapY = null;
   let lastPassage = null, lastZoneKey = null, hasLastAnchor = false;
 
   function update({ x, y, z, yaw, pitch, photo = false, dt = 0, occluders = [],
@@ -401,11 +401,15 @@ export function createThirdPersonRig(camera) {
         distance = null;
         smoothedShoulder = 0;
         smoothedLift = 0;
+        overheadCapY = null;
         clearCameraRayIndexCache();
       } else if (passageChanged) {
         smoothedShoulder = 0;
         smoothedLift = 0;
+        overheadCapY = null;
         clearCameraRayIndexCache();
+      } else if (anchorTeleported) {
+        overheadCapY = null;
       }
     }
     lastPassage = passage;
@@ -431,6 +435,7 @@ export function createThirdPersonRig(camera) {
       (Array.isArray(o.material) ? o.material : [o.material]).some(m => m && !m.transparent && m.opacity > 0));
     let underOverhead = false;
     let overheadCeilingY = null;
+    let maxCamY = Infinity;
     if (!photo && !passage && meshes.length > 0) {
       const overheadProbe = probePos.set(x, y + anchorHeight + 1.1, z);
       let overheadCandidates = null;
@@ -447,12 +452,28 @@ export function createThirdPersonRig(camera) {
         if (ceilHit && ceilHit.point.y > y + 1.55) {
           underOverhead = true;
           overheadCeilingY = ceilHit.point.y;
-          const maxCamY = overheadCeilingY - 0.18;
-          if (desiredY + groundLift > maxCamY) {
-            desiredY = Math.max(y + 0.85, maxCamY - groundLift);
-          }
+          maxCamY = overheadCeilingY - 0.18;
         }
       }
+    }
+    if (photo || passage) {
+      overheadCapY = null;
+    } else if (underOverhead && maxCamY < (overheadCapY ?? Infinity)) {
+      // Instant clamp down when entering a low ceiling to prevent any penetration.
+      overheadCapY = maxCamY;
+    } else if (overheadCapY !== null && (!underOverhead || maxCamY > overheadCapY)) {
+      const targetCapY = underOverhead ? maxCamY : desiredY + groundLift;
+      if (dt <= 0 || targetCapY <= overheadCapY) {
+        overheadCapY = underOverhead ? maxCamY : null;
+      } else {
+        overheadCapY += (targetCapY - overheadCapY) * (1 - Math.exp(-8 * dt));
+        if (Math.abs(targetCapY - overheadCapY) < 0.005) {
+          overheadCapY = underOverhead ? maxCamY : null;
+        }
+      }
+    }
+    if (overheadCapY !== null && desiredY + groundLift > overheadCapY) {
+      desiredY = Math.max(y + 0.85, overheadCapY - groundLift);
     }
     desired.set(x - fx * horizontalOrbit, desiredY + groundLift, z - fz * horizontalOrbit);
     direction.copy(desired).sub(anchor);
@@ -819,6 +840,6 @@ export function createThirdPersonRig(camera) {
     return evidence;
   }
 
-  return { update, reset() { distance = null; evidence = null; lastQuery = null; smoothedFovDelta = 0; smoothedShoulder = 0; smoothedLift = 0; lastPassage = null; lastZoneKey = null; hasLastAnchor = hasPrevious = false; },
+  return { update, reset() { distance = null; evidence = null; lastQuery = null; smoothedFovDelta = 0; smoothedShoulder = 0; smoothedLift = 0; overheadCapY = null; lastPassage = null; lastZoneKey = null; hasLastAnchor = hasPrevious = false; },
     getEvidence: () => evidence ? { ...evidence } : null };
 }

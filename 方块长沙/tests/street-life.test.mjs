@@ -88,14 +88,14 @@ function drawingCanvas(){
   return {labels,images,getContext:()=>ctx};
 }
 
-test('food stalls share a .92 m counter and 2.30 m canopy, with steam above the cooker',()=>{
+test('food stalls share a .92 m counter and 2.56 m canopy, with steam above the cooker',()=>{
   for(const source of catalog.spots.filter(spot=>['tea','tofu','noodles'].includes(spot.kind))){
     const spot={...source,x:0,z:0,yaw:0};
     const kit=createStreetLife({...catalog,spots:[spot]},{createCanvas:drawingCanvas});
     const root=kit.mountChunk({key:'scale',originX:0,originZ:0,group:new THREE.Group()},[{spot,y:10}]);
     const {position}=root.children.find(o=>o.isMesh).geometry.attributes;
     const levels=Array.from({length:position.count},(_,i)=>position.getY(i)-10);
-    for(const value of [0,.92,2.30])assert.ok(levels.some(y=>Math.abs(y-value)<1e-5),spot.kind);
+    for(const value of [0,.92,2.56])assert.ok(levels.some(y=>Math.abs(y-value)<1e-5),spot.kind);
     const steam=root.getObjectByName(spot.id+':steam');
     if(steam)assert.ok(Math.abs(steam.position.y-11.28)<1e-5);
     kit.dispose();

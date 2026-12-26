@@ -6,9 +6,9 @@ export function emitTea({spot, box}) {
   const paint = {finish:'paint'};
   const metal = {finish:'metal'};
 
-  // Jade lip under the sign frame (bottom 2.19), inset from both lanterns.
-  box('jade', 0, 2.17, front-.045, 1.88, .04, .09, paint);
-  box('white', 0, 2.141, front-.023, 1.78, .018, .036, {finish:'strip'});
+  // Jade lip under the sign frame (bottom 2.45), inset from both lanterns.
+  box('jade', 0, 2.43, front-.045, 1.88, .04, .09, paint);
+  box('white', 0, 2.401, front-.023, 1.78, .018, .036, {finish:'strip'});
 
   const pickup = front-.24;
   box('jade', -.55*side, top+.012, pickup, .72, .024, .32, paint);

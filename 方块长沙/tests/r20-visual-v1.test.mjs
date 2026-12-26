@@ -31,7 +31,7 @@ test('tea boxes stay on the counter or under the fascia, clear of the brand atla
       assert.ok(!glow && tilt === 0 && roll === 0);
       assert.ok([u,h,v,w,t,d].every(Number.isFinite) && Math.min(w,t,d)>0);
       assert.ok(Math.abs(u)+w/2 <= spot.width/2 && Math.abs(v)+d/2 <= spot.depth/2+1e-9);
-      assert.ok(h-t/2 >= .92-1e-9 && h+t/2 <= 2.19+1e-9);
+      assert.ok(h-t/2 >= .92-1e-9 && h+t/2 <= 2.45+1e-9);
       if (h < 2) {
         assert.ok(Math.abs(u)+w/2 <= 1.28 && Math.abs(v)+d/2 <= (spot.depth-.13)/2);
       } else {
@@ -41,7 +41,7 @@ test('tea boxes stay on the counter or under the fascia, clear of the brand atla
     const strips = parts.filter(p => p.finish === 'strip');
     assert.equal(strips.length,1);
     const lip = parts.find(p => p.paint === 'jade' && p.h > 2);
-    near(lip.h+lip.t/2,2.19);
+    near(lip.h+lip.t/2,2.45);
     near(strips[0].h+strips[0].t/2,lip.h-lip.t/2);
     assert.equal(strips[0].paint,'white');
   }
