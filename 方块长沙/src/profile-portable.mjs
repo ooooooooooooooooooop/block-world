@@ -193,9 +193,54 @@ export function importPortableProfile(rawJson, currentProfile, { confirmEdited =
   return { profile: requiresConfirmation ? null : profile, preview, backup, checksumMismatch, requiresConfirmation };
 }
 
+// Check both trees before short-circuiting. A later BigInt, cycle or getter
+// must still have the original sortedData / JSON.stringify behaviour.
+function plainProgress(value, depth = 0) {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return true;
+  if (typeof value === 'number') return Number.isFinite(value);
+  if (typeof value !== 'object' || depth > 64) return false;
+  if (Array.isArray(value)) {
+    if (Object.getPrototypeOf(value) !== Array.prototype ||
+        Object.hasOwn(value, 'map') || Object.hasOwn(value, 'constructor')) return false;
+    for (let i = 0; i < value.length; i++) {
+      if (!plainProgress(Object.getOwnPropertyDescriptor(value, i)?.value, depth + 1)) return false;
+    }
+    return true;
+  }
+  if (!isRecord(value)) return false;
+  for (const key of Object.keys(value)) {
+    if (!plainProgress(Object.getOwnPropertyDescriptor(value, key)?.value, depth + 1)) return false;
+  }
+  return true;
+}
+
+function equalProgressData(a, b) {
+  if (a === b) return true;
+  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a)) {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+      if (!equalProgressData(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  const keys = Object.keys(a);
+  if (keys.length !== Object.keys(b).length) return false;
+  for (const key of keys) {
+    if (!Object.prototype.propertyIsEnumerable.call(b, key) || !equalProgressData(a[key], b[key])) return false;
+  }
+  return true;
+}
+
 function sameProgress(local, cloud) {
   const { updatedAt: localTime, ...localProgress } = local;
   const { updatedAt: cloudTime, ...cloudProgress } = cloud;
+  if (plainProgress(localProgress) && plainProgress(cloudProgress)) {
+    const { cityState: localCity, ...localRest } = localProgress;
+    const { cityState: cloudCity, ...cloudRest } = cloudProgress;
+    return equalProgressData(localCity, cloudCity) && equalProgressData(localRest, cloudRest);
+  }
   return JSON.stringify(sortedData(localProgress)) === JSON.stringify(sortedData(cloudProgress));
 }
 
