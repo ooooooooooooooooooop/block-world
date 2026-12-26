@@ -1,4 +1,5 @@
-import {buildGraphAsync,routeProjections,findRouteAsync} from './routes.mjs';
+export {stableWalkPolicy} from './routes.mjs';
+import {stableWalkPolicy,buildGraphAsync,routeProjections,findRouteAsync} from './routes.mjs';
 import {ACTOR_BODY} from './actor-motion.mjs';
 import {regionClearance} from './space-boundaries.mjs';
 
@@ -74,13 +75,14 @@ export function traceLoadedWalk(from,to,{trace,isLoaded,heightAt,chunkSize,suppo
 }
 
 const walkTraceCacheGraph=new WeakMap();
+const alwaysCurrent=()=>true;
 
 /** Lazy physical validation on the explicit graph, never new shortcut edges.
  * Rejected directed intervals are excluded from this query. Partial start and
  * target intervals retain their own validity and source fractional costs.
  * A cache belongs to exactly one graph/environment snapshot.
  */
-export async function findWalkRoute(graph,start,target,{trace,isCurrent=()=>true,cache=new Map(),budgetMs=24,anchorId=null,...options}={}){
+export async function findWalkRoute(graph,start,target,{trace,isCurrent=alwaysCurrent,cache=new Map(),budgetMs=24,anchorId=null,...options}={}){
  if(typeof trace!=='function')throw new TypeError('A walking route requires a physical trace');
  if(!(budgetMs>0)||!Number.isFinite(budgetMs))throw new RangeError('Invalid route work budget');
  if(cache&&typeof cache.clear==='function'){
@@ -113,6 +115,9 @@ export async function findWalkRoute(graph,start,target,{trace,isCurrent=()=>true
    allStarts:true,
    compareByTotalDistance:true,
    ...options,
+   // Exclusions change only between attempts. The road retry multiplies
+   // nonnegative lengths by six. External predicates/costs retain full search.
+   [stableWalkPolicy]:options[stableWalkPolicy]===true||(isCurrent===alwaysCurrent&&!userEdgeCost&&!options.segmentAccept&&!options.startAccept&&!options.targetAccept&&!options.targetEndTrace),
    checkpoint,
    ...(edgeCost?{edgeCost}:{}),
    segmentAccept:(edge,fromT,toT)=>(!preferBands||!edge.hasSidewalk||fromT===toT)&&!excluded.has(key(edge.id,fromT,toT))&&(!options.segmentAccept||options.segmentAccept(edge,fromT,toT)),
