@@ -4,7 +4,7 @@ import {COMPOUND_DRY_GROUND} from './scenic-compounds.mjs';
 import {canvasFont} from './typography.mjs';
 import {t,getLocale} from './i18n.mjs';
 import {filterPlacesForVisit,hasMapPosition} from './city-experience.mjs';
-import {SURFACE_METRO_EXITS} from './wuyi-metro-exits.mjs';
+import {SURFACE_METRO_EXITS,surfaceMetroExitById} from './wuyi-metro-exits.mjs';
 import {drawMetroMarkers,layoutMetroMarkers} from './metro-map-layer.mjs';
 import {toSimplifiedZh} from './changsha-commercial-districts.mjs';
 import {RENTAL_SHOPS} from './rental-shop.mjs';
@@ -897,7 +897,7 @@ function paintMap(){
  const surface=[];
  for(const marker of surfaceLayout){
   if(protectedRects.some(o=>rectsOverlap(marker.rect,o,2)))continue;
-  const exit=SURFACE_METRO_EXITS.find(entry=>entry.id===marker.exitIds[0])??null;
+  const exit=surfaceMetroExitById(marker.exitIds[0]);
   const cx=marker.rect.x+marker.rect.width/2,cy=marker.rect.y+marker.rect.height/2;
   const hit={...marker,exit,hitRect:unionRects(buildHitRect(cx,cy),marker.rect)};
   surface.push(hit);
