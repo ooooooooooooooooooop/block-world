@@ -3643,6 +3643,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   let routeTargetId=null,autoBestRemainingMeters=Infinity,autoProgressResetMeters=Infinity,autoNoProgressSec=0,autoVehicleYieldSec=0;
   let manualProgress=null,manualRequest=null,manualRetryAt=0,routeVersion=0;
   let routeGoalGeneration=0,activeRouteMeta=null,autoWalkClockSec=0,replanInFlight=false,autoReplanCount=0,autoReplanAttempts=0;
+  let replanZone=null,vehicleQueue=null;
   let autoDetourSide=1,autoDetourSideLockUntil=-Infinity;
   let lastRouteDiagnostics=null,venueEntryDiagnostics=null,passageCameraEvidence=null,passageArmDist=null,passageExitYaw=null;
   let thirdPersonCameraState=null,thirdPersonCameraEvidence=null,renderFrameCount=0;
@@ -10934,8 +10935,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     return null;
   }
 
-  function planStallSideDetour(from,target,actors,{allowSlowVehicles=false}={}){
-    const vehiclePlan=stoppedVehicleDetour(from,target,actors,{maxSpeed:allowSlowVehicles?2.5:0.25});
+  function planStallSideDetour(from,target,actors,{allowSlowVehicles=false,twoLegsOnly=false}={}){
+    const vehiclePlan=!twoLegsOnly&&stoppedVehicleDetour(from,target,actors,{maxSpeed:allowSlowVehicles?2.5:0.25});
     if(vehiclePlan)return vehiclePlan;
     const dx=target.x-from.x,dz=target.z-from.z,dist=Math.hypot(dx,dz);
     if(dist<.05)return null;
@@ -10955,6 +10956,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
           const surf=nearestRoadSurface(findEntry(leg1.last.x,leg1.last.z),leg1.last.x,leg1.last.z,leg1.last.y);
           const sidewalkBonus=surf?.role==='carriageway'?0:2.5;
           if(remDist<.05){
+            if(twoLegsOnly)continue;
             autoDetourSide=sign;autoSide=sign;autoDetourSideLockUntil=autoWalkClockSec+2.5;
             return {type:'stall-detour',points:[leg1.last],arrivalTolerance:.12,side:sign};
           }
@@ -11053,6 +11055,36 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     return null;
   }
 
+  function planVehicleRetreat(from,target,actors){
+    const dx=target.x-from.x,dz=target.z-from.z,len=Math.hypot(dx,dz);
+    if(len<.05)return null;
+    for(const distance of [.8,1.6,2.4]){
+      for(const side of [autoSide,-autoSide,0]){
+        // Diagonally back towards either pavement, or straight back across a kerb.
+        const scale=distance/(len*Math.hypot(1,side));
+        const probe={x:from.x-(dx+side*dz)*scale,z:from.z+(side*dx-dz)*scale};
+        const leg=bodyWalk(from,probe,{checkVehicles:true});
+        if(!leg.allowed||!leg.last||actorPathBlocked(from,leg.last,actors,MOVE_SPEED))continue;
+        const p=leg.last,surface=nearestRoadSurface(findEntry(p.x,p.z),p.x,p.z,p.y);
+        if(!['sidewalk','walkway'].includes(surface?.role)||!Number.isFinite(surface.y)||Math.abs(surface.y-p.y)>.35)continue;
+        return {type:'vehicle-retreat',points:[p],arrivalTolerance:.12};
+      }
+    }
+    return null;
+  }
+
+  function vehicleBlocksLeg(from,to,actors){
+    const dx=to.x-from.x,dz=to.z-from.z,len=Math.hypot(dx,dz),reach=Math.min(len,2.4);
+    if(len<.05||!traffic.queryVehicleObstacles(from.x,from.z,from.y,reach+ACTOR_BODY.radius)
+      .some(v=>v.minY<from.y+ACTOR_BODY.height&&v.maxY>from.y))return false;
+    const probe={x:from.x+dx*reach/len,z:from.z+dz*reach/len};
+    const hit=bodyWalk(from,probe,{checkVehicles:true});
+    // A queue must be the only obstruction on this leg, even when a car
+    // masks a wall farther along the same sweep.
+    return hit.reason==='vehicle-collision'&&!actorPathBlocked(from,probe,actors,MOVE_SPEED)&&
+      bodyWalk(from,probe,{countProbes:false}).allowed;
+  }
+
   function applyReplannedRoute(newRoute,goalGen){
     if(disposed||goalGen!==routeGoalGeneration||!autoWalk)return false;
     if(!newRoute?.reachable||!Array.isArray(newRoute.points)||newRoute.points.length<2)return false;
@@ -11067,6 +11099,9 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     routeIndex=0;autoBypass=null;autoRetry=0;autoYieldWait=0;stallTime=0;autoStallStage=0;autoRecoveryAttempts=0;
     trackedKnot=-1;bestKnotDistance=Infinity;autoBestRemainingMeters=Infinity;autoNoProgressSec=0;autoVehicleYieldSec=0;
     blocked=null;autoReplanCount++;
+    autoReplanAttempts=0;
+    autoProgressResetMeters=getJourney().remainingMeters;
+    if(replanZone)replanZone.remaining=autoProgressResetMeters;
     if(routePoints.length>1){
       const geometry=new THREE.BufferGeometry().setFromPoints(routePoints.map(p=>new THREE.Vector3(p.x,p.y+.4,p.z)));
       routeLine=new THREE.Line(geometry,new THREE.LineBasicMaterial({color:0xdfa866,transparent:true,opacity:.9}));
@@ -11077,8 +11112,16 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     return true;
   }
 
-  function triggerAsyncRouteReplan(){
+  function replanBudgetExhausted(){
+    return autoReplanAttempts>=2||replanZone?.attempts>=3;
+  }
+
+  function triggerAsyncRouteReplan(vehicleBlocked=false){
     if(replanInFlight||!activeRouteMeta?.roads||!activeRouteMeta?.target)return false;
+    if(replanBudgetExhausted())return false;
+    replanZone??={x:player.x,z:player.z,remaining:getJourney().remainingMeters,attempts:0};
+    replanZone.attempts++;
+    autoReplanAttempts++;
     const goalGen=routeGoalGeneration,version=routeVersion;
     const meta=activeRouteMeta;
     pruneExpiredBlockedSegments();
@@ -11109,12 +11152,9 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         stallTime=0;
         autoStallStage=0;
         autoRetry=0;
-      }else if(blocked?.code==='vehicle-collision'&&autoRecoveryAttempts<4){
-        autoRecoveryAttempts++;
-        stallTime=0;
-        autoStallStage=0;
-        autoVehicleYieldSec=0;
-        autoRetry=0;
+      }else if(vehicleBlocked){
+        // The next tick rechecks occupancy, including after a failed async search.
+        return;
       }else{
         stopAutoWalkStalled(newRoute?.reason??'route-no-path');
       }
@@ -11125,7 +11165,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   }
 
   function stopAutoWalkStalled(failCode, stallCategory = null){
-    const stalledSeconds=Number(Math.max(stallTime,autoNoProgressSec).toFixed(2));
+    const stalledSeconds=Number(Math.max(stallTime,autoNoProgressSec,vehicleQueue?.waiting?vehicleQueue.elapsed:0).toFixed(2));
     const category=stallCategory??classifyAutoWalkStall({
       waitingForChunk:['chunk-loading','chunk-unavailable'].includes(failCode),
       waitingForSignal:failCode==='signal-wait'||failCode==='curb-yield-wait',
@@ -11148,6 +11188,45 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         :'自动寻路持续受阻且局部重算未找到通行路径，已停止自动行走，可手动绕行或使用安全脱困。',
     };
     notifyState(true);
+  }
+
+  function replanStalledLeg(from,target,vehicleBlocked){
+    const segFrom=routePoints[Math.max(0,routeIndex-1)]??from;
+    recordBlockedSegment(segFrom,target,from,vehicleBlocked||blocked?.code==='actor-collision'?'vehicle':'static',routeIndex);
+    return triggerAsyncRouteReplan(vehicleBlocked);
+  }
+
+  function waitForVehicle(from,target,actors,dt){
+    // Keep the queue clock across route replacement. A new polyline at the
+    // same position is not evidence that the vehicle has moved.
+    const queue=vehicleQueue??={elapsed:0,sideTried:false,retreatTried:false,nextReplan:3};
+    queue.elapsed+=dt;
+    queue.waiting=true;
+    autoVehicleYieldSec=queue.elapsed;
+    moveVelocity={x:0,z:0};
+    if(queue.elapsed>=18){
+      stopAutoWalkStalled('vehicle-collision');
+      return null;
+    }
+    let escape=null;
+    if(!replanInFlight&&queue.elapsed>=1.5&&!queue.sideTried){
+      queue.sideTried=true;
+      escape=planStallSideDetour(from,target,actors,{twoLegsOnly:true});
+    }
+    if(!escape&&!replanInFlight&&queue.elapsed>=3&&!queue.retreatTried){
+      queue.retreatTried=true;
+      escape=planVehicleRetreat(from,target,actors);
+    }
+    if(escape){
+      autoBypass={...escape,revision:spatialRevision,index:routeIndex};
+      autoSteering.plans++;
+      stallTime=autoNoProgressSec=0;
+    }else if(!replanInFlight&&queue.elapsed>=queue.nextReplan){
+      queue.nextReplan=queue.elapsed<12?12:queue.elapsed+3;
+      if(!replanBudgetExhausted())replanStalledLeg(from,target,true);
+    }
+    autoSteering.waits++;
+    return {forward:0,right:0,run:false,jump:false,dt,stallCategory:'dynamic-congestion'};
   }
 
   function autoDirection(dt, sprintMultiplier = 1) {
@@ -11262,7 +11341,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       blocked={code:'chunk-loading',reason:'chunk-loading',stallCategory:'waiting-chunk',recoverable:true,message:'前方地块正在加载，等待地面就绪后继续前行。'};
       return {forward:0,right:0,run:false,jump:false,dt,stallCategory:'waiting-chunk'};
     }
-    if (routeIndex === 0 && Math.hypot(routePoints[0].x - player.x, routePoints[0].z - player.z) > 4) {
+    if (routeIndex === 0 && Math.hypot(routePoints[0].x - player.x, routePoints[0].z - player.z) > 4 &&
+        !autoBypass&&!vehicleBlocksLeg(from,routePoints[0],actors)) {
       // Off-road start: build a physically verified ground approach segment to the first road knot
       // instead of aborting immediately (no teleporting, no wall clipping, no snap inflation).
       const firstKnot=routePoints[0];
@@ -11295,7 +11375,12 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         }
         routeIndex=1;
         blocked=null;
-      }else if(triggerAsyncRouteReplan()){
+      }else if(replanInFlight||triggerAsyncRouteReplan()){
+        stallTime+=dt;
+        if(stallTime>=5){
+          stopAutoWalkStalled('route-start-off-road');
+          return null;
+        }
         moveVelocity={x:0,z:0};
         return {forward:0,right:0,run:false,jump:false,dt};
       }else{
@@ -11320,7 +11405,12 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       }else if(!waitingForChunk){
         autoNoProgressSec+=dt;
       }
-      if(currentRemaining<autoProgressResetMeters-1.5){
+      if(replanZone&&Number.isFinite(replanZone.remaining)&&replanZone.remaining-currentRemaining>=1.5&&
+         Math.hypot(from.x-replanZone.x,from.z-replanZone.z)>=3){
+        replanZone=null;
+        vehicleQueue=null;
+      }
+      if(currentRemaining<=autoProgressResetMeters-1.5){
         autoProgressResetMeters=currentRemaining;
         autoRecoveryAttempts=0;
         autoReplanAttempts=0;
@@ -11339,6 +11429,16 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       stallCategory:blocked?.stallCategory??null,
       reason:blocked?.code??null,
     });
+    if(!waitingForChunk&&vehicleBlocksLeg(from,autoBypass?.points[0]??target,actors)){
+      return waitForVehicle(from,target,actors,dt);
+    }
+    if(vehicleQueue?.waiting){
+      // Time spent yielding must not trip the ordinary watchdog on the clear frame.
+      vehicleQueue.waiting=false;
+      stallTime=autoNoProgressSec=autoVehicleYieldSec=0;
+    }else if(vehicleQueue&&!autoBypass&&autoNoProgressSec===0&&!waitingForChunk){
+      vehicleQueue=null;
+    }
     // The global watchdog re-routes after 3 s. Give a queue escape a chance
     // first, before replacing its side leg or blacklisting the departure.
     if(autoNoProgressSec>=1.5&&!waitingForChunk&&!replanInFlight&&autoStallStage===0&&
@@ -11361,12 +11461,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       }
     }
     if(autoNoProgressSec>=3.0&&!waitingForChunk&&!replanInFlight){
-      if(autoReplanAttempts<2){
-        const segFrom=routePoints[Math.max(0,routeIndex-1)]??from;
-        const obsKind=(blocked?.code==='vehicle-collision'||blocked?.code==='actor-collision')?'vehicle':'static';
-        recordBlockedSegment(segFrom,target,from,obsKind,routeIndex);
-        if(triggerAsyncRouteReplan()){
-          autoReplanAttempts++;
+      if(!replanBudgetExhausted()){
+        if(replanStalledLeg(from,target,false)){
           autoNoProgressSec=0;
           moveVelocity={x:0,z:0};
           return {forward:0,right:0,run:false,jump:false,dt};
@@ -11470,7 +11566,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         return null;
       }
     }
-    if((!autoBypass||blocked?.code==='vehicle-collision')&&autoRetry<=0){
+    if((!autoBypass||(!vehicleQueue&&blocked?.code==='vehicle-collision'))&&autoRetry<=0){
       const plan=stoppedVehicleDetour(from,target,actors,{maxSpeed:autoVehicleYieldSec>=1.2?2.5:0.25});
       if(blocked?.code==='vehicle-collision'||plan)autoRetry=.3;
       if(plan){
@@ -12866,6 +12962,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     if (routeLine) { worldRoot.remove(routeLine); disposeTree(routeLine); routeLine = null; }
     disposeDeliveryPickupMarker();
     routeGoalGeneration++;
+    replanZone=null;vehicleQueue=null;
     routeVersion++;manualProgress=null;manualRequest=null;manualRetryAt=0;
     replanInFlight=false;
     blockedSegments.clear();
@@ -12925,6 +13022,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     notifyState(true);
   }
   function setAutoWalk(enabled) {
+    replanZone=null;vehicleQueue=null;
     trackedKnot=-1; stallTime=0; autoStallStage=0; autoRecoveryAttempts=0;
     autoBestRemainingMeters=Infinity; autoProgressResetMeters=Infinity; autoNoProgressSec=0; autoVehicleYieldSec=0; autoReplanAttempts=0; autoDetourSideLockUntil=-Infinity;
     autoWalk = Boolean(!riding() && enabled && routePoints.length > 1 && routeIndex < routePoints.length);

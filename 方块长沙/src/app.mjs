@@ -10,6 +10,7 @@ import {mountServerPanel} from './server-panel.mjs';
 import {prepareEntryConnection} from './online-client.mjs';
 import {createCityContext} from './city-context.mjs';
 import {normalizePortableProfile} from './profile-portable.mjs';
+import {portableImportFingerprints,isPortableImportRetry} from './portable-import-guard.mjs';
 import {resolveUniversalVehicleEntitlement,vehicleSpec} from './vehicle-contract.mjs';
 // lazy-loaded via gameplay-runtime-loader.mjs: economy-store.mjs
 import {createDriverSession,getDriverVehicleEligibility} from './driver-session.mjs';
@@ -6133,13 +6134,18 @@ async function applyLocalPortableProfile(profile,backup){
   const economy={...profile.economy,vehicleRide:null,sharedRide:null,
     homeSpawnId:Object.hasOwn(profile.economy.homes,homeSpawnId)?homeSpawnId:null};
   if(!readEconomyState(economy)?.ok)throw Error('Invalid economy');
-  const record={importId:newEconomyOperationId(),profileId:profile.profileId,avatarV2:profile.avatarV2,
+  const record={...portableImportFingerprints(profile,economy),profileId:profile.profileId,avatarV2:profile.avatarV2,
     catalogVersion:profile.catalogVersion,cityState:profile.cityState};
   const writePortable=async store=>{
-    await portableLedger('readwrite',ledger=>{
+    await portableLedger('readwrite',(ledger,existing)=>{
       const current=ledger.get('offline');
       current.onsuccess=()=>{
         try{
+          if(isPortableImportRetry(existing,record,current.result)){
+            record.importId=existing.importId;
+            return;
+          }
+          record.importId=newEconomyOperationId();
           const latest=normalizePortableProfile({...backup,economy:current.result??backup.economy});
           ledger.put(economy,'offline');
           ledger.put({...record,backup:latest},'portable-profile');
