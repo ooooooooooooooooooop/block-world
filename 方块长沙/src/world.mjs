@@ -10935,8 +10935,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     return null;
   }
 
-  function planStallSideDetour(from,target,actors,{allowSlowVehicles=false,twoLegsOnly=false}={}){
-    const vehiclePlan=!twoLegsOnly&&stoppedVehicleDetour(from,target,actors,{maxSpeed:allowSlowVehicles?2.5:0.25});
+  function planStallSideDetour(from,target,actors,{allowSlowVehicles=false}={}){
+    const vehiclePlan=stoppedVehicleDetour(from,target,actors,{maxSpeed:allowSlowVehicles?2.5:0.25});
     if(vehiclePlan)return vehiclePlan;
     const dx=target.x-from.x,dz=target.z-from.z,dist=Math.hypot(dx,dz);
     if(dist<.05)return null;
@@ -10956,7 +10956,6 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
           const surf=nearestRoadSurface(findEntry(leg1.last.x,leg1.last.z),leg1.last.x,leg1.last.z,leg1.last.y);
           const sidewalkBonus=surf?.role==='carriageway'?0:2.5;
           if(remDist<.05){
-            if(twoLegsOnly)continue;
             autoDetourSide=sign;autoSide=sign;autoDetourSideLockUntil=autoWalkClockSec+2.5;
             return {type:'stall-detour',points:[leg1.last],arrivalTolerance:.12,side:sign};
           }
@@ -11199,21 +11198,25 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   function waitForVehicle(from,target,actors,dt){
     // Keep the queue clock across route replacement. A new polyline at the
     // same position is not evidence that the vehicle has moved.
-    const queue=vehicleQueue??={elapsed:0,sideTried:false,retreatTried:false,nextReplan:3};
+    const queue=vehicleQueue??={elapsed:0,stoppedTried:false,sideTried:false,retreatTried:false,nextReplan:1.5};
     queue.elapsed+=dt;
     queue.waiting=true;
     autoVehicleYieldSec=queue.elapsed;
     moveVelocity={x:0,z:0};
-    if(queue.elapsed>=18){
+    if(queue.elapsed>=5){
       stopAutoWalkStalled('vehicle-collision');
       return null;
     }
     let escape=null;
-    if(!replanInFlight&&queue.elapsed>=1.5&&!queue.sideTried){
-      queue.sideTried=true;
-      escape=planStallSideDetour(from,target,actors,{twoLegsOnly:true});
+    if(!queue.stoppedTried){
+      queue.stoppedTried=true;
+      escape=stoppedVehicleDetour(from,target,actors,{maxSpeed:0.25});
     }
-    if(!escape&&!replanInFlight&&queue.elapsed>=3&&!queue.retreatTried){
+    if(!escape&&queue.elapsed>=.5&&!queue.sideTried){
+      queue.sideTried=true;
+      escape=planStallSideDetour(from,target,actors,{allowSlowVehicles:true});
+    }
+    if(!escape&&queue.elapsed>=1&&!queue.retreatTried){
       queue.retreatTried=true;
       escape=planVehicleRetreat(from,target,actors);
     }
@@ -11222,7 +11225,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       autoSteering.plans++;
       stallTime=autoNoProgressSec=0;
     }else if(!replanInFlight&&queue.elapsed>=queue.nextReplan){
-      queue.nextReplan=queue.elapsed<12?12:queue.elapsed+3;
+      queue.nextReplan+=1.25;
       if(!replanBudgetExhausted())replanStalledLeg(from,target,true);
     }
     autoSteering.waits++;
@@ -11566,12 +11569,16 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         return null;
       }
     }
-    if((!autoBypass||(!vehicleQueue&&blocked?.code==='vehicle-collision'))&&autoRetry<=0){
-      const plan=stoppedVehicleDetour(from,target,actors,{maxSpeed:autoVehicleYieldSec>=1.2?2.5:0.25});
-      if(blocked?.code==='vehicle-collision'||plan)autoRetry=.3;
-      if(plan){
-        autoBypass={...plan,revision:spatialRevision,index:routeIndex};
-        autoSteering.plans++;
+    if((!autoBypass||blocked?.code==='vehicle-collision')&&autoRetry<=0){
+      // The last collision can still describe the original leg on the first escape frame.
+      const next=autoBypass?.points[0];
+      if(!next||bodyWalk(from,next,{checkVehicles:true}).reason==='vehicle-collision'){
+        const plan=stoppedVehicleDetour(from,target,actors,{maxSpeed:autoVehicleYieldSec>=1.2?2.5:0.25});
+        if(blocked?.code==='vehicle-collision'||plan)autoRetry=.3;
+        if(plan){
+          autoBypass={...plan,revision:spatialRevision,index:routeIndex};
+          autoSteering.plans++;
+        }
       }
     }
     if(autoBypass?.type==='yield-wait'){
