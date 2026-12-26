@@ -12,6 +12,8 @@ import {createWorldBike} from './world-bike.mjs';
 import {createWorldPhoto} from './world-photo.mjs';
 import {createStreetLife,streetLifePlacement,streetLifeStoolAnchors} from './street-life.mjs';
 import {createAlignedOsmSignGroup} from './shopfront-kit.mjs';
+import {SURFACE_METRO_EXITS} from './wuyi-metro-exits.mjs';
+import {entrancePoint} from './metro-entrance-profile.mjs';
 import {findNearestSharedDock} from './shared-dock-locator.mjs';
 import {createPlacementIndex} from './placement-index.mjs';
 import {compactRenderGeometry} from './exact-index.mjs';
@@ -1586,6 +1588,7 @@ export function scoreWalkRouteEdge(edge, dist, { alongCarriageway = false } = {}
 export function resolveWalkEndpoint({
   from,
   target,
+  originalTarget=null,
   routeTargetId = null,
   targetId = null,
   interactionRadius = 3,
@@ -1612,7 +1615,8 @@ export function resolveWalkEndpoint({
   if (!hasCoords) {
     return { arrived: false, remainingMeters: null, displayMeters: null, reason: 'missing-coordinates', shouldStop: false, clearBlocked: false };
   }
-  if (remainingMeters > interactionRadius) {
+  const serviceGap=originalTarget?Math.hypot(originalTarget.x-from.x,originalTarget.z-from.z):remainingMeters;
+  if (remainingMeters > interactionRadius || !(serviceGap<=interactionRadius)) {
     return { arrived: false, remainingMeters, displayMeters: displayNotArrived, reason: 'out-of-range', shouldStop: false, clearBlocked: false };
   }
   const hasY = Number.isFinite(from?.y) && Number.isFinite(target?.y);
@@ -7508,7 +7512,103 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     }
     return false;
   }
-  async function planWalkingRoute(roads,target,{anchorId=null,targetId=null,connectionId=null,roadNodeId=null,departure=null,nearbyScenic=false,verifyTargetReachable=false,maxTargetSnapDistance=Infinity,interactionRadius=3,avoidBlockedSegments=null,isCurrent=()=>true}={}){
+  // The service marker stays fixed. Only a loaded, body-clear entrance can
+  // become an execution endpoint, including after a manual or vehicle replan.
+  async function planPoiAccess(roads,originalTarget,options,access){
+    const {interactionRadius,isCurrent,targetId}=options;
+    const {streetAnchorId,entrances=[],metro}=access;
+    const entry=findEntry(originalTarget.x,originalTarget.z);
+    const rack=streetAnchorId&&entry?.furniture?.find(f=>f.kind==='street-life'&&f.id===streetAnchorId&&
+      f.x===originalTarget.x&&f.z===originalTarget.z);
+    const reject=reason=>({reachable:false,reason,targetId,originalTarget,points:[],distance:0,withinServiceRange:false});
+    if(!entry)return {...reject('target-chunk-unloaded'),targetChunkUnloaded:true,pendingChunks:[keyAt(originalTarget.x,originalTarget.z)]};
+    if(access.requireDock&&!rack)return reject('target-access-rejected');
+    if(rack&&Number.isFinite(originalTarget.y)&&Math.abs(originalTarget.y-(rack.minY+.2))>.65)return reject('unreachable-target-layer');
+    const refY=Number.isFinite(originalTarget.y)?originalTarget.y:
+      rack?rack.minY+.2:walkingSurface(entry,originalTarget.x,originalTarget.z,player.groundY);
+    if(!Number.isFinite(refY)&&!metro)return reject('unreachable-target-layer');
+    const candidates=[];
+    const gap=p=>Math.hypot(p.x-originalTarget.x,p.z-originalTarget.z);
+    const add=(point,kind,connectionId=null)=>{
+      if(!point||![point.x,point.z].every(Number.isFinite)||gap(point)>interactionRadius)return;
+      const owner=findEntry(point.x,point.z);
+      if(!owner)return;
+      const y=Number.isFinite(point.y)?point.y:refY??walkingSurface(owner,point.x,point.z,player.groundY);
+      if(!Number.isFinite(y)||Number.isFinite(refY)&&Math.abs(y-refY)>.65)return;
+      const support=standingSupport({x:point.x,y,z:point.z},{maxVertical:0.65,endpointClear:true});
+      if(!support||Number.isFinite(refY)&&Math.abs(support.y-refY)>.65)return;
+      const pose={x:point.x,y:support.y,z:point.z};
+      if(collisionReason(pose.x,pose.z,false,pose.y,pose,{loadMissing:false,resolvedY:pose.y}))return;
+      candidates.push({pose,kind,connectionId});
+    };
+    add(originalTarget,'center',options.connectionId);
+    for(const ent of Array.isArray(entrances)?entrances:[])add(ent?.world??ent,'declared-entrance',ent?.connectionId);
+    if(metro){
+      for(const along of [-metro.profile.approach,-metro.profile.approach/2]){
+        add(entrancePoint(metro,along),'declared-entrance');
+      }
+    }
+    if(rack){
+      // Sample the actual oriented collider faces, never an arbitrary ring
+      // across a wall. Check the remaining space up to the service face.
+      const faces=[];
+      for(const sign of [-1,1])for(const [dx,dz,half] of [
+        [rack.alongX,rack.alongZ,rack.halfAlong],[-rack.alongZ,rack.alongX,rack.halfAcross],
+      ]){
+        const offset=half+ACTOR_BODY.radius+ACTOR_BODY.gap/2+.15;
+        const p={x:rack.x+sign*dx*offset,z:rack.z+sign*dz*offset,y:refY};
+        if(gap(p)>interactionRadius)continue;
+        const face={x:rack.x+sign*dx*half,z:rack.z+sign*dz*half,y:refY};
+        const r=ACTOR_BODY.radius;
+        const blocked=[...entries.values()].some(e=>{
+          const nearby=e.furnitureIndex?.query(Math.min(p.x,face.x)-r,Math.min(p.z,face.z)-r,
+            Math.max(p.x,face.x)+r,Math.max(p.z,face.z)+r)??e.furniture??[];
+          return segmentHitsFurniture({furniture:nearby.filter(f=>f!==rack)},p,face,null,ACTOR_BODY);
+        });
+        if(blocked||buildingsAt(face.x,face.z,refY))continue;
+        faces.push(p);
+      }
+      faces.sort((a,b)=>Math.hypot(a.x-player.x,a.z-player.z)-Math.hypot(b.x-player.x,b.z-player.z));
+      for(const p of faces)add(p,'verified-perimeter');
+    }
+    if(!rack&&!metro&&!options.connectionId&&candidates.some(c=>c.kind==='center')){
+      // A short bend may avoid an obstruction on the straight road-to-POI
+      // segment. The service side must itself remain reachable from the bend.
+      const radius=Math.min(interactionRadius,2.5);
+      for(let i=0;i<8;i++){
+        const a=i*Math.PI/4;
+        const p={x:originalTarget.x+Math.sin(a)*radius,z:originalTarget.z-Math.cos(a)*radius};
+        add(p,'verified-perimeter');
+      }
+    }
+    const candidateAttempts=[];
+    let failure;
+    const revision=spatialRevision;
+    for(const {pose,kind,connectionId} of candidates.slice(0,10)){
+      if(kind==='verified-perimeter'&&!rack&&!bodyWalk(pose,{...originalTarget,y:refY},{countProbes:false}).allowed)continue;
+      const route=await planWalkingRoute(roads,pose,{...options,connectionId,requireClearEnd:true});
+      if(!isCurrent()||disposed)throw new Error('navigation-cancelled');
+      if(revision!==spatialRevision)throw new Error('navigation-environment-changed');
+      candidateAttempts.push({kind,...pose,reachable:route.reachable,reason:route.reason});
+      if(!route.reachable){
+        if(['off-road-start','start-no-support','start-chunk-unloaded','unreachable-start-layer'].includes(route.reason))return route;
+        failure??=route;continue;
+      }
+      const approachPoint=route.points.at(-1),distance=gap(approachPoint);
+      if(distance>interactionRadius||Math.hypot(approachPoint.x-pose.x,approachPoint.z-pose.z)>.05||
+         Math.abs(approachPoint.y-pose.y)>.2)continue;
+      const meta=routePlanMeta.get(route);
+      meta.target={...originalTarget};
+      meta.originalTarget=meta.target;
+      meta.approachPoint={...approachPoint};
+      meta.options={...meta.options,connectionId:options.connectionId,poiAccess:access};
+      return {...route,originalTarget,approachPoint,approachKind:kind,candidateAttempts,
+        targetGapMeters:distance,lastReachableDistance:distance,exactTargetReached:distance<=.25,withinServiceRange:true};
+    }
+    return {...(failure??reject('target-access-rejected')),originalTarget,candidateAttempts};
+  }
+
+  async function planWalkingRoute(roads,target,{anchorId=null,targetId=null,streetAnchorId=null,poiAccess=null,requireClearEnd=false,connectionId=null,roadNodeId=null,departure=null,nearbyScenic=false,verifyTargetReachable=false,maxTargetSnapDistance=Infinity,interactionRadius=3,avoidBlockedSegments=null,isCurrent=()=>true}={}){
     const requestTravelVersion=travelVersion;
     // Scene-derived curb coordinates are already the interaction point. A graph
     // node inherited from the original OSM source must not snap it back.
@@ -7549,6 +7649,24 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         if(!findEntry(target.x,target.z))throw new Error('navigation-destination-unavailable');
       }
     }
+    if(verifyTargetReachable&&!requireClearEnd){
+      const spotId=streetAnchorId??String(resolvedTargetId).match(/^(?:street|shared-dock):(.+)$/)?.[1];
+      const spot=spotId&&streetLifeCatalog?.spots?.find(s=>s.id===spotId&&s.x===target.x&&s.z===target.z);
+      if(spot||poiAccess){
+        const access=poiAccess??{streetAnchorId:spot.id,requireDock:Boolean(sharedDockKind(spot))};
+        const key=keyAt(target.x,target.z);
+        if(!findEntry(target.x,target.z)&&chunkSources[key])await loadChunkKey(key,true);
+        if(!isStillCurrent())throw new Error('navigation-cancelled');
+        for(let attempt=0;;attempt++){
+          try{
+            return await planPoiAccess(roads,target,{anchorId,targetId:resolvedTargetId,connectionId,verifyTargetReachable,
+              maxTargetSnapDistance,interactionRadius,avoidBlockedSegments,isCurrent},access);
+          }catch(error){
+            if(error?.message!=='navigation-environment-changed'||attempt>=2||!isStillCurrent())throw error;
+          }
+        }
+      }
+    }
     const maxRevisionRetries=2;
     for(let attempt=0;attempt<=maxRevisionRetries;attempt++){
       let network;
@@ -7570,7 +7688,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       const traceLoaded=(a,b)=>traceLoadedWalk(a,b,{trace:traceBody,chunkSize:size,supportRadius:actorSupportReach,
         isLoaded:p=>Boolean(findEntry(p.x,p.z))||!chunkSources[keyAt(p.x,p.z)],
         heightAt:p=>walkingSurface(findEntry(p.x,p.z),p.x,p.z,p.y)});
-      const departures=new Map(),arrivals=new Map();
+      const departures=new Map(),arrivals=new Map(),endProofs=new Map();
       const qualify=(cache,point,check)=>{
         const key=JSON.stringify([point.x,point.y,point.z]);
         if(!cache.has(key))cache.set(key,check());
@@ -7619,7 +7737,9 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
           maxTargetSnapDistance:effectiveMaxTargetSnap,
           ...(verifyTargetReachable&&!targetChunkUnloaded&&Number.isFinite(interactionRadius)?{interactionRadius}:{}),
           ...((verifyTargetReachable||(!roadNodeId&&!connectionId))&&targetEntry&&Number.isFinite(resolvedTargetY)?{
-            targetEndTrace:(endPoint,targetPos)=>traceBody(endPoint,{x:targetPos.x,y:resolvedTargetY,z:targetPos.z}),
+            requireClearEnd,
+            targetEndTrace:(endPoint,targetPos)=>qualify(endProofs,endPoint,()=>
+              traceBody(endPoint,{x:targetPos.x,y:resolvedTargetY,z:targetPos.z})),
           }:{}),
           ...(roadNodeId==null&&!connectionId?{
             edgeCost:(edge,dist)=>scoreWalkRouteEdge(edge,dist),
@@ -7694,12 +7814,12 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
           rejected.diagnostics=buildDiagnostics(rejected,'nearest-reachable');
           return rejected;
         }
-        if(endGap>0.25&&targetEntry){
+        if((requireClearEnd||endGap>0.25)&&targetEntry){
           const targetPt={x:target.x,y:Number.isFinite(resolvedTargetY)?resolvedTargetY:endPoint.y,z:target.z};
-          const finalLeg=traceBody(endPoint,targetPt);
+          const finalLeg=qualify(endProofs,endPoint,()=>traceBody(endPoint,targetPt));
           const reachedPt=finalLeg.last&&Number.isFinite(finalLeg.last.x)&&Number.isFinite(finalLeg.last.z)?finalLeg.last:endPoint;
           const reachedGap=Math.hypot(target.x-reachedPt.x,target.z-reachedPt.z);
-          const withinReachableRadius=reachedGap<=Math.max(interactionRadius,0.25);
+          const withinReachableRadius=!requireClearEnd&&reachedGap<=Math.max(interactionRadius,0.25);
           result.targetDirectAccess=Boolean(finalLeg.allowed||withinReachableRadius);
           if((finalLeg.allowed||withinReachableRadius)&&finalLeg.last){
             const lastLegDist=Math.hypot(reachedPt.x-endPoint.x,reachedPt.y-endPoint.y,reachedPt.z-endPoint.z);
@@ -7787,6 +7907,17 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   }
   async function planPlaceRoute(roads,poi,{verifyTargetReachable=false,maxTargetSnapDistance=Infinity,interactionRadius=3,isCurrent=()=>true}={}){
     return destinationReadiness.run(poi,async retain=>{
+    // Map-only exits are absent from placeBindings. A zero Y in a search
+    // entry is a placeholder only when the matching source has no elevation.
+    const metro=poi.sourceKind==='metro-exit'&&SURFACE_METRO_EXITS.find(e=>
+      poi.id==='metro-exit:'+e.id&&e.x===poi.world?.x&&e.z===poi.world?.z);
+    if(metro){
+      const target={...poi.world};
+      if(target.y===0&&!Number.isFinite(metro.y))delete target.y;
+      const route=await planWalkingRoute(roads,target,{targetId:poi.id,anchorId:poi.id,poiAccess:{metro},
+        verifyTargetReachable:true,maxTargetSnapDistance,interactionRadius,isCurrent});
+      return {...route,destination:poi};
+    }
     const network=await walkingNetwork(roads,{isCurrent}),destination=scenicDestination(poi,player,placeBindings)??placeBindings.destination(poi,{records:network.connections,from:player});
     if(poi.itineraryStopKey && (destination?.id!==poi.itineraryStopKey || destination.public!==true))
       return {reachable:false,reason:'scenic-anchor-unavailable'};
@@ -7822,66 +7953,14 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       }
       return {...result,destination};
     }
-    const primary=await plan(world,{
+    const serviceTarget=destination.role==='representative'&&Number.isFinite(poi.world?.y)
+      ?{...world,y:poi.world.y}:world;
+    const route=await plan(serviceTarget,{
       connectionId:destination.connectionId,
-      verifyTargetReachable,
-      maxTargetSnapDistance,
-      interactionRadius,
+      poiAccess:{entrances:destination.entrances??poi.entrances},
+      verifyTargetReachable,maxTargetSnapDistance,interactionRadius,
     });
-    if(primary.reachable&&(primary.withinServiceRange||!verifyTargetReachable))return{...primary,destination};
-    // Multi-candidate real entrance search: when the primary target point is blocked
-    // or too far off-road, probe real entrances on the same layer with full body support
-    // within interaction range rather than disguising a distant road projection as arrival.
-    const entranceCandidates=[];
-    const seenCand=new Set();
-    const pushCand=(pt,meta={})=>{
-      if(!pt||!Number.isFinite(Number(pt.x))||!Number.isFinite(Number(pt.z)))return;
-      const k=`${Math.round(Number(pt.x)*2)}_${Math.round(Number(pt.z)*2)}`;
-      if(seenCand.has(k))return;
-      seenCand.add(k);
-      entranceCandidates.push({...meta,x:Number(pt.x),y:Number.isFinite(Number(pt.y))?Number(pt.y):undefined,z:Number(pt.z)});
-    };
-    if(Array.isArray(destination.entrances)){
-      for(const ent of destination.entrances)pushCand(ent?.world??ent,{kind:'declared-entrance',connectionId:ent?.connectionId});
-    }
-    const baseEntry=findEntry(world.x,world.z);
-    if(baseEntry){
-      const refY=Number.isFinite(world.y)?world.y:walkingSurface(baseEntry,world.x,world.z,player.groundY);
-      if(Number.isFinite(refY)){
-        for(const r of [Math.min(interactionRadius,2.5),Math.min(interactionRadius+2.5,5.5)]){
-          for(let i=0;i<8;i++){
-            const a=(i*Math.PI*2)/8;
-            const cx=world.x+Math.sin(a)*r,cz=world.z-Math.cos(a)*r;
-            const support=standingSupport({x:cx,y:refY,z:cz},{maxVertical:0.65,endpointClear:true});
-            if(!support||Math.abs(support.y-refY)>0.65)continue;
-            if(bodyWalk({x:cx,y:support.y,z:cz},{x:world.x,y:refY,z:world.z},{countProbes:false}).allowed||r<=interactionRadius){
-              pushCand({x:cx,y:support.y,z:cz},{kind:'nearby-entrance'});
-            }
-          }
-        }
-      }
-    }
-    let bestAlt=null;
-    const candidateAttempts=[];
-    for(const cand of entranceCandidates.slice(0,10)){
-      const alt=await plan(cand,{
-        connectionId:cand.connectionId,
-        verifyTargetReachable:true,
-        maxTargetSnapDistance:Number.isFinite(maxTargetSnapDistance)?maxTargetSnapDistance:Math.max(12,interactionRadius+4),
-        interactionRadius,
-      });
-      candidateAttempts.push({kind:cand.kind,x:cand.x,z:cand.z,reachable:Boolean(alt.reachable),reason:alt.reason??null,distance:alt.distance??null});
-      if(alt.reachable&&alt.withinServiceRange){
-        if(!bestAlt||(alt.distance??Infinity)<(bestAlt.distance??Infinity))bestAlt=alt;
-      }
-    }
-    if(bestAlt)return{...bestAlt,destination,candidateAttempts};
-    return{
-      ...primary,
-      destination,
-      alternativePoint:primary.alternativePoint??primary.lastReachablePoint??null,
-      candidateAttempts,
-    };
+    return {...route,destination};
     };
     let failure;
     const best=await scenicDestination(poi,player,placeBindings,async anchor=>{
@@ -7893,7 +7972,18 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     },{isCurrent:()=>!disposed&&isCurrent()});
   }
 
+  function canReachApproach(from){
+    const {originalTarget,approachPoint,options}=activeRouteMeta;
+    if(Math.hypot(from.x-approachPoint.x,from.z-approachPoint.z)>options.interactionRadius)return false;
+    const entry=findEntry(originalTarget.x,originalTarget.z);
+    if(!entry)return false;
+    if(options.poiAccess.requireDock&&!entry.furniture.some(f=>f.kind==='street-life'&&
+      f.id===options.poiAccess.streetAnchorId&&f.x===originalTarget.x&&f.z===originalTarget.z))return false;
+    return bodyWalk(from,approachPoint,{countProbes:false}).allowed;
+  }
+
   function interactionEndpoint(fallback){
+    if(activeRouteMeta?.approachPoint)return activeRouteMeta.approachPoint;
     const target=activeRouteMeta?.target;
     if(target&&String(routeTargetId).startsWith('shared-dock:')){
       return {...target,y:target.y??fallback.y};
@@ -7953,11 +8043,13 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       target:finalTarget?{x:finalTarget.x,y:finalTarget.y,z:finalTarget.z,id:routeTargetId}:null,
       routeTargetId,
       targetId:activeRouteMeta?.target?.id??routeTargetId,
+      originalTarget:activeRouteMeta?.originalTarget,
       interactionRadius:activeRouteMeta?.options?.interactionRadius??3,
       verticalLimit:1.2,
       finalChunkLoaded,
       pendingFinalLeg:Boolean(activeRouteMeta?.pendingFinalLeg),
-      pathAllowed:!(blocked&&['vehicle-collision','actor-collision','wall-collision','chunk-unavailable'].includes(blocked.code)),
+      pathAllowed:(!activeRouteMeta?.approachPoint||canReachApproach({x:player.x,y:player.groundY,z:player.z}))&&
+        !(blocked&&['vehicle-collision','actor-collision','wall-collision','chunk-unavailable'].includes(blocked.code)),
       businessEligible:true,
     }):null;
     const arrived=Boolean(endpointVerdict?.arrived);
@@ -11256,11 +11348,12 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
               target:{x:endpoint.x,y:pointHeight(endpoint),z:endpoint.z,id:routeTargetId},
               routeTargetId,
               targetId:activeRouteMeta?.target?.id??routeTargetId,
+              originalTarget:activeRouteMeta?.originalTarget,
               interactionRadius:finalIr,
               verticalLimit:1.2,
               finalChunkLoaded,
               pendingFinalLeg:Boolean(activeRouteMeta?.pendingFinalLeg),
-              pathAllowed:true,
+              pathAllowed:!activeRouteMeta?.approachPoint||canReachApproach(from),
               businessEligible:true,
             });
             if(endVerdict.arrived){routeIndex++;continue;}

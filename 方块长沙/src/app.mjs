@@ -3100,7 +3100,10 @@ function showPanel(id,trigger=document.activeElement){
     overlays?.close?.('smartphone-shell');
     $('smartphone-shell').close();
   }
-  const previous=session.panel??welcomePanel;
+  const activePanel=session.panel??welcomePanel;
+  const fromSettings=id==='account-panel'&&['settings-account','settings-profile'].includes(trigger?.id);
+  if(fromSettings&&(!visible('settings-panel')||activePanel&&activePanel!=='settings-panel'))return;
+  const previous=id==='account-panel'&&visible('settings-panel')&&!activePanel?'settings-panel':activePanel;
   trigger=closeToolsMenu(trigger);
   if(!previous)panelReturnFocus=trigger;
   release({keepStreet:Boolean(economyPanels[id])||id==='friends-panel'||
@@ -3117,11 +3120,12 @@ function showPanel(id,trigger=document.activeElement){
   }else{
     panelRevision++;
   }
-  if(!session.open(id))welcomePanel=id;
+  if(id==='account-panel'&&previous!=='settings-panel')$('settings-panel').hidden=true;
+  welcomePanel=session.open(id)?null:id;
   if(previous!==id&&audioEventBridge?.ingestUi){try{audioEventBridge.ingestUi('panel-open');}catch{}}
-  syncModalOverlay();
   const panelEl=$(id);
-  panelEl.hidden=false;syncPhotoFilter();
+  panelEl.hidden=false;
+  syncModalOverlay();syncPhotoFilter();
   if(id==='settings-panel'){
     panelEl.scrollTop=0;
     for(const scroller of panelEl.querySelectorAll?.('.panel-body, .dialog-body, .settings-body')??[]){
@@ -3148,9 +3152,9 @@ function dismissPanel(){
   if(session.panel==='album-viewer')clearAlbumViewer();
   $(session.panel??welcomePanel).hidden=true;
   welcomePanel=null;session.close();
-  if(!session.open(id))welcomePanel=id;
-  syncModalOverlay();
-  $(id).hidden=false;syncPhotoFilter();
+  welcomePanel=session.open(id)?null:id;
+  $(id).hidden=false;
+  syncModalOverlay();syncPhotoFilter();
   if(id==='album-panel'){
     if(albumItems)restoreAlbumCardUrls();
     else void loadAlbum();
@@ -5909,7 +5913,7 @@ async function planRoute(p,{track=true,closePanel=true,walk=false,streetAnchor=f
   const rawInteractionRadius=Number(p?.interactionRadius??p?.radius??p?.world?.interactionRadius??p?.world?.radius);
   const interactionRadius=Number.isFinite(rawInteractionRadius)&&rawInteractionRadius>0?rawInteractionRadius:3;
   const maxTargetSnapDistance=useStreetAnchor?Math.max(68,interactionRadius+4):Math.max(12,interactionRadius+4);
-  const reachabilityOptions={verifyTargetReachable:true,interactionRadius,maxTargetSnapDistance,targetId:p.id};
+  const reachabilityOptions={verifyTargetReachable:true,interactionRadius,maxTargetSnapDistance,targetId:p.id,streetAnchorId:p.streetAnchorId??p.dockId};
   syncMapRouteBanner('');
   const result=await planCurrentRoute({prepare:ensureGraph,plan:current=>{
     if(current()&&p.id&&visible('map-panel')){
@@ -9774,7 +9778,9 @@ async function boot(){try{
    if(!el)continue;
    const lazyClick=event=>{
      const target=event?.currentTarget??el;
+     const revision=panelRevision;
      void onlinePanelsLoader.run(()=>{
+       if(id.startsWith('settings-')&&(revision!==panelRevision||!visible('settings-panel')))return;
        if(typeof el.onclick==='function'&&el.onclick!==lazyClick)el.onclick({currentTarget:target});
      });
    };

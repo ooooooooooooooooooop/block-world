@@ -7820,3 +7820,94 @@ body:has(#smartphone-shell[open]) #hud-sound-button {
     padding-block: 6px;
   }
 }
+
+/* v0.9.3 WP-C · 移动端工坊、步行导航、地点详情和打车 */
+@media (max-width: 700px) and (orientation: portrait) and (min-height: 640px) {
+  #character-editor[data-step="shape"]:has(#character-panel-body:not([hidden])) {
+    --stage-bottom: calc(52dvh + 36px);
+  }
+}
+
+@media (max-width: 700px) {
+  #route-card:not([hidden]) {
+    height: auto;
+    max-height: clamp(144px, 32dvh, 220px);
+    overflow-y: auto;
+  }
+  #route-card:not([hidden]) #route-distance {
+    min-height: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-overflow: clip;
+    overflow-y: auto;
+  }
+  #route-card .route-card-actions > button {
+    min-height: 40px;
+  }
+  #route-card #auto-walk {
+    width: auto;
+    flex: 1 0 auto;
+  }
+
+  /* 详情展开时，列表先收缩。矮屏允许整个筛选区向上滚出。 */
+  #map-panel .map-sidebar[data-sheet-collapsed="false"] .map-sidebar-body:has(#poi-detail:not([hidden])) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 32%;
+    grid-template-rows: auto auto auto minmax(216px, 1fr);
+    gap: 4px;
+    overflow-y: auto;
+  }
+  #map-panel .map-sidebar-body:has(#poi-detail:not([hidden])) > #district-filter {
+    grid-area: 1 / 2;
+    min-width: 0;
+  }
+  #map-panel .map-sidebar-body:has(#poi-detail:not([hidden])) > :is(#map-category-filters, .list-meta, #map-cluster-picker, .map-sidebar-scroll) {
+    grid-column: 1 / -1;
+  }
+  #map-panel .map-sidebar-scroll:has(#poi-detail:not([hidden])) > #poi-list {
+    flex: 0 1 24%;
+    min-height: 0;
+    padding-bottom: 0;
+  }
+  #map-panel .map-sidebar-scroll > #poi-detail:not([hidden]) {
+    display: grid;
+    grid-template-rows: minmax(0, 1fr) auto;
+    flex: 1 1 76%;
+    padding-top: 4px;
+  }
+  #poi-detail .poi-detail-body {
+    grid-row: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding-bottom: 0;
+  }
+  #poi-detail .poi-detail-actions {
+    grid-row: 2;
+    min-height: 0;
+    max-height: 120px;
+    overflow-y: auto;
+  }
+  #poi-detail .poi-detail-actions .poi-actions {
+    margin: 0;
+    padding-block: 4px;
+  }
+
+  /* Home 与安全区由 phone-screen 的末行实占，滚动窗口在其上方截止。 */
+  #smartphone-shell:not([data-phone-split]) #phone-app-content:has(> section:not([hidden]) > [data-taxi-sheet]) {
+    min-height: 0;
+    overflow-y: auto;
+    margin-bottom: 8px;
+    padding-bottom: 8px;
+    scroll-padding-bottom: 8px;
+  }
+  #smartphone-shell:not([data-phone-split]) #phone-app-content > section:not([hidden]):has(> [data-taxi-sheet]) {
+    min-height: 0;
+    padding-bottom: 0;
+  }
+  #smartphone-shell:not([data-phone-split]) #phone-app-content > section:not([hidden]) > [data-taxi-sheet] > .v7-mobility-taxi {
+    flex-shrink: 0;
+    padding: 10px;
+    gap: 8px;
+    overflow-wrap: anywhere;
+  }
+}

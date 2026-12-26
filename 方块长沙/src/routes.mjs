@@ -172,7 +172,7 @@ const edgePoint=(edge,t)=>t===0?pointOf(edge.from):t===1?pointOf(edge.to):{
 const routeSegment=(edge,fromT,toT)=>({edgeId:edge.id,sourceEdge:edge.sourceEdge,network:edge.network,record:edge.record,...(edge.sourceBinding?{sourceBinding:edge.sourceBinding,physicalValidation:edge.physicalValidation}:{}),fromT,toT,from:edgePoint(edge,fromT),to:edgePoint(edge,toT),distance:Math.abs(toT-fromT)*edge.distance});
 
 /** Dijkstra between projections that lie on explicit graph edges. */
-function* routeSearch(graph, startPosition, targetPosition,{maxStartVertical=.9,maxTargetVertical=.9,maxStartDistance=4,startAccept,targetAccept=()=>true,targetRadius=graph?.snapRadius??150,segmentAccept=()=>true,edgeCost=null,allStarts=false,compareByTotalDistance=false,maxTargetSnapDistance=Infinity,interactionRadius=Infinity,targetEndTrace=null}={}) {
+function* routeSearch(graph, startPosition, targetPosition,{maxStartVertical=.9,maxTargetVertical=.9,maxStartDistance=4,startAccept,targetAccept=()=>true,targetRadius=graph?.snapRadius??150,segmentAccept=()=>true,edgeCost=null,allStarts=false,compareByTotalDistance=false,maxTargetSnapDistance=Infinity,interactionRadius=Infinity,targetEndTrace=null,requireClearEnd=false}={}) {
   const weightOf = typeof edgeCost === 'function' ? edgeCost : (_edge, dist) => dist;
   const hasCustomStartAccept = typeof startAccept === 'function';
   const acceptStart = hasCustomStartAccept ? startAccept : () => true;
@@ -300,7 +300,7 @@ function* routeSearch(graph, startPosition, targetPosition,{maxStartVertical=.9,
         }
         return;
       }
-      if (endTraceCache && endGap > 0.25) {
+      if (endTraceCache && (requireClearEnd || endGap > 0.25)) {
         const endPoint = pointOf(target.point);
         const finalLeg = checkEndTrace(endPoint);
         const reachedPoint = finalLeg?.last && Number.isFinite(finalLeg.last.x) && Number.isFinite(finalLeg.last.z)
@@ -309,7 +309,7 @@ function* routeSearch(graph, startPosition, targetPosition,{maxStartVertical=.9,
         const reachedGap = horizontalDistance(reachedPoint, targetPosition);
         const withinInteraction = Number.isFinite(effectiveInteractionLimit) && reachedGap <= effectiveInteractionLimit;
         const acceptedFinalLeg = Boolean(finalLeg?.allowed && (!Number.isFinite(effectiveInteractionLimit) || withinInteraction))
-          || (withinInteraction && Boolean(finalLeg?.last) && Number.isFinite(finalLeg.last.x) && Number.isFinite(finalLeg.last.z));
+          || (!requireClearEnd && withinInteraction && Boolean(finalLeg?.last) && Number.isFinite(finalLeg.last.x) && Number.isFinite(finalLeg.last.z));
         if (!acceptedFinalLeg) {
           rejectedEndTraceCount++;
           if (isBetterCandidate(target, route, bestFallbackTarget, bestFallbackRoute)) {

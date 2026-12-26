@@ -1292,11 +1292,13 @@ export const MAP_MIN_SCALE = 0.0002;
 export const MAP_MAX_SCALE = 3;
 export const MAP_PLACE_CLUSTER_SCALE = .04;
 
-export function formatMapScaleText(scale, barPx = 80, { underground = false } = {}) {
+// 地图显式传入 underground。省略地图上下文的旧调用保留一位小数公里。
+export function formatMapScaleText(scale, barPx = 80, options = {}) {
   const safeScale = Number.isFinite(scale) && scale > 0 ? scale : MAP_MIN_SCALE;
-  const meters = barPx / safeScale;
+  const distance = barPx / safeScale;
+  const meters = Number.isFinite(distance) ? distance : 80 / MAP_MIN_SCALE;
   const roundedMeters = Math.max(1, Math.round(meters));
-  if (underground) return `${roundedMeters} m`;
+  if (options.underground || (Object.hasOwn(options, 'underground') && meters < 1000)) return `${roundedMeters} m`;
   return `${(meters / 1000).toFixed(1)} km`;
 }
 

@@ -757,6 +757,19 @@ function paintDistrictLabels(c,places,xy,w,h,labelGrid,occupiedRects,locale){
  c.restore();
 }
 
+function placePlayerLabel(px,py,textWidth,preferLeft,w,h,obstacles){
+ if(px<0||px>w||py<0||py>h)return null;
+ // Include the white outline around the 10px text in every candidate.
+ const right={x:px+12,y:py+4},left={x:px-12-textWidth,y:py+4};
+ const candidates=preferLeft?[left,right]:[right,left];
+ candidates.push({x:px-textWidth/2,y:py+24},{x:px-textWidth/2,y:py-16});
+ for(const point of candidates){
+  const rect={x:point.x-2,y:point.y-12,width:textWidth+4,height:16};
+  if(rectInBounds(rect,w,h)&&!obstacles.some(o=>rectsOverlap(rect,o,2)))return {...point,rect,right:point===right};
+ }
+ return null;
+}
+
 function paintMap(){
  if(!visible('map-panel')||document.hidden||ui.appSuspended)return;
  const canvas=$('city-map'),rect=canvas.getBoundingClientRect(),dpr=Math.min(typeof devicePixelRatio==='number'?devicePixelRatio:1,2),w=rect.width,h=rect.height;
@@ -815,23 +828,20 @@ function paintMap(){
  c.restore();
  const nearby=!scenic&&hasMapPosition(ui.selectedPoi)&&Math.hypot(ui.selectedPoi.world.x-state.x,ui.selectedPoi.world.z-state.z)<=50;
  const labelLeft=nearby&&ui.selectedPoi.world.x>=state.x&&px>playerLabelW+16;
- const playerRect={x:labelLeft?px-14-playerLabelW:px-14,y:py-14,width:Math.max(76,28+playerLabelW),height:28};
- const scaleRect={x:w-95,y:h-34,width:84,height:24};
- const protectedRects=[playerRect,scaleRect];
+ const playerRect={x:px-14,y:py-14,width:28,height:28};
+ const protectedRects=[];
 
  let legendBottom=0;
- for(const id of ['map-metro-legend','map-zoom-controls','map-navigation-legend']){
-  const el=$(id);
-  if(!el)continue;
-  const box=el.getBoundingClientRect();
-  if(!box.width||!box.height)continue;
-  const local={x:box.left-rect.left,y:box.top-rect.top,width:box.width,height:box.height};
+ for(const id of ['map-metro-legend','map-zoom-controls','map-navigation-legend','map-route-banner','map-scale']){
+  const box=$(id)?.getBoundingClientRect?.();
+  const local=box?.width>0&&box.height>0
+   ?{x:box.left-rect.left,y:box.top-rect.top,width:box.width,height:box.height}
+   :id==='map-scale'?{x:w-95,y:h-34,width:84,height:24}:null;
+  if(!local)continue;
   protectedRects.push(local);
   labelGrid.occupy(local,4);
   if(id==='map-navigation-legend'&&box.height>0)legendBottom=Math.max(legendBottom,local.y+local.height);
  }
- labelGrid.occupy(playerRect,4);
- labelGrid.occupy(scaleRect,4);
 
  const rawFiltered=ui.filteredPois();
  const tempTargets=typeof ui.getTemporaryMapTargets==='function'
@@ -860,6 +870,13 @@ function paintMap(){
   protectedRects.push(undergroundBadgeRect);
   labelGrid.occupy(undergroundBadgeRect,4);
  }
+ const playerText=placePlayerLabel(px,py,playerLabelW,labelLeft,w,h,protectedRects);
+ protectedRects.push(playerRect);
+ labelGrid.occupy(playerRect,4);
+ if(playerText){
+  protectedRects.push(playerText.rect);
+  labelGrid.occupy(playerText.rect,4);
+ }
  if(undergroundActive)drawUndergroundMapLayer(c,underground,{project:xy,width:w,height:h,font:canvasFont(10,700),exits:false});
 
  ui.mapMarkers=undergroundBadgeRect?[{rect:undergroundBadgeRect,hitRect:buildHitRect(undergroundBadgeRect.x+undergroundBadgeRect.width/2,undergroundBadgeRect.y+undergroundBadgeRect.height/2),underground:true}]:[];
@@ -880,10 +897,13 @@ function paintMap(){
  }
  const selected=hasMapPosition(ui.selectedPoi)?[{id:'selected',label:formatMapDisplayName(ui.selectedPoi.name,locale),point:ui.selectedPoi.world,place:ui.selectedPoi}]:[];
  const special=[...selected,...stops];
- const layout=layoutUndergroundExitLabels(special,{project:xy,width:w,height:h,protectedRects});
+ // Reserve the pill padding during search, then reject forced overlaps in dense views.
+ const pillObstacles=protectedRects.map(r=>({x:r.x-2,y:r.y-1,width:r.width+4,height:r.height+2}));
+ const layout=layoutUndergroundExitLabels(special,{project:xy,width:w,height:h,protectedRects:pillObstacles,gap:5});
  for(const marker of layout){
   const item=special.find(entry=>entry.id===marker.id);
   const pillRect={x:marker.rect.x-2,y:marker.rect.y-1,width:marker.rect.width+4,height:marker.rect.height+2};
+  if(protectedRects.some(o=>rectsOverlap(pillRect,o)))continue;
   const cx=pillRect.x+pillRect.width/2,cy=pillRect.y+pillRect.height/2;
   const hit={...marker,...item,rect:pillRect,labelRect:pillRect,hitRect:unionRects(buildHitRect(cx,cy),pillRect)};
   ui.mapMarkers.push(hit);protectedRects.push(pillRect);
@@ -1019,12 +1039,17 @@ function paintMap(){
  c.restore();
  c.beginPath();c.arc(px,py,7.5,0,Math.PI*2);c.fillStyle='#1d6fe8';c.fill();c.strokeStyle='#ffffff';c.lineWidth=2.5;c.stroke();
  c.save();c.translate(px,py);c.rotate(state.yaw);c.beginPath();c.moveTo(0,-4.8);c.lineTo(3.2,3.2);c.lineTo(0,1.2);c.lineTo(-3.2,3.2);c.closePath();c.fillStyle='#ffffff';c.fill();c.restore();
- c.save();
- c.font=canvasFont(10,700);
- c.lineWidth=2.5;c.strokeStyle='rgba(255,255,255,0.92)';
- c.strokeText?.(playerLabel,labelLeft?px-12-playerLabelW:px+12,py+4);
- c.fillStyle='#154ea3';c.fillText(playerLabel,labelLeft?px-12-playerLabelW:px+12,py+4);
- c.restore();
+ if(playerText){
+  c.save();
+  c.font=canvasFont(10,700);
+  c.textAlign='left';c.textBaseline='alphabetic';
+  c.lineWidth=2.5;c.strokeStyle='rgba(255,255,255,0.92)';
+  c.strokeText?.(playerLabel,playerText.x,playerText.y);
+  c.fillStyle='#154ea3';
+  if(playerText.right)c.fillText(playerLabel,px+12,py+4);
+  else c.fillText(playerLabel,playerText.x,playerText.y);
+  c.restore();
+ }
 
  if(undergroundActive)drawUndergroundMapBadge(c,underground,{x:12,y:undergroundBadgeY,width:w,font:canvasFont(11,700)});
  $('map-scale').textContent=formatMapScaleText(mapView.scale,80,{underground:undergroundActive});
