@@ -9,8 +9,20 @@ export function isConsumableStreetAction(action) {
   return CONSUMABLE_ACTIONS.has(action);
 }
 
+function teaAnchor(button) {
+  const menu = button.action === 'tea-menu';
+  if (!menu && !(button.action === 'food-counter' && button.value === 'milk-tea')) return null;
+  // milk-tea is a product category. Only a menu value can identify a stall.
+  const ids = [button.spotId, button.targetId, menu && button.value]
+    .filter(id => typeof id === 'string' && id.trim())
+    .map(id => id.replace(/^street:/, ''));
+  // A stale target must never hide a different shop's counter.
+  return ids.length && ids.every(id => id === ids[0]) ? ids[0] : null;
+}
+
 /**
  * Deduplicate action descriptors by `action` + `value`, preserving first occurrence order.
+ * Anchored tea actions share a per-stall key, with the dedicated menu winning either order.
  * If an earlier entry lacked `key` and a later duplicate carries `key: true`, keep the first
  * descriptor's position while preserving `key: true`.
  */
@@ -19,12 +31,15 @@ export function dedupeStreetButtons(buttons = []) {
   const indexByKey = new Map();
   for (const button of buttons) {
     if (!button || !button.action) continue;
-    const dedupeKey = `${button.action}\u0000${button.value ?? ''}`;
+    const anchor = teaAnchor(button);
+    const dedupeKey = anchor ? `tea-stall\u0000${anchor}` : `${button.action}\u0000${button.value ?? ''}`;
     if (indexByKey.has(dedupeKey)) {
-      const existing = result[indexByKey.get(dedupeKey)];
-      if (!existing.key && button.key) {
-        result[indexByKey.get(dedupeKey)] = { ...existing, key: true };
+      const index = indexByKey.get(dedupeKey);
+      const existing = result[index];
+      if (anchor && existing.action === 'food-counter' && button.action === 'tea-menu') {
+        result[index] = { ...button };
       }
+      if (existing.key || button.key) result[index].key = true;
       continue;
     }
     indexByKey.set(dedupeKey, result.length);

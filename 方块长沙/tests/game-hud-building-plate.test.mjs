@@ -274,6 +274,39 @@ test('strict dirty-check signature prevents redundant DOM writes on unchanged fr
   });
 });
 
+test('rechecks street-bar deduplication when entering and exiting the same building without a new presenter snapshot', () => {
+  const doc = createMockHudDocument({ withExistingPlate: true });
+  withMockDocument(doc, () => {
+    const hud = createGameHud({ getJourney: () => null });
+    const plate = doc.getElementById('building-plate');
+    const line = doc.getElementById('street-life-line');
+    const bar = doc.getElementById('street-life-bar');
+    const name = '长沙口腔医院';
+    try {
+      bar.hidden = line.hidden = false;
+      line.textContent = name;
+      hud.updateBuildingPlate({ buildingName: name });
+      assert.equal(plate.hidden, true);
+
+      line.textContent = '服务柜台 · 约 16 米 · 靠近办理';
+      hud.update({});
+      assert.equal(plate.hidden, false);
+      assert.equal(plate.style.opacity, '1');
+      assert.equal(plate.querySelector('[data-building-plate-title]').textContent, name);
+
+      line.textContent = name;
+      hud.update({});
+      assert.equal(plate.hidden, true);
+      hud.updateBuildingPlate(null);
+      bar.hidden = true;
+      hud.update({});
+      assert.equal(plate.hidden, true);
+    } finally {
+      hud.dispose();
+    }
+  });
+});
+
 test('auto-hides on null/empty/nameless buildingInfo and never fabricates placeholder names', () => {
   const doc = createMockHudDocument({ withExistingPlate: true });
   withMockDocument(doc, () => {

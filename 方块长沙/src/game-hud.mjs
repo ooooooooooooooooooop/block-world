@@ -475,11 +475,18 @@ export function streetPlayControls(state){
   }else{
     if(candidate){
       if(candidate.interactionKind==='river-fishing'&&!line)line=fishingGearLine();
-      const label={'food-stinky-tofu':'炸臭豆腐','food-noodles':'嗦碗粉',
-        'river-fishing':'湘江垂钓','river-bench':'坐下'}[candidate.interactionKind]??'湘韵茶铺';
-      const isTeaCandidate=label==='湘韵茶铺'||candidate.interactionKind==='tea'||candidate.id==='wuyi-tea'||candidate.kind==='tea';
-      add(isTeaCandidate?'tea-menu':'interact',t(label),isTeaCandidate?{key:true,value:candidate.id||'wuyi-tea'}:{key:true});
-      if(candidate.interactionKind?.startsWith('food-')&&(!order||order.phase==='idle')){
+      const kind=candidate.interactionKind??candidate.kind;
+      const labels={'food-stinky-tofu':'炸臭豆腐','food-noodles':'嗦碗粉',
+        'river-fishing':'湘江垂钓','river-bench':'坐下'};
+      const name=candidate.label||candidate.name;
+      if(candidate.id&&['tea-kiosk','tea','food-milk-tea','tea-shop','milk-tea','wuyi-tea'].includes(kind)){
+        const shop=name||(candidate.id==='wuyi-tea'?'湘韵茶铺':'茶饮柜台');
+        add('tea-menu',t(shop)+' · '+localizedPack('点单','Order'),{key:true,value:candidate.id});
+      }else{
+        const label=Object.hasOwn(labels,kind)?labels[kind]:name||'街头互动';
+        add('interact',t(label),{key:true,...(candidate.vehicleKind?{value:candidate.id}:{})});
+      }
+      if(['food-stinky-tofu','food-noodles'].includes(kind)&&(!order||order.phase==='idle')){
         add('accept-order',t('接单'));
       }
     }
@@ -4858,15 +4865,22 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
       buildingPlateFadeTimer=null;
     }
   }
+  // The presenter only tracks building and locale. Street hints can change in place.
+  let plateBuilding=null,plateStreetLine='';
+  function currentPlateStreetLine(){
+    const bar=$('street-life-bar');
+    return bar&&!bar.hidden?($('street-life-line')?.textContent??''):'';
+  }
   function updateBuildingPlate(buildingInfo){
     const locale=getLocale();
     const model=formatBuildingPlate(buildingInfo,locale);
     const nextBuildingId=model
       ?(buildingInfo?.buildingId??buildingInfo?.id??`${model.buildingKind}\x1f${model.title}`)
       :null;
-    const streetBar=model&&$('street-life-bar');
-    const name=streetBar&&!streetBar.hidden&&plateBuildingName(buildingInfo,locale==='en');
-    const suppressedByStreetBar=Boolean(name&&$('street-life-line')?.textContent?.includes(name));
+    plateBuilding=model?buildingInfo:null;
+    plateStreetLine=model?currentPlateStreetLine():'';
+    const name=plateStreetLine&&plateBuildingName(buildingInfo,locale==='en');
+    const suppressedByStreetBar=Boolean(name&&plateStreetLine.includes(name));
     const nextSig=model
       ? `${locale}\x1f${suppressedByStreetBar}\x1f${nextBuildingId}\x1f${model.buildingKind}\x1f${model.usage}\x1f${model.title}\x1f${model.shopsLine}\x1f${model.interiorLine}`
       : '';
@@ -4938,6 +4952,7 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
       if(node?.dataset&&node.dataset.nightMode!==nightMode)node.dataset.nightMode=nightMode;
     }
     if(state&&Object.hasOwn(state,'nearbyBuilding'))updateBuildingPlate(state.nearbyBuilding);
+    else if(plateBuilding&&plateStreetLine!==currentPlateStreetLine())updateBuildingPlate(plateBuilding);
     const drinkLine=$('drink-status');
     if(drinkLine){
       const {status,statusRemainingMs}=world?.getStreetToyState?.()??{};

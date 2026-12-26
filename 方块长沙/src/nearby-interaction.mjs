@@ -56,6 +56,7 @@ export const STREET_CANDIDATE_RULES = Object.freeze({
   approachClearance: 0.7,
   switchHysteresisMeters: 0.45,
   facingBiasMeters: 1.2,
+  viewBiasMeters: 1.7,
   minForwardDot: -0.35,
 });
 
@@ -155,14 +156,34 @@ export function collectStreetInteractionCandidates({
 
 export function selectPrimaryStreetCandidate(candidates, {
   previousId = null,
+  viewDir = null,
   switchHysteresisMeters = STREET_CANDIDATE_RULES.switchHysteresisMeters,
 } = {}) {
   const list = Array.isArray(candidates) ? candidates : [];
-  if (!list.length) return null;
-  const best = list[0];
+  if (list.length < 2) return list[0] ?? null;
+  const length = viewDir ? Math.hypot(viewDir.x, viewDir.z) : 0;
+  const useView = Number.isFinite(length) && length > 1e-6;
+  // Keep the cached list in player-facing order. A narrow centre bonus lets a
+  // deliberate turn distinguish adjacent stalls without penalising rear actions.
+  function score(item) {
+    if (!useView || !(item.distance > 1e-6)) return item.score;
+    const dot = (item.dx * viewDir.x + item.dz * viewDir.z) / (item.distance * length);
+    return dot > 0 ? item.score - STREET_CANDIDATE_RULES.viewBiasMeters * Math.min(1, dot) ** 6 : item.score;
+  }
+  let best = list[0];
+  let bestScore = score(best);
+  if (useView) {
+    for (let i = 1; i < list.length; i++) {
+      const nextScore = score(list[i]);
+      if (nextScore < bestScore) {
+        best = list[i];
+        bestScore = nextScore;
+      }
+    }
+  }
   if (previousId != null && best.id !== previousId && Number.isFinite(switchHysteresisMeters)) {
     const held = list.find(item => item?.id === previousId);
-    if (held && best.score + switchHysteresisMeters > held.score) return held;
+    if (held && bestScore + switchHysteresisMeters > score(held)) return held;
   }
   return best;
 }
