@@ -485,6 +485,35 @@ export function drawCategoryVectorGlyph(ctx, category, cx, cy, size = 5) {
   ctx.restore();
 }
 
+export function computePoiFocusView(player,target,rect,minScale=.0002,maxScale=3){
+ const {width,height}=rect??{};
+ if(![player?.x,player?.z,target?.x,target?.z,width,height].every(Number.isFinite)||width<=0||height<=0)return null;
+ const dx=Math.abs(target.x-player.x),dz=Math.abs(target.z-player.z);
+ const fit=Math.min(width*.68/Math.max(dx,1),height*.68/Math.max(dz,1));
+ return {cx:(player.x+target.x)/2,cz:(player.z+target.z)/2,scale:Math.max(minScale,Math.min(maxScale,fit))};
+}
+
+// Overlay only. The selected marker and its hit rectangle stay at their original projection.
+export function drawNearbyPoiDirection(c,px,py,dx,dz,scale){
+ const distance=Math.hypot(dx,dz);
+ if(distance>50||distance*scale>96)return;
+ c.save();
+ c.translate(px,py);
+ c.beginPath();
+ if(distance<.5){
+  c.arc(0,0,12,0,2*Math.PI);
+ }else{
+  c.rotate(Math.atan2(dz,dx));
+  const tip=Math.max(19,distance*scale);
+  c.moveTo(9,0);c.lineTo(tip,0);
+  c.moveTo(tip-6,-4);c.lineTo(tip,0);c.lineTo(tip-6,4);
+ }
+ c.lineJoin='round';
+ c.strokeStyle='#fff';c.lineWidth=5;c.stroke();
+ c.strokeStyle='#087957';c.lineWidth=2.5;c.stroke();
+ c.restore();
+}
+
 export function createMapController(ui){
 const {mapView,undergroundMapFocus,visible,$}=ui;
 let needsResetOnPaint=false,zeroRectRetries=0,mapLoadState='idle';
@@ -773,7 +802,7 @@ function paintMap(){
   }
  }
  if(!pendingBase)c.drawImage(ui.mapBase,0,0,w,h);
- const scenic=ui.world.getScenicRoutes().find(a=>a.poiId===ui.selectedPoi?.id||a.objectId===ui.selectedPoi?.objectId);
+ const scenic=ui.world.getScenicRoutes().find(a=>a.poiId===ui.selectedPoi?.id||(ui.selectedPoi?.objectId!=null&&a.objectId===ui.selectedPoi.objectId));
  const state=ui.world.getMapPose(),[px,py]=xy(state.x,state.z);
  const locale=typeof getLocale==='function'?getLocale():'zh-CN';
  const labelGrid=createLabelCollisionGrid(w,h,16);
@@ -784,7 +813,9 @@ function paintMap(){
  const playerLabel=formatMapDisplayName('我在这里',locale);
  const playerLabelW=c.measureText?.(playerLabel)?.width??playerLabel.length*10;
  c.restore();
- const playerRect={x:px-14,y:py-14,width:Math.max(76,28+playerLabelW),height:28};
+ const nearby=!scenic&&hasMapPosition(ui.selectedPoi)&&Math.hypot(ui.selectedPoi.world.x-state.x,ui.selectedPoi.world.z-state.z)<=50;
+ const labelLeft=nearby&&ui.selectedPoi.world.x>=state.x&&px>playerLabelW+16;
+ const playerRect={x:labelLeft?px-14-playerLabelW:px-14,y:py-14,width:Math.max(76,28+playerLabelW),height:28};
  const scaleRect={x:w-95,y:h-34,width:84,height:24};
  const protectedRects=[playerRect,scaleRect];
 
@@ -976,6 +1007,9 @@ function paintMap(){
   c.restore();
  }
 
+ if(nearby&&!undergroundActive){
+  drawNearbyPoiDirection(c,px,py,ui.selectedPoi.world.x-state.x,ui.selectedPoi.world.z-state.z,mapView.scale);
+ }
  // Player location & heading cone (always top priority)
  c.save();
  c.translate(px,py);
@@ -988,13 +1022,13 @@ function paintMap(){
  c.save();
  c.font=canvasFont(10,700);
  c.lineWidth=2.5;c.strokeStyle='rgba(255,255,255,0.92)';
- c.strokeText?.(playerLabel,px+12,py+4);
- c.fillStyle='#154ea3';c.fillText(playerLabel,px+12,py+4);
+ c.strokeText?.(playerLabel,labelLeft?px-12-playerLabelW:px+12,py+4);
+ c.fillStyle='#154ea3';c.fillText(playerLabel,labelLeft?px-12-playerLabelW:px+12,py+4);
  c.restore();
 
  if(undergroundActive)drawUndergroundMapBadge(c,underground,{x:12,y:undergroundBadgeY,width:w,font:canvasFont(11,700)});
  $('map-scale').textContent=formatMapScaleText(mapView.scale,80,{underground:undergroundActive});
  setMapStatus('ready');
 }
-return {ensureMap,resetMap,locatePlayer,syncUndergroundMapFocus,focusUndergroundMap,stopMapDrawing,drawMap,setMapStatus,pickMarker:pickCityMapMarker,expandClusterView,isSameLocationCluster,classifyPlace:classifyMapPlaceCategory,mapSearchResults,dealerMapPlaces};
+return {computePoiFocusView,ensureMap,resetMap,locatePlayer,syncUndergroundMapFocus,focusUndergroundMap,stopMapDrawing,drawMap,setMapStatus,pickMarker:pickCityMapMarker,expandClusterView,isSameLocationCluster,classifyPlace:classifyMapPlaceCategory,mapSearchResults,dealerMapPlaces};
 }

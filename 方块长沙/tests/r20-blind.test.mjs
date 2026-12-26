@@ -75,6 +75,21 @@ collect()
 check("INCOMPLETE")
 `);
 
+scenario('Kimi accepts namespaced and bare aliases but rejects competing families', `
+def set_model(model):
+    tickets["Kimi"]["model"] = docs["Kimi"]["dispatch"]["model"] = model
+    collect()
+
+for model in ["kimi/k3.2-flash", "k3.2-flash", "k3.1-pro", "K2.5", "vendor/Moonshot-v1",
+              "KIMI/experimental", "vendor/Kimi-latest"]:
+    set_model(model)
+    check("PASS")
+for model in ["gpt-6.3-astra", "gemini-4-hydrogen", "claude-opus", "kimi/GPT-6.3-astra",
+              "kimi/gemini-4-hydrogen", "kimi/claude-opus", "kimi/codex", "kimi/"]:
+    set_model(model)
+    assert check("INCOMPLETE")["reason"] == "model family", model
+`);
+
 scenario('strict JSON including nested duplicates and nonfinite numbers', `
 raw = originals["Codex"]
 for value in [b"true", b"false", b"NaN", b"Infinity", b"-Infinity", b"1e999", b"-1", b"101",

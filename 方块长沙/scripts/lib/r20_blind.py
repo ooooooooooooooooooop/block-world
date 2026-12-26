@@ -106,9 +106,16 @@ def _validate(raw, expected, dispatch, root):
     _strings(dispatch, "provider", "model", "session", "code", "prompt_sha256",
              "started_at", "ended_at")
     _require(dispatch["provider"] in PROVIDERS and dispatch.get("level") == "medium", "family")
-    model = dispatch["model"].lower().split("/")[-1]
-    prefixes = {"Codex": ("gpt", "codex"), "Gemini": ("gemini",), "Kimi": ("kimi",)}
-    _require(model.startswith(prefixes[dispatch["provider"]]), "model family")
+    full_model = dispatch["model"].lower()
+    model = full_model.rsplit("/", 1)[-1]
+    prefixes = {"Codex": ("gpt", "codex"), "Gemini": ("gemini",),
+                "Kimi": ("kimi", "k2", "k3", "moonshot")}
+    matches = model.startswith(prefixes[dispatch["provider"]])
+    if dispatch["provider"] == "Kimi" and full_model.startswith("kimi/"):
+        # A namespace must not override an explicit competing family.
+        matches = bool(model.strip()) and not model.startswith(
+            prefixes["Codex"] + prefixes["Gemini"] + ("claude",))
+    _require(matches, "model family")
     _require(re.fullmatch("[0-9a-f]{64}", dispatch["prompt_sha256"]), "prompt")
     _require(_timestamp(dispatch["started_at"]) < _timestamp(dispatch["ended_at"]), "time")
     _require(dispatch.get("identity") == expected, "dispatch identity")

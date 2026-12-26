@@ -7714,3 +7714,109 @@ body:has(#smartphone-shell[open]) #hud-sound-button {
 [data-touch] #street-life-bar {
   max-width: min(calc(100vw - 138px), 280px);
 }
+
+/* v0.9.1 WP-B · 地图、工坊和面板边界 */
+#loading,
+#loading * {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+#map-panel .map-view {
+  overflow: hidden;
+}
+
+@media (min-width: 721px) {
+  body:not([data-touch]) #smartphone-shell {
+    bottom: max(24px, env(safe-area-inset-bottom, 0px));
+  }
+}
+
+#character-options {
+  min-height: 0;
+  padding-bottom: calc(56px + env(safe-area-inset-bottom, 0px));
+  scroll-padding-bottom: calc(56px + env(safe-area-inset-bottom, 0px));
+}
+
+/* 旧版未锁定肤色标题的 :not() 比通用标题规则优先级更高。 */
+#character-panel-body .workshop-colors > p:not(.is-locked) {
+  position: static;
+  width: auto;
+  height: auto;
+  overflow: visible;
+  clip-path: none;
+}
+
+@media (max-width: 700px) {
+  #shop-panel .economy-header-meta {
+    min-width: 0;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+  }
+  #shop-panel .economy-header-meta > div {
+    flex: 0 0 auto;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+  #shop-panel .economy-balance-pill {
+    flex-shrink: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+  #shop-panel .panel-header > .close {
+    flex-shrink: 0;
+  }
+  #shop-panel [data-tea-anchor] .v7-order-card-head {
+    flex-wrap: wrap;
+  }
+  #shop-panel [data-tea-anchor] .v7-order-card-titles {
+    flex: 1 1 12em;
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+  }
+}
+
+@media (max-width: 700px) and (orientation: portrait) {
+  #character-editor[data-step="shape"]:has(#character-panel-body:not([hidden])) {
+    --stage-bottom: 52dvh;
+  }
+  #character-panel-body .workshop-axis {
+    padding-block: 1px;
+  }
+
+  /* 四个 44px 操作键、三段 6px 间距和上下各 10px。 */
+  #map-panel .map-layout:has(.map-sidebar[data-sheet-collapsed="false"] #poi-detail[hidden]):has(#map-cluster-picker[hidden]) .map-view {
+    flex: 0 0 31%;
+    min-height: 214px;
+  }
+  #map-panel .map-sidebar[data-sheet-collapsed="false"] .map-sidebar-body:has(#poi-detail[hidden]):has(#map-cluster-picker[hidden]) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 32%;
+    grid-template-rows: auto auto auto minmax(96px, 1fr);
+    gap: 4px;
+    overflow-y: auto;
+  }
+  #map-panel .map-sidebar-body > .search {
+    min-width: 0;
+    min-height: 44px;
+  }
+  #map-panel #district-filter {
+    grid-area: 1 / 2;
+    min-width: 0;
+    min-height: 44px;
+  }
+  #map-panel #map-category-filters,
+  #map-panel .map-sidebar .list-meta,
+  #map-panel .map-sidebar-scroll {
+    grid-column: 1 / -1;
+  }
+  #map-panel .map-sidebar .list-meta {
+    padding-block: 0;
+    row-gap: 2px;
+  }
+  #map-panel #map-category-filters .map-cat-chip,
+  #map-panel #poi-list .poi-row {
+    min-height: 44px;
+    padding-block: 6px;
+  }
+}

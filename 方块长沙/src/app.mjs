@@ -3092,6 +3092,7 @@ function closePanels(nextPanel=null){
   }
 }
 function showPanel(id,trigger=document.activeElement){
+  cancelStreetTouch();
   if(startup)prioritizeCatalogs(id);
   toastEpoch+=1;
   clearToast();
@@ -4979,7 +4980,7 @@ function renderMapClusterPicker(places){
   const cat=classifyPlaceForMap(p);
   const dist=formatPlaceDistance(p,pose);
   btn.innerHTML=`<span class="poi-symbol map-cat-badge map-cat-${cat}">${mapPlaceGlyph(p,MAP_CAT_META[cat]?.glyph??'🌿')}</span><span><strong>${escapeHtml(t(p.name))}</strong><small>${escapeHtml(t(MAP_CAT_META[cat]?.label??'休闲'))}${dist?' · '+escapeHtml(dist):''}</small></span><span class="loc-state">${t('查看')}</span>`;
-  btn.onclick=()=>{clearMapClusterPicker();selectPoi(p);};
+  btn.onclick=()=>selectPoiFromUser(p);
   list.append(btn);
  }
  picker.append(head,list);
@@ -5504,13 +5505,27 @@ function renderPoiList(){
   row.className='poi-row'+(selectedPoi?.id===p.id?' selected':'');
   row.dataset.poiId=String(p.streetAnchorId??p.anchorId??(String(p.id??'').startsWith('street:')?String(p.id).slice(7):p.id??''));
   row.innerHTML=`<span class="poi-symbol map-cat-badge map-cat-${cat}">${mapPlaceGlyph(p,meta.glyph)}</span><span><strong>${favMark}${escapeHtml(t(p.name))}</strong><small>${escapeHtml(districtLabel(p))} · ${escapeHtml(t(meta.label))}${dist?' · '+escapeHtml(dist):''}</small></span><span class="loc-state">${hasMapPosition(p)?'↗':placeComponents(p,pois).length?t('查看分区'):t('仅资料')}</span>`;
-  row.onclick=()=>{clearMapClusterPicker();selectPoi(p);};
+  row.onclick=()=>selectPoiFromUser(p);
   $('poi-list').append(row);
  }
 }
+function selectPoiFromUser(p,rect){
+ renderPoiSelection(p,true,rect);
+}
 function selectPoi(p){
+ renderPoiSelection(p);
+}
+function renderPoiSelection(p,fromUser=false,rect){
  const changed=selectedPoi?.id!==p.id;
- const cityMapRect=changed?($('city-map')?.getBoundingClientRect?.()??null):null;
+ const cityMapRect=rect??(changed?($('city-map')?.getBoundingClientRect?.()??null):null);
+ const tour=world.getScenicRoutes().find(a=>a.poiId===p.id||(p.objectId!=null&&a.objectId===p.objectId));
+ if(fromUser&&changed&&!tour&&hasMapPosition(p)){
+  const underground=world.getWuyiUndergroundMap?.();
+  if(!underground?.level||!underground.passages?.length){
+   const view=mapController?.computePoiFocusView?.(world.getMapPose(),p.world,cityMapRect,MAP_MIN_SCALE,MAP_MAX_SCALE);
+   if(view)Object.assign(mapView,view);
+  }
+ }
  if(changed){
   quickTravelRequest?.abort();quickTravelRequest=null;
   syncMapRouteBanner('');
@@ -5519,7 +5534,7 @@ function selectPoi(p){
  clearMapClusterPicker();
  selectedMetro=null;selectedPoi=p;renderPoiList();$('poi-detail').hidden=false;
  const located=hasMapPosition(p);
- const d=$('poi-detail'),components=placeComponents(p,pois),tour=world.getScenicRoutes().find(a=>a.poiId===p.id||a.objectId===p.objectId);
+ const d=$('poi-detail'),components=placeComponents(p,pois);
  const cat=classifyPlaceForMap(p);
  const distText=formatPlaceDistance(p);
  const statusFacts=[districtLabel(p),t(MAP_CAT_META[cat]?.label??'休闲'),placeCategoryLabel(p),distText].filter(Boolean).join(' · ');
@@ -5692,7 +5707,7 @@ function selectPoi(p){
   }
   if(changed&&cityMapRect){const points=tour.legs.flatMap(l=>l.points),xs=points.map(p=>p[0]),zs=points.map(p=>p[2]),r=cityMapRect;mapView.cx=(Math.min(...xs)+Math.max(...xs))/2;mapView.cz=(Math.min(...zs)+Math.max(...zs))/2;mapView.scale=Math.min(r.width/(Math.max(...xs)-Math.min(...xs)+180),r.height/(Math.max(...zs)-Math.min(...zs)+180))*.85;}
  }
- for(const child of components){const button=document.createElement('button');button.className='poi-row';button.textContent=`${t(child.name)} · ${districtLabel(child)} ${hasMapPosition(child)?'↗':t('· 仅资料')}`;button.onclick=()=>selectPoi(child);d.querySelector('.poi-components').append(button);}
+ for(const child of components){const button=document.createElement('button');button.className='poi-row';button.textContent=`${t(child.name)} · ${districtLabel(child)} ${hasMapPosition(child)?'↗':t('· 仅资料')}`;button.onclick=()=>selectPoiFromUser(child);d.querySelector('.poi-components').append(button);}
  drawMap();
 }
 function selectMetroExit(marker){
@@ -6986,9 +7001,9 @@ function bind(){
    const marker=mapController?.pickMarker?mapController.pickMarker(mapMarkers,x,y):pickMapMarker(mapMarkers,x,y);
    if(!marker)return;
    if(marker.exit||marker.underground)selectMetroExit(marker);
-   else if(marker.place)selectPoi(marker.place);
+   else if(marker.place)selectPoiFromUser(marker.place,rect);
    else if(marker.stop)selectMapStop(marker);
-   else if(marker.places.length===1)selectPoi(marker.places[0]);
+   else if(marker.places.length===1)selectPoiFromUser(marker.places[0],rect);
    else{
     const sameSpot=Boolean(mapController?.isSameLocationCluster?.(marker.places));
     const xs=marker.places.map(p=>p.world.x),zs=marker.places.map(p=>p.world.z);
@@ -7030,6 +7045,7 @@ function bind(){
   $('bike-button').onclick=()=>handleAction('bike');
   $('bell-button').onclick=()=>handleAction('bell');
   overlays.registerInputReset(reason=>{
+    cancelStreetTouch();
     input.clear();
     if(reason!=='activity-change'||activities?.getSnapshot().mode!=='fishing')finishFishingPress({cancel:true});
     scooterSession?.resetMotion();
@@ -7531,45 +7547,98 @@ function verifyInteraction(expected,source='key',event,explicitSelection=null){
   return null;
 }
 const displayedActions=new WeakMap();
+const streetIdentities=new WeakMap();
+let streetTouch=null,consumedTouch=null;
+function cancelStreetTouch(){
+  if(!streetTouch)return;
+  consumedTouch={...streetTouch,until:performance.now()+800};
+  streetTouch=null;
+}
 function bindStreetActionInput(listen){
   const actions=$('street-life-actions');
   const button=event=>event.target?.closest?.('button[data-street-action]');
-  const enabled=()=>!appSuspended&&!graphicsPaused&&explorationVisible();
+  const enabled=()=>!document.hidden&&!appSuspended&&!graphicsPaused&&explorationVisible();
+  const changed=()=>{
+    updateInteractionHint();
+    syncStreetPlay();
+    toast(localizedText({zh:'附近目标已变化，请重新选择。',en:'Nearby actions changed. Please select again.'}));
+  };
+  const dispatch=(control,event)=>{
+    const {streetAction:action,value,spotId}=control.dataset;
+    // These proximity controls can exist outside the unified world candidate pool.
+    if(['sit','service-shop','food-counter'].includes(action))syncStreetPlay();
+    if(!actions.contains(control)||$('street-life-bar').hidden)return changed();
+    if(action==='reel'||action==='reel-start')return;
+    const expected=displayedActions.get(control);
+    if(displayedActions.has(control)){
+      if(!expected)return changed();
+      const explicitSelection=(expected.spotId||spotId)
+        ?{targetId:expected.targetId,spotId:expected.spotId??spotId,action:expected.action,expiresAtSec:expected.expiresAtSec}
+        :null;
+      const live=verifyInteraction(expected,'button',event,explicitSelection);
+      if(!live){
+        toast(localizedText({zh:'互动已失效，请重新选择。',en:'This action is no longer available.'}));
+        return;
+      }
+      if(live.serviceId!==expected.serviceId)return changed();
+    }
+    streetAction(action,value,expected?.action==='street-interact',spotId??expected?.spotId??null);
+    if(action==='venue-enter')venueEntryGuard.markInputReleased();
+  };
+  const moved=(event,press)=>Math.hypot(event.clientX-press.x,event.clientY-press.y)>14;
   const endPointer=(event,cancel)=>{
     if(fishingPress?.source===event.pointerId)finishFishingPress({cancel});
+    const press=streetTouch;
+    if(!press||press.pointerId!==event.pointerId)return;
+    cancelStreetTouch();
+    if(cancel||press.slid||moved(event,press)||!enabled())return;
+    const {control,identity}=press;
+    if(press.invalid||!actions.contains(control)||streetIdentities.get(control)!==identity)return changed();
+    const rect=control.getBoundingClientRect();
+    if(control.disabled||!rect.width||!rect.height||event.clientX<rect.left||event.clientX>rect.right||
+        event.clientY<rect.top||event.clientY>rect.bottom)return;
+    dispatch(control,event);
   };
   listen(actions,'pointerdown',event=>{
     const control=button(event);
-    if(!enabled()||!control||control.disabled||event.button!==0||event.isPrimary===false)return;
-    if(control.dataset.fishingPress&&!verifyInteraction(displayedActions.get(control),'button',event))return;
+    if(!enabled()||!control||control.disabled||event.button!==0)return;
+    if(event.isPrimary===false&&(event.pointerType!=='touch'||control.dataset.fishingPress||streetTouch))return;
+    consumedTouch=null;
+    if(!control.dataset.fishingPress){
+      if(event.pointerType==='touch'){
+        streetTouch={control,identity:streetIdentities.get(control),pointerId:event.pointerId,x:event.clientX,y:event.clientY};
+        control.setPointerCapture?.(event.pointerId);
+      }
+      return;
+    }
+    if(!verifyInteraction(displayedActions.get(control),'button',event))return;
     if(!startFishingPress(event.pointerId,control.dataset.streetAction,control))return;
     event.preventDefault();
     if(fishingPress?.source===event.pointerId)actions.setPointerCapture?.(event.pointerId);
   });
+  listen(window,'pointermove',event=>{
+    if(streetTouch?.pointerId===event.pointerId&&moved(event,streetTouch))streetTouch.slid=true;
+  },{capture:true});
   listen(window,'pointerup',event=>{venueEntryGuard.markInputReleased();endPointer(event,false);},{capture:true});
   listen(window,'pointercancel',event=>{venueEntryGuard.markInputReleased();endPointer(event,true);},{capture:true});
   listen(actions,'lostpointercapture',event=>endPointer(event,true));
-  listen(window,'blur',()=>finishFishingPress({cancel:true}));
-  listen(document,'visibilitychange',()=>{if(document.hidden)finishFishingPress({cancel:true});});
+  const cancelAll=()=>{cancelStreetTouch();finishFishingPress({cancel:true});};
+  listen(window,'blur',cancelAll);
+  listen(document,'visibilitychange',()=>{if(document.hidden)cancelAll();});
   listen(actions,'focusout',event=>{
     if(typeof fishingPress?.source==='string'&&fishingPress.control===event.target)finishFishingPress({cancel:true});
   });
   listen(actions,'click',event=>{
     const control=button(event);
     if(!enabled()||!control||control.disabled)return;
-    const {streetAction:action,value,spotId}=control.dataset;
     if(control.dataset.fishingPress&&(event.detail>0||event.pointerType||event.sourceCapabilities?.firesTouchEvents))return;
-    if(action==='reel'||action==='reel-start')return;
-    const expected=displayedActions.get(control);
-    if(displayedActions.has(control)){
-      if(!expected){updateInteractionHint();syncStreetPlay();return;}
-      const explicitSelection=(expected.spotId||spotId)
-        ?{targetId:expected.targetId,spotId:expected.spotId??spotId,action:expected.action,expiresAtSec:expected.expiresAtSec}
-        :null;
-      if(!verifyInteraction(expected,'button',event,explicitSelection))return;
+    if(consumedTouch&&performance.now()<=consumedTouch.until&&
+       (event.pointerType==='touch'&&(event.pointerId===consumedTouch.pointerId||control===consumedTouch.control)||
+        !event.pointerType&&control===consumedTouch.control&&(event.detail>0||event.sourceCapabilities?.firesTouchEvents))){
+      consumedTouch=null;
+      return;
     }
-    streetAction(action,value,expected?.action==='street-interact',spotId??expected?.spotId??null);
-    if(action==='venue-enter')venueEntryGuard.markInputReleased();
+    dispatch(control,event);
   });
   listen(window,'keydown',event=>{
     if(event.defaultPrevented||!enabled()||event.isComposing||event.ctrlKey||event.altKey||event.metaKey)return;
@@ -7626,7 +7695,10 @@ function syncStreetPlay(){
     lastVenuePortalKey='';
   }
   updateFishingMeter(document,state?.spot?.interactionKind==='river-fishing'?state.river:null);
-  if(!state){lastUnifiedInteractionFrame=null;bar.hidden=true;syncTouchInteractButton(false);return;}
+  if(!state){
+    if(streetTouch)streetTouch.invalid=true;
+    lastUnifiedInteractionFrame=null;bar.hidden=true;syncTouchInteractButton(false);return;
+  }
   const frame=lastUnifiedInteractionFrame=interactionFrame(state);
   state.interactionFrame=frame;
   const {buttons,line:streetLine}=streetControls(state);
@@ -7636,6 +7708,7 @@ function syncStreetPlay(){
       const bySpot=frame.candidates.find(c=>c.spotId===button.spotId
         &&(c.action==='street-interact'||c.action==='vehicle-scan'||c.action.startsWith('fishing-')||c.action===button.action));
       if(bySpot)return bySpot;
+      return frame.candidates.find(c=>c.action.startsWith('fishing-')&&c.value===button.spotId);
     }
     if(!button.key)return undefined;
     return frame.candidates.find(c=>c.action==='street-interact'||c.action==='vehicle-scan'||c.action.startsWith('fishing-')||c.action===button.action);
@@ -7650,17 +7723,27 @@ function syncStreetPlay(){
   const status=$('street-life-line');
   status.hidden=!line;
   if(status.textContent!==line)status.textContent=line;
-  const key=JSON.stringify(buttons.map(({pressed,...button})=>button));
   const actions=$('street-life-actions');
+  const input=fishingInput(state);
+  const identities=buttons.map(({action,value,spotId,serviceId,holdAction},i)=>{
+    const candidate=bindings[i];
+    return JSON.stringify([action,value,spotId,serviceId,holdAction,fishingPressAction(action,input),
+      candidate?.action,candidate?.targetId,candidate?.serviceId]);
+  });
+  const key=JSON.stringify(buttons.map(({label,key},i)=>[identities[i],label,key]));
+  let controls=actions.children;
   if(key!==streetButtonsKey){
     if(fishingPress?.control&&actions.contains(fishingPress.control))return;
-    const focused=actions.contains(document.activeElement)?document.activeElement.dataset:null;
-    streetButtonsKey=key;
-    actions.replaceChildren(...buttons.map(({action,label,value,spotId,serviceId,key,holdAction})=>{
-      const button=document.createElement('button');
+    const focused=actions.contains(document.activeElement)?document.activeElement:null;
+    const unused=new Set(actions.children);
+    controls=buttons.map(({action,label,value,spotId,serviceId,key,holdAction},i)=>{
+      const existing=[...unused].find(node=>streetIdentities.get(node)===identities[i]);
+      const button=existing??document.createElement('button');
+      unused.delete(button);
+      streetIdentities.set(button,identities[i]);
       button.type='button';
       button.dataset.streetAction=action;
-      const pressAction=fishingPressAction(action,fishingInput(state));
+      const pressAction=fishingPressAction(action,input);
       if(pressAction)button.dataset.fishingPress='true';
       if(holdAction||pressAction==='charge-start'||pressAction==='reel-start'){
         button.dataset.holdAction=holdAction??pressAction;
@@ -7668,28 +7751,37 @@ function syncStreetPlay(){
       if(value)button.dataset.value=value;
       if(spotId)button.dataset.spotId=spotId;
       if(serviceId)button.dataset.serviceId=serviceId;
+      if(button.getAttribute('aria-pressed')!=null)button.removeAttribute?.('aria-pressed');
       button.textContent=label;
       if(key){
         button.setAttribute('aria-keyshortcuts','E');
         const hint=document.createElement('kbd');
         hint.textContent='E';
         button.prepend(hint);
-      }
+      }else button.removeAttribute?.('aria-keyshortcuts');
       return button;
-    }));
-    if(focused){
-      const next=[...actions.children].find(button=>button.dataset.streetAction===focused.streetAction
-        &&button.dataset.value===focused.value);
-      (next??actions.firstElementChild??$('world')).focus({preventScroll:true});
-    }
+    });
+    if(streetTouch&&unused.has(streetTouch.control))streetTouch.invalid=true;
+    // Keep pointer capture on the original node. Reorder after release, even if only priority changed.
+    const pinned=streetTouch&&controls.includes(streetTouch.control);
+    if(actions.insertBefore){
+      for(const node of unused)node.remove();
+      controls.forEach((node,i)=>{
+        if(pinned){if(!actions.contains(node))actions.append(node);}
+        else if(actions.children[i]!==node)actions.insertBefore(node,actions.children[i]??null);
+      });
+    }else actions.replaceChildren(...controls);
+    streetButtonsKey=pinned&&controls.some((node,i)=>actions.children[i]!==node)?'':key;
+    if(focused&&!actions.contains(focused))(actions.firstElementChild??$('world')).focus({preventScroll:true});
   }
-  buttons.forEach(({pressed,action},i)=>{
-    const control=actions.children[i];
-    if(bindings[i]||action.startsWith('venue-'))displayedActions.set(control,bindings[i]);
+  buttons.forEach(({pressed,action,spotId},i)=>{
+    const control=controls[i];
+    const requiresCandidate=action.startsWith('venue-')||action==='tea-menu'||action==='order-start'||(action==='interact'&&spotId);
+    if(bindings[i]||requiresCandidate)displayedActions.set(control,bindings[i]);
     else displayedActions.delete(control);
     if(pressed===undefined)return;
-    const button=actions.children[i],value=String(pressed);
-    if(button.getAttribute('aria-pressed')!==value)button.setAttribute('aria-pressed',value);
+    const value=String(pressed);
+    if(control.getAttribute('aria-pressed')!==value)control.setAttribute('aria-pressed',value);
   });
   syncDesktopKeyHintLayout();
 }
