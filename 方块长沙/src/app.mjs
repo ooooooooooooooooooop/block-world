@@ -2443,6 +2443,7 @@ function bindSmartphone(listen){
   });
   listen(shell,'close',()=>{
     if(shell.open)return;
+    if(typeof clearSharedRideMeterTimer==='function')clearSharedRideMeterTimer();
     dismissDeliveryCompletedBanner();
     overlays?.close(shell.id);
     syncModalOverlay();
@@ -2450,6 +2451,7 @@ function bindSmartphone(listen){
     phoneOS.setUnfolded(false);
     phoneOS.goHome();
     shell.removeAttribute('data-phone-split');
+    shell.removeAttribute('data-phone-tabs');
     renderPhoneModels=undefined;
     taxiPhoneRefresh=undefined;
     driverPhoneRefresh=undefined;
@@ -2476,27 +2478,21 @@ function bindSmartphone(listen){
     const next=resolvePhoneLayoutMode({width:window.innerWidth,height:window.innerHeight});
     if(shell.open&&shell.hasAttribute('data-phone-split')&&next!==layoutMode)renderPhonePanes();
   });
-  listen($('phone-back-button'),'click',()=>{
-    clearSharedRideMeterTimer();
-    phoneOS.goBack();
-    if(!phoneOS.getState().activeAppId){
-      phoneOS.setUnfolded(false);
-      shell.removeAttribute('data-phone-split');
-      renderPhoneModels=undefined;
-      taxiPhoneRefresh=undefined;
-    }
-    syncPhoneApps();
-  });
-  listen($('phone-home-button'),'click',()=>{
+  // The HUD shows the desktop for both buttons, even with a split route on the stack.
+  const returnToPhoneHome=()=>{
     clearSharedRideMeterTimer();
     dismissDeliveryCompletedBanner();
     phoneOS.goHome();
     phoneOS.setUnfolded(false);
     shell.removeAttribute('data-phone-split');
+    shell.removeAttribute('data-phone-tabs');
     renderPhoneModels=undefined;
     taxiPhoneRefresh=undefined;
+    driverPhoneRefresh=undefined;
     syncPhoneApps();
-  });
+  };
+  listen($('phone-back-button'),'click',returnToPhoneHome);
+  listen($('phone-home-button'),'click',returnToPhoneHome);
   listen(window,'keydown',event=>{
     if(event.code!=='Tab'||event.defaultPrevented||event.altKey||event.ctrlKey||event.metaKey||event.shiftKey)return;
     if(shell.open||!explorationVisible()||event.target?.closest?.('input, select, textarea, [contenteditable]'))return;
@@ -2511,11 +2507,22 @@ function bindSmartphone(listen){
     dismissDeliveryCompletedBanner();
     const phoneStateBefore=phoneOS.getState();
     const inSplitView=Boolean(resolveSplitViewState(phoneStateBefore.phoneId,phoneStateBefore).splitView);
-    if(appId==='map'&&!inSplitView){
+    if((appId==='map'&&!inSplitView)||['garage','friends','bag'].includes(appId)){
       event.preventDefault();
       clearSharedRideMeterTimer();
       closePhone();
-      void openMap(null,toggle);
+      // Native close events are queued. Retire the phone overlay before panel focus.
+      if(typeof overlays!=='undefined'&&typeof overlays?.close==='function')overlays.close(shell.id);
+      if(appId==='map'){
+        if(typeof openMap==='function')void openMap(null,toggle);
+      }else if(appId==='garage'){
+        if(typeof showPanel==='function')showPanel('shop-panel',toggle);
+        requestAnimationFrame(()=>document.querySelector('#vehicle-picker')?.scrollIntoView({block:'start'}));
+      }else{
+        // Friends may route to LAN or online play depending on the host.
+        $(appId==='friends'?'friends-button':'inventory-button')?.click();
+      }
+      if(typeof attachPhoneReturn==='function')attachPhoneReturn(toggle);
       return;
     }
     phoneOS.openApp(appId);
@@ -2528,15 +2535,7 @@ function bindSmartphone(listen){
       title.focus();
       return;
     }
-    if(!['shared-ride','taxi','settings'].includes(appId)){
-      if(appId==='garage'){
-        event.preventDefault();
-        closePhone();
-        showPanel('shop-panel',toggle);
-        requestAnimationFrame(()=>document.querySelector('#vehicle-picker')?.scrollIntoView({block:'start'}));
-      }
-      return;
-    }
+    if(!['shared-ride','taxi','settings'].includes(appId))return;
     event.preventDefault();
     $('phone-home').hidden=true;
     $('phone-app-view').hidden=false;
@@ -2665,9 +2664,9 @@ function bindSmartphone(listen){
         if(activeRideId&&typeof mobilitySheetUi.updateSharedRideMeter==='function'){
           sharedRideMeterTimer=setInterval(()=>{
             if(!current())return;
-            const current=phoneEconomy?.sharedRide;
-            if(!current||current.rideId!==activeRideId){clearSharedRideMeterTimer();return;}
-            mobilitySheetUi.updateSharedRideMeter(sheet,{sharedRide:current,nowMs:Date.now()});
+            const activeRide=phoneEconomy?.sharedRide;
+            if(!activeRide||activeRide.rideId!==activeRideId){clearSharedRideMeterTimer();return;}
+            mobilitySheetUi.updateSharedRideMeter(sheet,{sharedRide:activeRide,nowMs:Date.now()});
           },1000);
         }else if(!hasMountable&&nearestVehicle&&typeof mobilitySheetUi.formatNearestDockText==='function'){
           sharedRideMeterTimer=setInterval(()=>{
@@ -3120,7 +3119,35 @@ function closeToolsMenu(trigger=document.activeElement){
   menu.open=false;
   return menu.contains(trigger)?$('tools-menu-toggle'):trigger;
 }
+let detachPhoneReturn;
+function attachPhoneReturn(toggle){
+  const id=session.panel,revision=panelRevision;
+  if(!id||!session.started)return;
+  const panel=$(id),button=document.createElement('button');
+  button.type='button';
+  button.className='secondary';
+  button.textContent=localizedText({zh:'返回手机',en:'Back to phone'});
+  const current=()=>session.started&&session.panel===id&&panelRevision===revision;
+  button.onclick=()=>{
+    if(!current()||typeof closePanels!=='function')return;
+    closePanels();
+    toggle.click();
+  };
+  const mount=()=>{
+    if(current()&&!panel.contains(button))panel.querySelector('[data-close]')?.before(button);
+  };
+  mount();
+  // Shop and inventory rebuild their headers when the economy snapshot changes.
+  const observer=economyPanels[id]&&typeof MutationObserver==='function'?new MutationObserver(mount):null;
+  observer?.observe(panel,{childList:true});
+  detachPhoneReturn=()=>{
+    observer?.disconnect();
+    button.remove();
+    detachPhoneReturn=undefined;
+  };
+}
 function closePanels(nextPanel=null){
+  if(typeof detachPhoneReturn==='function')detachPhoneReturn();
   $('poi-search')?.blur?.();
   clearToast();
   if(session.panel==='map-panel'&&planningPoi?.fromOrderCard)cancelOrderPlan();
@@ -3163,6 +3190,7 @@ function showPanel(id,trigger=document.activeElement){
   const activePanel=session.panel??welcomePanel;
   const fromSettings=id==='account-panel'&&['settings-account','settings-profile'].includes(trigger?.id);
   if(fromSettings&&(!visible('settings-panel')||activePanel&&activePanel!=='settings-panel'))return;
+  if(typeof detachPhoneReturn==='function')detachPhoneReturn();
   const previous=id==='account-panel'&&visible('settings-panel')&&!activePanel?'settings-panel':activePanel;
   trigger=closeToolsMenu(trigger);
   if(!previous)panelReturnFocus=trigger;
@@ -7330,6 +7358,8 @@ function bind(){
       routePlanRequest++;
       audio?.setActive(false).catch(console.error);return;
     }
+    if(typeof detachPhoneReturn==='function')detachPhoneReturn();
+    if(typeof clearSharedRideMeterTimer==='function')clearSharedRideMeterTimer();
     economyDisposed=true;activities?.dispose();overlays.dispose();detachDiagnostics?.();economyUi?.dispose();scooterSession?.dispose();
     try{audioEventBridge?.dispose?.();}catch{}
     audioEventBridge=null;
