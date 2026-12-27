@@ -8,6 +8,7 @@ import {
 } from '../src/economy-core.mjs';
 import { createEconomyUi, formatEconomyError, VEHICLE_CATEGORY_LABELS } from '../src/economy-ui.mjs';
 import { quoteCatch } from '../src/fish-market.mjs';
+import { quoteNightMarketOrder } from '../src/night-market.mjs';
 import { streetPlayControls } from '../src/game-hud.mjs';
 import { DEFAULT_LOCALE, setLocale } from '../src/i18n.mjs';
 import { SCOOTER_PERFORMANCE_PARTS } from '../src/scooter-contract.mjs';
@@ -96,6 +97,121 @@ test('economy-ui renders catalog products, activities, live wallet balance and e
   const invHtml = doc.getElementById('inventory-panel').innerHTML;
   assert.match(invHtml, /背包还是空的/);
   ui.dispose();
+});
+
+test('deferred panels keep the wallet live and open synchronously with current errors, locale and inventory', t => {
+  const doc = makeMockDoc();
+  const shop = doc.getElementById('shop-panel');
+  const bag = doc.getElementById('inventory-panel');
+  const trigger = doc.getElementById('shop-button');
+  const ui = createEconomyUi({ doc, deferHiddenPanels: true });
+  t.after(() => { ui.dispose(); setLocale(DEFAULT_LOCALE); });
+  shop.innerHTML = 'template';
+  ui.render(null, { available: false, errorCode: ECONOMY_CODES.DB_UNAVAILABLE });
+  assert.equal(doc.getElementById('wallet-balance').textContent, '--');
+  assert.equal(shop.innerHTML, 'template');
+  ui.open('shop', trigger);
+  assert.ok(shop.innerHTML.includes(formatEconomyError(ECONOMY_CODES.DB_UNAVAILABLE)));
+  const unavailable = shop.innerHTML;
+  ui.close();
+
+  const initial = { ...createEconomyState(), balance: 80 };
+  ui.render(initial, { available: true, errorCode: null });
+  const state = purchase(initial, { operationId: 'deferred-buy', sku: 'glow-bracelet', quantity: 1 }).snapshot;
+  ui.render(state);
+  assert.equal(doc.getElementById('wallet-balance').textContent, '68');
+  assert.match(doc.getElementById('wallet-button').getAttribute('aria-label'), /68 长沙币/);
+  const phone = {};
+  ui.renderPhoneWallet(phone);
+  assert.match(phone.innerHTML, /-12 长沙币[\s\S]*68 长沙币/);
+  setLocale('en');
+  ui.render();
+  assert.equal(shop.innerHTML, unavailable);
+  assert.equal(bag.innerHTML, '');
+  ui.open('inventory');
+  assert.match(bag.innerHTML, /My Inventory[\s\S]*data-sku="glow-bracelet"/);
+  assert.equal(shop.innerHTML, unavailable);
+  const controls = ['first', 'last'].map(id => doc.getElementById(id));
+  for (const control of controls) control.hidden = false;
+  shop.querySelectorAll = () => controls;
+  ui.open('shop', trigger);
+  assert.match(shop.innerHTML, /Street Shop/);
+  assert.ok(!shop.innerHTML.includes(formatEconomyError(ECONOMY_CODES.DB_UNAVAILABLE)));
+  assert.equal(doc.activeElement, controls[0]);
+  doc.dispatch('keydown', { key: 'Tab', shiftKey: true });
+  assert.equal(doc.activeElement, controls[1]);
+  doc.dispatch('keydown', { key: 'Tab' });
+  assert.equal(doc.activeElement, controls[0]);
+  doc.dispatch('keydown', { key: 'Escape' });
+  assert.equal(doc.activeElement, trigger);
+  assert.ok(shop.hidden && bag.hidden);
+});
+
+test('deferred inventory updates equipped items and fish sales without building the shop', async t => {
+  const doc = makeMockDoc();
+  let state = { ...createEconomyState(), inventory: { 'glow-bracelet': 1 } };
+  state = beginFishingCast(state, { castId: 'deferred-fish' }).snapshot;
+  state = keepCatch(state, { catchId: 'deferred-fish', speciesId: 'crayfish', weightG: 52, lengthCm: 11 }).snapshot;
+  const ui = createEconomyUi({
+    doc, deferHiddenPanels: true, getLocationContext: atStorefront,
+    onEquip: request => {
+      const result = equip(state, { ...request, operationId: 'deferred-equip' });
+      state = result.snapshot;
+      return result;
+    },
+    onSellCatch: request => sellCatch(state, request),
+  });
+  t.after(() => ui.dispose());
+  ui.render(state);
+  ui.open('inventory');
+  const bag = doc.getElementById('inventory-panel');
+  assert.match(bag.innerHTML, /data-catch-id="deferred-fish"/);
+  assert.ok((await ui.handleAction('equip', 'glow-bracelet')).ok);
+  assert.match(bag.innerHTML, /已装备/);
+  assert.ok((await ui.handleAction('sell-catch', 'deferred-fish')).ok);
+  assert.doesNotMatch(bag.innerHTML, /data-catch-id="deferred-fish"/);
+  assert.equal(doc.getElementById('shop-panel').innerHTML, '');
+});
+
+test('deferred shop preserves tea choices and refreshes live snack quotes across direct switches until shop close', async t => {
+  const doc = makeMockDoc();
+  const shop = doc.getElementById('shop-panel');
+  const section = {};
+  shop.querySelector = selector => selector === '#city-food-counter' ? section : null;
+  const pick = (foodField, value) => shop.dispatch('change', { target: { dataset: { foodField }, value, checked: true } });
+  let quotes = 0, quoteId = 'initial';
+  const ui = createEconomyUi({
+    doc, deferHiddenPanels: true, onFoodOrder() {}, onNightMarketPickup() {},
+    getLocationContext: () => ({ foodShops: ['youlan'], atNightMarket: true }),
+    quoteSnack(order) { quotes++; return { ...quoteNightMarketOrder(order), quoteId }; },
+  });
+  t.after(() => ui.dispose());
+  ui.render({ ...createEconomyState(), balance: 16 });
+  ui.openTeaMenu();
+  assert.match(shop.innerHTML, /value="oolong-milk" checked/);
+  pick('drinkId', 'orchid-latte');
+  ui.render({ ...createEconomyState(), balance: 15 });
+  assert.match(shop.innerHTML, /value="orchid-latte" checked/);
+  assert.match(shop.innerHTML, /还差 2 长沙币/);
+  ui.close();
+  ui.open('shop');
+  await ui.handleAction('open-food', 'night-market');
+  pick('share', 'sugar-oil-baba');
+  assert.match(section.outerHTML, /拼单合计 16 长沙币/);
+  const beforeSwitch = quotes;
+  ui.open('inventory');
+  assert.ok(shop.hidden && quotes > beforeSwitch);
+  ui.open('shop');
+  assert.match(shop.innerHTML, /拼单合计 16 长沙币/);
+  ui.close();
+  const afterClose = quotes;
+  ui.render();
+  assert.equal(quotes, afterClose);
+  ui.open('shop');
+  await ui.handleAction('open-food', 'night-market');
+  assert.doesNotMatch(shop.innerHTML, /拼单合计/);
+  quoteId = 'changed';
+  assert.equal((await ui.handleAction('buy-food', 'night-market')).code, ECONOMY_CODES.QUOTE_CHANGED);
 });
 
 test('vehicle cards separate catalog groups and use confirmed purchase, selection, swap and reset receipts', async () => {

@@ -437,6 +437,7 @@ function focusableElements(container) {
 }
 
 export function createEconomyUi({
+  deferHiddenPanels = false,
   doc = globalThis.document,
   shopPanel = doc?.getElementById?.('shop-panel') ?? null,
   inventoryPanel = doc?.getElementById?.('inventory-panel') ?? null,
@@ -1479,8 +1480,9 @@ export function createEconomyUi({
     const focusedAction = panel?.contains?.(active) ? active.dataset : null;
     pricingContext = getPricingContext();
     updateWallet();
-    renderShop();
-    renderInventory();
+    // Direct switches can leave a food tab active. Its render updates tea choices and stall quotes.
+    if (!deferHiddenPanels || openPanel === 'shop' || foodTab) renderShop();
+    if (!deferHiddenPanels || openPanel === 'inventory') renderInventory();
     if (focusedAction?.foodField) {
       focusableElements(panel).find(control => control.dataset?.foodField === focusedAction.foodField &&
         control.value === active.value)?.focus?.({ preventScroll: true });
