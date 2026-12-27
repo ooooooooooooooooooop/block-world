@@ -101,7 +101,8 @@ test('createWorld enters explicitly, moves inside, serves locally and safely dis
   now += 600;
   assert.equal(world.exitVenue(), true);
   assert.equal(world.getVenueInteraction().autoPortalReason, 'cooldown');
-  assert.equal(streetPlayControls({ venue: world.getVenueInteraction() }).buttons[0].action, 'venue-enter');
+  assert.equal(world.getVenueInteraction().autoPortalEligible, false);
+  assert.equal(streetPlayControls({ venue: world.getVenueInteraction() }).buttons.some(b => b.action === 'venue-enter'), false);
   assert.equal(indoor.scene.children.length, 0);
   assert.equal(released, meshes.size + materials.size);
   world.render();

@@ -5,9 +5,10 @@ import { createSourceModelKit } from '../src/source-model-sites.mjs';
 import { VENUES } from '../src/venue-registry.mjs';
 import { readFileSync } from 'node:fs';
 import { streetPlayControls } from '../src/game-hud.mjs';
+import { resolveUnifiedInteractionFrame } from '../src/actor-interaction.mjs';
 import { crossedStaticDoor, doorCoordinates, evaluateThresholdExit, rearmStaticDoor } from '../src/walk-safety.mjs';
 
-async function doorwayWorld(t, start) {
+async function doorwayWorld(t, start, restoreStart = false) {
   const oldDocument = globalThis.document;
   const drawing = new Proxy({}, { get: (_, key) => key === 'measureText' ? () => ({width: 20})
     : () => ({ addColorStop() {} }) });
@@ -15,9 +16,12 @@ async function doorwayWorld(t, start) {
   t.after(() => { globalThis.document = oldDocument; });
   const chunkSize = 1024;
   const key = Math.floor(start.x / chunkSize) + '_' + Math.floor(start.z / chunkSize);
-  const chunk = JSON.parse(readFileSync(new URL('../data/chunks/' + key + '.json', import.meta.url)));
+  const chunks = {};
+  for (const k of new Set(restoreStart ? ['-3_0', key] : [key])) {
+    chunks[k] = JSON.parse(readFileSync(new URL('../data/chunks/' + k + '.json', import.meta.url)));
+  }
   const {terrain, roadSections} = JSON.parse(readFileSync(new URL('../data/world-manifest.json', import.meta.url)));
-  const manifest = { schemaVersion: 1, chunkSize, terrain, roadSections, start, chunks: { [key]: chunk } };
+  const manifest = { schemaVersion: 1, chunkSize, terrain, roadSections, start, chunks };
   const canvas = { style: {}, width: 800, height: 600,
     ownerDocument: { defaultView: { innerWidth: 800, innerHeight: 600 } } };
   const rendererFactory = () => ({
@@ -33,10 +37,92 @@ async function doorwayWorld(t, start) {
   const world = await createWorld({ canvas, manifest, rendererFactory, sourceModelFactory,
     visualDetails: { renderPages: true } });
   t.after(world.dispose);
+  // The Wuyi spawn override replaces manifest.start and loads -3_0 first.
+  if (restoreStart) assert.ok(await world.restore(start));
   return world;
 }
 
-for (const id of ['pozi-noodles', 'xiangjiang-dealership']) {
+const originalDoors = ['pozi-noodles', 'xiangjiang-dealership'];
+for (const id of [...originalDoors, 'wuyi-fashion', 'youlan-tea']) {
+  test(id + ': continuous street approach, release, enter, turn, exit and re-enter without a button', async t => {
+    let now = 1000;
+    t.mock.method(performance, 'now', () => now);
+    const {door} = VENUES.find(v => v.id === id);
+    const start = {
+      x: door.x + 2 * Math.sin(door.yaw), z: door.z + 2 * Math.cos(door.yaw), yaw: -door.yaw,
+    };
+    const directReturn = !originalDoors.includes(id);
+    const world = await doorwayWorld(t, start, directReturn);
+    const pose = () => doorCoordinates(door, world.getTravelState());
+    const snap = () => world.getVenueInteraction();
+    let buttonFrames = 0;
+    function step(input = {}) {
+      now += 1000 / 60;
+      world.update(1 / 60, input);
+      const venue = snap();
+      assert.equal(venue?.venue.id, id);
+      if (venue.inside) return;
+      const {candidates} = resolveUnifiedInteractionFrame({venue, from: world.getTravelState()});
+      const {buttons} = streetPlayControls({venue});
+      const hasEnter = item => item.action === 'venue-enter';
+      if (candidates.some(hasEnter) || buttons.some(hasEnter)) buttonFrames++;
+    }
+    const approach = () => step({forward: 1, yawDelta: -door.yaw - world.getTravelState().yaw});
+    function walkIn() {
+      for (let i = 0; i < 60 && !snap().inside; i++) approach();
+      assert.equal(snap().inside, true);
+      assert.ok(pose().s <= -.20);
+    }
+    assert.ok(Math.abs(pose().s - 2) < 1e-6);
+    for (let i = 0; i < 60 && pose().s > .12; i++) approach();
+    // Release the key and let normal velocity damping settle.
+    for (let i = 0; i < 15; i++) step();
+    const stopped = pose();
+    assert.ok(Math.abs(stopped.s) < .05, JSON.stringify(stopped));
+    for (let i = 0; i < 60; i++) {
+      step();
+      assert.equal(snap().autoPortalReason, 'neutral');
+      assert.deepEqual(pose(), stopped);
+    }
+    walkIn();
+    step({yawDelta: -world.getVenueEntryDiagnostics().entryYaw});
+    for (let i = 0; i < 45; i++) step({forward: 1});
+    const indoor = {...snap().position};
+    for (let i = 0; i < 60; i++) {
+      step();
+      assert.equal(snap().inside, true);
+      assert.deepEqual(snap().position, indoor);
+    }
+    step({yawDelta: Math.PI});
+    for (let i = 0; i < 120 && snap().inside; i++) step({forward: 1});
+    const exit = pose();
+    assert.ok(Math.abs(exit.s - .45) < 1e-6, JSON.stringify(exit));
+    const exitedAt = now;
+    let frames = 0;
+    while (snap().autoPortalReason === 'cooldown' && frames < 80) {
+      assert.equal(snap().autoPortalEligible, false);
+      step();
+      frames++;
+    }
+    assert.ok(now - exitedAt >= 1200 - 1e-6 && frames <= 73);
+    assert.equal(buttonFrames, 0);
+    if (directReturn) {
+      for (let i = 0; i < 20; i++) step();
+      assert.deepEqual(pose(), exit);
+    } else {
+      for (let i = 0; i < 12; i++) step({forward: -1, yawDelta: -door.yaw - world.getTravelState().yaw});
+      assert.ok(pose().s > .45);
+    }
+    const ready = snap().autoPortalReason;
+    for (let i = 0; i < 45 && !snap().inside && pose().s > -.25; i++) approach();
+    t.diagnostic(JSON.stringify({id, exit, cooldownFrames: frames, ready, inside: snap().inside, buttonFrames, reentry: pose()}));
+    assert.equal(ready, 'approach');
+    assert.equal(snap().inside, true);
+    assert.equal(buttonFrames, 0);
+  });
+}
+
+for (const id of originalDoors) {
   test(id + ' A1-A3: stand, walk in, walk out and rearm', async t => {
     let now = 1000;
     t.mock.method(performance, 'now', () => now);
@@ -94,6 +180,8 @@ for (const id of ['pozi-noodles', 'xiangjiang-dealership']) {
     now += 1200;
     step();
     assert.equal(snap()?.autoPortalReason, 'not-armed');
+    assert.equal(snap().visible, false);
+    assert.equal(snap().autoPortalEligible, false);
     for (let i = 0; i < 45 && pose().u <= 1.35; i++) step({right: 1});
     assert.ok(pose().u > 1.35);
     const lateral = snap();
@@ -131,6 +219,8 @@ test('A3: rearm beyond candidate window and stationary indoor threshold', () => 
     assert.ok(rearmStaticDoor(state, {s: 0, u}, 1.2));
   }
   assert.ok(!rearmStaticDoor(state, {s: .449, u: 1.35}, 1.2));
+  assert.ok(!rearmStaticDoor(state, {s: .45 - 1e-12, u: 0}, 1.199));
+  assert.ok(rearmStaticDoor(state, {s: .45 - 1e-12, u: 0}, 1.2));
   assert.ok(rearmStaticDoor(state, {s: .45, u: 0}, 1.2));
   const door = {x: 0, z: 0};
   for (let i = 0; i < 60; i++) {

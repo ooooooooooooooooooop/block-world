@@ -14,20 +14,25 @@ const ready = {armed: true, cooldownUntilSec: 0};
 
 test('A4: eight ordered states reach both actor and HUD consumers', () => {
   const cases = [
-    ['non-static-source', 'osm-dynamic', false, false, 2, -.3, 1.1],
-    ['portal-blocked', 'static-authored', false, false, 2, -.3, 1.1],
+    ['non-static-source', 'osm-dynamic', false, false, 2, .45, 0],
+    ['portal-blocked', 'static-authored', false, false, 2, .45, 0],
+    ['cooldown', 'static-authored', true, false, 2, .45, 0, false],
+    ['not-armed', 'static-authored', true, false, 1, 0, -1.05, false],
+    ['cooldown', 'static-authored', true, false, 2, 2.80, 1.05, false],
+    ['cooldown', 'static-authored', true, false, 2, 2.801, 0],
+    ['cooldown', 'static-authored', true, false, 2, -.20, 0],
+    ['not-armed', 'static-authored', true, false, 1, 0, -1.051],
     ['cooldown', 'static-authored', true, false, 2, -.3, 1.1],
     ['not-armed', 'static-authored', true, false, 1, -.3, 1.1],
     ['outside-lateral', 'static-authored', true, true, 1, -.3, 1.1],
     ['inside-threshold', 'static-authored', true, true, 1, -.2, 1.05],
-    ['neutral', 'static-authored', true, true, 1, .25, 1.05],
-    ['approach', 'static-authored', true, true, 1, .251, 0],
+    ['neutral', 'static-authored', true, true, 1, .25, 1.05, false],
+    ['approach', 'static-authored', true, true, 1, .251, 0, false],
   ];
-  for (const [reason, source, passable, armed, cooldownUntilSec, s, u] of cases) {
+  for (const [reason, source, passable, armed, cooldownUntilSec, s, u, visible = true] of cases) {
     const snap = outdoorVenueInteraction(venue, source, {armed, cooldownUntilSec}, 1, {s, u}, passable);
-    const visible = !['neutral', 'approach'].includes(reason);
     assert.equal(snap.autoPortalReason, reason);
-    assert.equal(snap.autoPortalEligible, !visible);
+    assert.equal(snap.autoPortalEligible, ['neutral', 'approach'].includes(reason));
     assert.equal(snap.visible, visible);
     const frame = resolveUnifiedInteractionFrame({venue: snap, from: {...venue.door, y: 10}});
     assert.equal(frame.candidates.some(c => c.action === 'venue-enter'), visible);

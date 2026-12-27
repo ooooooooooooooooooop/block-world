@@ -416,8 +416,10 @@ export function doorCoordinates({x, z, yaw}, at) {
   return { s: dx * sin + dz * cos, u: dx * cos - dz * sin };
 }
 
+// Projecting the 0.45 m exit point back from world coordinates can round down.
+const DOOR_REARM_EPS = 1e-9;
 export function rearmStaticDoor(state, {s, u}, nowSec) {
-  return nowSec >= state.cooldownUntilSec && (s >= .45 || Math.abs(u) > 1.35);
+  return nowSec >= state.cooldownUntilSec && (s >= .45 - DOOR_REARM_EPS || Math.abs(u) > 1.35);
 }
 
 export function crossedStaticDoor(doorSource, state, nowSec, prevS, {s, u}, dt) {
@@ -435,5 +437,9 @@ export function outdoorVenueInteraction(venue, doorSource, state, nowSec, {s, u}
     : s <= -.20 ? 'inside-threshold'
     : s <= .25 ? 'neutral' : 'approach';
   const autoPortalEligible = autoPortalReason === 'neutral' || autoPortalReason === 'approach';
-  return {venue, inside: false, doorSource, autoPortalEligible, autoPortalReason, visible: !autoPortalEligible};
+  // Exit debounce suppresses crossing, but only off-axis or stranded players need a manual fallback.
+  const debouncingInDoorway = (autoPortalReason === 'cooldown' || autoPortalReason === 'not-armed')
+    && Math.abs(u) <= 1.05 && s > -.20 && s <= 2.80;
+  const visible = !autoPortalEligible && !debouncingInDoorway;
+  return {venue, inside: false, doorSource, autoPortalEligible, autoPortalReason, visible};
 }
