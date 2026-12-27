@@ -333,6 +333,8 @@ test('extreme bodies and six samples retain symmetric FK hips and planted suppor
         person.pose({mode:'walk',speed,run,phase});
         const feet=person.getContactPoints().feet;
         const support=feet[i>=4?1:0], swing=feet[i>=4?0:1];
+        const plantedKnee=legs[i>=4?1:0].children.find(node=>node.isGroup);
+        assert.ok(plantedKnee.rotation.x<-.1,'support knee must stay soft');
         assert.ok(Math.abs(support.y)<1e-7);
         assert.ok(Math.abs(support.z+(i>=4?3:1)*Math.PI/(2*gaitRate)+.058)<1e-7);
         assert.ok(swing.y>=-1e-7&&swing.y<.23);

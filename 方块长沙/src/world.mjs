@@ -3549,7 +3549,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     return true;
   }
   const player = { x: NaN, y: NaN, groundY: NaN, z: NaN, yaw: 0, pitch: 0, distanceWalked: 0, safe: null,
-    jumpVelocity: 0, jumpOffset: 0, jumpWasDown: false };
+    landingTime: 0, jumpVelocity: 0, jumpOffset: 0, jumpWasDown: false };
   const bike=createBikeModel(),scooter=createScooterModel(),sharedRide=classifyRideBand({outdoorPublicArea:true});
   // Photo-informed game bounds for the open Wuyi Road/Huangxing Road corner
   // apron described by the landscape designer. These are not surveyed limits.
@@ -11936,7 +11936,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       command.jump=false;
     }
     if(!passengerView&&!wasRiding&&!suppressJump)for(const down of input.jumpEdges??[command.jump]){
-      if(down&&!player.jumpWasDown&&player.jumpOffset===0)player.jumpVelocity=5.8;
+      if(down&&!player.jumpWasDown&&player.jumpOffset===0)player.jumpVelocity=7.0;
       player.jumpWasDown=down;
     }
     player.jumpWasDown = command.jump;
@@ -11984,6 +11984,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       }
       requestNeighborhood(Math.sin(mobility.heading),-Math.cos(mobility.heading));
     }else{
+    const jumpBlocked=(x,z,y)=>buildingsAt(x,z,y)?'building-collision':
+      furnitureAt(x,z,y)?'street-furniture':null;
     const hasManualMoveInput=Math.abs(command.forward)>1e-4||Math.abs(command.right)>1e-4;
     if(autoWalk&&hasManualMoveInput)setAutoWalk(false);
     const autoSprintMult=Number.isFinite(input.sprintMultiplier)&&input.sprintMultiplier>1
@@ -12019,6 +12021,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         }});
         if(!walk.allowed)return issue??{code:walk.reason,message:'前方通道暂不可通行。'};
         const from={x:player.x,y:player.y,z:player.z},to={x,y:walk.last.y+player.jumpOffset,z};
+        const airCollision=player.jumpOffset>0&&jumpBlocked(x,z,to.y);
+        if(airCollision)return {code:airCollision,airY:to.y};
         const actors=queryNpcBodies(from,to,2*ACTOR_BODY.radius+ACTOR_BODY.gap);
         const actor=sweepActors(from,to,actors,'player');
         if(actor)return{code:'actor-collision',actorId:actor.id};
@@ -12038,7 +12042,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       // and head-on pushes stop cleanly without sideways drift.
       let residualSlideVelocity = null;
       if(issue&&!auto&&WALL_SLIDE_ALLOWED_CODES.has(issue.code)){
-        const radius=ACTOR_BODY.radius,feet=player.groundY;
+        const radius=ACTOR_BODY.radius,feet=issue.airY??player.groundY;
         let clearance=null;
         for(const entry of supportOwners(nx,nz,radius)){
           if(issue.code==='building-collision'){
@@ -12078,14 +12082,29 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       }
     }
     const prevJumpOffset = player.jumpOffset;
-    if (player.jumpVelocity !== 0) {
-      const nextOffset = player.jumpOffset + player.jumpVelocity * dt;
-      const jumpGravity = player.jumpVelocity > 0 ? 15.5 : 20.0;
-      player.jumpVelocity -= jumpGravity * dt;
-      if (nextOffset <= 0) { player.jumpOffset = 0; player.jumpVelocity = 0; }
-      else player.jumpOffset = nextOffset;
+    if (dt>0 && (player.jumpVelocity !== 0 || prevJumpOffset > 0)) {
+      const riseGravity=15.5, fallGravity=22.0;
+      const v=player.jumpVelocity;
+      // Split at the apex, including a frame that starts exactly at zero velocity.
+      const rise=Math.min(dt,Math.max(0,v)/riseGravity);
+      let peak=prevJumpOffset+rise*(v-.5*riseGravity*rise);
+      let fall=dt-rise;
+      if(rise>0&&jumpBlocked(player.x,player.z,player.groundY+peak)){
+        let lo=prevJumpOffset,hi=peak;
+        for(let i=0;i<12;i++){
+          const mid=(lo+hi)/2;
+          if(jumpBlocked(player.x,player.z,player.groundY+mid))hi=mid;
+          else lo=mid;
+        }
+        peak=lo;
+        fall=dt-(v-Math.sqrt(Math.max(0,v*v-2*riseGravity*(peak-prevJumpOffset))))/riseGravity;
+      }
+      const apexVelocity=fall>0?Math.min(v,0):v-riseGravity*rise;
+      player.jumpOffset=Math.max(0,peak+fall*(apexVelocity-.5*fallGravity*fall));
+      player.jumpVelocity=player.jumpOffset>0?apexVelocity-fallGravity*fall:0;
     }
     const justLanded = prevJumpOffset > 0 && player.jumpOffset === 0;
+    player.landingTime=justLanded ? .14 : player.jumpOffset>0?0:Math.max(0,player.landingTime-dt);
     if (justLanded || (player.jumpOffset > 0 && !moving)) {
       const support = standingSupport({ x: player.x, y: player.groundY, z: player.z }, { maxVertical: 0.9, maxStep: 0.9 });
       if (support && Number.isFinite(support.y)) {
@@ -12106,6 +12125,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     const seated=streetSeated();
     if(seated)poseStreetSeat();
     playerMade.pose({mode:photoMode?photoPose():seated?'seated':player.jumpOffset>0?'jump':gaitSpeed>.01?'walk':'idle',phase:photoMode?performance.now()/1000:walkPhase,
+      verticalVelocity:player.jumpVelocity,jumpHeight:player.jumpOffset,landing:Math.sin(Math.PI*player.landingTime/.14),
       speed:gaitSpeed,run:command.run,polish:!photoMode&&cameraMode==='third',idlePhase,dt});
     if(activeSocialEmote){
       activeSocialEmote.elapsedS+=Math.max(0,Number.isFinite(dt)?dt:0);

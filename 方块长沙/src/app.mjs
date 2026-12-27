@@ -871,7 +871,8 @@ function syncModalOverlay(){
     managedPanel=activePanel;
     if(activePanel)overlays?.open(activePanel,{layer:'modal',onClose:()=>{
       if((session.panel??welcomePanel)===activePanel)dismissPanel();
-    },restoreFocusEl:panelReturnFocus});
+    },restoreFocusEl:panelReturnFocus,
+      resolveFinalFocus:typeof explorationFocusTarget==='function'?explorationFocusTarget:undefined});
   }
   if(lightboxOpen)overlays?.open('postcard-lightbox',{layer:'confirm',onClose:()=>{
     if(visible('postcard-lightbox'))closePostcardLightbox();
@@ -2429,7 +2430,8 @@ function bindSmartphone(listen){
     if(session.panel)closePanels();
     toastEpoch+=1;
     clearToast();
-    overlays?.open(shell.id,{layer:'modal',element:shell,restoreFocusEl:toggle,onClose:closePhone});
+    overlays?.open(shell.id,{layer:'modal',element:shell,restoreFocusEl:toggle,onClose:closePhone,
+      resolveFinalFocus:typeof explorationFocusTarget==='function'?explorationFocusTarget:undefined});
     syncModalOverlay();
     phoneOS.expand();
     syncPhoneStatus();
@@ -3095,6 +3097,20 @@ function hideExplorationFeedback({keepStreet=false}={}){
   hud?.setArrivalBanner(arrivalBanner.update({visible:false}));
 }
 function explorationVisible(){return audioInForeground()&&session.snapshot().movement&&!visible('postcard-lightbox')&&!visible('confirm-dialog');}
+function canResumeExploration(){
+  return session.started&&!session.panel&&!welcomePanel&&!graphicsPaused&&!appSuspended&&
+    !$('smartphone-shell')?.open&&!overlays?.isWorldInputBlocked?.()&&
+    !(typeof isCharacterCreatorOpen==='function'&&isCharacterCreatorOpen())&&
+    typeof explorationVisible==='function'&&explorationVisible();
+}
+function explorationFocusTarget(trigger){
+  if(typeof canResumeExploration!=='function'||!canResumeExploration())return trigger;
+  const canvas=$('world');
+  if(!canvas)return trigger;
+  input?.clear();
+  if(document.activeElement?.matches?.('button, summary'))document.activeElement.blur?.();
+  return canvas;
+}
 function release({keepExposure=false,keepStreet=false}={}){hideExplorationFeedback({keepStreet});if(!keepExposure)cancelCapture();input?.clear();scooterSession?.resetMotion();world?.stopMovement();if(auto){auto=false;world?.setAutoWalk(false);$('auto-walk').textContent=t('沿路线前行');}if(document.pointerLockElement)document.exitPointerLock();}
 function closeToolsMenu(trigger=document.activeElement){
   const menu=$('tools-menu');
@@ -3126,8 +3142,8 @@ function closePanels(nextPanel=null){
     syncPhotoFilter();
     const target=panelReturnFocus;
     panelReturnFocus=null;
-    if(wasOpen)restoreModalFocus(target,$('world'));
-    if(world&&wasOpen&&explorationVisible()&&!graphicsPaused&&!appSuspended){
+    if(wasOpen)restoreModalFocus(typeof explorationFocusTarget==='function'?explorationFocusTarget(target):target,$('world'));
+    if(typeof world!=='undefined'&&world&&wasOpen&&explorationVisible()&&!graphicsPaused&&!appSuspended){
       lastStreetHud=performance.now();
       syncStreetPlay();
     }
@@ -8855,7 +8871,8 @@ function handleAction(action,value){
     if(currentCompletion){dismissCompletion();return;}
     if(streetAction('exit'))return;
     if(session.photography){release();exitPhoto();return;}
-    // Empty exploration has no layer to close. Keep auto-walk untouched.
+    if(typeof canResumeExploration==='function'&&canResumeExploration()&&
+        typeof showPanel==='function')showPanel('settings-panel',$('world'));
     return;
   }
   if(!session.started)return;

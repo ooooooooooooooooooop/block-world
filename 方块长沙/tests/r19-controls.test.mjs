@@ -11,18 +11,21 @@ function part(start,end){
  assert.ok(a>=0&&b>a,start);
  return app.slice(a,b);
 }
-test('空层连按不释放行走，指针锁、确认、关图和室内退出分别消费一次',()=>{
+test('指针锁、确认、关图和室内退出分别消费一次，进城空层才打开设置',()=>{
  const events=[],session={started:true,panel:'map-panel'},document={pointerLockElement:true,exitPointerLock(){events.push('unlock');this.pointerLockElement=null;}};
  let confirm=true,inside=true;
  const back=runInNewContext(part('function handleAction(action,value){','if(!session.started)return;')+'} ;handleAction',{
   document,session,emoteWheel:null,visible:id=>confirm&&id==='confirm-dialog',
-  settleConfirmDialog(){confirm=false;events.push('confirm');},$:()=>null,
+  settleConfirmDialog(){confirm=false;events.push('confirm');},$:id=>id==='world'?{id}:null,
   dismissPanel(){events.push('map');session.panel=null;},currentCompletion:null,
   streetAction(){if(inside){events.push('exit');inside=false;return true;}return false;},
-  release:()=>events.push('stop'),showPanel:()=>events.push('help'),explorationVisible:()=>true,
+  release:()=>events.push('stop'),showPanel:(id,trigger)=>events.push([id,trigger.id]),canResumeExploration:()=>session.started,
  });
- for(let i=0;i<7;i++)back('back');
+ for(let i=0;i<4;i++)back('back');
+ session.started=false;back('back');
  assert.deepEqual(events,['unlock','confirm','map','exit']);
+ session.started=true;back('back');
+ assert.deepEqual(events.slice(4),[['settings-panel','world']]);
 });
 test('长按 Esc 在覆盖层之前拦截，首按和其他按键保留',()=>{
  const guard=runInNewContext(part('function blockRepeatedEscape','const dockKinds=')+';blockRepeatedEscape');

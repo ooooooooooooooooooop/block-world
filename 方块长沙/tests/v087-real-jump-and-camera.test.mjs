@@ -158,8 +158,8 @@ test('WP-5 source contract: jumpAllowed widens to airborne arc, landing standing
   const camSrc = fs.readFileSync(path.join(SRC_DIR, 'camera-rig.mjs'), 'utf8');
 
   // Regex locks from v085-gait-jump-detour.test.mjs must remain character-identical
-  assert.match(worldSrc, /player\.jumpVelocity=5\.8;/);
-  assert.match(worldSrc, /const jumpGravity = player\.jumpVelocity > 0 \? 15\.5 : 20\.0;/);
+  assert.match(worldSrc, /player\.jumpVelocity=7\.0;/);
+  assert.match(worldSrc, /const riseGravity=15\.5, fallGravity=22\.0;/);
   // WP-5 jumpAllowed & landing standingSupport contracts
   assert.match(worldSrc, /const jumpAllowed = player\.jumpOffset > 0 \|\| command\.jump;/);
   assert.match(worldSrc, /const justLanded = prevJumpOffset > 0 && player\.jumpOffset === 0;/);

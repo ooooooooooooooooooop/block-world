@@ -1007,23 +1007,29 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
   const seatContact=new THREE.Object3D();
   seatContact.position.y=-PELVIS_HEIGHT/2;
   pelvis.add(seatContact);
-  function pose({mode='idle',steer=0,phase=0,speed,run=false,dt=0,polish=false,idlePhase=phase,
+  function pose({mode='idle',verticalVelocity=0,jumpHeight=Infinity,landing=0,steer=0,phase=0,speed,run=false,dt=0,polish=false,idlePhase=phase,
     umbrellaOpen=false,handGlow=false,lantern=false,bikePitch=0,bikeLean=0,
     pitch=bikePitch,lean=bikeLean,trick=null,quality=presentationQuality??'medium',reducedMotion=presentationReduced,photo=false,turntable=false} = {}, preservePose=false) {
     lastPose=arguments[0];
     const {hipY,shoulderY,shoulderX,legX,thigh,shin,upperArm,forearm,pelvisHeight}=body;
+    const jumping=mode==='jump';
+    // Reach toward the next support during the last part of the descent.
+    const reach=jumping&&verticalVelocity<0?1-THREE.MathUtils.smoothstep(jumpHeight,0,.85):0;
     const walking=mode==='walk';
-    const gait=groundGait(walking?(speed??(run?RUN_SPEED:MOVE_SPEED)):0,thigh+shin,run,isNpc);
+    const gait=groundGait(walking?(speed??(run?RUN_SPEED:MOVE_SPEED)):reach*(speed??0),thigh+shin,run,isNpc);
     const gaitActive=walking&&gait.range>0;
     const step=Math.PI;
     const cycle=step*2;
     const progress=((phase%cycle)+cycle)%cycle/step;
     const supportZ=gait.range*(2*(progress%1)-1);
-    const hipBob=Math.sqrt((thigh+shin)**2-supportZ**2)-(thigh+shin);
+    const compression=!isNpc&&(walking||mode==='idle') ? .67*landing : 0;
+    const plantFlex=isNpc?0:Math.min(1,gait.range/.18)*(.16+.33*Math.sin(phase)**2);
+    const supportFlex=plantFlex+compression;
+    const hipBob=Math.sqrt(thigh**2+shin**2+2*thigh*shin*Math.cos(supportFlex)-supportZ**2)-(thigh+shin);
     if(rainGear?.mesh.visible)arms[1].rotation.x=freeArmX;
     const scooter=mode==='scooter', cycling=mode==='bike'||scooter;
     const swimming=mode==='swim'||mode==='swimming';
-    const jumping=mode==='jump';
+    const tuck=THREE.MathUtils.smoothstep(verticalVelocity,-7,6);
     const seated=mode==='seated';
     const photographing=mode==='photo'||mode==='selfie'||mode==='camera'||mode==='group-photo';
     const toy=cycling||swimming?null:root.userData.streetToyPose;
@@ -1052,7 +1058,9 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
     // The river bench caller sets the root .12 m below its ground reference.
     const seat=scooter?CHARACTER_SCOOTER_CONTACTS.saddle:saddle;
     const restAngle=turntable&&mode==='idle'?Math.asin(.02/(thigh+shin)):0;
-    const pelvisY=cycling?seat[1]+pelvisHeight/2:seated?.60:hipY+hipBob-(thigh+shin)*(1-Math.cos(restAngle));
+    const targetHip=hipY+hipBob-(thigh+shin)*(1-Math.cos(restAngle));
+    const pelvisY=cycling?seat[1]+pelvisHeight/2:seated?.60:jumping?
+      THREE.MathUtils.lerp(pelvis.position.y,targetHip,Math.max(blend,reach)):targetHip;
     pelvis.position.set(0,pelvisY,cycling?seat[2]:0);
     const reachYaw=cycling?steer*.5:0;
     let leanForward=swimming?.85:gaitActive?gait.lean:0, shoulderReach=0;
@@ -1145,9 +1153,9 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
       const clap=trick?.action==='clap';
       const swimArmX=swimming?Math.sin(phase+i*Math.PI)*1.15+.65:0;
       const armSwing=isNpc?swing:swing*(run?.68:.42);
-      const ax=swimming?swimArmX:clap?1.32:raise?1.48:gesture==='gift'?1.57:(carrying||toyHand)&&i===1?(photographing?1.08:.66):jumping?(i?.26:.52):photographing&&i===0?.83:open&&i===1?.48:lit&&i===0?.31:
+      const ax=swimming?swimArmX:clap?1.32:raise?1.48:gesture==='gift'?1.57:(carrying||toyHand)&&i===1?(photographing?1.08:.66):jumping?(i?.15:.30)*(.4+1.2*tuck):photographing&&i===0?.83:open&&i===1?.48:lit&&i===0?.31:
         (i?-1:1)*(armSwing+idleSway);
-      const az=swimming?side*.35:clap?-side*.52*trickLift:jumping?(i?.20:-.20):wave?2.35+Math.sin(phase*2)*.10:(restAngle?side*Math.PI/36:0);
+      const az=swimming?side*.35:clap?-side*.52*trickLift:jumping?side*(.06+.14*tuck):wave?2.35+Math.sin(phase*2)*.10:(restAngle?side*Math.PI/36:0);
       const gripBlend=(open&&i===1||lit&&i===0||swimming)?1:blend;
       if(gripBlend===1){arm.rotation.x=ax;arm.rotation.z=az;}
       else{arm.rotation.x+=(ax-arm.rotation.x)*gripBlend;arm.rotation.z+=(az-arm.rotation.z)*gripBlend;}
@@ -1162,27 +1170,33 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
       elbow.rotation.set(swimming?.35:raise?1.2:gesture==='gift'?0:bentArm?.65:gaitActive?
         gait.elbow+gait.elbowSwing*Math.cos(phase+i*Math.PI):0,0,0);
       palm.rotation.set(0,0,0);
-      if(gaitActive){
+      const jumpHip=.055+(i?.30:.56)*tuck;
+      const jumpKnee=.10+(i?.59:.83)*tuck;
+      if(gaitActive||compression>0||(!isNpc&&mode==='idle'&&!restAngle)||reach>0){
         const half=(progress+i)%2;
         const stance=half<1;
         const t=half%1;
         // Stance travels backwards at the same rate as the ground travels
         // forwards. The cubic return matches its velocity at both contacts.
         const z=gait.range*(stance?2*t-1:1+2*t-12*t*t+8*t*t*t);
-        const flex=stance?0:gait.knee*Math.sin(Math.PI*t)**2;
+        const lift=Math.sin(Math.PI*t)**2;
+        const flex=stance?supportFlex:isNpc?gait.knee*lift:
+          Math.max(supportFlex,Math.min(1.25,compression+Math.min(1,gait.range/.18)*.16*(1-lift)+gait.knee*lift));
         const length=Math.hypot(thigh+shin*Math.cos(flex),shin*Math.sin(flex));
         const offset=Math.atan2(shin*Math.sin(flex),thigh+shin*Math.cos(flex));
-        leg.rotation.set(-Math.asin(THREE.MathUtils.clamp(z/length,-1,1))+offset,0,0);
-        knee.rotation.set(-flex,0,0);
-        foot.rotation.set(-leg.rotation.x+flex,0,0);
+        const hip=-Math.asin(THREE.MathUtils.clamp(z/length,-1,1))+offset;
+        leg.rotation.set(jumping?THREE.MathUtils.lerp(jumpHip,hip,reach):hip,0,0);
+        knee.rotation.set(jumping?THREE.MathUtils.lerp(-jumpKnee,-flex,reach):-flex,0,0);
+        foot.rotation.set(-leg.rotation.x-knee.rotation.x,0,0);
         continue;
       }
       const swimLegX=swimming?Math.sin(phase*2+i*Math.PI)*.32-.25:0;
-      leg.rotation.x+=((swimming?swimLegX:seated?Math.PI/2:jumping?(i?.32:.56):walking?swing*.55*(i?1:-1):side*restAngle)-leg.rotation.x)*blend;
+      leg.rotation.x+=((swimming?swimLegX:seated?Math.PI/2:jumping?jumpHip:walking?swing*.55*(i?1:-1):side*restAngle)-leg.rotation.x)*blend;
       leg.rotation.y=leg.rotation.z=0;
-      knee.rotation.x=swimming?-.22:seated?-Math.PI/2:jumping?(i?-.68:-.92):0;
+      knee.rotation.x=swimming?-.22:seated?-Math.PI/2:jumping?
+        THREE.MathUtils.lerp(knee.rotation.x,-jumpKnee,blend):0;
       knee.rotation.y=knee.rotation.z=0;
-      foot.rotation.set(restAngle?-side*restAngle:0,0,0);
+      foot.rotation.set(jumping?-leg.rotation.x-knee.rotation.x:restAngle?-side*restAngle:0,0,0);
     }
     let foodIkRight=false, foodIkLeft=false;
     if(foodController&&!foodSuppressed&&foodController.isHoldingOrActing()){

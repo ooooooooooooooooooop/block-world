@@ -39,16 +39,16 @@ test('player walking arm swing and torso sway stay in natural relaxed range whil
     assert.ok(maxPlayerPelvisYaw <= 0.023 + 1e-6, `unexpected maxPlayerPelvisYaw=${maxPlayerPelvisYaw}`);
     assert.ok(maxPlayerPelvisYaw >= 0.018, `pelvis sway should remain subtly active: ${maxPlayerPelvisYaw}`);
 
-    // Softened jump arm / leg / knee angles
-    player.pose({ mode: 'jump', speed: 0, run: false, phase: 0, dt: 10 });
-    assert.ok(Math.abs(player.arms[0].rotation.x - 0.52) < 1e-4, `left jump arm=${player.arms[0].rotation.x}`);
-    assert.ok(Math.abs(player.arms[1].rotation.x - 0.26) < 1e-4, `right jump arm=${player.arms[1].rotation.x}`);
-    assert.ok(Math.abs(player.legs[0].rotation.x - 0.56) < 1e-4, `left jump leg=${player.legs[0].rotation.x}`);
-    assert.ok(Math.abs(player.legs[1].rotation.x - 0.32) < 1e-4, `right jump leg=${player.legs[1].rotation.x}`);
-    const leftKnee = player.legs[0].children.find((n) => n.isGroup);
-    const rightKnee = player.legs[1].children.find((n) => n.isGroup);
-    assert.ok(Math.abs(leftKnee.rotation.x - -0.92) < 1e-4, `left jump knee=${leftKnee.rotation.x}`);
-    assert.ok(Math.abs(rightKnee.rotation.x - -0.68) < 1e-4, `right jump knee=${rightKnee.rotation.x}`);
+    // Both sides extend progressively from ascent through the apex.
+    const poses=[6,0,-7].map(verticalVelocity=>{
+      player.pose({mode:'jump',verticalVelocity});
+      return [...player.arms,...player.legs,...player.legs.map(leg=>leg.children.find(n=>n.isGroup))]
+        .map(node=>Math.abs(node.rotation.x));
+    });
+    for(const [i,angle] of poses[0].entries()){
+      assert.ok(angle>poses[1][i]&&poses[1][i]>poses[2][i]);
+      assert.ok(angle<=[.55,.3,.65,.38,.95,.71][i]);
+    }
 
     // Running arm swing also stays proportional and natural
     let maxRunArm = 0;
@@ -63,7 +63,7 @@ test('player walking arm swing and torso sway stay in natural relaxed range whil
   }
 });
 
-test('jump parabola reaches >= 1.05m apex and lands within <= 0.74s with crisp asymmetric gravity', async (t) => {
+test('jump parabola reaches 1.50-1.65m apex and lands within 0.79-0.88s with crisp asymmetric gravity', async (t) => {
   const { options } = fixture(t);
   const terrain = { size: 128, resolution: 17, heights: Array(289).fill(10) };
   const chunk = { key: '0_0', ix: 0, iz: 0, terrain, roads: [], buildings: [], water: [] };
@@ -101,9 +101,9 @@ test('jump parabola reaches >= 1.05m apex and lands within <= 0.74s with crisp a
   }
 
   assert.ok(landed, 'player must land within 2s');
-  assert.ok(maxHeight >= 1.05 && maxHeight <= 1.25, `jump peak out of range: ${maxHeight.toFixed(4)}m`);
-  assert.ok(airborneTime <= 0.74 && airborneTime >= 0.65, `jump airtime out of range: ${airborneTime.toFixed(4)}s`);
-  // Descent should be crisper (shorter) than ascent due to asymmetric gravity (20.0 vs 15.5)
+  assert.ok(maxHeight >= 1.50 && maxHeight <= 1.65, `jump peak out of range: ${maxHeight.toFixed(4)}m`);
+  assert.ok(airborneTime <= 0.88 && airborneTime >= 0.79, `jump airtime out of range: ${airborneTime.toFixed(4)}s`);
+  // Descent should be crisper (shorter) than ascent due to asymmetric gravity (22.0 vs 15.5)
   const descentTime = airborneTime - apexTime;
   assert.ok(descentTime < apexTime, `expected crisp descent (${descentTime.toFixed(3)}s) < ascent (${apexTime.toFixed(3)}s)`);
 });
@@ -117,8 +117,8 @@ test('source redline guard: swing definition intact, sidewalk detour fallback wi
   // Local armSwing scaling for player (0.42x walk, 0.68x run)
   assert.match(charSrc, /const armSwing=isNpc\?swing:swing\*\(run\?\.68:\.42\);/);
   // Asymmetric jump gravity & takeoff velocity
-  assert.match(worldSrc, /player\.jumpVelocity=5\.8;/);
-  assert.match(worldSrc, /const jumpGravity = player\.jumpVelocity > 0 \? 15\.5 : 20\.0;/);
+  assert.match(worldSrc, /player\.jumpVelocity=7\.0;/);
+  assert.match(worldSrc, /const riseGravity=15\.5, fallGravity=22\.0;/);
   // stoppedVehicleDetour single-step sidewalk fallback guards
   const detourStart = worldSrc.indexOf('function stoppedVehicleDetour(');
   const detourEnd = worldSrc.indexOf('function planStallSideDetour(');

@@ -16,12 +16,16 @@ export function groundGait(speed, legLength, run = false, compact = false) {
   const jog = run && speed > MOVE_SPEED || speed > (JOG_SPEED+MOVE_SPEED)/2;
   const faster = smooth(clamp01((speed-MOVE_SPEED)/(JOG_SPEED-MOVE_SPEED)));
   const power = clamp01((speed-JOG_SPEED)/(RUN_SPEED-JOG_SPEED));
+  // Each planted half-cycle covers twice the range. Bound the reach by
+  // inseam, including the overshoot of the returning foot near handoff.
+  const range=compact?Math.min(.23,legLength*(.13+.19*pace+.06*faster)):
+    Math.min(.46+.045*faster,legLength*(.19+.41*pace+.045*faster));
   return {
-    range:Math.min(compact?.23:.30,legLength*(.13+.19*pace+.06*faster))*clamp01(speed/.58),
+    range:range*clamp01(speed/.58),
     lean:jog?.08+.05*power:.03+.02*pace,
     arm:(.15+.22*pace+.20*faster)*pace,
     elbow:jog?(compact?.62:.70+.04*power):.35, elbowSwing:jog?(compact?.07:.15+.03*power):.09,
-    knee:.56+.25*pace+.32*faster+.10*power,
+    knee:compact?.56+.25*pace+.32*faster+.10*power:(.42+.22*pace+.34*faster+.10*power)*clamp01(speed/.58),
   };
 }
 export function dampAngle(current,target,dt,rate=12){const delta=Math.atan2(Math.sin(target-current),Math.cos(target-current));return current+delta*(1-Math.exp(-rate*Math.max(0,dt)));}

@@ -68,11 +68,11 @@ export function createOverlayManager({
   // Mount worldEl around world controls and pass separate overlay roots by ID
   // or element. Activity switches without an overlay can call resetAllInputs directly.
   function open(id, {
-    layer, onClose, restoreFocusEl = doc?.activeElement, element = doc?.getElementById?.(id),
+    layer, onClose, restoreFocusEl = doc?.activeElement, resolveFinalFocus, element = doc?.getElementById?.(id),
   } = {}) {
     if (disposed || overlays.has(id)) return false;
     if (!Object.hasOwn(LAYER_PRIORITIES, layer)) throw new RangeError(`Unknown overlay layer: ${layer}`);
-    const overlay = { id, layer, priority: LAYER_PRIORITIES[layer], onClose, restoreFocusEl, element };
+    const overlay = { id, layer, priority: LAYER_PRIORITIES[layer], onClose, restoreFocusEl, resolveFinalFocus, element };
     overlays.set(id, overlay);
     updateInert();
     if (isBlocking(overlay)) resetAllInputs('overlay-open');
@@ -99,9 +99,11 @@ export function createOverlayManager({
       try {
         overlay.onClose?.();
       } finally {
-        const target = overlay.restoreFocusEl;
+        const stillCurrent = () => wasTop && !disposed && revealed === top();
+        const target = stillCurrent() && overlay.resolveFinalFocus
+          ? overlay.resolveFinalFocus(overlay.restoreFocusEl) : overlay.restoreFocusEl;
         const revealedPanel = isBlocking(revealed) && revealed.element;
-        if (wasTop && !disposed && revealed === top() && target?.isConnected !== false &&
+        if (stillCurrent() && target?.isConnected !== false &&
             !target?.inert && !target?.closest?.('[hidden], [inert]') &&
             (!revealedPanel || revealedPanel.contains(target ?? null))) {
           target?.focus?.({ preventScroll: true });
