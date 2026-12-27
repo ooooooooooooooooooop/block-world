@@ -1,7 +1,7 @@
 import {matchProgress} from './r17-route-progress.mjs';
 import {resolveHospitalEntryYaw} from './r17-hospital-layout.mjs';
 import {createWorldClock} from './world-clock.mjs';
-import {SERVICE_COUNTER_MAX_DIST,selectNearestServiceStation,isReplanWithinLimit,evaluateThresholdExit,evaluateRideCandidateClearance,selectClearRidePose,verifyRidePrepToken,verifyCommittedLandingPose} from './walk-safety.mjs';
+import {doorCoordinates,rearmStaticDoor,crossedStaticDoor,outdoorVenueInteraction,SERVICE_COUNTER_MAX_DIST,selectNearestServiceStation,isReplanWithinLimit,evaluateThresholdExit,evaluateRideCandidateClearance,selectClearRidePose,verifyRidePrepToken,verifyCommittedLandingPose} from './walk-safety.mjs';
 import {createFrameContext} from './frame-context.mjs';
 import {createSpatialGrid} from './spatial-grid.mjs';
 import {createBuildingDirectory} from './world/building-directory.mjs';
@@ -3760,6 +3760,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   scene.add(venueFront);
   let shownVenue=null,activeVenueSpec=null;
   let venueYaw=0,venuePitch=0,venueThresholdState={armed:false};
+  const outdoorDoor={armed:true,cooldownUntilSec:0,lastDoor:null};
   const venues=createVenueTransitionController({checkOutdoorSafe:checkVenueLanding,canUsePortal:canUseVenuePortal});
   const streetFx=new THREE.Group();
   const fishingVisuals={
@@ -6828,14 +6829,29 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   }
 
   function findNearbyStaticVenue(at={x:player.x,y:player.groundY,z:player.z}){
-    const candidates=VENUES.map(entry=>{
-      const {x,z,yaw}=entry.door;
-      const dx=at.x-x,dz=at.z-z;
-      const outward=dx*Math.sin(yaw)+dz*Math.cos(yaw);
-      return {entry,distance:Math.hypot(dx,dz),near:outward>=0&&outward<=2.8&&
-        Math.abs(dx*Math.cos(yaw)-dz*Math.sin(yaw))<=1.3};
-    }).filter(item=>item.near&&canUseVenuePortal(item.entry,at)).map(item=>item.entry);
+    const candidates=VENUES.filter(entry=>{
+      const {s,u}=doorCoordinates(entry.door,at);
+      return s>=-.65&&s<=2.8&&Math.abs(u)<=1.3;
+    });
     return stableVenueDoor(candidates,at,shownVenue);
+  }
+
+  function walkThroughStaticDoor(before,dt){
+    const at={x:player.x,y:player.groundY,z:player.z};
+    const nowSec=performance.now()/1000;
+    // The rearm boundary extends beyond the candidate window.
+    if(!outdoorDoor.armed&&outdoorDoor.lastDoor&&
+      rearmStaticDoor(outdoorDoor,doorCoordinates(outdoorDoor.lastDoor,at),nowSec)){
+      outdoorDoor.armed=true;
+      outdoorDoor.lastDoor=null;
+    }
+    if(before.x===at.x&&before.z===at.z)return false;
+    const entry=findNearbyStaticVenue(at);
+    if(!entry)return false;
+    // Use only this walk step, never a cached sample from before a teleport or exit.
+    const prevS=doorCoordinates(entry.door,before).s;
+    return crossedStaticDoor('static-authored',outdoorDoor,nowSec,prevS,doorCoordinates(entry.door,at),dt)
+      &&enterVenue(entry.portalId);
   }
 
   function resolveOsmBuildingArchetype(building){
@@ -7068,9 +7084,11 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     }
     const at={x:player.x,y:player.groundY,z:player.z};
     const venue=findNearbyStaticVenue(at);
-    if(venue)return {venue,inside:false};
+    if(venue)return outdoorVenueInteraction(venue,'static-authored',outdoorDoor,performance.now()/1000,
+      doorCoordinates(venue.door,at),canUseVenuePortal(venue,at));
     const osm=findNearbyOsmVenueCandidate(at);
-    return osm?{venue:osm.venue,building:osm.building,inside:false}:null;
+    return osm?{...outdoorVenueInteraction(osm.venue,'osm-dynamic',outdoorDoor,performance.now()/1000,
+      doorCoordinates(osm.venue.door,at),false),building:osm.building}:null;
   }
 
   function syncVenueFront(){
@@ -7239,13 +7257,25 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         resolvedBuilding=resolvedBuilding??osm.building;
       }
     }
+    // The transition controller stores a street-side return point and checks it twice.
+    // Verify the actual crossing to that point before supplying it as the return anchor.
+    let returnPoint=position;
+    const authored=!dynamicVenue&&VENUES.find(v=>v.portalId===portalId);
+    if(authored){
+      const {s,u}=doorCoordinates(authored.door,position);
+      if(s<-.65||s>2.8||Math.abs(u)>1.3||!canUseVenuePortal(authored,position))return false;
+      if(s<0){
+        const {x,z,yaw}=authored.door;
+        returnPoint={x:x+.45*Math.sin(yaw),y:position.y,z:z+.45*Math.cos(yaw)};
+      }
+    }
     const ticket=venues.beginEnter(dynamicVenue
       ?{portalId,venue:dynamicVenue,position,active:true}
-      :{portalId,position,active:true});
+      :{portalId,position:returnPoint,active:true});
     if(!ticket)return false;
     try{
       const instance=createVenueInstance(THREE,{...(dynamicVenue?{venue:dynamicVenue}:{venueId:ticket.venueId}),quality:qualityMode});
-      if(!venues.completeEnter(ticket,instance,position))return false;
+      if(!venues.completeEnter(ticket,instance,returnPoint))return false;
     }catch(error){
       venues.cancelEnter(ticket);
       console.warn('Venue preparation failed',error);
@@ -7378,6 +7408,9 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       return false;
     }
     const exitingVenue=activeVenueSpec;
+    if(VENUES.includes(exitingVenue)){
+      Object.assign(outdoorDoor,{armed:false,cooldownUntilSec:performance.now()/1000+1.2,lastDoor:exitingVenue.door});
+    }
     activeVenueSpec=null;
     venueThresholdState={armed:false};
     pendingVenueLease=null;
@@ -12064,6 +12097,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     player.y = player.groundY + player.jumpOffset;
     playerMade.root.position.set(player.x, player.y, player.z);
     if(moving)playerMade.root.rotation.y=dampAngle(playerMade.root.rotation.y,bodyHeading(moveVelocity.x,moveVelocity.z),dt,14);
+    if(walkThroughStaticDoor(before,dt))return;
     const distanceMoved=Math.hypot(player.x-before.x,player.z-before.z);
     const gaitSpeed=moveDt>0?distanceMoved/moveDt:0;
     walkPhase=(walkPhase+playerMade.advanceGait(distanceMoved,gaitSpeed,command.run))%(2*Math.PI);
@@ -14618,6 +14652,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     getDriverMotion:{value:getDriverMotion},
     getBetaRenderState:{value:()=>({dpr:pixelRatio,activeQuality:qualityMode,residentChunks:entries.size,...getStreamingStatus()})},
     getProductionVenues:{value:()=>VENUES.map(v=>({id:v.id,portalId:v.portalId,name:v.name,kind:v.kind,door:v.door?{...v.door}:null}))},
+    insideVenue:{get:()=>Boolean(venues.instance)},
     getVenueInteraction:{value:getVenueInteraction},
     enterVenue:{value:enterVenue},
     exitVenue:{value:exitVenue},

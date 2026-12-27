@@ -292,7 +292,8 @@ export function resolveUnifiedInteractionFrame({
         value: venue.venue?.portalId ?? null,
       });
     }
-  } else if (venue?.venue && venue.visible !== false && venue.venue.visible !== false && venue.available !== false && venue.venue.available !== false) {
+  } else if (venue?.venue && venue.visible !== false && venue.venue.visible !== false
+      && venue.available !== false && venue.venue.available !== false) {
     push({
       action: 'venue-enter',
       targetId: venueId,
@@ -424,7 +425,7 @@ export function resolveUnifiedInteractionFrame({
     || (a.targetId < b.targetId ? -1 : a.targetId > b.targetId ? 1 : 0));
 
   const entranceOrigin = !hasExplicit && !venue?.inside && placeCandidate?.place?.kind === 'metro'
-    && RETAIL_ENTRANCES.has(venue?.venue?.kind)
+    && venue?.visible !== false && RETAIL_ENTRANCES.has(venue?.venue?.kind)
     ? rankEntrances(sorted, candidatePositions, from, venue.venue, placeCandidate, viewDir, previousTargetId, maxLevelDifference)
     : null;
 

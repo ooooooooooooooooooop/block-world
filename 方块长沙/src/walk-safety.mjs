@@ -73,15 +73,16 @@ export function evaluateThresholdExit(state, entrance, position, moveDelta = nul
     };
   }
   if (dist <= exitRadius) {
-    if (moveDelta && Number.isFinite(moveDelta.x) && Number.isFinite(moveDelta.z)) {
-      const mag = Math.hypot(moveDelta.x, moveDelta.z);
-      if (mag > 1e-4 && dist > 1e-4) {
-        const toDoorX = (entrance.x - position.x) / dist;
-        const toDoorZ = (entrance.z - position.z) / dist;
-        const dot = (moveDelta.x / mag) * toDoorX + (moveDelta.z / mag) * toDoorZ;
-        if (dot < -0.25) {
-          return { shouldExit: false, armed: true, reason: 'moving-inward' };
-        }
+    const mag = moveDelta ? Math.hypot(moveDelta.x, moveDelta.z) : 0;
+    if (!Number.isFinite(mag) || mag <= 1e-4) {
+      return { shouldExit: false, armed: true, reason: 'stationary' };
+    }
+    if (dist > 1e-4) {
+      const toDoorX = (entrance.x - position.x) / dist;
+      const toDoorZ = (entrance.z - position.z) / dist;
+      const dot = (moveDelta.x / mag) * toDoorX + (moveDelta.z / mag) * toDoorZ;
+      if (dot < -0.25) {
+        return { shouldExit: false, armed: true, reason: 'moving-inward' };
       }
     }
     return { shouldExit: true, armed: false, reason: 'threshold-walkthrough' };
@@ -406,4 +407,33 @@ export function verifyRidePrepToken(token, {
     clearDistance: clearance.clearDistance,
     token,
   };
+}
+
+
+export function doorCoordinates({x, z, yaw}, at) {
+  const dx = at.x - x, dz = at.z - z;
+  const sin = Math.sin(yaw), cos = Math.cos(yaw);
+  return { s: dx * sin + dz * cos, u: dx * cos - dz * sin };
+}
+
+export function rearmStaticDoor(state, {s, u}, nowSec) {
+  return nowSec >= state.cooldownUntilSec && (s >= .45 || Math.abs(u) > 1.35);
+}
+
+export function crossedStaticDoor(doorSource, state, nowSec, prevS, {s, u}, dt) {
+  return doorSource === 'static-authored' && state.armed === true && nowSec >= state.cooldownUntilSec
+    && prevS > -.20 && s <= -.20 && Math.abs(u) <= 1.05
+    && dt > 1e-4 && (s - prevS) / dt < -.15 - 1e-9;
+}
+
+export function outdoorVenueInteraction(venue, doorSource, state, nowSec, {s, u}, passable) {
+  const autoPortalReason = doorSource !== 'static-authored' ? 'non-static-source'
+    : !passable ? 'portal-blocked'
+    : nowSec < state.cooldownUntilSec ? 'cooldown'
+    : !state.armed ? 'not-armed'
+    : Math.abs(u) > 1.05 ? 'outside-lateral'
+    : s <= -.20 ? 'inside-threshold'
+    : s <= .25 ? 'neutral' : 'approach';
+  const autoPortalEligible = autoPortalReason === 'neutral' || autoPortalReason === 'approach';
+  return {venue, inside: false, doorSource, autoPortalEligible, autoPortalReason, visible: !autoPortalEligible};
 }

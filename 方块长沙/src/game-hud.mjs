@@ -357,7 +357,7 @@ export function streetPlayControls(state){
   const stop=label=>add('exit',t(label));
   let line=localizedText(state.line);
   const {spot,candidate,food,river,held,order,toy}=state;
-  if(state.venue){
+  if(state.venue&&(state.venue.inside||state.venue.visible!==false)){
     const {venue,inside,station,atExit,counterHint,counterDistance,counterDirection,allowIndependentExit,conflictActions}=state.venue;
     line=t(venue.name);
     if(!inside)add('venue-enter',t('进店'),{key:true,value:venue.portalId});

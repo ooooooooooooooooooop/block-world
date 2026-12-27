@@ -49,7 +49,7 @@ test('createWorld enters explicitly, moves inside, serves locally and safely dis
   const outside = drawn;
   const outdoorPose = world.getTravelState();
   assert.equal(world.getVenueInteraction()?.venue.id, venue.id);
-  assert.equal(streetPlayControls({ venue: world.getVenueInteraction() }).buttons[0].action, 'venue-enter');
+  assert.equal(streetPlayControls({ venue: world.getVenueInteraction() }).buttons.some(b=>b.action==='venue-enter'), false);
   assert.equal(outside.scene.getObjectByName(venue.id), undefined);
   assert.equal(world.enterVenue('venue:wrong-shop'), false);
   assert.equal(world.enterVenue(venue.portalId), true);
@@ -100,6 +100,8 @@ test('createWorld enters explicitly, moves inside, serves locally and safely dis
   assert.ok(world.getVenueInteraction().atExit);
   now += 600;
   assert.equal(world.exitVenue(), true);
+  assert.equal(world.getVenueInteraction().autoPortalReason, 'cooldown');
+  assert.equal(streetPlayControls({ venue: world.getVenueInteraction() }).buttons[0].action, 'venue-enter');
   assert.equal(indoor.scene.children.length, 0);
   assert.equal(released, meshes.size + materials.size);
   world.render();

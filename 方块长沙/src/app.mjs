@@ -765,6 +765,14 @@ function syncMotionActivity(){
   }else if(mode==='passenger'){
     if(!taxiPassenger)activities.exit(mode);
   }else if(mode==='walk'||mode==='driving'){
+    if(mode==='walk'&&world.insideVenue){
+      activities.enter('indoor');
+      if(typeof input!=='undefined')input?.clear();
+      if(typeof clearRest==='function')clearRest();
+      if(typeof trail!=='undefined')trail?.breakSegment();
+      if(typeof lastWalkPosition!=='undefined')lastWalkPosition=null;
+      return;
+    }
     const riding=Boolean(world.getRideDisplay());
     if(mode==='walk'&&riding)activities.enter('driving');
     else if(mode==='driving'&&!riding)activities.exit(mode);
@@ -7484,7 +7492,7 @@ function streetControls(state){
     foodButtons.push({action:'night-eat',value:heldTicket.operationId,label:t('趁热吃')});
   }
   const holdingConsumable=holdingFood||hasPickedTicket;
-  if(state.venue&&!state.spot){
+  if(state.venue&&state.venue.visible!==false&&!state.spot){
     const controls=streetPlayControls(state);
     return {...controls,buttons:applyStreetActionPriority([...controls.buttons,...foodButtons],{holdingConsumable})};
   }
@@ -7639,7 +7647,7 @@ function interactionFrame(streetSnap=world.getStreetPlayState?.(),{explicitSelec
   const venueSnap=world.getVenueInteraction?.();
   const taxiSnap=taxiSession?.snapshot?.();
   const deliverySnap=resolvePrimaryDeliveryInteractForCurrentFrame();
-  const local=streetSnap&&!venueSnap&&!streetSnap.spot&&!streetSnap.candidate&&!streetSnap.seat
+  const local=streetSnap&&(!venueSnap||venueSnap.visible===false)&&!streetSnap.spot&&!streetSnap.candidate&&!streetSnap.seat
     ?pickPrimaryStreetAction(streetControls(streetSnap).buttons):null;
   const fallback=local?{id:`${local.action}:${local.value??''}`,label:local.label}:null;
   const npcSnap=world.getInteractionCandidate?.()??null;
@@ -7893,12 +7901,21 @@ function syncTouchInteractButton(hasStreetBarActions){
   if(!btn)return;
   btn.hidden=Boolean(hasStreetBarActions)||!hasStandaloneTouchInteractTarget();
 }
+// The HUD key consists of portal identity, side and automatic entry eligibility.
+let lastAutoPortalEligible=false;
+function syncPortalEligibility(rawVenue){
+  const eligible=rawVenue?.autoPortalEligible===true;
+  if(eligible!==lastAutoPortalEligible)lastVenuePortalKey=null;
+  lastAutoPortalEligible=eligible;
+}
+
 function syncStreetPlay(){
   const bar=$('street-life-bar');
   if(!bar)return;
   const state=explorationVisible()?world.getStreetPlayState?.():null;
   if(state){
     const rawVenue=world.getVenueInteraction?.();
+    if(typeof syncPortalEligibility==='function')syncPortalEligibility(rawVenue);
     lastVenuePortalKey=rawVenue?`${rawVenue.inside?'in':'out'}:${rawVenue.venue?.portalId??rawVenue.venue?.id??''}`:'';
     state.venue=rawVenue?.inside?{...rawVenue,allowIndependentExit:true}:rawVenue;
   }else{
@@ -8049,7 +8066,7 @@ function exitCurrentVenue({explicit=true,source='venue-exit',statusEl=null,close
 
 function streetAction(action,value,streetOnly=false,explicitSpotId=null){
   const portal=streetOnly?null:world.getVenueInteraction?.();
-  if(portal?.inside||action.startsWith('venue-')||action==='interact'&&portal){
+  if(portal?.inside||action.startsWith('venue-')||action==='interact'&&portal&&portal.visible!==false){
     if(portal?.inside){
       if(action==='exit')return false;
       if(action==='venue-exit'){
@@ -8106,7 +8123,7 @@ function streetAction(action,value,streetOnly=false,explicitSpotId=null){
           }
         }
       }
-    }else if(portal&&activityAllowed('board')&&(!value||value===portal.venue.portalId)&&world.enterVenue(portal.venue.portalId)){
+    }else if(portal&&portal.visible!==false&&activityAllowed('board')&&(!value||value===portal.venue.portalId)&&world.enterVenue(portal.venue.portalId)){
       venueEntryGuard.markEntered(monotonicNowMs());
       activities?.enter('indoor');
       input?.clear();clearRest();trail?.breakSegment();lastWalkPosition=null;
@@ -8226,7 +8243,8 @@ function updateInteractionHint(){
   const hint=$('npc-hint');
   if(!explorationVisible()){clearRest();hint.hidden=true;return;}
   const street=world.getStreetPlayState?.();
-  if(street?.spot||street?.candidate||street?.seat||world.getVenueInteraction?.()){hint.hidden=true;return;}
+  const venueHint=world.getVenueInteraction?.();
+  if(street?.spot||street?.candidate||street?.seat||(venueHint&&venueHint.visible!==false)){hint.hidden=true;return;}
   const primaryDelivery=resolvePrimaryDeliveryInteractForCurrentFrame();
   if(primaryDelivery?.consume&&primaryDelivery.label){
     const message=primaryDelivery.label;
@@ -9595,6 +9613,7 @@ function tick(rafTimestamp){
     const walkStopped=auto&&!world.getTravelState().autoWalk;
     if(walkStopped){auto=false;syncRouteLocale();}
     const rawVenue=session.started&&explorationVisible()?world.getVenueInteraction?.():null;
+    if(typeof syncPortalEligibility==='function')syncPortalEligibility(rawVenue);
     const venuePortalKey=rawVenue?`${rawVenue.inside?'in':'out'}:${rawVenue.venue?.portalId??rawVenue.venue?.id??''}`:'';
     const venueChanged=venuePortalKey!==lastVenuePortalKey;
     if(venueChanged)lastVenuePortalKey=venuePortalKey;
