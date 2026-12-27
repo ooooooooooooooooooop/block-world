@@ -73,38 +73,27 @@ export function createWelcomeEntry({ start, onState } = {}) {
     const runId = ++activeRunId;
     notify();
 
-    let result;
-    try {
-      result = start(payload);
-    } catch (err) {
-      if (!disposed && runId === activeRunId) {
-        starting = false;
-        isReady = false;
-        error = err ?? new Error('Welcome start failed');
-        message = error instanceof Error ? error.message : String(error);
-        phase = WELCOME_ENTRY_PHASE.FAILED;
-        notify();
-      }
-      return false;
+    function rejectStart(err) {
+      if (disposed || runId !== activeRunId) return;
+      // The preload is still usable. Only fail() invalidates it.
+      starting = false;
+      error = err ?? new Error('Welcome start failed');
+      message = error instanceof Error ? error.message : String(error);
+      phase = WELCOME_ENTRY_PHASE.FAILED;
+      notify();
     }
 
-    if (result && typeof result.then === 'function') {
-      result.then(
-        () => {
-          if (disposed || runId !== activeRunId) return;
-          starting = false;
-          notify();
-        },
-        (err) => {
-          if (disposed || runId !== activeRunId) return;
-          starting = false;
-          isReady = false;
-          error = err ?? new Error('Welcome start failed');
-          message = error instanceof Error ? error.message : String(error);
-          phase = WELCOME_ENTRY_PHASE.FAILED;
-          notify();
-        }
-      );
+    try {
+      // Dispatch now, but coalesce same-stack clicks even for synchronous starts.
+      Promise.resolve(start(payload)).then(() => {
+        if (disposed || runId !== activeRunId) return;
+        starting = false;
+        phase = WELCOME_ENTRY_PHASE.READY;
+        notify();
+      }, rejectStart);
+    } catch (err) {
+      rejectStart(err);
+      return false;
     }
     return true;
   }

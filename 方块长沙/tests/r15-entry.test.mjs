@@ -100,6 +100,83 @@ describe('R15 WP-C: welcome-entry queue & reveal gate', () => {
     assert.equal(entry.getState().error, null);
   });
 
+  it('coalesces synchronous starts until the next microtask', async () => {
+    const entry = createWelcomeEntry({ start: () => undefined });
+    entry.ready();
+    entry.request();
+    entry.request();
+    assert.equal(entry.getState().startCount, 1);
+    assert.equal(entry.getState().phase, WELCOME_ENTRY_PHASE.STARTING);
+    await Promise.resolve();
+    assert.equal(entry.getState().phase, WELCOME_ENTRY_PHASE.READY);
+    assert.equal(entry.getState().starting, false);
+    entry.request();
+    assert.equal(entry.getState().startCount, 2);
+  });
+
+  it('waits for an asynchronous start before allowing reentry', async () => {
+    const run = Promise.withResolvers();
+    const entry = createWelcomeEntry({ start: () => run.promise });
+    entry.ready();
+    entry.request();
+    await Promise.resolve();
+    entry.request();
+    assert.equal(entry.getState().startCount, 1);
+    run.resolve();
+    await run.promise;
+    assert.equal(entry.getState().phase, WELCOME_ENTRY_PHASE.READY);
+    entry.request();
+    assert.equal(entry.getState().startCount, 2);
+  });
+
+  for (const sync of [true, false]) {
+    it(`retains preload readiness after a start ${sync ? 'throw' : 'rejection'}`, async () => {
+      const error = new Error('creator failed');
+      let attempts = 0;
+      const entry = createWelcomeEntry({ start() {
+        if (++attempts > 1) return;
+        if (sync) throw error;
+        return Promise.reject(error);
+      } });
+      entry.ready();
+      assert.equal(entry.request(), !sync);
+      await Promise.resolve();
+      assert.equal(entry.getState().phase, WELCOME_ENTRY_PHASE.FAILED);
+      assert.equal(entry.getState().error, error);
+      assert.equal(entry.getState().message, error.message);
+      assert.equal(entry.getState().starting, false);
+      assert.equal(entry.getState().ready, true);
+      entry.request();
+      assert.equal(attempts, 2);
+      await Promise.resolve();
+      assert.equal(entry.getState().phase, WELCOME_ENTRY_PHASE.READY);
+      assert.equal(entry.getState().error, null);
+    });
+  }
+
+  it('requires fresh readiness after fail and ignores stale completion and disposed rejection', async () => {
+    const old = Promise.withResolvers(), current = Promise.withResolvers();
+    const states = [];
+    const entry = createWelcomeEntry({ start: run => run.promise, onState: s => states.push(s) });
+    entry.ready();
+    entry.request(old);
+    entry.fail(new Error('reload'));
+    entry.request(current);
+    assert.equal(entry.getState().phase, WELCOME_ENTRY_PHASE.QUEUED);
+    assert.equal(entry.getState().startCount, 1);
+    entry.ready();
+    const count = states.length;
+    old.resolve();
+    await Promise.resolve();
+    assert.equal(states.length, count);
+    assert.equal(entry.getState().starting, true);
+    entry.dispose();
+    current.reject(new Error('late'));
+    await Promise.resolve();
+    assert.equal(states.length, count + 1);
+    assert.equal(entry.getState().phase, WELCOME_ENTRY_PHASE.DISPOSED);
+  });
+
   it('ignores late ready/fail/request after dispose()', () => {
     let started = false;
     const entry = createWelcomeEntry({

@@ -3595,7 +3595,7 @@ function bindWelcomeStarts(requireAccount){
     if(savedCharacter)return continueJourney();
     if(newCharacterConfirmed)return start();
     // Keep welcomeLazyChunkCount=0 while player is still in welcome/character-creator.
-    void openCharacterCreator({enter:true});
+    return openCharacterCreator({enter:true});
   }
   const button=$('start-button');
   button.disabled=false;
@@ -3607,17 +3607,13 @@ function bindWelcomeStarts(requireAccount){
         button.disabled=false;
         button.textContent=t('排队中…');
         setWelcomeBootStatus(t(state.message||WELCOME_QUEUED_MESSAGE));
-      }else if(state.phase==='starting'){
+      }else if(state.phase==='starting'||state.phase==='ready'){
         button.removeAttribute('aria-busy');
-        button.disabled=false;
-        button.textContent=savedCharacter?t('继续游玩'):t('进入世界');
-      }else if(state.phase==='ready'){
-        button.removeAttribute('aria-busy');
-        button.disabled=false;
+        button.disabled=Boolean(pendingStart||resumingJourney||startingWorld||enteringWorld);
         button.textContent=savedCharacter?t('继续游玩'):t('进入世界');
       }else if(state.phase==='failed'){
         button.removeAttribute('aria-busy');
-        button.disabled=false;
+        button.disabled=Boolean(pendingStart||resumingJourney||startingWorld||enteringWorld);
         if(state.message)setWelcomeBootStatus(t(state.message));
       }
     },
@@ -4364,7 +4360,12 @@ function loadCustomPostcardModule(){return customPostcardModulePromise??=import(
 let characterCreatorModulePromise=null,characterCreatorPromise=null,pendingCharacterCreatorOptions=null,openCharacterCreator=async options=>{
   pendingCharacterCreatorOptions=options??{};
 };
-function loadCharacterCreatorModule(){return characterCreatorModulePromise??=import('./app-character-creator.mjs');}
+function loadCharacterCreatorModule(){
+  return characterCreatorModulePromise??=import('./app-character-creator.mjs').catch(error=>{
+    characterCreatorModulePromise=null;
+    throw error;
+  });
+}
 let albumController=null,albumControllerPromise=null,postcardExport=null;
 function albumUiContext(){return {
   $,
@@ -9928,11 +9929,20 @@ async function boot(){try{
     }
    }});
    return characterCreator;
+  }).catch(error=>{
+   characterCreatorPromise=null;
+   throw error;
   });
  };
  openCharacterCreator=async options=>{
-  const creator=await ensureCharacterCreator();
-  creator.open(options);
+  try{
+    const creator=await ensureCharacterCreator();
+    await creator.open(options);
+  }catch(error){
+    characterCreator?.close?.();
+    if(typeof toast==='function')toast(t('造型工坊打开失败，请重试。'),{safety:true,allowInModal:true});
+    throw error;
+  }
   scheduleEntryModuleWarmup('creator-open');
   if(!session.started&&!appSuspended&&canBackgroundPrewarm()){
     globalThis.setTimeout?.(()=>{
@@ -9944,7 +9954,7 @@ async function boot(){try{
  if(pendingCharacterCreatorOptions){
   const queuedCreatorOptions=pendingCharacterCreatorOptions;
   pendingCharacterCreatorOptions=null;
-  void openCharacterCreator(queuedCreatorOptions);
+  void openCharacterCreator(queuedCreatorOptions).catch(()=>{});
  }
  window.addEventListener('pagehide',event=>{
    invalidateEntryModuleWarmup('pagehide');
@@ -9985,7 +9995,7 @@ async function boot(){try{
      friendCityWss,prepareCharacter(onCreated){
        if(savedCharacter||newCharacterConfirmed||session.started)return false;
        closePanels();
-       void openCharacterCreator({onCreated});
+       void openCharacterCreator({onCreated}).catch(()=>{});
        return true;
      },
      readProfile:readLocalPortableProfile,applyProfile:applyLocalPortableProfile,
@@ -10061,7 +10071,7 @@ async function boot(){try{
    }
    if(!savedCharacter&&!newCharacterConfirmed&&!session.started){
      closePanels();
-     void openCharacterCreator({onCreated:()=>{showPanel('server-panel');void enterSelected();}});
+     void openCharacterCreator({onCreated:()=>{showPanel('server-panel');void enterSelected();}}).catch(()=>{});
      return;
    }
    onlinePanels.disconnect();
