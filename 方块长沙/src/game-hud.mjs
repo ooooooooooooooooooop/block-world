@@ -3776,6 +3776,13 @@ export function syncAudioControlElements(doc, audio) {
     if (hudSound.dataset) hudSound.dataset.soundState = snapshot.state;
   }
 
+  const phoneSound = doc.getElementById('phone-sound-button');
+  if (phoneSound) {
+    setText('phone-sound-button', snapshot.hudLabel);
+    phoneSound.setAttribute?.('aria-pressed', String(snapshot.enabled));
+    if (phoneSound.dataset) phoneSound.dataset.soundState = snapshot.state;
+  }
+
   const settingsSound = doc.getElementById('sound-button');
   if (settingsSound) {
     setText('sound-button', snapshot.settingsLabel);
@@ -3816,16 +3823,16 @@ export function bindAudioControls({
   async function toggle({ gesture = true } = {}) {
     if (!audio) return sync();
     try {
-      if (typeof audio.toggleSound === 'function') {
-        await audio.toggleSound({ gesture });
-      } else {
-        const current = audio.preferences?.();
-        await audio.setEnabled?.(!current?.enabled, { gesture });
-      }
+      // CityAudio sets intent before resume() settles. A blocked retry keeps enabled=true.
+      const pending = typeof audio.toggleSound === 'function'
+        ? audio.toggleSound({ gesture })
+        : audio.setEnabled?.(!audio.preferences?.()?.enabled, { gesture });
+      persist();
+      sync();
+      await pending;
     } catch {
       /* Audio context failures degrade gracefully without uncaught errors. */
     }
-    persist();
     return sync();
   }
 
@@ -5320,6 +5327,7 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
     signature='';
   }
   return {update,updateBuildingPlate,syncRideHud:rideHud.update,setPoiVisuals,setPack6Art,setArrivalBanner,setGuideContent,
+    closePhone:phone?.closePhone,
     placePhoneDelivery:phone?.placePhoneDelivery,
     toggleSound:options=>audioControls?.toggle(options),
     syncAudioControls:()=>audioControls?.sync(),

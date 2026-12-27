@@ -2289,7 +2289,11 @@ function bindSmartphone(listen){
   foldButton.type='button';
   foldButton.className='phone-fold-toggle';
   shell.querySelector('.phone-status').append(foldButton);
-  const closePhone=()=>shell.close();
+  const closePhone=()=>{
+    if(!shell.open)return;
+    if(typeof hud!=='undefined'&&typeof hud?.closePhone==='function')hud.closePhone();
+    else shell.close();
+  };
   const addButton=(container,label,action)=>{
     const button=document.createElement('button');
     button.type='button';
@@ -2843,19 +2847,16 @@ function bindSmartphone(listen){
     const settingsPane=document.createElement('section');
     const soundBtn=document.createElement('button');
     soundBtn.type='button';
-    const syncSoundLabel=()=>{
-      const on=$('hud-sound-button')?.dataset.soundState==='on';
-      soundBtn.textContent=on?t('声音：开启（点击关闭）'):t('声音：关闭（点击开启）');
-      soundBtn.setAttribute('aria-pressed',String(on));
-    };
-    syncSoundLabel();
-    soundBtn.onclick=()=>{
-      $('hud-sound-button')?.click();
-      syncSoundLabel();
-    };
+    soundBtn.id='phone-sound-button';
+    soundBtn.onclick=()=>$('hud-sound-button')?.click();
     const settings=document.createElement('button');
     settings.type='button';settings.textContent=t('打开完整游戏设置');
-    settings.onclick=()=>{closePhone();showPanel('settings-panel',toggle);};
+    settings.onclick=()=>{
+      if(typeof closePhone==='function')closePhone();
+      // Native dialog close events are queued. Retire its overlay before opening settings.
+      if(typeof overlays!=='undefined'&&typeof overlays?.close==='function')overlays.close(shell.id);
+      if(typeof showPanel==='function')showPanel('settings-panel',toggle);
+    };
     const recoverBtn=document.createElement('button');
     recoverBtn.type='button';
     recoverBtn.className='secondary';
@@ -2894,6 +2895,7 @@ function bindSmartphone(listen){
     modelsTabBtn.onclick=()=>selectSettingsTab('models');
     settingsTabs.append(gameTabBtn,modelsTabBtn);
     content.replaceChildren(settingsTabs,settingsPane,modelsPane);
+    if(typeof syncAudioControlElements==='function')syncAudioControlElements(document,audio);
     selectSettingsTab(phoneOS.getAppState('settings').filters.tab==='models'?'models':'game');
     let pending=false;
     renderPhoneModels=()=>{
@@ -3345,7 +3347,34 @@ function bindTimeEasterEgg() {
     clockButton.focus();
   };
 }
-function setWeather(value){
+// Device defaults are only used for a first entry without a character save.
+function persistRoamingSetting(key,value){
+  try{localStorage.setItem('block-changsha-'+key,value);}catch{}
+  if(session.started&&typeof saveProgress==='function')saveProgress();
+}
+function restoreRoamingSettings(state){
+  let weather=state?.weather,mode=state?.viewMode;
+  if(!state){
+    try{
+      weather=localStorage.getItem('block-changsha-weather');
+      mode=localStorage.getItem('block-changsha-viewMode');
+    }catch{}
+  }
+  if(typeof isWeatherMode!=='function'||!isWeatherMode(weather))weather='clear';
+  if(typeof world.restoreClock==='function')world.restoreClock({kind:'realtime',weather});
+  if(typeof syncWeatherControls==='function')syncWeatherControls(weather);
+  viewMode=mode==='first'?'first':'third';
+  if(typeof world.setCameraMode==='function')world.setCameraMode(viewMode);
+  $('view-setting').value=viewMode;
+}
+function changeViewMode(mode){
+  if((mode!=='first'&&mode!=='third')||session.photography)return;
+  viewMode=mode;
+  if(typeof world?.setCameraMode==='function')world.setCameraMode(mode);
+  $('view-setting').value=mode;
+  if(typeof persistRoamingSetting==='function')persistRoamingSetting('viewMode',mode);
+}
+function setWeather(value,{preview=false}={}){
   if(!isWeatherMode(value))return;
   markManualSwitch();
   const isFirstRain=value==='rain'&&!bootOrchestrator?.getTelemetrySnapshot?.()?.milestones?.firstRainSwitch;
@@ -3356,6 +3385,7 @@ function setWeather(value){
     bootOrchestrator?.markMilestone?.('firstRainSwitch',{mainThreadMs:dt});
   }
   syncWeatherControls(value);
+  if(!preview&&!session.photography&&typeof persistRoamingSetting==='function')persistRoamingSetting('weather',value);
 }
 function syncWeatherControls(value){
   currentWeather=value;
@@ -4184,6 +4214,7 @@ async function start(){
     setWelcomeBootStatus(t('已就绪，正在进入长沙…'));
     setEnterLoadingStage(entryStageMessage(targetInfo.label,'准备首帧画面…','rendering first frame…'));
     pendingEnterRetry=start;
+    if(typeof restoreRoamingSettings==='function')restoreRoamingSettings(typeof readProgress==='function'?readProgress():null);
     if(!await enterWorld())return;
     saveProgress();
   }else{
@@ -4264,9 +4295,7 @@ async function continueJourney(){
     visited=new Set(state.visited||[]);
     journey=createJourney({pois,saved:state.journey,legacyVisited:state.visited||[],distance:state.distanceWalked,distanceRidden:state.mobility?.distanceRidden});
     await restoreAlbumProgress(true);
-    world.restoreClock({kind:'realtime',weather:state.weather??'clear'});
-    syncClockControls();syncWeatherControls(world.getClockState().weather);
-    viewMode=state.viewMode||'third';world.setCameraMode(viewMode);$('view-setting').value=viewMode;
+    if(typeof restoreRoamingSettings==='function')restoreRoamingSettings(state);
     const pref=state.photoPreferences;
     syncPhotographyOptions();
     setPhotographyFilter(pref?.filter);
@@ -6998,8 +7027,10 @@ function bind(){
   $('postcard-lightbox-close').onclick=closePostcardLightbox;$('postcard-lightbox').onclick=e=>{if(e.target===$('postcard-lightbox'))closePostcardLightbox();};
   for(const id of ['weather-setting','photo-weather']){
     const select=$(id);
-    select.onchange=e=>setWeather(e.target.value);
-    select.onfocus=()=>{input.clear();world.stopMovement();};
+    select.onchange=e=>{
+      if(typeof setWeather==='function')setWeather(e.target.value,{preview:id==='photo-weather'});
+    };
+    select.onfocus=()=>{input.clear();world?.stopMovement();};
     select.onkeydown=e=>{if(e.code!=='Escape'&&e.code!=='Tab')e.stopPropagation();};
   }
   bindTimeEasterEgg();
@@ -7015,8 +7046,12 @@ function bind(){
     if(Object.hasOwn(PRESET_HOURS,e.target.value))setPhotoHour(PRESET_HOURS[e.target.value]);
   };
   syncClockControls();
-  $('view-button').onclick=()=>{viewMode=viewMode==='third'?'first':'third';world.setCameraMode(viewMode);$('view-setting').value=viewMode;};
-  $('view-setting').onchange=e=>{viewMode=e.target.value;world.setCameraMode(viewMode);};
+  $('view-button').onclick=()=>{
+    if(typeof changeViewMode==='function')changeViewMode(viewMode==='third'?'first':'third');
+  };
+  $('view-setting').onchange=e=>{
+    if(typeof changeViewMode==='function')changeViewMode(e.target.value);
+  };
   const qualitySetting=$('quality-setting');
   if(qualitySetting){
     let savedQuality;
@@ -8893,7 +8928,14 @@ function handleAction(action,value){
   }
   if(action==='sound'){
     if(audioControls){void audioControls.toggle({gesture:true});}
-    else if(audio){void audio.toggleSound?.({gesture:true}).then(()=>{saveAudioPreferences();syncAudioSettings();});}
+    else if(typeof audio?.toggleSound==='function'){
+      const pending=audio.toggleSound({gesture:true});
+      if(typeof saveAudioPreferences==='function')saveAudioPreferences();
+      if(typeof syncAudioSettings==='function'){
+        syncAudioSettings();
+        void pending.then(syncAudioSettings,syncAudioSettings);
+      }
+    }
     return;
   }
   if(action==='phone'){
