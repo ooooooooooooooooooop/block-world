@@ -7,6 +7,44 @@ import {
 } from '../src/profile-portable.mjs';
 import { VEHICLE_CATALOG } from '../src/vehicle-contract.mjs';
 
+function compareProgress(a, b) {
+  return resolveProfileSyncDecision({ local: { profile: a }, cloud: { profile: b, rev: 4 }, baseRev: 4 });
+}
+
+test('sync ignores only root time and object key order, preserving JSON semantics', () => {
+  const a = { updatedAt: 1, cityState: { x: 0, updatedAt: 7 }, ledger: [{ id: 1, n: 2 }, 3] };
+  const b = { ledger: [{ n: 2, id: 1 }, 3], cityState: { updatedAt: 7, x: -0 }, updatedAt: 2 };
+  assert.deepEqual(compareProgress(a, b), { action: 'none', baseRev: 4 });
+  for (const changed of [
+    { ...b, cityState: { ...b.cityState, updatedAt: 8 } },
+    { ...b, cityState: { ...b.cityState, x: 1 } },
+    { ...b, ledger: [...b.ledger].reverse() },
+    { ...b, ledger: { ...b.ledger } },
+    { ...b, ledger: [{ n: 2, other: 1 }, 3] },
+    { ...b, ledger: [b.ledger[0], 4] },
+    { ledger: b.ledger },
+  ]) assert.deepEqual(compareProgress(a, changed), { action: 'upload', ifMatch: 4 });
+  assert.equal(compareProgress({ missing: undefined, values: [, NaN, Infinity, undefined] },
+    { values: [null, null, null, null] }).action, 'none');
+  assert.equal(compareProgress({ time: new Date(0) }, { time: new Date(0).toJSON() }).action, 'none');
+});
+
+test('earlier differences and shared references cannot hide serialization errors', () => {
+  const cyclic = {};
+  cyclic.self = cyclic;
+  for (const [tail, error] of [[{ id: 1n }, TypeError], [cyclic, RangeError]]) {
+    const bad = { cityState: { x: 1 }, tail };
+    const other = { cityState: { x: 2 } };
+    assert.throws(() => compareProgress(bad, other), error);
+    assert.throws(() => compareProgress(other, bad), error);
+    assert.throws(() => compareProgress(bad, bad), error);
+  }
+  let reads = 0;
+  const tail = { get value() { reads++; throw new Error('unreadable'); } };
+  assert.throws(() => compareProgress({ cityState: 1 }, { cityState: 2, tail }), /unreadable/);
+  assert.equal(reads, 1);
+});
+
 function demoProfile(economy = createEconomyState()) {
   return normalizePortableProfile({
     profileId: 'portable-test', appearance: { schemaVersion: 1, nickname: '长沙玩家', hairStyle: 3 },

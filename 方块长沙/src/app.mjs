@@ -1513,6 +1513,7 @@ async function operateGarage(action,id,slotId,selectedPurchase){
 async function bindEconomy(){
   await ensureGameplayRuntime();
   economyUi=createEconomyUi({
+    deferHiddenPanels:true,
     available:false,
     onPurchase:request=>commitEconomyAction('purchase',request),
     onUse:request=>commitEconomyAction('use',request),
