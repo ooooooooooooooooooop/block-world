@@ -8,6 +8,7 @@ import {createCompressionCache} from './static-compression.mjs';
 import {createLanControl} from './lan-control.mjs';
 import {attachRoomServer} from '../server/room-server.mjs';
 const root=resolve(process.argv[2]||process.cwd());
+const graphPath=resolve(root,'data/graph.json');
 const port=Number(process.env.PORT||4173);
 const lan=process.argv.includes('--lan'),host=lan?'0.0.0.0':'127.0.0.1';
 if(lan&&!existsSync(resolve(root,'build-info.json')))throw Error('局域网仅提供构建后的游戏，请先 npm run build。');
@@ -18,6 +19,14 @@ const types={'.html':'text/html; charset=utf-8','.mjs':'text/javascript; charset
 types['.webmanifest']='application/manifest+json';
 const compressible=new Set(['.html','.mjs','.js','.css','.json','.geojson','.svg','.csv','.webmanifest']);
 const controls=new Set(['/__game_lan','/__game_health','/__game_shutdown']);
+function resourceUnavailable(res){
+  if(res.destroyed||res.writableEnded)return;
+  if(res.headersSent){res.destroy();return;}
+  res.removeHeader('Content-Encoding');
+  res.removeHeader('Content-Length');
+  res.removeHeader('ETag');
+  res.writeHead(500,{'Content-Type':'text/plain; charset=utf-8','Cache-Control':'no-store'}).end('Resource unavailable');
+}
 function acceptsControlHost(req){
   const authority=req.headers.host?.toLowerCase();
   const activePort=req.socket.localPort;
@@ -52,8 +61,9 @@ const server=http.createServer(async(req,res)=>{
   else if(requested.startsWith('/vendor/three/')&&existsSync(resolve(root,'node_modules/three/build'))) requested=requested.replace('/vendor/three/','/node_modules/three/build/');
   const path=resolve(root,'.'+requested);
   if(!path.startsWith(root+sep)||requested.includes('/raw/')||requested.includes('/.')){res.writeHead(403).end('Forbidden');return;}
-  if(!existsSync(path)||!statSync(path).isFile()){res.writeHead(404).end('Not found');return;}
-  const stat=statSync(path),ext=extname(path),etag=`W/"${stat.size.toString(16)}-${Math.floor(stat.mtimeMs).toString(16)}"`;
+  const stat=statSync(path,{throwIfNoEntry:false});
+  if(!stat?.isFile()){res.writeHead(404).end('Not found');return;}
+  const ext=extname(path),etag=`W/"${stat.size.toString(16)}-${Math.floor(stat.mtimeMs).toString(16)}"`;
   res.setHeader('Content-Type',types[ext]||'application/octet-stream');
   res.setHeader('Cache-Control','no-cache');
   res.setHeader('ETag',etag);
@@ -85,7 +95,12 @@ const server=http.createServer(async(req,res)=>{
   }
   if(encoding)res.setHeader('Content-Encoding',encoding);else res.setHeader('Content-Length',stat.size);
   if(req.method==='HEAD'){res.end();return;}
-  if(encoding){try{const buffer=await compressionCache.get(path,stat,encoding);if(buffer){res.setHeader('Content-Length',buffer.length);res.end(buffer);return;}}catch{res.writeHead(500).end('Resource unavailable');return;}}
+  if(encoding&&path===graphPath){
+    try{await compressionCache.serveGraph(path,stat,encoding,res);}
+    catch{resourceUnavailable(res);}
+    return;
+  }
+  if(encoding){try{const buffer=await compressionCache.get(path,stat,encoding);if(buffer){res.setHeader('Content-Length',buffer.length);res.end(buffer);return;}}catch{resourceUnavailable(res);return;}}
   const compressor=encoding==='gzip'?zlib.createGzip({level:6}):encoding==='deflate'?zlib.createDeflate({level:6}):null;
   const stream=createReadStream(path);
   res.on('close',()=>stream.destroy());
