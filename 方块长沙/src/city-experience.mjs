@@ -226,15 +226,11 @@ export function summarizeMapPlaces(records=[]){
   return {total:list.length,located,referenceOnly,baseCount,sceneCount,streetLifeCount};
 }
 
+import {mapPlaceMatch,normalizeMapSearchText} from './map-place-aliases.mjs';
+
 export function filterPlacesForVisit(records,query='',district='',origin=null,localizedAliases=()=>[]) {
-  const text=query.trim().toLowerCase();
-  const target=dockSearchVehicleKind(text);
-  return orderPlacesForVisit(productionPlaces(records).filter(p=>{
-    if(district&&p.district!==district&&!p.districts?.includes(district))return false;
-    // “单车” and “bike” are also substrings of the electric model's names.
-    if(target&&p.vehicleKind&&p.serviceCapabilities?.includes('shared-ride'))return p.vehicleKind===target;
-    return !text||[p.name,p.category,p.serviceNote,p.district,...(p.aliases??[]),...localizedAliases(p)].filter(Boolean).some(name=>String(name).toLowerCase().includes(text));
-  }),text,origin);
+  const scoped=productionPlaces(records).filter(p=>!district||p.district===district||p.districts?.includes(district));
+  return rankPlaces(scoped,query,origin,true,localizedAliases);
 }
 
 export function placeComponents(place,records) {
@@ -243,23 +239,23 @@ export function placeComponents(place,records) {
 }
 
 export function orderPlacesForVisit(records,query='',origin=null) {
-  const q=query.trim().toLowerCase();
-  const located=p=>Number.isFinite(p.world?.x)&&Number.isFinite(p.world?.z);
-  const exact=p=>Boolean(q)&&String(p.name??'').toLowerCase()===q;
-  const serviceBoost=p=>{
-    if(!q)return 0;
-    const isStreet=p.sourceKind==='street-life'||String(p.id??'').startsWith('street:');
-    if(!isStreet)return 0;
-    const aliases=(p.aliases??[]).map(a=>String(a).toLowerCase());
-    if(aliases.some(a=>a===q))return 2;
-    if(aliases.some(a=>a.includes(q))||String(p.category??'').toLowerCase().includes(q))return 1;
-    return 0;
-  };
-  const distance=p=>located(p)&&origin?Math.hypot(p.world.x-origin.x,p.world.z-origin.z):Infinity;
-  return [...records].sort((a,b)=>
-    Number(located(b))-Number(located(a))
-    ||Number(exact(b))-Number(exact(a))
-    ||(serviceBoost(b)-serviceBoost(a))
-    ||(distance(a)-distance(b)||0)
-  );
+  return rankPlaces(records,query,origin,false,()=>[]);
+}
+
+function rankPlaces(records,query,origin,filter,localizedAliases) {
+  const text=normalizeMapSearchText(query);
+  const target=dockSearchVehicleKind(text);
+  const rows=[];
+  for(const p of records){
+    // “单车” and “bike” are also substrings of electric models.
+    const dock=filter&&target&&p.vehicleKind&&p.serviceCapabilities?.includes('shared-ride');
+    if(dock&&p.vehicleKind!==target)continue;
+    const {rank,serviceBoost}=mapPlaceMatch(p,text,text&&!dock?localizedAliases(p):[]);
+    if(filter&&text&&!rank&&!dock)continue;
+    const located=hasMapPosition(p);
+    const distance=located&&origin?Math.hypot(p.world.x-origin.x,p.world.z-origin.z):Infinity;
+    rows.push({p,located,rank,serviceBoost,distance});
+  }
+  return rows.sort((a,b)=>b.located-a.located||b.rank-a.rank||
+    b.serviceBoost-a.serviceBoost||a.distance-b.distance||0).map(row=>row.p);
 }
