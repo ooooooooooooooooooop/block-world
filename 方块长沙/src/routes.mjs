@@ -171,8 +171,14 @@ const edgePoint=(edge,t)=>t===0?pointOf(edge.from):t===1?pointOf(edge.to):{
 };
 const routeSegment=(edge,fromT,toT)=>({edgeId:edge.id,sourceEdge:edge.sourceEdge,network:edge.network,record:edge.record,...(edge.sourceBinding?{sourceBinding:edge.sourceBinding,physicalValidation:edge.physicalValidation}:{}),fromT,toT,from:edgePoint(edge,fromT),to:edgePoint(edge,toT),distance:Math.abs(toT-fromT)*edge.distance});
 
+// Internal opt-in for a revision-checked graph with fixed nonnegative costs
+// and a fixed per-attempt segment predicate. Never infer purity from a callback.
+export const stableWalkPolicy = Symbol('stable walk search');
+const acceptAll = () => true;
+
 /** Dijkstra between projections that lie on explicit graph edges. */
-function* routeSearch(graph, startPosition, targetPosition,{maxStartVertical=.9,maxTargetVertical=.9,maxStartDistance=4,startAccept,targetAccept=()=>true,targetRadius=graph?.snapRadius??150,segmentAccept=()=>true,edgeCost=null,allStarts=false,compareByTotalDistance=false,maxTargetSnapDistance=Infinity,interactionRadius=Infinity,targetEndTrace=null,requireClearEnd=false}={}) {
+function* routeSearch(graph, startPosition, targetPosition,{maxStartVertical=.9,maxTargetVertical=.9,maxStartDistance=4,startAccept,targetAccept=acceptAll,targetRadius=graph?.snapRadius??150,segmentAccept=acceptAll,edgeCost=null,allStarts=false,compareByTotalDistance=false,maxTargetSnapDistance=Infinity,interactionRadius=Infinity,targetEndTrace=null,requireClearEnd=false,[stableWalkPolicy]:stable=false}={},plainCheckpoint=true) {
+  const canSettle = stable === true || (plainCheckpoint && !edgeCost && segmentAccept === acceptAll && !startAccept && targetAccept === acceptAll && !targetEndTrace);
   const weightOf = typeof edgeCost === 'function' ? edgeCost : (_edge, dist) => dist;
   const hasCustomStartAccept = typeof startAccept === 'function';
   const acceptStart = hasCustomStartAccept ? startAccept : () => true;
@@ -269,19 +275,36 @@ function* routeSearch(graph, startPosition, targetPosition,{maxStartVertical=.9,
       if (edge.forward && segmentAccept(edge, t, 1)) seed(edge.toId, cost + weightOf(edge, (1 - t) * edge.distance), routeSegment(edge, t, 1), departure);
       if (edge.reverse && segmentAccept(edge, t, 0)) seed(edge.fromId, cost + weightOf(edge, t * edge.distance), routeSegment(edge, t, 0), departure);
     }
-    while (heap.size) {
-      const current = heap.pop();
-      if (current.cost !== distances.get(current.id)) continue;
-      for (const edge of graph.adjacency.get(current.id) ?? []) {
-        if (++processed % 128 === 0) yield;
-        const graphEdge = graph.edges[edge.edgeId];
-        if (!segmentAccept(graphEdge, edge.forward ? 0 : 1, edge.forward ? 1 : 0)) continue;
-        const nextCost = current.cost + weightOf(graphEdge, edge.distance);
-        if (nextCost >= (distances.get(edge.id) ?? Infinity)) continue;
-        distances.set(edge.id, nextCost); previous.set(edge.id, { id: current.id, edgeId: edge.edgeId, forward: edge.forward }); seeds.delete(edge.id);
-        heap.push({ id: edge.id, cost: nextCost });
+    // Every candidate enters its projection via one of these endpoints.
+    // An unreachable endpoint prevents early exit, including on one-way roads.
+    const pending = new Set();
+    if (canSettle) for (const {edge} of targets) {
+      if (edge.forward) pending.add(edge.fromId);
+      if (edge.reverse) pending.add(edge.toId);
+    }
+    let paused = null;
+    function* expand(stopAtTargets) {
+      while (paused || heap.size) {
+        const current = paused ?? heap.pop();
+        paused = null;
+        if (current.cost !== distances.get(current.id)) continue;
+        if (stopAtTargets && pending.delete(current.id) && !pending.size) {
+          paused = current;
+          yield; // Check cancellation before evaluating the final projections.
+          return;
+        }
+        for (const edge of graph.adjacency.get(current.id) ?? []) {
+          if (++processed % 128 === 0) yield;
+          const graphEdge = graph.edges[edge.edgeId];
+          if (!segmentAccept(graphEdge, edge.forward ? 0 : 1, edge.forward ? 1 : 0)) continue;
+          const nextCost = current.cost + weightOf(graphEdge, edge.distance);
+          if (nextCost >= (distances.get(edge.id) ?? Infinity)) continue;
+          distances.set(edge.id, nextCost); previous.set(edge.id, { id: current.id, edgeId: edge.edgeId, forward: edge.forward }); seeds.delete(edge.id);
+          heap.push({ id: edge.id, cost: nextCost });
+        }
       }
     }
+    yield* expand(pending.size > 0);
 
     let bestRoute = null;
     let bestTarget = null;
@@ -394,6 +417,9 @@ function* routeSearch(graph, startPosition, targetPosition,{maxStartVertical=.9,
         consider(target, { departure, distance: total, points, segments, startNodeId: rootId, targetNodeId: option.id });
       }
     }
+    // All final intervals may be excluded. The nearest-point scan and
+    // secondary-start merge need the full reachable component in that case.
+    if (paused && !bestRoute && !bestFallbackRoute) yield* expand(false);
     return { bestRoute, bestTarget, bestFallbackRoute, bestFallbackTarget, bestBlockedLeg, rejectedEndGapCount, rejectedEndTraceCount, distances, starts, approachCost };
   }
 
@@ -545,7 +571,7 @@ export function findRoute(graph,start,target,options){
   do{step=work.next();}while(!step.done);return step.value;
 }
 export async function findRouteAsync(graph,start,target,{checkpoint,...options}={}){
-  const work=routeSearch(graph,start,target,options);let step;
+  const work=routeSearch(graph,start,target,options,!checkpoint);let step;
   do{if(checkpoint)await checkpoint();step=work.next();}while(!step.done);return step.value;
 }
 

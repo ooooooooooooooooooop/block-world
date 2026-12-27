@@ -174,7 +174,7 @@ import {validateScenicFurniture,validateScenicFurnitureSteps} from './scenic-fur
 import {WENTIAN_APPROACH_ROAD_ID} from './orange-south-tip.mjs';
 import {createWalkCorridor} from './walk-corridors.mjs';
 import {traceWalk,createWalkQuery,sweptFootHeight} from './walk-trace.mjs';
-import {buildWalkNetwork,fitWalkConnection,executionWalkPath,findWalkRoute,traceLoadedWalk,publicApproachSupport} from './walk-connections.mjs';
+import {stableWalkPolicy,buildWalkNetwork,fitWalkConnection,executionWalkPath,findWalkRoute,traceLoadedWalk,publicApproachSupport} from './walk-connections.mjs';
 import {segmentOverlapsCarriagewayLongitudinally} from './walk-road-bands.mjs';
 import {fitSourceConnections} from './walk-source-layout.mjs';
 import {createPlaceBindings,poiObjectId,surfacePlaceBinding,bindConnectionPlaces} from './place-bindings.mjs';
@@ -7790,6 +7790,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       };
       try{
         result=await findWalkRoute(network.graph,from,queryTarget,{
+          // Fixed scoreWalkRouteEdge weights. Keep dynamic avoidance on full search.
+          [stableWalkPolicy]:!activeAvoidance,
           isCurrent:()=>{if(!isStillCurrent())throw new Error('navigation-cancelled');return network.revision===spatialRevision;},cache:network.routeChecks,anchorId,
           ...(activeAvoidance?{segmentAccept:(edge,fromT,toT)=>{
             const a=edge.from,b=edge.to;
@@ -13911,6 +13913,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         if(!support)continue;
         const target={x:top.x,y:support.y,z:top.z};
         const result=await findWalkRoute(graph,from,target,{
+          [stableWalkPolicy]:true,
           trace,cache,isCurrent,allStarts:true,maxStartDistance:24,maxStartVertical:.9,targetRadius:.01,maxTargetVertical:.01,
           startAccept:c=>c.edge.record===departureId&&trace(from,c.point).allowed,
           targetAccept:c=>c.edge.record===id&&trace(c.point,target).allowed,
