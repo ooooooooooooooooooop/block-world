@@ -175,6 +175,7 @@ import {WENTIAN_APPROACH_ROAD_ID} from './orange-south-tip.mjs';
 import {createWalkCorridor} from './walk-corridors.mjs';
 import {traceWalk,createWalkQuery,sweptFootHeight} from './walk-trace.mjs';
 import {buildWalkNetwork,fitWalkConnection,executionWalkPath,findWalkRoute,traceLoadedWalk,publicApproachSupport} from './walk-connections.mjs';
+import {segmentOverlapsCarriagewayLongitudinally} from './walk-road-bands.mjs';
 import {fitSourceConnections} from './walk-source-layout.mjs';
 import {createPlaceBindings,poiObjectId,surfacePlaceBinding,bindConnectionPlaces} from './place-bindings.mjs';
 import {createDestinationReadiness} from './destination-readiness.mjs';
@@ -1563,7 +1564,8 @@ export function scoreWalkRouteEdge(edge, dist, { alongCarriageway = false } = {}
   const baseDist = Number.isFinite(dist) && dist > 0 ? dist : 0;
   if (!edge || baseDist === 0) return baseDist;
   if (edge.uniqueConnection === true) return baseDist;
-  if (edge.network === 'local' || ['bridge-sidewalk', 'sidewalk', 'walkway', 'band-crossing'].includes(edge.kind) || edge.role === 'sidewalk') {
+  if (edge.network === 'local' || ['bridge-sidewalk', 'sidewalk', 'walkway', 'derived-roadside', 'sidewalk-continuation', 'band-crossing'].includes(edge.kind) || edge.role === 'sidewalk' || edge.role === 'derived-roadside') {
+    if (edge.kind === 'band-crossing' && edge.crossing === true) return baseDist * 1.15;
     return baseDist;
   }
   if (edge.role === 'carriageway' || edge.onCarriageway === true) {
@@ -7462,14 +7464,21 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     const footwayElevations=scenicFootwayElevations(entries.values());
     const roadHeight=p=>walkingSurface(findEntry(p.x,p.z),p.x,p.z,footwayElevations.get(p.id)??p.y);
     const {nativeAreaEdges,nativeAreaNodes}=sourceAreaBindings([...entries.values()].flatMap(entry=>entry.elevatedPublicAreas??[]));
-    const task=buildWalkNetwork(roads,fittedConnections(),{loadedRoads:[...entries.values()].flatMap(e=>e.roads),nativeAreaEdges,nativeAreaNodes,sourceFootways:scenicSourceFootways,bodyTrace:(a,b)=>bodyWalk(a,b,{countProbes:false}),
+    const loadedRoads=[...entries.values()].flatMap(e=>e.roads);
+    const roadsideQuery={
+      surfaceAt:p=>query.surfaceAt(p.x,p.z,p.y),
+      occupancyAt:p=>query.occupancyAt(p.x,p.z,p.y),
+      isWater:p=>waterAt(findEntry(p.x,p.z),p.x,p.z,p.y),
+      segmentClear:(a,b)=>staticWalk(a,b,query).allowed,
+    };
+    const task=buildWalkNetwork(roads,fittedConnections(),{loadedRoads,roadsideQuery,nativeAreaEdges,nativeAreaNodes,sourceFootways:scenicSourceFootways,bodyTrace:(a,b)=>bodyWalk(a,b,{countProbes:false}),
       bridgeContactTrace:(a,b)=>bodyWalk(a,b,{countProbes:false,spacing:.07}),
       prepareConnections:(records,{checkpoint,trace})=>fitSourceConnections(records,{checkpoint,trace,supportAt:(record,p)=>{
         if(record.layoutPolicy==='source-interface')return connectionStanding(record,p,{query,maxVertical:.2});
         const footprint=sourceFootprintFor(record,p.level);return footprint?standingSupport(p,{query,footprint,maxVertical:.2,maxStep:.2}):null;
       }}).then(result=>({...result,connections:result.connections.map(c=>bindConnectionPlaces(c,p=>authoredSurface(p.x,p.z,p.y))),evidence:{...result.evidence,supportCompilations:sourceFootprintEvidence()}})),
       trace:(a,b)=>staticWalk(a,b,query),standingAt:(p,record)=>connectionStanding(record,p,{query,maxVertical:.2}),roadHeight,isCurrent:()=>{checkRequest();return !disposed&&spatialRevision===revision;},
-    }).then(value=>{checkRequest();if(disposed||spatialRevision!==revision)throw new Error('navigation-environment-changed');const sampling=query.evidence();query.dispose();value.evidence.sampling={...query.evidence(),retainedBeforeRelease:sampling.retained,released:true};walkingGraphCache={...value,routeChecks:new Map(),roads,revision};return walkingGraphCache;}).finally(()=>{query.dispose();if(pendingWalkingNetwork?.promise===task)pendingWalkingNetwork=null;});
+    }).then(value=>{checkRequest();if(disposed||spatialRevision!==revision)throw new Error('navigation-environment-changed');const sampling=query.evidence();query.dispose();value.evidence.sampling={...query.evidence(),retainedBeforeRelease:sampling.retained,released:true};walkingGraphCache={...value,loadedRoads,routeChecks:new Map(),roads,revision};return walkingGraphCache;}).finally(()=>{query.dispose();if(pendingWalkingNetwork?.promise===task)pendingWalkingNetwork=null;});
     pendingWalkingNetwork={roads,revision,isCurrent:()=>!disposed&&spatialRevision===revision&&isCurrent(),promise:task};return task;
   }
   function atRoadNode(candidate,id){
@@ -7771,7 +7780,14 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         ?{...target,y:resolvedTargetY}
         :target;
       const targetVerticalLimit=roadNodeId!=null ? .2 : routeTargetVerticalLimit(queryTarget,connectionId);
-      const isWalkNetworkEdge=edge=>edge.network==='local'||['bridge-sidewalk','source-ground-road','sidewalk','walkway','band-crossing'].includes(edge.kind);
+      const isWalkNetworkEdge=edge=>edge.network==='local'||['bridge-sidewalk','source-ground-road','sidewalk','walkway','derived-roadside','sidewalk-continuation','band-crossing'].includes(edge.kind);
+      const activeLoadedRoads=network.loadedRoads??[...entries.values()].flatMap(e=>e.roads);
+      const traceEndSafe=(endPoint,targetPos)=>{
+        if(segmentOverlapsCarriagewayLongitudinally(endPoint,targetPos,activeLoadedRoads)){
+          return {allowed:false,reason:'carriageway-longitudinal-shortcut',last:endPoint};
+        }
+        return traceBody(endPoint,targetPos);
+      };
       try{
         result=await findWalkRoute(network.graph,from,queryTarget,{
           isCurrent:()=>{if(!isStillCurrent())throw new Error('navigation-cancelled');return network.revision===spatialRevision;},cache:network.routeChecks,anchorId,
@@ -7796,7 +7812,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
           ...((verifyTargetReachable||(!roadNodeId&&!connectionId))&&targetEntry&&Number.isFinite(resolvedTargetY)?{
             requireClearEnd,
             targetEndTrace:(endPoint,targetPos)=>qualify(endProofs,endPoint,()=>
-              traceBody(endPoint,{x:targetPos.x,y:resolvedTargetY,z:targetPos.z})),
+              traceEndSafe(endPoint,{x:targetPos.x,y:resolvedTargetY,z:targetPos.z})),
           }:{}),
           ...(roadNodeId==null&&!connectionId?{
             edgeCost:(edge,dist)=>scoreWalkRouteEdge(edge,dist),
@@ -7804,11 +7820,13 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
           allStarts:!departure||nearbyScenic,
           compareByTotalDistance:roadNodeId==null&&!connectionId,
           startAccept:c=>(!departure||nearbyScenic||atRoadNode(c,departure.source.graphNode))&&
+            !segmentOverlapsCarriagewayLongitudinally(from,c.point,activeLoadedRoads)&&
             qualify(departures,c.point,()=>traceBody(from,c.point).allowed),
           targetAccept:c=>{
             if(roadNodeId!=null)return atRoadNode(c,roadNodeId);
             if(connectionId)return c.edge.record===connectionId&&qualify(arrivals,c.point,()=>traceBody(c.point,queryTarget).allowed);
             if(nearbyScenic)return qualify(arrivals,c.point,()=>traceBody(c.point,queryTarget).allowed&&traceBody(queryTarget,c.point).allowed);
+            if(segmentOverlapsCarriagewayLongitudinally(c.point,queryTarget,activeLoadedRoads))return false;
             return isWalkNetworkEdge(c.edge)||c.edge.network==='road';
           },
         });
@@ -7874,7 +7892,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         }
         if((requireClearEnd||endGap>0.25)&&targetEntry){
           const targetPt={x:target.x,y:Number.isFinite(resolvedTargetY)?resolvedTargetY:endPoint.y,z:target.z};
-          const finalLeg=qualify(endProofs,endPoint,()=>traceBody(endPoint,targetPt));
+          const finalLeg=qualify(endProofs,endPoint,()=>traceEndSafe(endPoint,targetPt));
           if(!finalLeg.allowed)finalLegReason=finalLeg.reason??null;
           const reachedPt=finalLeg.last&&Number.isFinite(finalLeg.last.x)&&Number.isFinite(finalLeg.last.z)?finalLeg.last:endPoint;
           const reachedGap=Math.hypot(target.x-reachedPt.x,target.z-reachedPt.z);

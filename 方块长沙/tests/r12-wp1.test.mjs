@@ -121,6 +121,29 @@ test('WP1 findWalkRoute avoids longitudinal carriageway walking when sidewalk ba
   assert.ok(route.segments.some(s => s.kind === 'sidewalk'));
 });
 
+test('WP1 findWalkRoute independently marks carriageway segments as onCarriageway even when hasSidewalk is false', async () => {
+  const graph = buildGraph({
+    nodes: [
+      ['r0', 0, 0, 0, { network: 'road' }],
+      ['r1', 40, 0, 0, { network: 'road' }],
+    ],
+    edges: [
+      ['r0', 'r1', 40, false, { network: 'road', role: 'carriageway', onCarriageway: true, carriageway: true, carriagewayLength: 40 }],
+    ],
+  });
+
+  const route = await findWalkRoute(
+    graph,
+    { x: 0, y: 0, z: 0 },
+    { x: 40, y: 0, z: 0 },
+    { trace: () => ({ allowed: true, reason: null }) },
+  );
+  assert.equal(route.reachable, true);
+  assert.equal(route.segments.length, 1);
+  assert.equal(route.segments[0].onCarriageway, true);
+  assert.equal(route.segments[0].role, 'carriageway');
+});
+
 test('WP1 buildWalkNetwork attaches distant roadAccess entrances on long pedestrian street components', async () => {
   // Simulate a 260m historic pedestrian street merged with a landmark threshold at z=260,
   // where two northern points (z=0, z=10) consume the first 2 component road-contact slots.
