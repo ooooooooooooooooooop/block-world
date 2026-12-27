@@ -42,7 +42,7 @@ function fixture(t){
 }
 
 test('real city preview precedes complete road cache and repeated paints reuse it',t=>{
- const {ui,map,display,tick,frames}=fixture(t);
+ const {ui,map,display,tick,frames,rect}=fixture(t);
  map.drawMap();map.drawMap();tick();
  assert.equal(ui.mapBaseSignature,undefined);
  assert.equal(ui.mapBase,undefined);
@@ -52,8 +52,33 @@ test('real city preview precedes complete road cache and repeated paints reuse i
  const count=terrain.strokes.length;
  tick();
  assert.equal(ui.mapBase,terrain);
- assert.ok(terrain.strokes.length>=count+data.roads.length);
+ // Independent zero-margin viewport check: every in-view & cross-screen road/bridge must be drawn
+ const halfW=rect.width/2/ui.mapView.scale,halfH=rect.height/2/ui.mapView.scale;
+ const casingKinds=new Set(['motorway','motorway_link','trunk','trunk_link','primary','primary_link','secondary','secondary_link']);
+ let inViewRoads=0,inViewCasings=0,inViewBridges=0;
+ for(const road of data.roads){
+  let minX=Infinity,maxX=-Infinity,minZ=Infinity,maxZ=-Infinity;
+  for(const [x,z] of road.points){
+   if(x<minX)minX=x;if(x>maxX)maxX=x;
+   if(z<minZ)minZ=z;if(z>maxZ)maxZ=z;
+  }
+  if(maxX>=-halfW&&minX<=halfW&&maxZ>=-halfH&&minZ<=halfH){
+   inViewRoads++;
+   const isBridge=Boolean(road.bridge)||/桥|bridge/i.test(String(road.name??''));
+   if(isBridge)inViewBridges++;
+   if(isBridge||casingKinds.has(road.kind))inViewCasings++;
+  }
+ }
+ const roadStrokes=terrain.strokes.slice(count);
+ assert.ok(roadStrokes.length>=inViewRoads+inViewCasings);
+ assert.ok(terrain.strokes.length<count+data.roads.length);
  assert.ok(terrain.strokes.includes('#9b9485'));
+ assert.ok(roadStrokes.filter(s=>s==='#9b9485').length>=inViewBridges);
+ const casingColors=new Set(['#9b9485','#d5a142','#c9b38c','#c8c2b5','#d1ccc0']);
+ const fillColors=new Set(['#f7d27d','#fdf3d6','#ffffff','#fcfbf7','#faf8f2','#ece8de','#f6f3eb']);
+ const firstFill=roadStrokes.findIndex(s=>fillColors.has(s));
+ const lastCasing=roadStrokes.findLastIndex(s=>casingColors.has(s));
+ assert.ok(firstFill>0&&lastCasing>=0&&lastCasing<firstFill);
  const complete=terrain.strokes.length;
  map.drawMap();tick();
  assert.equal(display.images.at(-1),terrain);

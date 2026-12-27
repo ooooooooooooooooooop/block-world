@@ -44,7 +44,7 @@ function paint({width=390,height=180,px=80,py=60,textWidth=40,boxes={},selected,
   const worldAt=(x,y)=>({x:(x-width/2)/3,z:(y-height/2)/3});
   const ui={
     $:id=>elements[id],visible:()=>true,mapView:{cx:0,cz:0,scale:3},
-    mapData:{},mapBase:{},mapBaseSignature:[width,height,1,0,0,3].join('/'),
+    mapData:{},
     world:{getPublicElevatedAreaMap:()=>[],getScenicRoutes:()=>[],
       getMapPose:()=>({...worldAt(px,py),yaw:0}),getWuyiUndergroundMap:()=>underground},
     selectedPoi:selected&&{id:'shop',name:'餐饮店',world:worldAt(...selected)},
@@ -52,7 +52,8 @@ function paint({width=390,height=180,px=80,py=60,textWidth=40,boxes={},selected,
   };
   const previous=['document','requestAnimationFrame','devicePixelRatio'].map(key=>[key,Object.getOwnPropertyDescriptor(globalThis,key)]);
   try{
-    Object.assign(globalThis,{document:{hidden:false},requestAnimationFrame:cb=>cb(),devicePixelRatio:1});
+    const noopCtx=new Proxy({},{get:()=>()=>{}});
+    Object.assign(globalThis,{document:{hidden:false,createElement:()=>({width:0,height:0,getContext:()=>noopCtx})},requestAnimationFrame:cb=>cb(),devicePixelRatio:1});
     createMapController(ui).drawMap();
   }finally{
     for(const [key,descriptor] of previous){

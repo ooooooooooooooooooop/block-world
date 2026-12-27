@@ -20,6 +20,54 @@ export const dealerMapPlaces = RENTAL_SHOPS.map(shop => ({
 
 export const MAP_TOUCH_HIT_SIZE = 44;
 
+const roadBoundsCache = new WeakMap();
+
+function getRoadBounds(roads) {
+  if (!Array.isArray(roads)) return null;
+  const cached = roadBoundsCache.get(roads);
+  if (cached && cached.length === roads.length) return cached.bounds;
+  const bounds = new Float64Array(roads.length * 4);
+  for (let i = 0; i < roads.length; i++) {
+    const pts = roads[i]?.points;
+    const base = i * 4;
+    if (!Array.isArray(pts) || pts.length === 0) {
+      bounds[base] = Infinity;
+      bounds[base + 1] = Infinity;
+      bounds[base + 2] = -Infinity;
+      bounds[base + 3] = -Infinity;
+      continue;
+    }
+    let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity;
+    let hasNonFinite = false;
+    for (let j = 0; j < pts.length; j++) {
+      const p = pts[j];
+      const x = Array.isArray(p) ? p[0] : p?.x;
+      const z = Array.isArray(p) ? p[1] : p?.z;
+      if (!Number.isFinite(x) || !Number.isFinite(z)) {
+        hasNonFinite = true;
+        break;
+      }
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (z < minZ) minZ = z;
+      if (z > maxZ) maxZ = z;
+    }
+    if (hasNonFinite) {
+      bounds[base] = -Infinity;
+      bounds[base + 1] = -Infinity;
+      bounds[base + 2] = Infinity;
+      bounds[base + 3] = Infinity;
+    } else {
+      bounds[base] = minX;
+      bounds[base + 1] = minZ;
+      bounds[base + 2] = maxX;
+      bounds[base + 3] = maxZ;
+    }
+  }
+  roadBoundsCache.set(roads, { length: roads.length, bounds });
+  return bounds;
+}
+
 export function formatMapDisplayName(name, locale = typeof getLocale === 'function' ? getLocale() : 'zh-CN') {
   const translated = t(String(name ?? ''));
   if (String(locale ?? '').toLowerCase().startsWith('en')) return translated;
@@ -517,7 +565,7 @@ export function drawNearbyPoiDirection(c,px,py,dx,dz,scale){
 export function createMapController(ui){
 const {mapView,undergroundMapFocus,visible,$}=ui;
 let needsResetOnPaint=false,zeroRectRetries=0,mapLoadState='idle';
-let pendingBase=null;
+let pendingBase=null,completedBaseMeta=null;
 
 function getStatusEl(){
  const canvas=$('city-map');
@@ -683,8 +731,32 @@ function paintBaseLayer(c,w,h,xy,elevatedAreas,preview){
  }
  // Roads & bridges (continuous casing over water + dynamic zoom widths)
  const publicAreaIds=new Set([...(ui.publicAreaCatalog?.areaIds??[]),...elevatedAreas.map(a=>String(a.id))]);
+ const roads=ui.mapData.roads||[];
+ const rawScale=Number(mapView.scale);
+ const canCull=Number.isFinite(rawScale)&&rawScale>0&&Number.isFinite(mapView.cx)&&Number.isFinite(mapView.cz)&&Number.isFinite(w)&&Number.isFinite(h);
+ let roadBounds=null,viewMinX=-Infinity,viewMaxX=Infinity,viewMinZ=-Infinity,viewMaxZ=Infinity;
+ if(canCull){
+  const z=Math.max(0.002,rawScale);
+  const zoomFactor=Math.min(2.6,Math.max(0.65,Math.sqrt(z/0.018)));
+  const maxWidth=Math.max(2.0,2.8*zoomFactor);
+  const maxCasingWidth=Math.max(3.2,4.2*zoomFactor);
+  const maxStrokeWidth=Math.max(maxCasingWidth,maxWidth+1.8);
+  const padPx=Math.ceil(maxStrokeWidth/2)+2;
+  const halfW=(w/2+padPx)/rawScale;
+  const halfH=(h/2+padPx)/rawScale;
+  viewMinX=mapView.cx-halfW;
+  viewMaxX=mapView.cx+halfW;
+  viewMinZ=mapView.cz-halfH;
+  viewMaxZ=mapView.cz+halfH;
+  roadBounds=getRoadBounds(roads);
+ }
  const visibleRoads=[];
- for(const road of ui.mapData.roads||[]){
+ for(let i=0;i<roads.length;i++){
+  if(roadBounds){
+   const b=i*4;
+   if(!(roadBounds[b+2]>=viewMinX&&roadBounds[b]<=viewMaxX&&roadBounds[b+3]>=viewMinZ&&roadBounds[b+1]<=viewMaxZ))continue;
+  }
+  const road=roads[i];
   if(publicAreaIds.has(String(road.id)))continue;
   if(mapView.scale<.007&&!['motorway','trunk','primary','secondary'].includes(road.kind))continue;
   if(mapView.scale<.025&&!['motorway','trunk','primary','secondary','tertiary','unclassified','motorway_link','trunk_link','primary_link','secondary_link'].includes(road.kind))continue;
@@ -798,19 +870,30 @@ function paintMap(){
  const c=canvas.getContext('2d');c.setTransform(dpr,0,0,dpr,0,0);
  const job=pendingBase;
  pendingBase=null;
- if(!ui.mapBase||signature!==ui.mapBaseSignature){
-  if(job?.signature===signature&&job.data===ui.mapData&&job.catalog===ui.publicAreaCatalog){
+ const currentRoads=ui.mapData.roads;
+ const currentRoadsLength=Array.isArray(currentRoads)?currentRoads.length:0;
+ const baseCacheValid=Boolean(ui.mapBase)
+  &&signature===ui.mapBaseSignature
+  &&completedBaseMeta?.base===ui.mapBase
+  &&completedBaseMeta.data===ui.mapData
+  &&completedBaseMeta.roads===currentRoads
+  &&completedBaseMeta.roadsLength===currentRoadsLength
+  &&completedBaseMeta.catalog===ui.publicAreaCatalog;
+ if(!baseCacheValid){
+  if(job?.signature===signature&&job.data===ui.mapData&&job.roads===currentRoads&&job.roadsLength===currentRoadsLength&&job.catalog===ui.publicAreaCatalog){
    job.finish();
    ui.mapBase=job.base;ui.mapBaseSignature=signature;
+   completedBaseMeta={base:job.base,data:job.data,roads:job.roads,roadsLength:job.roadsLength,catalog:job.catalog};
   }else{
    const base=document.createElement('canvas');base.width=canvas.width;base.height=canvas.height;
    const bc=base.getContext('2d');bc.setTransform(dpr,0,0,dpr,0,0);
    const finish=paintBaseLayer(bc,w,h,xy,elevatedAreas,c);
    if(finish){
-    pendingBase={signature,base,finish,data:ui.mapData,catalog:ui.publicAreaCatalog};
+    pendingBase={signature,base,finish,data:ui.mapData,roads:currentRoads,roadsLength:currentRoadsLength,catalog:ui.publicAreaCatalog};
     drawMap();
    }else{
     ui.mapBase=base;ui.mapBaseSignature=signature;
+    completedBaseMeta={base,data:ui.mapData,roads:currentRoads,roadsLength:currentRoadsLength,catalog:ui.publicAreaCatalog};
    }
   }
  }
