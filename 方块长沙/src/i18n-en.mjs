@@ -2194,4 +2194,7 @@ export const EN = Object.freeze({
   "排队中…": "Queued…",
   "正在渲染街景 3/3 · 即将就绪…": "Rendering streetscape 3/3 · Almost ready…",
   "默认直接进城": "Enter City with Default",
+  "终点就在公共入口处。": "The route ends at the public entrance.",
+  "终点在附近街边。": "The route ends on the street nearby.",
+  "搜索地点、美食、地铁、钓鱼…": "Search places, food, metro, fishing…",
 });

@@ -13917,80 +13917,124 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
 
 
 
-  async function quickTravelTo(target,{isCurrent=()=>true,signal}={}){
+  async function quickTravelTo(target,{isCurrent=()=>true,signal,timeoutMs=15000,onProgress}={}){
     if(blocksVehicleOrTravel())return {ok:false,reason:'activity_busy'};
-    const version=++travelVersion,current=()=>!disposed&&travelVersion===version&&!signal?.aborted&&isCurrent();
+    const version=++travelVersion;
+    const timeoutController=new AbortController();
+    const isAborted=()=>Boolean(signal?.aborted||timeoutController.signal.aborted);
+    const current=()=>!disposed&&travelVersion===version&&!isAborted()&&isCurrent();
     clearSpawnHydrateCache();
     const poi=pois.find(p=>p.id===(target?.id??target));
     if(!poi)return {ok:false,reason:'unknown-place'};
-    await hydrateWorldGameplayModules().catch(()=>null);
-    if(!current()){
-      if(spawnChunkHydrateMeta?.version!==travelVersion)clearSpawnHydrateCache();
-      return {ok:false,reason:'navigation-cancelled'};
-    }
-    if(!welcomePreview&&!isScenicCompoundsLoaded()&&!scenicCompoundsLoadFailed){
-      await ensureWorldScenicCompounds();
+    if(signal?.aborted)return {ok:false,reason:'navigation-cancelled'};
+    const cancelReason=()=>timeoutController.signal.aborted?'timeout':'navigation-cancelled';
+    const runBody=async ()=>{
+      onProgress?.({stage:'hydrate',label:'正在准备场景模块…'});
+      await hydrateWorldGameplayModules().catch(()=>null);
       if(!current()){
         if(spawnChunkHydrateMeta?.version!==travelVersion)clearSpawnHydrateCache();
-        return {ok:false,reason:'navigation-cancelled'};
+        return {ok:false,reason:cancelReason()};
       }
-    }
-    const requested=target.itineraryStopKey??target.destinationAnchorId;
-    const place=requested?{...poi,destinationAnchorId:requested}:poi;
-    try{return await destinationReadiness.run(place,async retain=>{
-      const anchor=scenicDestination(place,player,placeBindings)??placeBindings.destination(place,{records:fittedConnections(),from:player});
-      if(!anchor?.public||!['entrance','observation'].includes(anchor.role)||requested&&anchor.id!==requested){
+      onProgress?.({stage:'compounds',label:'正在加载片区建筑…'});
+      if(!welcomePreview&&!isScenicCompoundsLoaded()&&!scenicCompoundsLoadFailed){
+        await ensureWorldScenicCompounds();
+        if(!current()){
+          if(spawnChunkHydrateMeta?.version!==travelVersion)clearSpawnHydrateCache();
+          return {ok:false,reason:cancelReason()};
+        }
+      }
+      const requested=target.itineraryStopKey??target.destinationAnchorId;
+      const place=requested?{...poi,destinationAnchorId:requested}:poi;
+      onProgress?.({stage:'chunks',label:'正在加载目的地周边…'});
+      try{return await destinationReadiness.run(place,async retain=>{
+        const anchor=scenicDestination(place,player,placeBindings)??placeBindings.destination(place,{records:fittedConnections(),from:player});
+        if(!anchor?.public||!['entrance','observation'].includes(anchor.role)||requested&&anchor.id!==requested){
+          if(spawnChunkHydrateMeta?.version!==travelVersion)clearSpawnHydrateCache();
+          return {ok:false,reason:'unverified-anchor'};
+        }
+        const {x,y,z}=anchor.world;
+        await retain([...supportChunkKeys(x,z),...compoundSupportOwners(findEntry(x,z),x,z)].filter(k=>chunkSources[k]));
+        if(!current()){
+          if(spawnChunkHydrateMeta?.version!==travelVersion)clearSpawnHydrateCache();
+          return {ok:false,reason:cancelReason()};
+        }
+        onProgress?.({stage:'landing',label:'正在定位安全落点…'});
+        const road=nearestRoadSurface(findEntry(x,z),x,z,y);
+        const floor=standingSupport({x,y,z},{maxVertical:.2});
+        if(!floor||road?.role==='carriageway'&&Math.abs(road.y-y)<.6){
+          if(spawnChunkHydrateMeta?.version!==travelVersion)clearSpawnHydrateCache();
+          return {ok:false,reason:'unsafe-landing'};
+        }
+        const trafficFrame={renderOriginX,renderOriginZ,weather,signalSeconds:streetscapeKit.getSignalTime()};
+        traffic.sync({...trafficFrame,cameraWorld:{x,y:floor.y,z}});
+        const occupied=vehicleAt(x,z,floor.y);
+        if(occupied||
+          refreshActorBodies().some(a=>a.id!=='player'&&a.y<floor.y+ACTOR_BODY.height&&a.y+ACTOR_BODY.height>floor.y&&Math.hypot(a.x-x,a.z-z)<2*ACTOR_BODY.radius+ACTOR_BODY.gap)){
+          traffic.sync({...trafficFrame,cameraWorld:player});
+          if(spawnChunkHydrateMeta?.version!==travelVersion)clearSpawnHydrateCache();
+          return {ok:false,reason:'landing-occupied'};
+        }
+        const facingSculpture=(anchor.source?.observationId??anchor.id)==='orange-isle:sculpture:arrival';
+        const subjectPoi=facingSculpture?pois.find(p=>p.id==='cs-prd-65a73941e5'):poi;
+        const resolvedView=resolveQuickTravelView({x,y:floor.y,z},anchor,poi,target,player.yaw,subjectPoi);
+        const spawnPresetId=target?.spawnPresetId??(facingSculpture?'orange-isle':null);
+        const spawnOrientation=spawnPresetId?resolveSpawnOrientation(spawnPresetId,resolvedView):null;
+        const yaw=spawnOrientation?.adjusted?spawnOrientation.yaw:resolvedView.yaw;
+        let pitch=clampCameraPitch(spawnOrientation?.adjusted&&Number.isFinite(spawnOrientation.pitch)?spawnOrientation.pitch:resolvedView.pitch);
+        if(!manualPitchTouched&&camera.aspect<0.75){
+          const portraitPitch=resolvePortraitInitialPitch(camera,{basePitch:pitch,orbitMeters:orbitDistance,eyeHeight:playerAnchors.eyeY,targetHeight:playerAnchors.shoulderY});
+          if(portraitPitch.adjusted)pitch=portraitPitch.pitch;
+        }
+        resetBike();endInteraction();interactionLatch.clear();moveVelocity={x:0,z:0};stride.reset();footsteps.length=0;
+        Object.assign(player,{x,z,y:floor.y,groundY:floor.y,safe:{x,y:floor.y,z},yaw,pitch,jumpOffset:0,jumpVelocity:0,jumpWasDown:false});
+      exitStreetPlay();
+      playerMade.root.position.set(x,floor.y,z);playerMade.root.rotation.y=-yaw;
+        playerMade.pose();
+        vehiclePositionReset();rebaseIfNeeded();
+        if(renderOriginX!==trafficFrame.renderOriginX||renderOriginZ!==trafficFrame.renderOriginZ)
+          traffic.sync({...trafficFrame,renderOriginX,renderOriginZ,cameraWorld:player});
+        pendingCameraPortalTransition=true;
+        cameraRig.reset();requestNeighborhood();updateCamera();setRoute(null);
+        spawnChunkHydrated=true;
+        clearSpawnHydrateCache();
+        return {ok:true,reason:null,anchorId:anchor.id};
+      },{isCurrent:current,includeDeparture:false});}catch(error){
         if(spawnChunkHydrateMeta?.version!==travelVersion)clearSpawnHydrateCache();
-        return {ok:false,reason:'unverified-anchor'};
+        return {ok:false,reason:timeoutController.signal.aborted?'timeout':error.message};
       }
-      const {x,y,z}=anchor.world;
-      await retain([...supportChunkKeys(x,z),...compoundSupportOwners(findEntry(x,z),x,z)].filter(k=>chunkSources[k]));
-      if(!current()){
-        if(spawnChunkHydrateMeta?.version!==travelVersion)clearSpawnHydrateCache();
-        return {ok:false,reason:'navigation-cancelled'};
-      }
-      const road=nearestRoadSurface(findEntry(x,z),x,z,y);
-      const floor=standingSupport({x,y,z},{maxVertical:.2});
-      if(!floor||road?.role==='carriageway'&&Math.abs(road.y-y)<.6){
-        if(spawnChunkHydrateMeta?.version!==travelVersion)clearSpawnHydrateCache();
-        return {ok:false,reason:'unsafe-landing'};
-      }
-      const trafficFrame={renderOriginX,renderOriginZ,weather,signalSeconds:streetscapeKit.getSignalTime()};
-      traffic.sync({...trafficFrame,cameraWorld:{x,y:floor.y,z}});
-      const occupied=vehicleAt(x,z,floor.y);
-      if(occupied||
-        refreshActorBodies().some(a=>a.id!=='player'&&a.y<floor.y+ACTOR_BODY.height&&a.y+ACTOR_BODY.height>floor.y&&Math.hypot(a.x-x,a.z-z)<2*ACTOR_BODY.radius+ACTOR_BODY.gap)){
-        traffic.sync({...trafficFrame,cameraWorld:player});
-        if(spawnChunkHydrateMeta?.version!==travelVersion)clearSpawnHydrateCache();
-        return {ok:false,reason:'landing-occupied'};
-      }
-      const facingSculpture=(anchor.source?.observationId??anchor.id)==='orange-isle:sculpture:arrival';
-      const subjectPoi=facingSculpture?pois.find(p=>p.id==='cs-prd-65a73941e5'):poi;
-      const resolvedView=resolveQuickTravelView({x,y:floor.y,z},anchor,poi,target,player.yaw,subjectPoi);
-      const spawnPresetId=target?.spawnPresetId??(facingSculpture?'orange-isle':null);
-      const spawnOrientation=spawnPresetId?resolveSpawnOrientation(spawnPresetId,resolvedView):null;
-      const yaw=spawnOrientation?.adjusted?spawnOrientation.yaw:resolvedView.yaw;
-      let pitch=clampCameraPitch(spawnOrientation?.adjusted&&Number.isFinite(spawnOrientation.pitch)?spawnOrientation.pitch:resolvedView.pitch);
-      if(!manualPitchTouched&&camera.aspect<0.75){
-        const portraitPitch=resolvePortraitInitialPitch(camera,{basePitch:pitch,orbitMeters:orbitDistance,eyeHeight:playerAnchors.eyeY,targetHeight:playerAnchors.shoulderY});
-        if(portraitPitch.adjusted)pitch=portraitPitch.pitch;
-      }
-      resetBike();endInteraction();interactionLatch.clear();moveVelocity={x:0,z:0};stride.reset();footsteps.length=0;
-      Object.assign(player,{x,z,y:floor.y,groundY:floor.y,safe:{x,y:floor.y,z},yaw,pitch,jumpOffset:0,jumpVelocity:0,jumpWasDown:false});
-    exitStreetPlay();
-    playerMade.root.position.set(x,floor.y,z);playerMade.root.rotation.y=-yaw;
-      playerMade.pose();
-      vehiclePositionReset();rebaseIfNeeded();
-      if(renderOriginX!==trafficFrame.renderOriginX||renderOriginZ!==trafficFrame.renderOriginZ)
-        traffic.sync({...trafficFrame,renderOriginX,renderOriginZ,cameraWorld:player});
-      pendingCameraPortalTransition=true;
-      cameraRig.reset();requestNeighborhood();updateCamera();setRoute(null);
-      spawnChunkHydrated=true;
-      clearSpawnHydrateCache();
-      return {ok:true,reason:null,anchorId:anchor.id};
-    },{isCurrent:current,includeDeparture:false});}catch(error){
+    };
+    const effectiveTimeoutMs=Number.isFinite(timeoutMs)&&timeoutMs>0?timeoutMs:0;
+    let timeoutId=null,onAbort=null;
+    const workPromise=runBody().catch(error=>{
       if(spawnChunkHydrateMeta?.version!==travelVersion)clearSpawnHydrateCache();
-      return {ok:false,reason:error.message};
+      return {ok:false,reason:timeoutController.signal.aborted?'timeout':error.message};
+    });
+    const raceList=[workPromise];
+    if(effectiveTimeoutMs){
+      raceList.push(new Promise(resolve=>{
+        timeoutId=setTimeout(()=>{
+          timeoutController.abort();
+          if(spawnChunkHydrateMeta?.version!==travelVersion)clearSpawnHydrateCache();
+          resolve({ok:false,reason:'timeout'});
+        },effectiveTimeoutMs);
+      }));
+    }
+    if(signal&&typeof signal.addEventListener==='function'){
+      raceList.push(new Promise(resolve=>{
+        onAbort=()=>{
+          if(spawnChunkHydrateMeta?.version!==travelVersion)clearSpawnHydrateCache();
+          resolve({ok:false,reason:'navigation-cancelled'});
+        };
+        signal.addEventListener('abort',onAbort,{once:true});
+      }));
+    }
+    try{
+      return await (raceList.length>1?Promise.race(raceList):workPromise);
+    }finally{
+      if(timeoutId!==null){clearTimeout(timeoutId);timeoutId=null;}
+      if(onAbort&&signal&&typeof signal.removeEventListener==='function'){
+        signal.removeEventListener('abort',onAbort);
+      }
     }
   }
   async function restore(state,{alternativeSpawns=[]}={}) {

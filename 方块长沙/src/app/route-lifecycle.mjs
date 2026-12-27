@@ -106,12 +106,12 @@ export function formatDestinationHint(route, {
     });
   }
   if (route?.destination?.role === 'entrance') {
-    return t('终点位于已建公共入口前。');
+    return t('终点就在公共入口处。');
   }
   if (Number(route?.targetSnapDistance) > 4) {
     return alreadyWalking
       ? t('余下最后一段请步行进入。')
       : t('沿步道走到附近，最后一段请步行。');
   }
-  return t('终点位于来源位置附近道路。');
+  return t('终点在附近街边。');
 }

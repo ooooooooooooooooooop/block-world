@@ -7950,3 +7950,78 @@ body:has(#smartphone-shell[open]) #hud-sound-button {
   text-align: center;
   border-radius: 16px;
 }
+
+/* v0.9.6 WP-3 · 移动端地图占比/详情按钮防截断与双端照片预览底部操作栏零裁切 */
+#photo-preview:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  max-height: min(88dvh, calc(100dvh - 24px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+#photo-preview #preview-image {
+  flex: 0 0 auto;
+  min-height: 150px;
+  max-height: min(42dvh, 320px);
+  object-fit: contain;
+}
+
+#photo-preview .dialog-actions {
+  flex: 0 0 auto;
+}
+
+#photo-preview #photo-score,
+#photo-preview details.postcard-custom,
+#photo-preview .dialog-actions,
+#photo-preview .photo-actions {
+  flex-shrink: 0;
+}
+
+@media (max-width: 700px) {
+  #map-panel .map-layout:has(.map-sidebar[data-sheet-collapsed="false"] #poi-detail[hidden]):has(#map-cluster-picker[hidden]) .map-view {
+    flex: 0 0 46%;
+    min-height: 240px;
+    height: auto;
+  }
+
+  #map-panel .map-layout:has(.map-sidebar[data-sheet-collapsed="false"] #poi-detail[hidden]):has(#map-cluster-picker[hidden]) .map-sidebar {
+    flex: 1 1 54%;
+    height: 54%;
+    max-height: 54%;
+    min-height: 0;
+  }
+
+  #map-panel .map-layout:has(.map-sidebar[data-sheet-collapsed="false"] #poi-detail:not([hidden])) .map-view {
+    flex: 0 0 40%;
+    min-height: 224px;
+    height: auto;
+  }
+
+  #map-panel .map-layout:has(.map-sidebar[data-sheet-collapsed="false"] #poi-detail:not([hidden])) .map-sidebar {
+    flex: 1 1 60%;
+    height: 60%;
+    max-height: 60%;
+    min-height: 0;
+  }
+
+  #map-panel .map-zoom {
+    top: 8px;
+    right: 8px;
+    gap: 4px;
+  }
+
+  #map-panel .map-zoom button {
+    min-height: 36px;
+    padding: 0 10px;
+  }
+
+  #poi-detail .poi-detail-actions {
+    max-height: none;
+    overflow: visible;
+  }
+
+  #photo-preview #preview-image {
+    max-height: 29dvh;
+  }
+}

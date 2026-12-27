@@ -181,7 +181,9 @@ test('app.mjs renders visible quick-travel loading status while preserving cance
   assert.match(src,/quickButton\.textContent=t\('取消快速前往'\)/);
   assert.match(src,/quickButton\.setAttribute\('aria-busy','true'\)/);
   assert.match(src,/status\.className='quick-travel-status'/);
-  assert.match(src,/正在准备前往「\$\{t\(p\.name\)\}」，加载目的地地形与入口…/);
+  assert.match(src,/label\.className='quick-travel-status-text'/);
+  assert.match(src,/label\.textContent=formatQuickTravelStatus\(\)/);
+  assert.match(src,/正在准备场景模块…/);
 });
 
 test('app.mjs clears cached mapControllerPromise when dynamic import rejects so retry button recovers',async()=>{
