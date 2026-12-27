@@ -2538,27 +2538,52 @@ export function createDeliveryPrimaryInteractQueue({
   };
 }
 
+function cleanNavText(value) {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
 export function resolveHudNavigation({state,inside,navFocus,route,deliveryTarget,tracked}) {
   if(inside)return {inside:true,bearing:localizedPack('室内 · 第一人称','Indoors · First person')};
-  const active=navFocus?.activeTarget;
-  const delivery=navFocus?.activeSource==='delivery'||(!navFocus?.deliverySuppressed&&deliveryTarget&&navFocus?.activeSource!=='place');
+  const active=navFocus?.activeTarget??null;
+  const delivery=Boolean(navFocus?.activeSource==='delivery'||(!navFocus?.deliverySuppressed&&deliveryTarget&&navFocus?.activeSource!=='place'));
   const place=route?.reachable?route.requestPoi:null;
-  const navigating=delivery||navFocus?.activeSource==='place'||place;
+  const navigating=delivery||navFocus?.activeSource==='place'||Boolean(place);
   if(!navigating){
-    const goal=tracked?.type==='photo'?null:tracked;
-    return {goal,bearing:goal?`${goal.done?t('✓ 已记录'):t(goal.label)} · ${t(goal.short)} · ${formatDistance(goal.distance)}`:''};
+    const rawGoal=tracked?.type==='photo'?null:tracked;
+    const trackedName=cleanNavText(rawGoal?.short)||cleanNavText(rawGoal?.name);
+    const goal=rawGoal&&trackedName?rawGoal:null;
+    return {
+      source:goal?'tracked':'none',
+      goal,
+      bearing:goal?`${goal.done?t('✓ 已记录'):t(goal.label)} · ${t(trackedName)} · ${formatDistance(goal.distance)}`:'',
+    };
   }
   const matching=place&&(!active?.id||active.id===place.id)?place:null;
-  const world=delivery?(deliveryTarget?.point??active?.world??active?.point):(active?.world??matching?.world);
-  const id=active?.poiId??active?.id??(delivery?deliveryTarget?.point?.id:matching?.id);
-  const name=active?.name??(delivery?deliveryTarget?.secondaryLine:matching?.name);
-  const arrived=Boolean(state.arrived&&route?.reachable&&(!route.targetId||!state.targetId||state.targetId===route.targetId)
+  const world=delivery
+    ?(deliveryTarget?.point??active?.world??active?.point??null)
+    :(active?.world??matching?.world??null);
+  const id=active?.poiId??active?.id??(delivery?(deliveryTarget?.point?.id??deliveryTarget?.routeId??null):(matching?.id??null));
+  const name=delivery
+    ?(cleanNavText(active?.name)||cleanNavText(deliveryTarget?.secondaryLine)||cleanNavText(deliveryTarget?.title)||cleanNavText(deliveryTarget?.label))
+    :(cleanNavText(active?.name)||cleanNavText(matching?.name));
+  if(!delivery&&!name){
+    return {source:'none',id:null,name:null,bearing:'',arrived:false,goal:null,deliveryTarget:null};
+  }
+  const arrived=Boolean(state?.arrived&&route?.reachable&&(!route.targetId||!state.targetId||state.targetId===route.targetId)
     &&(!id||!route.poiId||id===route.poiId));
   const goal=Number.isFinite(world?.x)&&Number.isFinite(world?.z)?{id,world}:null;
   const direction=goal?bearingTo(state,world):null;
   const bearing=[name&&t(name),arrived?localizedPack('已到达','Arrived'):direction&&
     `${t(direction.label)} · ${localizedPack('直距','Direct')} ${formatDistance(direction.distance)}`].filter(Boolean).join(' · ');
-  return {id,bearing,arrived,goal:delivery&&deliveryTarget?null:goal,deliveryTarget:delivery?deliveryTarget:null};
+  return {
+    source:delivery?'delivery':'place',
+    id,
+    name:name||null,
+    bearing,
+    arrived,
+    goal:delivery&&deliveryTarget?null:goal,
+    deliveryTarget:delivery?deliveryTarget:null,
+  };
 }
 
 export function createNavigationFocusController() {
@@ -5115,9 +5140,12 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
     const navFocus = getNavigationFocus?.() ?? null;
     const inside=state.venue?.inside??world.getVenueSessionSnapshot?.()?.state==='inside';
     const navigation=resolveHudNavigation({state,inside,navFocus,route:getRoute(),deliveryTarget,tracked:trackedRow});
-    const {bearing}=navigation;
-    $('target-bearing').hidden=!bearing;
-    if($('target-bearing').textContent!==bearing)$('target-bearing').textContent=bearing;
+    const bearing=typeof navigation.bearing==='string'?navigation.bearing.trim():'';
+    const targetBearingEl=$('target-bearing');
+    if(targetBearingEl){
+      targetBearingEl.hidden=!bearing;
+      if(targetBearingEl.textContent!==bearing)targetBearingEl.textContent=bearing;
+    }
     const undergroundMap=typeof world?.getWuyiUndergroundMap==='function'?world.getWuyiUndergroundMap():null;
     streetDiscovery.update(state,{
       inside:Boolean(inside),

@@ -7911,3 +7911,42 @@ body:has(#smartphone-shell[open]) #hud-sound-button {
     overflow-wrap: anywhere;
   }
 }
+
+/* v0.9.5 WP-C · 移动端时间天气完整换行与桌面端快捷提示防截断 */
+[data-touch] #topbar #world-time {
+  height: auto;
+  min-height: 24px;
+  padding: 2px 3px 3px;
+  line-height: 1.25;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+  word-break: keep-all;
+  text-align: center;
+}
+
+@media (max-width: 700px) {
+  #topbar #world-time {
+    height: auto;
+    min-height: 24px;
+    padding: 2px 3px 3px;
+    line-height: 1.25;
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    overflow-wrap: anywhere;
+    word-break: keep-all;
+    text-align: center;
+  }
+}
+
+#r13-keys {
+  width: max-content;
+  max-width: min(860px, calc(100vw - 32px));
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  text-align: center;
+  border-radius: 16px;
+}

@@ -130,10 +130,19 @@ export function bindGameInput({ canvas, movePad, getContext, getModal, onAction,
     if (typeof target.closest === 'function' && target.closest('[hidden], [inert]')) {
       return false;
     }
-    return Boolean(
+    const tag = String(target.tagName || '').toUpperCase();
+    const contentEditableAttr = target.getAttribute?.('contenteditable');
+    const isContentEditable = Boolean(
       target.isContentEditable ||
-      target.tagName === 'TEXTAREA' ||
-      (target.tagName === 'INPUT' && !NON_TEXT_INPUT_TYPES.has(String(target.type || '').toLowerCase()))
+      (target.isContentEditable == null &&
+        contentEditableAttr !== null &&
+        contentEditableAttr !== undefined &&
+        ['', 'true', 'plaintext-only'].includes(String(contentEditableAttr).toLowerCase()))
+    );
+    return Boolean(
+      isContentEditable ||
+      tag === 'TEXTAREA' ||
+      (tag === 'INPUT' && !NON_TEXT_INPUT_TYPES.has(String(target.type || '').toLowerCase()))
     );
   }
   function isLoadingVisible() {
@@ -142,8 +151,11 @@ export function bindGameInput({ canvas, movePad, getContext, getModal, onAction,
   }
   function resolveAction(e) {
     if (e.code && ACTION_KEYS[e.code]) return ACTION_KEYS[e.code];
-    if (!e.code && typeof e.key === 'string' && e.key.length === 1 && /^[a-z]$/i.test(e.key)) {
-      return ACTION_KEYS[`Key${e.key.toUpperCase()}`];
+    if ((!e.code || e.code === 'Unidentified') && typeof e.key === 'string') {
+      if (e.key === 'Escape' || e.key === 'Esc') return 'back';
+      if (e.key.length === 1 && /^[a-z]$/i.test(e.key)) {
+        return ACTION_KEYS[`Key${e.key.toUpperCase()}`];
+      }
     }
     return undefined;
   }
@@ -237,9 +249,11 @@ export function bindGameInput({ canvas, movePad, getContext, getModal, onAction,
       if (modal?.id === 'postcard-lightbox') return;
       const allowSound = action === 'sound';
       const allowPhoneToggle = action === 'phone' && modal?.id === 'smartphone-shell';
+      const allowHelpToggle = action === 'help' &&
+        (modal ? modal.id === 'help-panel' : context.panel === 'help-panel');
       const allowPanelToggle = ['map-panel','journey-panel','inventory-panel'].includes(context.panel) &&
         ['map','journey','inventory'].includes(action);
-      if (!allowSound && !allowPhoneToggle && !allowPanelToggle) return;
+      if (!allowSound && !allowPhoneToggle && !allowHelpToggle && !allowPanelToggle) return;
     }
     if ((action==='bike'||action==='bell')&&!context.movement) return;
     if (action) { if (e.repeat) return; e.preventDefault(); onAction(action); inputContext(); return; }

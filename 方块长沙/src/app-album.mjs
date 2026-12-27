@@ -8,6 +8,7 @@ import {PHOTO_LOOKOUTS} from './city-experience.mjs';
 import {PHOTO_FILTERS,UNLOCKABLE_PHOTO_FILTERS,getAvailablePhotoFilters,normalizePhotoFilter,applyPhotoFilterById,applyPhotoFilter} from './photo-filters.mjs';
 import {POSTCARD_FRAMES,renderCustomPostcard,postcardFilename,prepareBatchPostcard} from './custom-postcard.mjs';
 import {exportPostcardZip} from './postcard-zip.mjs';
+import {resolvePhotoCaptionContext} from './photo-caption-context.mjs';
 
 export function describePhotoScoreScope(meta, shot) {
   if (!meta || typeof meta !== 'object') return null;
@@ -53,12 +54,15 @@ async function takePhoto(event){
     const s=ui.world.getState();const ratio=$('photo-ratio').value;const [width,height]=ratio==='1:1'?[1440,1440]:ratio==='9:16'?[1080,1920]:[1920,1080];
     ui.encodingRequest=request;
     const capturedBlob=await ui.world.capture({width,height,hideNpcs:!$('photo-npcs').checked,filter:$('photo-filter').value});if(cancelled())return;
-    const captured=ui.world.getLastCapture(capturedBlob);const visibleSubjects=captured.visibleSubjects;
-    const primaryPoiId=captured.placeBinding?.poiIds?.[0]??visibleSubjects.find(subject=>subject.poiIds?.[0])?.poiIds?.[0]??(s.nearestPoi?.distance<500?s.nearestPoi.id:null);
+    const rawCaptured=ui.world.getLastCapture(capturedBlob);
+    const captionContext=resolvePhotoCaptionContext({captured:rawCaptured,state:s});
+    const captured={...rawCaptured,captionContext};
+    const visibleSubjects=captionContext.visibleSubjects;
+    const primaryPoiId=captionContext.chroniclePoiId;
     const existingPhotos=Object.values(ui.journey?.snapshot?.()?.photos??{});
     const firstVisit=Boolean(primaryPoiId)&&!existingPhotos.some(item=>item.poiId===primaryPoiId||item.chroniclePoiId===primaryPoiId||item.placeBinding?.poiIds?.includes(primaryPoiId));
     const albumCaption=primaryPoiId?pickAlbumCaption(ui.poiChronicles,primaryPoiId,{timeMode:captured.time,firstVisit}):null;
-    ui.previewMeta={id:photoId(),place:captured.placeBinding?`${captured.placeBinding.name}${captured.placeBinding.level?' '+captured.placeBinding.level:''}`:visibleSubjects[0]?.name||(s.nearestPoi?.distance<500?s.nearestPoi.name:'长沙街头'),poiId:captured.placeBinding?.poiIds?.[0]??null,chroniclePoiId:primaryPoiId,albumCaption,placeBinding:captured.placeBinding,associationMethod:'owned-space caption; visible source objects ray-tested separately',visibleSubjects,createdAt:captured.capturedAt,visiblePeople:captured.visiblePeople,companionId:captured.companionId,photoView:captured.photoView,camera:{yaw:captured.yaw,pitch:captured.pitch,fov:captured.fov},world:{x:s.x,y:s.y,z:s.z},time:captured.time,weather:captured.weather,...(captured.timeOfDay?{timeOfDay:captured.timeOfDay}:{}),filter:captured.filter,ratio,width,height,manualTimeOrWeatherSwitch:ui.manualTimeOrWeatherSwitch};
+    ui.previewMeta={id:photoId(),place:captured.captionContext?.place??(captured.placeBinding?`${captured.placeBinding.name}${captured.placeBinding.level?' '+captured.placeBinding.level:''}`:visibleSubjects[0]?.name||(s.nearestPoi?.distance<150?s.nearestPoi.name:'长沙街头')),poiId:captionContext.poiId,chroniclePoiId:primaryPoiId,placeSource:captionContext.placeSource,albumCaption,placeBinding:rawCaptured.placeBinding,associationMethod:captionContext.associationMethod,visibleSubjects,captionSources:{placeSource:captionContext.placeSource,primarySubjectName:captionContext.primarySubject?.name??null,backgroundSubjectNames:captionContext.backgroundSubjects.map(subject=>subject.name).filter(Boolean),nearPlace:captionContext.sources.nearPlace?{...captionContext.sources.nearPlace}:null},createdAt:captured.capturedAt,visiblePeople:captured.visiblePeople,companionId:captured.companionId,photoView:captured.photoView,camera:{yaw:captured.yaw,pitch:captured.pitch,fov:captured.fov},world:{x:s.x,y:s.y,z:s.z},time:captured.time,weather:captured.weather,...(captured.timeOfDay?{timeOfDay:captured.timeOfDay}:{}),filter:captured.filter,ratio,width,height,manualTimeOrWeatherSwitch:ui.manualTimeOrWeatherSwitch};
     ui.previewBlob=capturedBlob;showPreviewImage();
     renderPhotoScore(evaluatePhotoShot(ui.previewMeta),ui.previewMeta);
     resetPostcardOptions('preview');

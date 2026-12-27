@@ -2413,20 +2413,23 @@ function bindSmartphone(listen){
     renderPhoneModels=undefined;
     taxiPhoneRefresh=undefined;
     driverPhoneRefresh=undefined;
-    if(explorationVisible()&&!graphicsPaused&&!appSuspended&&scooterSession){
-      scooterSession.sampleDelivery?.();
-      const advGen=deliveryNavGen;
-      const adv=scooterSession.advanceDelivery?.();
-      if(adv&&typeof adv.then==='function'){
-        void adv.then(result=>{
-          if(advGen!==deliveryNavGen)return;
-          if(result&&result.code!==economyCodes.INVALID_RIDE_EVIDENCE){
-            deliveryFeedback=result.ok?undefined:{errorCode:result.code};
-          }
-          hud?.syncRideHud?.({...world?.getTravelState?.(),photoMode:!explorationVisible()});
-        });
+    if(explorationVisible()&&!graphicsPaused&&!appSuspended){
+      if(scooterSession){
+        scooterSession.sampleDelivery?.();
+        const advGen=deliveryNavGen;
+        const adv=scooterSession.advanceDelivery?.();
+        if(adv&&typeof adv.then==='function'){
+          void adv.then(result=>{
+            if(advGen!==deliveryNavGen)return;
+            if(result&&result.code!==economyCodes.INVALID_RIDE_EVIDENCE){
+              deliveryFeedback=result.ok?undefined:{errorCode:result.code};
+            }
+            hud?.syncRideHud?.({...world?.getTravelState?.(),photoMode:!explorationVisible()});
+          });
+        }
+        hud?.syncRideHud?.({...world?.getTravelState?.(),photoMode:!explorationVisible()});
       }
-      hud?.syncRideHud?.({...world?.getTravelState?.(),photoMode:!explorationVisible()});
+      if(world){lastStreetHud=performance.now();syncStreetPlay();}
     }
   });
   listen(window,'resize',()=>{
@@ -3089,6 +3092,10 @@ function closePanels(nextPanel=null){
     const target=panelReturnFocus;
     panelReturnFocus=null;
     if(wasOpen)restoreModalFocus(target,$('world'));
+    if(world&&wasOpen&&explorationVisible()&&!graphicsPaused&&!appSuspended){
+      lastStreetHud=performance.now();
+      syncStreetPlay();
+    }
   }
 }
 function showPanel(id,trigger=document.activeElement){
@@ -5794,19 +5801,35 @@ function goToItineraryStop(){
 function hasItineraryRoute(){
   return Boolean(planningPoi?.itineraryStopKey||route?.itineraryStopKey||pendingRoute?.poi.itineraryStopKey);
 }
-function restoreTrackedPlace(){
+function hasNamedPlaceTarget(place){
+  return Boolean(place&&typeof place.name==='string'&&place.name.trim());
+}
+function restoreTrackedPlace({preserveDelivery=false}={}){
   const id=journey.snapshot().trackedTarget;
   const place=id&&experience.get(id);
-  if(place)navigationFocus.selectPlace({id,name:place.name,world:place.world});
-  else navigationFocus.clearPlace();
+  if(!hasNamedPlaceTarget(place)){
+    navigationFocus.clearPlace();
+    return;
+  }
+  if(preserveDelivery&&navigationFocus.snapshot().activeSource==='delivery')return;
+  navigationFocus.selectPlace({id,name:place.name.trim(),world:place.world});
 }
 function cancelRoute({renderSelection=true}={}){
   const hadItinerary=hasItineraryRoute();
-  const wasDeliveryRoute=Boolean((planningPoi??pendingRoute?.poi??route?.requestPoi)?.deliveryTargetKind);
+  const cancelledPoi=planningPoi??pendingRoute?.poi??route?.requestPoi;
+  const wasDeliveryRoute=Boolean(cancelledPoi?.deliveryTargetKind);
   routePlanRequest++;planningPoi=null;route=null;pendingRoute=null;auto=false;
   if(wasDeliveryRoute)clearDeliveryAutoAdvance();
   world.setAutoWalk(false);world.setRoute(null);$('route-card').hidden=true;$('auto-walk').disabled=false;
-  if(!wasDeliveryRoute||renderSelection)restoreTrackedPlace();
+  if(!wasDeliveryRoute){
+    const trackedId=journey.snapshot().trackedTarget;
+    if(trackedId&&!hasNamedPlaceTarget(experience.get(trackedId)))journey.track(null);
+    restoreTrackedPlace({preserveDelivery:true});
+  }else if(renderSelection){
+    restoreTrackedPlace();
+  }else if(navigationFocus.snapshot().activeSource==='place'&&!hasNamedPlaceTarget(navigationFocus.snapshot().activeTarget)){
+    navigationFocus.clearPlace();
+  }
   if(hadItinerary){journey.exploration.pause();updatePassport();}
   hud.update(world.getState());
   if(renderSelection&&selectedPoi&&visible('map-panel'))selectPoi(selectedPoi);
@@ -5861,7 +5884,14 @@ async function quickTravel(p,target){
   }
   visitSince.clear();
   const registered=experience.registerPlace(p);
-  journey.track(registered.id);
+  if(hasNamedPlaceTarget(registered))journey.track(registered.id);
+  else{
+    const trackedId=journey.snapshot().trackedTarget;
+    if(trackedId&&!hasNamedPlaceTarget(experience.get(trackedId)))journey.track(null);
+  }
+  if(navigationFocus.snapshot().activeSource==='place'&&!hasNamedPlaceTarget(navigationFocus.snapshot().activeTarget)){
+    navigationFocus.clearPlace();
+  }
   closePanels();syncUndergroundMapFocus();
   const latest=world.getState();
   const travel=world.getTravelState?.()??latest;
@@ -7135,6 +7165,7 @@ function bind(){
       graphicsPaused=false;
       recovery.hidden=true;
       scheduleTick();
+      if(world&&explorationVisible()&&!appSuspended){lastStreetHud=performance.now();syncStreetPlay();}
       showToast(localizedText({zh:'画面已自动恢复（已切至流畅档）',en:'Graphics recovered automatically (switched to Low).'}));
       return;
     }
@@ -7151,14 +7182,20 @@ function bind(){
     release({keepExposure:!document.hidden&&encodingRequest===captureRequest});
     saveProgress();syncAudioActivity();
   });
-  listen(window,'focus',syncAudioActivity);
+  listen(window,'focus',()=>{
+    syncAudioActivity();
+    if(world&&explorationVisible()&&!graphicsPaused&&!appSuspended){lastStreetHud=performance.now();syncStreetPlay();}
+  });
   listen(window,'online',()=>{world.retryStreaming();audio?.retryMusic();});
   const unlockAmbience=()=>{if(!appSuspended&&audioInForeground()&&audio?.needsUnlock())void audio.unlock().then(syncAudioSettings);};
   listen(window,'pointerup',unlockAmbience);
   listen(window,'keydown',unlockAmbience);
   listen(document,'visibilitychange',()=>{
     if(document.hidden){invalidateEntryModuleWarmup('hidden');breakWalk();stopMapDrawing();release();saveProgress();}
-    else drawMap();
+    else{
+      drawMap();
+      if(world&&explorationVisible()&&!graphicsPaused&&!appSuspended){lastStreetHud=performance.now();syncStreetPlay();}
+    }
     syncAudioActivity();
   });
   listen(window,'beforeunload',()=>{disposeHudMotionAndA11y();});
@@ -7199,6 +7236,7 @@ function bind(){
     if(appSuspended){
       appSuspended=false;last=performance.now();input.clear();mapObserver.observe(canvas);
       scheduleTick();drawMap();
+      if(world&&explorationVisible()&&!graphicsPaused){lastStreetHud=performance.now();syncStreetPlay();}
       if(planningPoi)void planRoute(planningPoi,{track:!planningPoi.itineraryStopKey,closePanel:false});
     }
     resumePhotoPage();syncAudioActivity();
@@ -7401,20 +7439,70 @@ function streetControls(state){
     return nearby?.place?.kind==='plastic-stool'&&nearby.anchor?.seatId
       ?[{action:'sit',value:nearby.anchor.seatId,label:t('坐塑料凳')}]:[];
   };
+  const candidatePool=[state.spot,state.candidate,...(Array.isArray(state.candidates)?state.candidates:[])].filter(Boolean);
+  const findCandidateById=id=>id?candidatePool.find(c=>c?.id===id)??null:null;
+  const enrichStreetButtons=(list,{includeAlternates=false}={})=>{
+    const primaryCandidate=state.spot??state.candidate;
+    if(!state.seat){
+      for(const btn of list){
+        if(btn.action==='interact'||btn.action==='tea-menu'||btn.action==='accept-order'||btn.action==='order-start'){
+          const lookupId=btn.spotId??((btn.action==='interact'||btn.action==='tea-menu')?btn.value:null);
+          const matched=findCandidateById(lookupId)??primaryCandidate;
+          if(!matched?.id)continue;
+          if(btn.spotId==null)btn.spotId=matched.id;
+          if(btn.serviceId==null&&matched.serviceId!=null)btn.serviceId=matched.serviceId;
+          if(btn.targetId==null){
+            btn.targetId=matched.interactionKind==='river-fishing'?`fishing:${matched.id}`:`street:${matched.id}`;
+          }
+          if(btn.value==null&&(btn.action==='interact'||btn.action==='tea-menu'))btn.value=matched.id;
+        }
+      }
+    }
+    if(!includeAlternates||state.spot||state.seat||(state.order&&state.order.phase!=='idle')
+        ||!Array.isArray(state.candidates)||state.candidates.length<=1)return;
+    for(const cand of state.candidates){
+      if(!cand?.id||cand.id===state.candidate?.id||cand.interactionKind==='river-fishing'
+          ||cand.visible===false||cand.available===false)continue;
+      const kind=cand.interactionKind??cand.kind;
+      const isTea=['tea','tea-kiosk','food-milk-tea','tea-shop','milk-tea','wuyi-tea'].includes(kind);
+      list.push({
+        action:isTea?'tea-menu':'interact',
+        value:cand.id,
+        spotId:cand.id,
+        targetId:`street:${cand.id}`,
+        ...(cand.serviceId!=null?{serviceId:cand.serviceId}:{}),
+        label:t(cand.label||cand.name||'街头互动'),
+      });
+    }
+  };
+  const filterExecutableButtons=list=>{
+    const frameCandidates=state.interactionFrame?.candidates;
+    if(!Array.isArray(frameCandidates))return list;
+    return list.filter(button=>{
+      const needsCandidate=button.action==='tea-menu'||button.action==='order-start'
+        ||(button.action==='interact'&&Boolean(button.spotId));
+      if(!needsCandidate)return true;
+      const matched=matchStreetCandidate(frameCandidates,button);
+      return Boolean(matched&&matched.visible!==false&&matched.available!==false);
+    });
+  };
   if(service&&!state.spot&&!state.seat&&(!state.order||state.order.phase==='idle')){
     const shop=SERVICE_SHOPS.find(({id})=>id===service);
     const controls=streetPlayControls(state);
-    const merged=[{action:'service-shop',label:t(shop.name),value:service,key:true},...foodButtons,...controls.buttons,...sitButtons()];
-    return {...controls,buttons:applyStreetActionPriority(merged,{holdingConsumable})};
+    enrichStreetButtons(controls.buttons,{includeAlternates:true});
+    const merged=[{action:'service-shop',label:t(shop.name),value:service,key:true},...foodButtons,...controls.buttons,...sitButtons()]
+      .map(button=>button.action==='accept-order'?{...button,action:'order-start'}:button);
+    return {...controls,buttons:applyStreetActionPriority(filterExecutableButtons(merged),{holdingConsumable})};
   }
   const {order,seat,toys}=state;
   if(state.candidate?.vehicleKind&&!seat&&(!order||order.phase==='idle')){
     const controls=streetPlayControls(state);
+    enrichStreetButtons(controls.buttons,{includeAlternates:true});
     const merged=[{
       action:'interact',label:t('扫码骑走'),value:state.candidate.id,
-      spotId:state.candidate.id,vehicleKind:state.candidate.vehicleKind,key:true,
+      spotId:state.candidate.id,targetId:`street:${state.candidate.id}`,vehicleKind:state.candidate.vehicleKind,key:true,
     },...foodButtons,...controls.buttons];
-    return {line:t(state.candidate.label),buttons:applyStreetActionPriority(merged,{holdingConsumable})};
+    return {line:t(state.candidate.label),buttons:applyStreetActionPriority(filterExecutableButtons(merged),{holdingConsumable})};
   }
   if(order?.phase==='cooking'){
     if(!_foodPlayMod){loadGameplayModules();return {line:t('短单准备中…'),buttons:[{action:'order-cancel',label:t('取消接单')}]};}
@@ -7443,34 +7531,11 @@ function streetControls(state){
   const {buttons,line}=seat
     ?{buttons:[{action:'stand',label:t('起身'),key:true},...(holdingFood?streetPlayControls(state).buttons.filter(b=>b.action==='bite'||b.action==='stow'):[])],line:''}
     :streetPlayControls(state);
-  const primaryCandidate=state.spot??state.candidate;
-  if(primaryCandidate?.id&&!seat){
-    for(const btn of buttons){
-      if(btn.spotId==null&&(btn.action==='interact'||btn.action==='tea-menu'||btn.action==='accept-order'||btn.action==='order-start')){
-        btn.spotId=primaryCandidate.id;
-        if(primaryCandidate.serviceId!=null)btn.serviceId=primaryCandidate.serviceId;
-        if(btn.value==null&&(btn.action==='interact'||btn.action==='tea-menu'))btn.value=primaryCandidate.id;
-      }
-    }
-  }
-  const alternateButtons=[];
-  if(!state.spot&&!seat&&(!order||order.phase==='idle')&&Array.isArray(state.candidates)&&state.candidates.length>1){
-    for(const cand of state.candidates){
-      if(!cand?.id||cand.id===state.candidate?.id||cand.interactionKind==='river-fishing')continue;
-      const isTea=cand.kind==='tea'||cand.interactionKind==='tea-kiosk'||cand.interactionKind==='tea';
-      alternateButtons.push({
-        action:isTea?'tea-menu':'interact',
-        value:cand.id,
-        spotId:cand.id,
-        ...(cand.serviceId?{serviceId:cand.serviceId}:{}),
-        label:t(cand.label||cand.name||'街头互动'),
-      });
-    }
-  }
-  buttons.push(...alternateButtons,...sitButtons());
+  enrichStreetButtons(buttons,{includeAlternates:true});
+  buttons.push(...sitButtons());
   const mergedButtons=[...buttons,...foodButtons].filter(button=>button.action!=='share'&&button.action!=='use-toy')
     .map(button=>button.action==='accept-order'?{...button,action:'order-start'}:button);
-  return {line,buttons:applyStreetActionPriority(mergedButtons,{holdingConsumable})};
+  return {line,buttons:applyStreetActionPriority(filterExecutableButtons(mergedButtons),{holdingConsumable})};
 }
 function fishingInput(state=world?.getStreetPlayState?.()){
   if(!state||state.seat||state.toys?.blocked||
@@ -7544,11 +7609,88 @@ function interactionFrame(streetSnap=world.getStreetPlayState?.(),{explicitSelec
 }
 function verifyInteraction(expected,source='key',event,explicitSelection=null){
   const frame=interactionFrame(undefined,{explicitSelection});
-  const primary=resolvePrimary(frame,{expected,source,event,activeElement:document.activeElement,guard:venueEntryGuard});
+  let checkExpected=expected;
+  if(source==='button'&&expected&&Array.isArray(frame?.candidates)){
+    const liveMatch=matchStreetCandidate(frame.candidates,{
+      candidateAction:expected.action,
+      targetId:expected.targetId,
+      spotId:expected.spotId??explicitSelection?.spotId??null,
+      serviceId:expected.serviceId,
+      hasServiceId:true,
+    });
+    const liveFresh=liveMatch&&liveMatch.visible!==false&&liveMatch.available!==false
+      &&!(Number.isFinite(frame.nowSec)&&Number.isFinite(liveMatch.expiresAtSec)&&frame.nowSec>liveMatch.expiresAtSec);
+    if(liveFresh&&Number.isFinite(expected.expiresAtSec)&&Number.isFinite(frame.nowSec)&&frame.nowSec>expected.expiresAtSec){
+      checkExpected={...expected,expiresAtSec:liveMatch.expiresAtSec};
+    }
+  }
+  const primary=resolvePrimary(frame,{expected:checkExpected,source,event,activeElement:document.activeElement,guard:venueEntryGuard});
+  lastInteractionResolution=primary;
   if(primary.action)return primary;
   updateInteractionHint();
   syncStreetPlay();
   return null;
+}
+let lastInteractionResolution=null;
+const normalizeStreetServiceId=value=>(value==null||value==='')?null:String(value);
+function streetButtonMatchesCandidateAction(buttonAction,candidateAction){
+  if(!candidateAction)return false;
+  if(buttonAction?.startsWith('venue-'))return candidateAction===buttonAction;
+  if(buttonAction==='tea-menu'||buttonAction==='order-start'||buttonAction==='accept-order'||buttonAction==='interact'){
+    return candidateAction==='street-interact'||candidateAction==='vehicle-scan'
+      ||candidateAction.startsWith('fishing-')||candidateAction===buttonAction;
+  }
+  return candidateAction===buttonAction;
+}
+function matchStreetCandidate(candidates,spec){
+  if(!Array.isArray(candidates)||!candidates.length||!spec)return undefined;
+  const buttonAction=spec.buttonAction??spec.action??null;
+  const candidateAction=spec.candidateAction??null;
+  const spotId=spec.spotId!=null&&spec.spotId!==''
+    ?String(spec.spotId)
+    :(buttonAction==='tea-menu'&&typeof spec.value==='string'&&spec.value.trim()?spec.value.trim():null);
+  const targetId=spec.targetId!=null&&spec.targetId!==''?String(spec.targetId):null;
+  const hasServiceConstraint=spec.hasServiceId===true||spec.serviceId!==undefined;
+  const serviceId=hasServiceConstraint?normalizeStreetServiceId(spec.serviceId):null;
+  const actionOk=c=>candidateAction
+    ?c.action===candidateAction
+    :streetButtonMatchesCandidateAction(buttonAction,c.action);
+  const serviceOk=c=>!hasServiceConstraint||normalizeStreetServiceId(c.serviceId)===serviceId;
+  if(buttonAction?.startsWith('venue-')&&!candidateAction){
+    return candidates.find(c=>c.action===buttonAction
+      &&(!targetId||c.targetId===targetId)
+      &&(spec.value==null||c.value==null||c.value===spec.value)
+      &&serviceOk(c));
+  }
+  if(targetId||spotId){
+    const exact=candidates.find(c=>actionOk(c)
+      &&(!targetId||c.targetId===targetId)
+      &&(!spotId||c.spotId===spotId||(c.action.startsWith('fishing-')&&c.value===spotId)||c.targetId===`street:${spotId}`)
+      &&serviceOk(c));
+    if(exact)return exact;
+    if(spotId&&!targetId&&!candidateAction){
+      return candidates.find(c=>c.action.startsWith('fishing-')&&c.value===spotId&&serviceOk(c));
+    }
+    return undefined;
+  }
+  if(candidateAction){
+    return candidates.find(c=>c.action===candidateAction&&serviceOk(c));
+  }
+  if(!spec.key)return undefined;
+  return candidates.find(c=>actionOk(c)&&serviceOk(c));
+}
+function captureStreetButtonIntent(control){
+  const expected=displayedActions.get(control);
+  const {streetAction:action,value,spotId,targetId,serviceId}=control.dataset;
+  return {
+    action:action??null,
+    value:value??null,
+    spotId:spotId??expected?.spotId??(action==='tea-menu'?value??null:null),
+    targetId:targetId??expected?.targetId??null,
+    serviceId:serviceId!==undefined?normalizeStreetServiceId(serviceId):normalizeStreetServiceId(expected?.serviceId),
+    candidateAction:expected?.action??null,
+    expected,
+  };
 }
 const displayedActions=new WeakMap();
 const streetIdentities=new WeakMap();
@@ -7567,26 +7709,35 @@ function bindStreetActionInput(listen){
     syncStreetPlay();
     toast(localizedText({zh:'附近目标已变化，请重新选择。',en:'Nearby actions changed. Please select again.'}));
   };
-  const dispatch=(control,event)=>{
-    const {streetAction:action,value,spotId}=control.dataset;
+  const dispatch=(control,event,pressIntent=null)=>{
+    const {streetAction:action,value,spotId,targetId,serviceId}=control.dataset;
     // These proximity controls can exist outside the unified world candidate pool.
     if(['sit','service-shop','food-counter'].includes(action))syncStreetPlay();
     if(!actions.contains(control)||$('street-life-bar').hidden)return changed();
     if(action==='reel'||action==='reel-start')return;
     const expected=displayedActions.get(control);
+    const resolvedSpotId=expected?.spotId??spotId??(action==='tea-menu'?value??null:null);
+    const resolvedTargetId=expected?.targetId??targetId??null;
+    const resolvedServiceId=expected?normalizeStreetServiceId(expected.serviceId):normalizeStreetServiceId(serviceId);
+    if(pressIntent&&(pressIntent.action!==action
+        ||pressIntent.spotId!==resolvedSpotId
+        ||pressIntent.targetId!==resolvedTargetId
+        ||pressIntent.serviceId!==resolvedServiceId)){
+      return changed();
+    }
     if(displayedActions.has(control)){
       if(!expected)return changed();
-      const explicitSelection=(expected.spotId||spotId)
-        ?{targetId:expected.targetId,spotId:expected.spotId??spotId,action:expected.action,expiresAtSec:expected.expiresAtSec}
+      const explicitSelection=(resolvedTargetId||resolvedSpotId)
+        ?{targetId:resolvedTargetId,spotId:resolvedSpotId,action:expected.action}
         :null;
       const live=verifyInteraction(expected,'button',event,explicitSelection);
       if(!live){
         toast(localizedText({zh:'互动已失效，请重新选择。',en:'This action is no longer available.'}));
         return;
       }
-      if(live.serviceId!==expected.serviceId)return changed();
+      if(normalizeStreetServiceId(live.serviceId)!==normalizeStreetServiceId(expected.serviceId))return changed();
     }
-    streetAction(action,value,expected?.action==='street-interact',spotId??expected?.spotId??null);
+    streetAction(action,value,expected?.action==='street-interact',resolvedSpotId??null);
     if(action==='venue-enter')venueEntryGuard.markInputReleased();
   };
   const moved=(event,press)=>Math.hypot(event.clientX-press.x,event.clientY-press.y)>14;
@@ -7596,12 +7747,12 @@ function bindStreetActionInput(listen){
     if(!press||press.pointerId!==event.pointerId)return;
     cancelStreetTouch();
     if(cancel||press.slid||moved(event,press)||!enabled())return;
-    const {control,identity}=press;
+    const {control,identity,intent}=press;
     if(press.invalid||!actions.contains(control)||streetIdentities.get(control)!==identity)return changed();
     const rect=control.getBoundingClientRect();
     if(control.disabled||!rect.width||!rect.height||event.clientX<rect.left||event.clientX>rect.right||
         event.clientY<rect.top||event.clientY>rect.bottom)return;
-    dispatch(control,event);
+    dispatch(control,event,intent);
   };
   listen(actions,'pointerdown',event=>{
     const control=button(event);
@@ -7610,7 +7761,7 @@ function bindStreetActionInput(listen){
     consumedTouch=null;
     if(!control.dataset.fishingPress){
       if(event.pointerType==='touch'){
-        streetTouch={control,identity:streetIdentities.get(control),pointerId:event.pointerId,x:event.clientX,y:event.clientY};
+        streetTouch={control,identity:streetIdentities.get(control),intent:captureStreetButtonIntent(control),pointerId:event.pointerId,x:event.clientX,y:event.clientY};
         control.setPointerCapture?.(event.pointerId);
       }
       return;
@@ -7706,17 +7857,7 @@ function syncStreetPlay(){
   const frame=lastUnifiedInteractionFrame=interactionFrame(state);
   state.interactionFrame=frame;
   const {buttons,line:streetLine}=streetControls(state);
-  const bindings=buttons.map(button=>{
-    if(button.action.startsWith('venue-'))return frame.candidates.find(c=>c.action===button.action);
-    if(button.spotId){
-      const bySpot=frame.candidates.find(c=>c.spotId===button.spotId
-        &&(c.action==='street-interact'||c.action==='vehicle-scan'||c.action.startsWith('fishing-')||c.action===button.action));
-      if(bySpot)return bySpot;
-      return frame.candidates.find(c=>c.action.startsWith('fishing-')&&c.value===button.spotId);
-    }
-    if(!button.key)return undefined;
-    return frame.candidates.find(c=>c.action==='street-interact'||c.action==='vehicle-scan'||c.action.startsWith('fishing-')||c.action===button.action);
-  });
+  const bindings=buttons.map(button=>matchStreetCandidate(frame.candidates,button));
   buttons.forEach((button,i)=>{
     if(button.key&&bindings[i]!==frame.primary)button.key=false;
   });
@@ -7729,10 +7870,11 @@ function syncStreetPlay(){
   if(status.textContent!==line)status.textContent=line;
   const actions=$('street-life-actions');
   const input=fishingInput(state);
-  const identities=buttons.map(({action,value,spotId,serviceId,holdAction},i)=>{
+  const identities=buttons.map(({action,value,spotId,targetId,serviceId,holdAction},i)=>{
     const candidate=bindings[i];
-    return JSON.stringify([action,value,spotId,serviceId,holdAction,fishingPressAction(action,input),
-      candidate?.action,candidate?.targetId,candidate?.serviceId]);
+    return JSON.stringify([action,value,spotId??candidate?.spotId??null,
+      normalizeStreetServiceId(serviceId??candidate?.serviceId),holdAction,fishingPressAction(action,input),
+      candidate?.action,candidate?.targetId??targetId??null,normalizeStreetServiceId(candidate?.serviceId)]);
   });
   const key=JSON.stringify(buttons.map(({label,key},i)=>[identities[i],label,key]));
   let controls=actions.children;
@@ -7740,7 +7882,7 @@ function syncStreetPlay(){
     if(fishingPress?.control&&actions.contains(fishingPress.control))return;
     const focused=actions.contains(document.activeElement)?document.activeElement:null;
     const unused=new Set(actions.children);
-    controls=buttons.map(({action,label,value,spotId,serviceId,key,holdAction},i)=>{
+    controls=buttons.map(({action,label,value,spotId,targetId,serviceId,key,holdAction},i)=>{
       const existing=[...unused].find(node=>streetIdentities.get(node)===identities[i]);
       const button=existing??document.createElement('button');
       unused.delete(button);
@@ -7749,12 +7891,21 @@ function syncStreetPlay(){
       button.dataset.streetAction=action;
       const pressAction=fishingPressAction(action,input);
       if(pressAction)button.dataset.fishingPress='true';
+      else delete button.dataset.fishingPress;
       if(holdAction||pressAction==='charge-start'||pressAction==='reel-start'){
         button.dataset.holdAction=holdAction??pressAction;
-      }
+      }else delete button.dataset.holdAction;
       if(value)button.dataset.value=value;
-      if(spotId)button.dataset.spotId=spotId;
-      if(serviceId)button.dataset.serviceId=serviceId;
+      else delete button.dataset.value;
+      const resolvedSpotId=spotId??bindings[i]?.spotId??null;
+      if(resolvedSpotId)button.dataset.spotId=resolvedSpotId;
+      else delete button.dataset.spotId;
+      const resolvedTargetId=bindings[i]?.targetId??targetId??null;
+      if(resolvedTargetId)button.dataset.targetId=resolvedTargetId;
+      else delete button.dataset.targetId;
+      const resolvedServiceId=serviceId??bindings[i]?.serviceId??null;
+      if(resolvedServiceId)button.dataset.serviceId=resolvedServiceId;
+      else delete button.dataset.serviceId;
       if(button.getAttribute('aria-pressed')!=null)button.removeAttribute?.('aria-pressed');
       button.textContent=label;
       if(key){
