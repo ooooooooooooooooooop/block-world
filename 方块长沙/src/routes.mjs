@@ -104,53 +104,52 @@ class MinHeap {
   get size() { return this.ids.length; }
 }
 
-// Keep the public graph and callback objects unchanged. Only graphs constructed
-// here have dense slots. Copies and externally assembled graphs use their IDs.
+// Only ID-to-slot mappings are stable. Read the public topology at each
+// expansion, including after callbacks and cooperative pauses.
 const graphIndexes = new WeakMap();
 
 /** Build a graph using only explicitly supplied road nodes and edges. */
 function* graphConstruction(graphData) {
   const nodes = new Map();
   const adjacency = new Map();
-  const slots = new Map(), ids = [], outgoing = [];
+  const slots = new Map(), ids = [];
   let processed=0;
   for (const row of graphData?.nodes ?? []) {
     if(++processed%128===0)yield;
     if (!Array.isArray(row) || row.length < 4) continue;
-    const [id, x, y, z, meta={}] = row;
-    if (id == null || ![x, y, z].every((v) => Number.isFinite(Number(v))) || nodes.has(id)) continue;
-    const node = { ...meta, id, x: Number(x), y: Number(y), z: Number(z) };
-    const links = [];
+    const id = row[0], nx = Number(row[1]), ny = Number(row[2]), nz = Number(row[3]);
+    if (id == null || !Number.isFinite(nx) || !Number.isFinite(ny) || !Number.isFinite(nz) || nodes.has(id)) continue;
+    const meta = row[4];
+    const node = meta ? { ...meta, id, x: nx, y: ny, z: nz } : { id, x: nx, y: ny, z: nz };
     slots.set(id, ids.length);
     ids.push(id);
-    outgoing.push(links);
-    nodes.set(id, node); adjacency.set(id, links);
+    nodes.set(id, node); adjacency.set(id, []);
   }
   const edges = [];
-  const endpoints = Array.isArray(graphData?.edges) ? new Uint32Array(2 * graphData.edges.length) : [];
   const grid = new Map();
   for (const row of graphData?.edges ?? []) {
     if(++processed%128===0)yield;
     if (!Array.isArray(row) || row.length < 2) continue;
-    const [fromId, toId, rawDistance, direction, meta={}] = row;
+    const fromId = row[0], toId = row[1], rawDistance = row[2], direction = row[3], meta = row[4];
     const from = nodes.get(fromId), to = nodes.get(toId);
     if (!from || !to || fromId === toId) continue;
     const weight = rawDistance == null ? horizontalDistance(from, to) : Number(rawDistance);
     if (!Number.isFinite(weight) || weight < 0) continue;
-    const edge = { ...meta, id: edges.length, from, to, fromId, toId, distance: weight, forward: true, reverse: direction !== true && direction !== 'forward' };
+    const edgeId = edges.length;
+    const reverse = direction !== true && direction !== 'forward';
+    const edge = meta
+      ? { ...meta, id: edgeId, from, to, fromId, toId, distance: weight, forward: true, reverse }
+      : { id: edgeId, from, to, fromId, toId, distance: weight, forward: true, reverse };
     edges.push(edge);
-    const fromSlot = slots.get(fromId), toSlot = slots.get(toId);
-    endpoints[2 * edge.id] = fromSlot;
-    endpoints[2 * edge.id + 1] = toSlot;
     addEdgeToGrid(grid, edge);
-    outgoing[fromSlot].push({ id: toId, distance: weight, edgeId:edge.id, forward:true });
-    if (edge.reverse) outgoing[toSlot].push({ id: fromId, distance: weight, edgeId:edge.id, forward:false });
+    adjacency.get(fromId).push({ id: toId, distance: weight, edgeId, forward:true });
+    if (reverse) adjacency.get(toId).push({ id: fromId, distance: weight, edgeId, forward:false });
   }
   const graph = {
     nodes, adjacency, edges, edgeGrid: grid,
     snapRadius: Number.isFinite(graphData?.snapRadius) ? Math.max(0, graphData.snapRadius) : 150,
   };
-  graphIndexes.set(graph, { ids, outgoing, endpoints });
+  graphIndexes.set(graph, { ids, slots, scratch: null });
   return graph;
 }
 
@@ -191,28 +190,69 @@ const routeSegment=(edge,fromT,toT)=>({edgeId:edge.id,sourceEdge:edge.sourceEdge
 class IndexedSearch {
   constructor(index, customCost) {
     const n = index.ids.length;
+    this.index = index;
+    this.n = n;
+    this.pooled = !customCost;
     // Preserve JS addition/comparison semantics even for non-numeric callback results.
-    this.costs = (customCost ? new Array(n) : new Float64Array(n)).fill(Infinity);
-    this.parents = new Uint32Array(n);
-    this.via = new Int32Array(n);
-    this.order = new Uint32Array(n);
-    this.size = 0;
+    const buf = this.pooled ? index.scratch : null;
+    if (buf) index.scratch = null;
+    this.costs = buf?.costs ?? (customCost ? new Array(n) : new Float64Array(n)).fill(Infinity);
+    this.parents = buf?.parents ?? new Uint32Array(n);
+    this.via = buf?.via ?? new Int32Array(n);
+    // Diagnostics must visit newly introduced IDs in the same order as Map.keys().
+    this.order = buf?.order ?? [];
+    this.extraCosts = null;
+    this.extraParents = null;
   }
-  get(slot) { return this.costs[slot]; }
-  has(slot) { return this.costs[slot] !== Infinity; }
+  get size() { return this.order.length; }
+  get(slot) {
+    if (slot < this.n) return this.costs[slot];
+    return this.extraCosts?.get(slot);
+  }
+  has(slot) {
+    if (slot < this.n) return this.costs[slot] !== Infinity;
+    return Boolean(this.extraCosts?.has(slot));
+  }
   set(slot, cost, parent, edge) {
-    if (!this.has(slot)) this.order[this.size++] = slot;
-    this.costs[slot] = cost;
-    if (edge) {
-      this.parents[slot] = parent;
-      this.via[slot] = edge.forward ? edge.edgeId + 1 : -edge.edgeId - 1;
+    if (slot < this.n) {
+      if (this.costs[slot] === Infinity) this.order.push(slot);
+      this.costs[slot] = cost;
+      if (edge) {
+        this.parents[slot] = parent;
+        this.via[slot] = edge.forward ? edge.edgeId + 1 : -edge.edgeId - 1;
+      }
+      return;
     }
+    if (!this.extraCosts) {
+      this.extraCosts = new Map();
+      this.extraParents = new Map();
+    }
+    if (!this.extraCosts.has(slot)) this.order.push(slot);
+    this.extraCosts.set(slot, cost);
+    if (edge) this.extraParents.set(slot, { id: parent, edgeId: edge.edgeId, forward: edge.forward });
   }
   previous(slot) {
-    const via = this.via[slot];
-    return via ? { id: this.parents[slot], edgeId: Math.abs(via) - 1, forward: via > 0 } : null;
+    if (slot < this.n) {
+      const via = this.via[slot];
+      return via ? { id: this.parents[slot], edgeId: Math.abs(via) - 1, forward: via > 0 } : null;
+    }
+    return this.extraParents?.get(slot) ?? null;
   }
-  *keys() { yield* this.order.subarray(0, this.size); }
+  keys() { return this.order.values(); }
+  release() {
+    if (!this.pooled) return;
+    const { costs, via, order } = this;
+    for (const slot of order) {
+      if (slot >= this.n) continue;
+      costs[slot] = Infinity;
+      via[slot] = 0;
+    }
+    order.length = 0;
+    if (!this.index.scratch) {
+      this.index.scratch = { costs, parents: this.parents, via, order };
+    }
+    this.pooled = false;
+  }
 }
 
 class IdSearch extends Map {
@@ -302,9 +342,25 @@ function* routeSearch(graph, startPosition, targetPosition,{maxStartVertical=.9,
 
   let processed = 0;
   const index = graphIndexes.get(graph);
-  const endpointKey = (edge, to) => index ? index.endpoints[2 * edge.id + Number(to)] : (to ? edge.toId : edge.fromId);
-  const neighborKey = (link) => index ? index.endpoints[2 * link.edgeId + Number(link.forward)] : link.id;
-  const idOf = (key) => index ? index.ids[key] : key;
+  let extraSlots = null;
+  let extraIds = null;
+  const keyOf = (id) => {
+    if (!index) return id;
+    const existing = index.slots.get(id);
+    if (existing !== undefined) return existing;
+    if (!extraSlots) { extraSlots = new Map(); extraIds = []; }
+    let extra = extraSlots.get(id);
+    if (extra === undefined) {
+      extra = index.ids.length + extraIds.length;
+      extraSlots.set(id, extra);
+      extraIds.push(id);
+    }
+    return extra;
+  };
+  const idOf = (key) => {
+    if (!index) return key;
+    return key < index.ids.length ? index.ids[key] : extraIds[key - index.ids.length];
+  };
   function* searchFromStarts(starts, useApproachCost) {
     const distances = index ? new IndexedSearch(index, typeof edgeCost === 'function') : new IdSearch();
     const seeds = new Map();
@@ -322,20 +378,20 @@ function* routeSearch(graph, startPosition, targetPosition,{maxStartVertical=.9,
     };
     for (const departure of starts) {
       const { edge, t } = departure, cost = approachCost(departure);
-      if (edge.forward && segmentAccept(edge, t, 1)) seed(endpointKey(edge, true), cost + weightOf(edge, (1 - t) * edge.distance), routeSegment(edge, t, 1), departure);
-      if (edge.reverse && segmentAccept(edge, t, 0)) seed(endpointKey(edge, false), cost + weightOf(edge, t * edge.distance), routeSegment(edge, t, 0), departure);
+      if (edge.forward && segmentAccept(edge, t, 1)) seed(keyOf(edge.toId), cost + weightOf(edge, (1 - t) * edge.distance), routeSegment(edge, t, 1), departure);
+      if (edge.reverse && segmentAccept(edge, t, 0)) seed(keyOf(edge.fromId), cost + weightOf(edge, t * edge.distance), routeSegment(edge, t, 0), departure);
     }
     while (heap.size) {
       const current = heap.ids[0], cost = heap.costs[0];
       heap.removeRoot();
       if (cost !== distances.get(current)) continue;
-      const links = index ? index.outgoing[current] : graph.adjacency.get(current);
+      const links = graph.adjacency.get(idOf(current));
       for (const edge of links ?? []) {
         if (++processed % 128 === 0) yield;
         const graphEdge = graph.edges[edge.edgeId];
         if (!segmentAccept(graphEdge, edge.forward ? 0 : 1, edge.forward ? 1 : 0)) continue;
         const nextCost = cost + weightOf(graphEdge, edge.distance);
-        const next = neighborKey(edge);
+        const next = keyOf(edge.id);
         if (nextCost >= (distances.get(next) ?? Infinity)) continue;
         distances.set(next, nextCost, current, edge);
         seeds.delete(next);
@@ -428,7 +484,7 @@ function* routeSearch(graph, startPosition, targetPosition,{maxStartVertical=.9,
       if (target.edge.forward && segmentAccept(target.edge, 0, target.t)) targetOptions.push({ id: target.edge.fromId, cost: weightOf(target.edge, target.t * target.edge.distance), fromT: 0 });
       if (target.edge.reverse && segmentAccept(target.edge, 1, target.t)) targetOptions.push({ id: target.edge.toId, cost: weightOf(target.edge, (1 - target.t) * target.edge.distance), fromT: 1 });
       for (const option of targetOptions) {
-        const key = endpointKey(target.edge, option.fromT === 1);
+        const key = keyOf(option.id);
         const routeCost = distances.get(key);
         if (!Number.isFinite(routeCost)) continue;
         const total = routeCost + option.cost;
@@ -458,50 +514,76 @@ function* routeSearch(graph, startPosition, targetPosition,{maxStartVertical=.9,
     return { bestRoute, bestTarget, bestFallbackRoute, bestFallbackTarget, bestBlockedLeg, rejectedEndGapCount, rejectedEndTraceCount, distances, starts, approachCost };
   }
 
-  let outcome = yield* searchFromStarts(allStarts ? qualifiedStarts : [qualifiedStarts[0]], allStarts);
-  // Allow secondary qualified start projections on real connected components when the nearest edge is isolated
-  // or blocked, provided either startAccept physically validated the approach or the actor is not already on an edge.
-  if (!outcome.bestRoute && !allStarts && qualifiedStarts.length > 1 && (hasCustomStartAccept || qualifiedStarts[0].horizontalDistance > 1e-6)) {
-    const secondary = yield* searchFromStarts(qualifiedStarts.slice(1), true);
-    if (secondary.bestRoute) {
-      outcome = secondary;
-    } else if (!outcome.bestFallbackRoute && secondary.bestFallbackRoute) {
-      outcome = secondary;
-    } else if (secondary.distances.size) {
-      for (const id of secondary.distances.keys()) {
-        if (!outcome.distances.has(id)) outcome.distances.set(id, secondary.distances.get(id));
+  let outcome = null;
+  try {
+    outcome = yield* searchFromStarts(allStarts ? qualifiedStarts : [qualifiedStarts[0]], allStarts);
+    // Allow secondary qualified start projections on real connected components when the nearest edge is isolated
+    // or blocked, provided either startAccept physically validated the approach or the actor is not already on an edge.
+    if (!outcome.bestRoute && !allStarts && qualifiedStarts.length > 1 && (hasCustomStartAccept || qualifiedStarts[0].horizontalDistance > 1e-6)) {
+      const secondary = yield* searchFromStarts(qualifiedStarts.slice(1), true);
+      if (secondary.bestRoute) {
+        outcome.distances.release?.();
+        outcome = secondary;
+      } else if (!outcome.bestFallbackRoute && secondary.bestFallbackRoute) {
+        outcome.distances.release?.();
+        outcome = secondary;
+      } else {
+        if (secondary.distances.size) {
+          for (const id of secondary.distances.keys()) {
+            if (!outcome.distances.has(id)) outcome.distances.set(id, secondary.distances.get(id));
+          }
+          outcome.starts = qualifiedStarts;
+        }
+        secondary.distances.release?.();
       }
-      outcome.starts = qualifiedStarts;
     }
-  }
 
-  const startToTargetDirect = horizontalDistance(startPosition, targetPosition);
-  const progressMeta = (pt, remDist) => {
-    const moved = pt ? horizontalDistance(startPosition, pt) : 0;
-    const zeroProgress = !pt || moved < 0.5 || (Number.isFinite(remDist) && remDist >= startToTargetDirect - 0.5);
-    return {
-      remainingDistance: Number.isFinite(remDist) ? remDist : startToTargetDirect,
-      zeroProgress,
-      nearestPointDisabled: zeroProgress,
+    const startToTargetDirect = horizontalDistance(startPosition, targetPosition);
+    const progressMeta = (pt, remDist) => {
+      const moved = pt ? horizontalDistance(startPosition, pt) : 0;
+      const zeroProgress = !pt || moved < 0.5 || (Number.isFinite(remDist) && remDist >= startToTargetDirect - 0.5);
+      return {
+        remainingDistance: Number.isFinite(remDist) ? remDist : startToTargetDirect,
+        zeroProgress,
+        nearestPointDisabled: zeroProgress,
+      };
     };
-  };
-  const { bestRoute, bestTarget, bestFallbackRoute, bestFallbackTarget, bestBlockedLeg, rejectedEndGapCount, rejectedEndTraceCount, distances, starts, approachCost } = outcome;
-  if (!bestRoute) {
-    if (bestFallbackRoute) {
-      const endPoint = pointOf(bestFallbackTarget.point);
-      const endGap = bestFallbackTarget.horizontalDistance;
-      const routeDist = bestFallbackRoute.distance - approachCost(bestFallbackRoute.departure);
-      if (bestBlockedLeg) {
-        const lastPt = bestBlockedLeg.last && Number.isFinite(bestBlockedLeg.last.x) && Number.isFinite(bestBlockedLeg.last.z)
-          ? pointOf({ x: bestBlockedLeg.last.x, y: Number.isFinite(bestBlockedLeg.last.y) ? bestBlockedLeg.last.y : endPoint.y, z: bestBlockedLeg.last.z })
-          : endPoint;
-        const rem = horizontalDistance(lastPt, targetPosition);
-        return empty(bestBlockedLeg.reason ?? 'target-final-leg-blocked', {
+    const { bestRoute, bestTarget, bestFallbackRoute, bestFallbackTarget, bestBlockedLeg, rejectedEndGapCount, rejectedEndTraceCount, distances, starts, approachCost } = outcome;
+    if (!bestRoute) {
+      if (bestFallbackRoute) {
+        const endPoint = pointOf(bestFallbackTarget.point);
+        const endGap = bestFallbackTarget.horizontalDistance;
+        const routeDist = bestFallbackRoute.distance - approachCost(bestFallbackRoute.departure);
+        if (bestBlockedLeg) {
+          const lastPt = bestBlockedLeg.last && Number.isFinite(bestBlockedLeg.last.x) && Number.isFinite(bestBlockedLeg.last.z)
+            ? pointOf({ x: bestBlockedLeg.last.x, y: Number.isFinite(bestBlockedLeg.last.y) ? bestBlockedLeg.last.y : endPoint.y, z: bestBlockedLeg.last.z })
+            : endPoint;
+          const rem = horizontalDistance(lastPt, targetPosition);
+          return empty(bestBlockedLeg.reason ?? 'target-final-leg-blocked', {
+            ...endpointMeta(bestFallbackTarget, bestFallbackRoute.departure),
+            lastReachablePoint: lastPt,
+            alternativePoint: lastPt,
+            lastReachableDistance: rem,
+            ...progressMeta(lastPt, rem),
+            partialPoints: bestFallbackRoute.points,
+            partialDistance: routeDist,
+            exactTargetReached: false,
+            routeDiagnostics: {
+              startCandidates: withinStartDistance.length,
+              qualifiedStarts: qualifiedStarts.length,
+              targetCandidates: nearbyTarget.length,
+              qualifiedTargets: targets.length,
+              rejectedEndGapCount,
+              rejectedEndTraceCount,
+            },
+          });
+        }
+        return empty('target-off-road-unreachable', {
           ...endpointMeta(bestFallbackTarget, bestFallbackRoute.departure),
-          lastReachablePoint: lastPt,
-          alternativePoint: lastPt,
-          lastReachableDistance: rem,
-          ...progressMeta(lastPt, rem),
+          lastReachablePoint: endPoint,
+          alternativePoint: endPoint,
+          lastReachableDistance: endGap,
+          ...progressMeta(endPoint, endGap),
           partialPoints: bestFallbackRoute.points,
           partialDistance: routeDist,
           exactTargetReached: false,
@@ -515,91 +597,76 @@ function* routeSearch(graph, startPosition, targetPosition,{maxStartVertical=.9,
           },
         });
       }
-      return empty('target-off-road-unreachable', {
-        ...endpointMeta(bestFallbackTarget, bestFallbackRoute.departure),
-        lastReachablePoint: endPoint,
-        alternativePoint: endPoint,
-        lastReachableDistance: endGap,
-        ...progressMeta(endPoint, endGap),
-        partialPoints: bestFallbackRoute.points,
-        partialDistance: routeDist,
-        exactTargetReached: false,
-        routeDiagnostics: {
-          startCandidates: withinStartDistance.length,
-          qualifiedStarts: qualifiedStarts.length,
-          targetCandidates: nearbyTarget.length,
-          qualifiedTargets: targets.length,
-          rejectedEndGapCount,
-          rejectedEndTraceCount,
-        },
+      let closestPoint = pointOf(start.point);
+      let closestDist = horizontalDistance(closestPoint, targetPosition);
+      const useTargetY = finiteY(targetPosition);
+      const targetY = useTargetY ? Number(targetPosition.y) : 0;
+      const considerReachablePoint = (pt) => {
+        if (useTargetY && Math.abs(pt.y - targetY) > maxTargetVertical) return;
+        const d = horizontalDistance(pt, targetPosition);
+        if (d < closestDist) { closestDist = d; closestPoint = pointOf(pt); }
+      };
+      const considerReachableSpan = (edge, tMin, tMax) => {
+        const dx = edge.to.x - edge.from.x, dz = edge.to.z - edge.from.z;
+        const lenSq = dx * dx + dz * dz;
+        const rawT = lenSq > 0 ? ((Number(targetPosition.x) - edge.from.x) * dx + (Number(targetPosition.z) - edge.from.z) * dz) / lenSq : tMin;
+        const clampedT = Math.max(tMin, Math.min(tMax, rawT));
+        considerReachablePoint(edgePoint(edge, clampedT));
+      };
+      for (const departure of starts) {
+        considerReachablePoint(departure.point);
+        if (departure.edge.forward && segmentAccept(departure.edge, departure.t, 1)) considerReachableSpan(departure.edge, departure.t, 1);
+        if (departure.edge.reverse && segmentAccept(departure.edge, departure.t, 0)) considerReachableSpan(departure.edge, 0, departure.t);
+      }
+      for (const key of distances.keys()) {
+        if (++processed % 256 === 0) yield;
+        const nodeId = idOf(key);
+        const node = graph.nodes.get(nodeId);
+        if (!node) continue;
+        considerReachablePoint(node);
+        const adjList = graph.adjacency.get(nodeId);
+        for (const adj of adjList ?? []) {
+          if (!distances.has(keyOf(adj.id))) continue;
+          const edge = graph.edges[adj.edgeId];
+          if (!edge || horizontalDistance(node, targetPosition) - edge.distance >= closestDist) continue;
+          if (!segmentAccept(edge, adj.forward ? 0 : 1, adj.forward ? 1 : 0)) continue;
+          considerReachableSpan(edge, 0, 1);
+        }
+      }
+      return empty('disconnected-road-network', {
+        ...endpointMeta(targets[0]),
+        lastReachablePoint: closestPoint,
+        alternativePoint: closestPoint,
+        lastReachableDistance: closestDist,
+        ...progressMeta(closestPoint, closestDist),
       });
     }
-    let closestPoint = pointOf(start.point);
-    let closestDist = horizontalDistance(closestPoint, targetPosition);
-    const useTargetY = finiteY(targetPosition);
-    const targetY = useTargetY ? Number(targetPosition.y) : 0;
-    const considerReachablePoint = (pt) => {
-      if (useTargetY && Math.abs(pt.y - targetY) > maxTargetVertical) return;
-      const d = horizontalDistance(pt, targetPosition);
-      if (d < closestDist) { closestDist = d; closestPoint = pointOf(pt); }
+    const endPoint = pointOf(bestTarget.point);
+    const endGap = bestTarget.horizontalDistance;
+    const segments = bestRoute.segments.filter((s) => Math.hypot(s.from.x - s.to.x, s.from.y - s.to.y, s.from.z - s.to.z) > 1e-7);
+    const routeDist = typeof edgeCost === 'function'
+      ? segments.reduce((sum, s) => sum + s.distance, 0)
+      : bestRoute.distance - approachCost(bestRoute.departure);
+    return {
+      points: bestRoute.points, segments, distance: routeDist, reachable: true, reason: null,
+      lastReachablePoint: endPoint, exactTargetReached: endGap <= 0.25,
+      startNodeId: bestRoute.startNodeId, targetNodeId: bestRoute.targetNodeId, ...endpointMeta(bestTarget, bestRoute.departure),
+      routeDiagnostics: {
+        startCandidates: withinStartDistance.length,
+        qualifiedStarts: qualifiedStarts.length,
+        targetCandidates: nearbyTarget.length,
+        qualifiedTargets: targets.length,
+        rejectedEndGapCount,
+        rejectedEndTraceCount,
+        compareByTotalDistance: Boolean(compareByTotalDistance),
+        startEdgeNetwork: bestRoute.departure.edge.network ?? null,
+        targetEdgeNetwork: bestTarget.edge.network ?? null,
+        totalWithApproachDistance: bestRoute.departure.horizontalDistance + routeDist + endGap,
+      },
     };
-    const considerReachableSpan = (edge, tMin, tMax) => {
-      const dx = edge.to.x - edge.from.x, dz = edge.to.z - edge.from.z;
-      const lenSq = dx * dx + dz * dz;
-      const rawT = lenSq > 0 ? ((Number(targetPosition.x) - edge.from.x) * dx + (Number(targetPosition.z) - edge.from.z) * dz) / lenSq : tMin;
-      const clampedT = Math.max(tMin, Math.min(tMax, rawT));
-      considerReachablePoint(edgePoint(edge, clampedT));
-    };
-    for (const departure of starts) {
-      considerReachablePoint(departure.point);
-      if (departure.edge.forward && segmentAccept(departure.edge, departure.t, 1)) considerReachableSpan(departure.edge, departure.t, 1);
-      if (departure.edge.reverse && segmentAccept(departure.edge, departure.t, 0)) considerReachableSpan(departure.edge, 0, departure.t);
-    }
-    for (const key of distances.keys()) {
-      if (++processed % 256 === 0) yield;
-      const nodeId = idOf(key);
-      const node = graph.nodes.get(nodeId);
-      if (!node) continue;
-      considerReachablePoint(node);
-      for (const adj of graph.adjacency.get(nodeId) ?? []) {
-        if (!distances.has(neighborKey(adj))) continue;
-        const edge = graph.edges[adj.edgeId];
-        if (!edge || horizontalDistance(node, targetPosition) - edge.distance >= closestDist) continue;
-        if (!segmentAccept(edge, adj.forward ? 0 : 1, adj.forward ? 1 : 0)) continue;
-        considerReachableSpan(edge, 0, 1);
-      }
-    }
-    return empty('disconnected-road-network', {
-      ...endpointMeta(targets[0]),
-      lastReachablePoint: closestPoint,
-      alternativePoint: closestPoint,
-      lastReachableDistance: closestDist,
-      ...progressMeta(closestPoint, closestDist),
-    });
+  } finally {
+    outcome?.distances?.release?.();
   }
-  const endPoint = pointOf(bestTarget.point);
-  const endGap = bestTarget.horizontalDistance;
-  const segments = bestRoute.segments.filter((s) => Math.hypot(s.from.x - s.to.x, s.from.y - s.to.y, s.from.z - s.to.z) > 1e-7);
-  const routeDist = typeof edgeCost === 'function'
-    ? segments.reduce((sum, s) => sum + s.distance, 0)
-    : bestRoute.distance - approachCost(bestRoute.departure);
-  return {
-    points: bestRoute.points, segments, distance: routeDist, reachable: true, reason: null,
-    lastReachablePoint: endPoint, exactTargetReached: endGap <= 0.25,
-    startNodeId: bestRoute.startNodeId, targetNodeId: bestRoute.targetNodeId, ...endpointMeta(bestTarget, bestRoute.departure),
-    routeDiagnostics: {
-      startCandidates: withinStartDistance.length,
-      qualifiedStarts: qualifiedStarts.length,
-      targetCandidates: nearbyTarget.length,
-      qualifiedTargets: targets.length,
-      rejectedEndGapCount,
-      rejectedEndTraceCount,
-      compareByTotalDistance: Boolean(compareByTotalDistance),
-      startEdgeNetwork: bestRoute.departure.edge.network ?? null,
-      targetEdgeNetwork: bestTarget.edge.network ?? null,
-      totalWithApproachDistance: bestRoute.departure.horizontalDistance + routeDist + endGap,
-    },
-  };
 }
 
 export function findRoute(graph,start,target,options){
