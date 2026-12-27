@@ -19,6 +19,9 @@ const MAX_RECEIPTS = 4096;
 const MAX_RELIABLE = 65_536;
 const MAX_TICKETS = 65_536;
 const MAX_AUDIT_EVENTS = 1024;
+const DIRTY_ACTOR_LIMIT = 8;
+const EMPTY_PINS = Object.freeze(new Set());
+const aoiBaseBytesCache = new Map();
 const TICKET_LIFETIME_SECONDS = 60;
 const decoder = new TextDecoder('utf-8', {fatal: true});
 const ok = Object.freeze({ok: true});
@@ -119,16 +122,32 @@ function takeBudget(times, now, window, limit) {
   return true;
 }
 
+function aoiEmptyBytes(lineEpoch, seq) {
+  let base = aoiBaseBytesCache.get(lineEpoch);
+  if (base === undefined) {
+    if (aoiBaseBytesCache.size >= 4096) aoiBaseBytesCache.clear();
+    base = Buffer.byteLength(JSON.stringify({
+      v: CITY_PROTOCOL_VERSION, type: 'aoi', lineEpoch, seq: 0, enter: [], delta: [], leave: [],
+    })) + 63;
+    aoiBaseBytesCache.set(lineEpoch, base);
+  }
+  return base + String(seq).length;
+}
+
 function makeAoiFrames({enter, delta, leave, lineEpoch, seq}) {
+  if (!enter.length && !delta.length && !leave.length) return [];
   const base = {v: CITY_PROTOCOL_VERSION, type: 'aoi', lineEpoch, seq};
   const newPart = () => ({enter: [], delta: [], leave: []});
   const parts = [];
   let part = newPart();
   // The reserved header space covers the part number, part count and JSON punctuation.
-  let bytes = Buffer.byteLength(JSON.stringify({...base, ...part})) + 64;
-  const emptyBytes = bytes;
-  for (const [kind, updates] of Object.entries({leave, enter, delta})) {
-    for (const update of updates) {
+  const emptyBytes = aoiEmptyBytes(lineEpoch, seq);
+  let bytes = emptyBytes;
+  const kinds = [['leave', leave], ['enter', enter], ['delta', delta]];
+  for (let k = 0; k < kinds.length; k++) {
+    const [kind, updates] = kinds[k];
+    for (let i = 0; i < updates.length; i++) {
+      const update = updates[i];
       const size = Buffer.byteLength(JSON.stringify(update)) + 1;
       if (bytes + size > OUTBOUND_BYTES) {
         parts.push(part);
@@ -254,9 +273,16 @@ export function createCityGateway({
           write(client, JSON.stringify({v: CITY_PROTOCOL_VERSION, type: 'noodle_receipt', receipt: item.receipt}));
         }
       } else if (client.dirty && client.member) {
+        const fullDirty = client.fullDirty;
+        const dirtyActors = fullDirty || !client.dirtyActors.size ? null : [...client.dirtyActors];
         client.dirty = false;
+        client.fullDirty = false;
+        client.dirtyActors.clear();
         const member = client.member;
-        client.frames = makeAoiFrames(member.line.grid.computeSubscriberDiff(member.id, {pinnedIds: pins(member)}));
+        const diff = dirtyActors
+          ? member.line.grid.computeActorDiff(member.id, dirtyActors, {pinnedIds: pins(member), clone: false})
+          : member.line.grid.computeSubscriberDiff(member.id, {pinnedIds: pins(member), clone: false});
+        client.frames = makeAoiFrames(diff);
       } else return;
     }
   }
@@ -274,8 +300,25 @@ export function createCityGateway({
     flush(client);
   }
 
+  function markFullDirty(client) {
+    client.dirty = true;
+    client.fullDirty = true;
+    client.dirtyActors.clear();
+  }
+
+  function markActorDirty(client, actorId) {
+    client.dirty = true;
+    if (client.fullDirty) return;
+    client.dirtyActors.add(actorId);
+    if (client.dirtyActors.size > DIRTY_ACTOR_LIMIT) {
+      client.fullDirty = true;
+      client.dirtyActors.clear();
+    }
+  }
+
   function pins(member) {
     const {id, line, shop} = member;
+    if (!shop && !line.seats.size) return EMPTY_PINS;
     const pinned = new Set(shop ? shop.participants : []);
     for (const [passengerId, seat] of line.seats) {
       if (passengerId === id) pinned.add(seat.driverId);
@@ -287,7 +330,7 @@ export function createCityGateway({
   function refresh(line) {
     for (const member of line.members.values()) {
       if (!member.client) continue;
-      member.client.dirty = true;
+      markFullDirty(member.client);
       flush(member.client);
     }
   }
@@ -361,6 +404,9 @@ export function createCityGateway({
     client.reliable.length = 0;
     client.frames.length = 0;
     client.receipts.clear();
+    client.dirty = false;
+    client.fullDirty = false;
+    client.dirtyActors.clear();
     connections.delete(client);
     const member = client.member;
     if (member) {
@@ -499,7 +545,7 @@ export function createCityGateway({
   function setPosition(member, position) {
     const seat = member.line.seats.get(member.id);
     const source = seat ? member.line.members.get(seat.driverId).position : position;
-    member.line.grid.upsertActor(member.id, {...source, appearance: member.appearance, ...(seat ? {seat} : {})});
+    return member.line.grid.upsertActor(member.id, {...source, appearance: member.appearance, ...(seat ? {seat} : {})});
   }
 
   function move(member, message, at) {
@@ -508,16 +554,63 @@ export function createCityGateway({
     const {x, y = 0, z, vehicleId = null} = message;
     if (![x, y, z].every(n => Number.isFinite(n) && Math.abs(n) <= 10_000_000) ||
         (vehicleId !== null && !vehicleSpec(vehicleId))) return fail('INVALID_POSITION');
+    const line = member.line;
     const changedVehicle = member.position?.vehicleId !== vehicleId;
     member.position = {x, y, z, vehicleId};
-    setPosition(member, member.position);
+    const updates = [];
+    const selfResult = setPosition(member, member.position);
+    if (selfResult.changed) updates.push({member, posChanged: selfResult.posChanged, cellChanged: selfResult.cellChanged});
     if (changedVehicle) clearCarpool(member, false);
-    for (const [passengerId, seat] of member.line.seats) {
-      const passenger = member.line.members.get(passengerId);
-      if (seat.driverId === member.id && passenger.client) setPosition(passenger, passenger.position);
+    for (const [passengerId, seat] of line.seats) {
+      const passenger = line.members.get(passengerId);
+      if (seat.driverId === member.id && passenger.client) {
+        const passengerResult = setPosition(passenger, passenger.position);
+        if (passengerResult.changed) updates.push({member: passenger, posChanged: passengerResult.posChanged, cellChanged: passengerResult.cellChanged});
+      }
     }
-    if (member.shop && (vehicleId || !isNearNoodleShop(member.position, member.shop.id))) leaveShop(member);
-    refresh(member.line);
+    let leftShop = false;
+    if (member.shop && (vehicleId || !isNearNoodleShop(member.position, member.shop.id))) {
+      leaveShop(member);
+      leftShop = true;
+    }
+    if (changedVehicle || leftShop) {
+      refresh(line);
+      return ok;
+    }
+    if (!updates.length) return ok;
+    const dirtyClients = new Set();
+    for (let i = 0; i < updates.length; i++) {
+      const {member: updated, posChanged, cellChanged} = updates[i];
+      if (posChanged && updated.client) {
+        markFullDirty(updated.client);
+        dirtyClients.add(updated.client);
+      }
+      const affected = line.grid.collectAffectedObservers(updated.id);
+      for (const observerId of affected) {
+        const obs = line.members.get(observerId);
+        if (obs?.client) {
+          if (cellChanged) markFullDirty(obs.client);
+          else markActorDirty(obs.client, updated.id);
+          dirtyClients.add(obs.client);
+        }
+      }
+      for (const pinnedId of pins(updated)) {
+        if (pinnedId === updated.id) continue;
+        const obs = line.members.get(pinnedId);
+        if (obs?.client) {
+          if (cellChanged) markFullDirty(obs.client);
+          else markActorDirty(obs.client, updated.id);
+          dirtyClients.add(obs.client);
+        }
+      }
+    }
+    if (dirtyClients.size === 1) {
+      for (const c of dirtyClients) flush(c);
+    } else if (dirtyClients.size > 1) {
+      for (const m of line.members.values()) {
+        if (m.client && dirtyClients.has(m.client)) flush(m.client);
+      }
+    }
     return ok;
   }
 
@@ -670,7 +763,7 @@ export function createCityGateway({
         if (client.blockedAt !== null) return fail('RESYNC_BUSY');
         send(client, {type: 'aoi_reset', lineEpoch: member.line.lineEpoch});
         member.line.grid.resetBaseline(member.id);
-        client.dirty = true;
+        markFullDirty(client);
         flush(client);
         return ok;
       case 'carpool_board':
@@ -764,7 +857,8 @@ export function createCityGateway({
         return fail(code);
       }
       const client = {transport, roomSubject, member: null, deadline: now() + HANDSHAKE_MS, blockedAt: null, closed: false,
-        messages: [], positions: [], chats: [], frames: [], reliable: [], receipts: new Set(), queuedBytes: 0, dirty: false};
+        messages: [], positions: [], chats: [], frames: [], reliable: [], receipts: new Set(), queuedBytes: 0,
+        dirty: false, fullDirty: false, dirtyActors: new Set()};
       connections.add(client);
       return Object.freeze({ok: true, receive: raw => receive(client, raw),
         drain() {
