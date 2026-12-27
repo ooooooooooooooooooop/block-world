@@ -1341,6 +1341,32 @@ export function finishDispatch({ manifestPath, repoRoot, receiptPath } = {}) {
   };
 }
 
+const PREPARE_HELP_POINTS = [
+  "prepare 要点:",
+  "  - 退出码 0: 仅表示已签发基线回执，不代表任务完成或上线。",
+  "  - INVESTIGATE(退出码 2): 归属未确定（如 ownershipChain 缺失/不足或节点未知），或合法归属路径下的文件/符号不存在；请先只读调查，同单其他错误仍保留。",
+  "  - FAIL(退出码 1): 单独的 callerRef 或写入目标错误、非法路径等；不触发归属调查。",
+];
+
+const WRITE_SET_FAIL_HINTS = Object.freeze({
+  [REASON_CODES.WRITE_TARGET_NOT_FOUND]: "writeFiles 目标不存在，请核对路径或 state。",
+  [REASON_CODES.MISSING_CALLER_REF]: "absent 新增文件须声明 callerRef { path, symbol }。",
+  [REASON_CODES.CALLER_REF_NOT_FOUND]: "callerRef 文件不存在，请核对调用点路径。",
+  [REASON_CODES.CALLER_REF_SYMBOL_NOT_FOUND]: "callerRef 符号未在文件中找到，请核对符号名。",
+});
+
+function buildPrepareStderrHints(result) {
+  if (!result || result.ok) return [];
+  const codes = Array.isArray(result.reasonCodes) ? result.reasonCodes : [];
+  if (result.status === "INVESTIGATE") {
+    return ["[dispatch-check] 提示: 请先只读调查，同单其他错误原因仍保留。"];
+  }
+  if (codes.length > 0 && codes.every((code) => WRITE_SET_FAIL_HINTS[code])) {
+    return codes.map((code) => `[dispatch-check] 提示: ${WRITE_SET_FAIL_HINTS[code]}`);
+  }
+  return [];
+}
+
 function parseCliArgs(argv) {
   const args = argv.slice(2);
   const subcommand = args[0];
@@ -1365,15 +1391,17 @@ function parseCliArgs(argv) {
 function runCli(argv = process.argv) {
   const opts = parseCliArgs(argv);
   if (opts.help || !opts.subcommand) {
-    console.log(
-      [
-        "用法:",
-        "  node scripts/guard/dispatch-check.mjs prepare --manifest <单据路径> [--repo-root <路径>] [--receipt-out <路径>]",
-        "  node scripts/guard/dispatch-check.mjs finish  --manifest <单据路径> [--repo-root <路径>] [--receipt <路径>]",
-        "",
-        BOUNDARY_NOTICE,
-      ].join("\n")
-    );
+    const helpLines = [
+      "用法:",
+      "  node scripts/guard/dispatch-check.mjs prepare --manifest <单据路径> [--repo-root <路径>] [--receipt-out <路径>]",
+      "  node scripts/guard/dispatch-check.mjs finish  --manifest <单据路径> [--repo-root <路径>] [--receipt <路径>]",
+      "",
+      BOUNDARY_NOTICE,
+    ];
+    if (opts.subcommand === "prepare") {
+      helpLines.push("", ...PREPARE_HELP_POINTS);
+    }
+    console.log(helpLines.join("\n"));
     process.exit(opts.help ? 0 : 1);
   }
 
@@ -1418,6 +1446,11 @@ function runCli(argv = process.argv) {
   console.log(JSON.stringify(result, null, 2));
   if (!result.ok) {
     console.error(`[dispatch-check] ${result.status} (${(result.reasonCodes || []).join(",")})`);
+  }
+  if (opts.subcommand === "prepare") {
+    for (const hint of buildPrepareStderrHints(result)) {
+      console.error(hint);
+    }
   }
   process.exit(result.exitCode ?? (result.ok ? 0 : 1));
 }

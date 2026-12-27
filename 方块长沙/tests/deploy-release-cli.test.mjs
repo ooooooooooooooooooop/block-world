@@ -341,7 +341,7 @@ test('buildLiveSnapshotFromResponses + verifyReleaseCompatibility detects matchi
   assert.ok(codes.has('SERVICE_UNHEALTHY'));
 });
 
-test('package.json is valid UTF-8 without BOM and wires architecture-guard.mjs into verify', async () => {
+test('package.json is valid UTF-8 without BOM and wires verify (with UX guard) and verify:release (with r11 real walk)', async () => {
   const buf = await readFile(PACKAGE_JSON_PATH);
   assert.equal(
     buf.length >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf,
@@ -356,6 +356,10 @@ test('package.json is valid UTF-8 without BOM and wires architecture-guard.mjs i
 
   assert.equal(
     pkg.scripts.verify,
-    'node scripts/guard/architecture-guard.mjs && npm test && npm run build && node scripts/guard/repo-guard.mjs --all && npm run perf:contract'
+    'node scripts/guard/architecture-guard.mjs && npm test && npm run build && node scripts/guard/repo-guard.mjs --all && npm run perf:contract && node scripts/guard/ux-redline-guard.mjs'
+  );
+  assert.equal(
+    pkg.scripts['verify:release'],
+    `npm run verify && node -e "if (require('./dist/build-info.json').rawSourceVerified !== true) throw Error('Release requires verified raw OSM')" && npm run test:browser && python scripts/r11-real-walk.py`
   );
 });

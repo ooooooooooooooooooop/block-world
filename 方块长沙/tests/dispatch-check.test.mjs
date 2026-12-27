@@ -537,3 +537,79 @@ test("negative: prepare rejects baselineHead mismatch", (t) => {
   assert.notEqual(prep.status, 0);
   assert.ok(prep.json.reasonCodes.includes("HEAD_MISMATCH"));
 });
+
+const missingCaller = (m) =>
+  m.writeFiles.push({
+    path: "src/shop-target.mjs",
+    reason: "新增纯函数模块",
+    state: "absent",
+    callerRef: { path: "src/missing-caller.mjs", symbol: "locateShop" },
+  });
+const setMissingTarget = (m) =>
+  (m.writeFiles = [{ path: "src/missing-target.mjs", reason: "目标不存在", state: "existing" }]);
+const setIllegalPath = (m) =>
+  m.writeFiles.push({ path: "../outside.txt", reason: "非法路径", state: "existing" });
+const setOwnerUnknown = (m) =>
+  (m.ownershipChain = [
+    { role: "entry", path: "src/entry.mjs", symbol: "runEntry" },
+    { role: "stateOwner", path: "unknown", symbol: "未知" },
+  ]);
+const setOwnerMissingFile = (m) =>
+  (m.ownershipChain = [
+    { role: "entry", path: "src/entry.mjs", symbol: "runEntry" },
+    { role: "caller", path: "src/missing-owner.mjs", symbol: "locateShop" },
+  ]);
+
+test("negative: prepare status/exit/full reasons/stderr hints/no receipt across write-set, ownership and illegal-path failures", (t) => {
+  const fx = createFixtureRepo();
+  t.after(() => fx.cleanup());
+
+  // [名称, 单据改写, 期望 status, 期望退出码, 完整原因码, stderr 应有的提示, stderr 不应出现的内容]
+  const cases = [
+    ["callerRef-missing", missingCaller, "FAIL", 1, ["CALLER_REF_NOT_FOUND"], [/callerRef/], [/只读调查/, /退出码/]],
+    ["write-target-missing", setMissingTarget, "FAIL", 1, ["WRITE_TARGET_NOT_FOUND"], [/writeFiles/], [/只读调查/, /退出码/]],
+    ["illegal-path", setIllegalPath, "FAIL", 1, ["PATH_TRAVERSAL"], [], [/只读调查/, /退出码/]],
+    ["write-set-with-illegal-path", (m) => { setMissingTarget(m); setIllegalPath(m); }, "FAIL", 1, ["WRITE_TARGET_NOT_FOUND", "PATH_TRAVERSAL"], [], [/writeFiles/, /只读调查/]],
+    ["ownership-unknown", setOwnerUnknown, "INVESTIGATE", 2, ["INVESTIGATE_OWNERSHIP_UNKNOWN"], [/只读调查/, /仍保留/], [/退出码/, /\bFAIL\b/]],
+    ["mixed-ownership-unknown", (m) => { missingCaller(m); setOwnerUnknown(m); }, "INVESTIGATE", 2, ["CALLER_REF_NOT_FOUND", "INVESTIGATE_OWNERSHIP_UNKNOWN"], [/只读调查/, /仍保留/], [/退出码/, /\bFAIL\b/]],
+    ["mixed-ownership-file-missing", (m) => { missingCaller(m); setOwnerMissingFile(m); }, "INVESTIGATE", 2, ["CALLER_REF_NOT_FOUND", "OWNERSHIP_FILE_NOT_FOUND"], [/只读调查/, /仍保留/], [/退出码/, /\bFAIL\b/]],
+  ];
+
+  for (const [name, mutate, status, exit, reasons, has, lacks] of cases) {
+    const manifest = structuredClone(fx.baseManifest);
+    mutate(manifest);
+    const manifestPath = fx.writeManifest(`m-${name}.json`, manifest);
+    const res = runCli(["prepare", "--manifest", manifestPath, "--repo-root", fx.root], fx.root);
+    assert.equal(res.status, exit, name);
+    assert.equal(res.json.status, status, name);
+    assert.equal(res.json.exitCode, exit, name);
+    assert.deepEqual([...res.json.reasonCodes].sort(), [...reasons].sort(), name);
+    assert.equal(fs.existsSync(manifestPath + ".baseline.json"), false, name);
+    assert.ok(res.stderr.startsWith(`[dispatch-check] ${status} (${res.json.reasonCodes.join(",")})`), `${name}: ${res.stderr}`);
+    for (const re of has) assert.match(res.stderr, re, `${name}: ${res.stderr}`);
+    for (const re of lacks) assert.doesNotMatch(res.stderr, re, `${name}: ${res.stderr}`);
+  }
+});
+
+test("help: prepare --help documents exit codes; successful prepare keeps stderr empty", (t) => {
+  const fx = createFixtureRepo();
+  t.after(() => fx.cleanup());
+
+  const pkg = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../package.json"), "utf8"));
+  assert.equal(pkg.scripts["dispatch:prepare"], "node scripts/guard/dispatch-check.mjs prepare");
+
+  const help = runCli(["prepare", "--help"], fx.root);
+  assert.equal(help.status, 0, `prepare --help failed: ${help.stderr}`);
+  assert.equal(help.json, null);
+  for (const re of [/prepare --manifest/, /退出码 0/, /基线回执/, /不代表任务完成或上线/, /INVESTIGATE/, /退出码 2/, /只读调查/, /ownershipChain/, /FAIL/, /退出码 1/, /callerRef/, /非法路径/]) {
+    assert.match(help.stdout, re);
+  }
+
+  const manifestPath = fx.writeManifest("m-help-prepare.json", fx.baseManifest);
+  const prep = runCli(["prepare", "--manifest", manifestPath, "--repo-root", fx.root], fx.root);
+  assert.equal(prep.status, 0, `prepare failed: ${prep.stdout}\n${prep.stderr}`);
+  assert.equal(prep.json.status, "OK");
+  assert.equal(prep.json.exitCode, 0);
+  assert.equal(prep.stderr, "");
+  assert.equal(fs.existsSync(manifestPath + ".baseline.json"), true);
+});

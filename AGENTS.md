@@ -5,10 +5,12 @@
 - **`研究资料/`**：PRD、总计划、现役主题台账（入口 `研究资料/docs/台账/索引.md`，原 `研究资料/docs/探图与改进台账.md` 已冻结，仅作历史查阅）、工程契约（`研究资料/docs/development-contract.md`）与历史验证报告。拆分前后的历史入口与路径对照见 `研究资料/docs/历史资料阅读导航.md`。
 
 ## 2. 必跑验证命令（在 `方块长沙/` 下执行）
-- 统一验收：`cd 方块长沙 && npm run verify`（按 `package.json` 顺序依次执行 `node scripts/guard/architecture-guard.mjs`、`npm test`、`npm run build`、`node scripts/guard/repo-guard.mjs --all`、`npm run perf:contract`）
+- 统一验收：`cd 方块长沙 && npm run verify`（按 `package.json` 顺序依次执行 `node scripts/guard/architecture-guard.mjs`、`npm test`、`npm run build`、`node scripts/guard/repo-guard.mjs --all`、`npm run perf:contract`、`node scripts/guard/ux-redline-guard.mjs`；体验红线守卫为末步，不可省略）
 - 单元测试：`cd 方块长沙 && npm test`（调用 `node scripts/test-timing.mjs all`，实际执行 `node --test` 覆盖 `tests/*.test.mjs`；并发数由脚本按 `Math.max(1, Math.min(availableParallelism() - 1, memorySlots, 23))` 动态计算，其中 `memorySlots = Math.floor(freemem() / (4 * 1024 ** 3)) - 1`，不设固定并发数）。用例数以 `npm test` 实时输出为准。
+- 体验红线守卫：`cd 方块长沙 && npm run guard:ux`（校验体验红线 G1/G2/G3/G5，亦为 `npm run verify` 末步）
 - 构建与资产校验：`cd 方块长沙 && npm run build`（含 `check-building-assets.mjs` 与 `build.mjs`）
-- 发版验收：`cd 方块长沙 && npm run verify:release`（在 `verify` 之后校验 `dist/build-info.json` 的 `rawSourceVerified === true`，再执行 `npm run test:browser`）
+- 发版验收：`cd 方块长沙 && npm run verify:release`（先完整执行 `npm run verify`，再校验 `dist/build-info.json` 的 `rawSourceVerified === true`，随后执行 `npm run test:browser`，最后执行 `python scripts/r11-real-walk.py`；真机步行位于浏览器测试之后，不可省略）
+- 门禁局部运行与帮助：`cd 方块长沙 && npm run gate:run -- --profile r17 --only route_json_integrity --workers 1`（不启浏览器，局部完成退出 1、不签票；仅完整内置 R17 可用多 worker，`--diagnostic-reuse` 仅本地诊断、不得签票）；帮助入口：`npm run gate:run -- --help`、`npm run dispatch:prepare -- --help`（均在 `方块长沙/` 执行）
 - 本地开发服务：`cd 方块长沙 && npm run dev`（默认监听 `http://127.0.0.1:4173`）
 
 ## 3. 项目硬红线
@@ -28,8 +30,9 @@
 | **R1 大文件防入库（>50 MiB）** | `.githooks/pre-commit` → `方块长沙/scripts/guard/repo-guard.mjs --staged`；`npm run verify` 调用 `--all` | `git commit` 前自动拦截；`npm run verify` 全量复核 | 上限 `50 MiB`（`52,428,800` 字节）。`--staged` 检查暂存区新增/修改 blob 体积（支持中文/空格路径与部分暂存），超限阻断并提示 `git restore --staged`；`--all` 检查全部已跟踪文件 blob |
 | **R2 禁入库路径（raw/dist/node_modules/.env 等）** | `.githooks/pre-commit` → `方块长沙/scripts/guard/repo-guard.mjs --staged`；`npm run verify` 调用 `--all` | `git commit` 前自动拦截；`npm run verify` 全量复核 | 阻断新增/强加的 `方块长沙/data/raw/**`、任意层级 `dist/`、`node_modules/`、`.openai-cache/`、精确 `.env`、`.env.*`、`*.env.local`。白名单放行 `.env.example` 与 `研究资料/artifacts/clearance-r171..r175/`；存量基线记录于 `方块长沙/scripts/guard/r2-baseline.json`，只信任 HEAD 中基线，禁止新增条目或篡改 OID（仅允许缩减），OID 一致的存量文件告警并跳过 |
 | **五层架构与光照红线** | `方块长沙/scripts/guard/architecture-guard.mjs`（`npm run verify` 首步） | `npm run verify` / `npm run guard:architecture` | 校验五层依赖边界，并要求新增 `PointLight` 为 `0` |
+| **体验红线守卫（UX G1/G2/G3/G5）** | `方块长沙/scripts/guard/ux-redline-guard.mjs`（`npm run guard:ux`，`npm run verify` 末步） | `npm run verify` / 手动执行 | 校验体验红线 G1/G2/G3/G5，违例阻断 |
 | **建筑资产与构建完整性** | `方块长沙/scripts/check-building-assets.mjs` + `build.mjs`（`npm run build`） | `npm run verify` / 手动执行 | 校验建筑资产引用与产物构建 |
-| **自动化回归与守卫隔离测试** | `npm test`（含 `tests/repo-guard.test.mjs`）、`npm run perf:contract` 与 `npm run verify` | 提交前 / 任务验收 | 统一验收入口：`node scripts/guard/architecture-guard.mjs && npm test && npm run build && node scripts/guard/repo-guard.mjs --all && npm run perf:contract` |
+| **自动化回归与守卫隔离测试** | `npm test`（含 `tests/repo-guard.test.mjs`）、`npm run perf:contract`、`npm run test:browser`、`python scripts/r11-real-walk.py` 与 `npm run verify` / `npm run verify:release` | 提交前 / 任务验收 / 发版 | 统一验收入口：`npm run verify`（步骤顺序与末步体验红线守卫见第 2 节）；发版入口：`npm run verify:release`（先 `verify`，再校验 `rawSourceVerified`、浏览器测试，最后真机步行） |
 | **诚实工程契约（严禁伪造未测绘 GPS）** | 人工核实（对照 `研究资料/docs/development-contract.md`） | 涉及坐标/数据源改动时人工审查 | 机器守卫不替代人工判断，严禁伪造未测绘 GPS 或将估算数据标为实测 |
 | **探图/改进台账同步** | 人工核实（`研究资料/docs/台账/索引.md` 与对应主题页） | 任务要求更新台账时 | 按既有格式追加真实核验记录至主题页并在索引登记；冻结原台账只读，禁止追加 |
 
@@ -38,4 +41,4 @@
 - 一主题一提交。提交正文必须包含本次 `npm test` 的摘要行与 `npm run build` 的构建结果。
 - 原探图与改进台账已冻结，只读保留，禁止追加。自拆分起，新条目追加到 `研究资料/docs/台账/` 下对应主题文件，并在 `索引.md` 增加一行，链接到新条目；冻结文件（`研究资料/docs/archive/`、`方块长沙/data/authoring/`、旧 PRD、旧性能报告、历史验收原文等）按 [历史资料阅读导航](./研究资料/docs/历史资料阅读导航.md) 查阅，不得改写。
 - 检索台账时排除 `研究资料/artifacts/**` 下的文档快照。仓库根目录检索示例：`rg -g '*.md' -g '!研究资料/artifacts/**' '关键词' 研究资料`。
-- 迭代提速、送审反假阳性清单、自由度防回归与三源盲测规范见 [高效迭代与门禁沉淀规范](./研究资料/docs/高效迭代与门禁沉淀规范.md)（复用门禁底座 `方块长沙/scripts/lib/fast-gate-core.py`，增量上线统一用 `方块长沙/scripts/ops/deploy-incremental.mjs`）。
+- 迭代提速、送审反假阳性清单、自由度防回归与三源盲测规范见 [高效迭代与门禁沉淀规范](./研究资料/docs/高效迭代与门禁沉淀规范.md)（复用门禁底座 `方块长沙/scripts/lib/fast-gate-core.py`，增量上线统一用 `方块长沙/scripts/ops/deploy-incremental.mjs`；现役命令索引、局部示例与帮助入口见该规范第一、二节）。

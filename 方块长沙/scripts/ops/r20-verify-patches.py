@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+from contextlib import contextmanager
 import hashlib
 import io
 import json
@@ -44,7 +45,7 @@ import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 TOOL_NAME = "r20-verify-patches"
 TOOL_VERSION = "1.0.0"
@@ -55,6 +56,11 @@ EXIT_INPUT = 2
 
 MAX_FILE_BYTES = 50 * 1024 * 1024  # 50 MiB，与 repo-guard / AGENTS.md 红线一致
 DEFAULT_PATTERN = "*.patch"
+
+RETRYABLE_WINERRORS: tuple[int, ...] = (32, 33)
+DEFAULT_CLEANUP_MAX_RETRIES = 4
+DEFAULT_CLEANUP_BASE_DELAY_S = 0.05
+DEFAULT_CLEANUP_MAX_DELAY_S = 0.5
 
 FROZEN_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
@@ -862,14 +868,110 @@ def parse_diff_check_output(output: str) -> list[dict[str, Any]]:
     return errors
 
 
+# ---------------------------------------------------------------------------
+# 临时目录生命周期与清理
+# ---------------------------------------------------------------------------
+
+
+def new_cleanup_state() -> dict[str, Any]:
+    return {
+        "status": "ok",
+        "ok": True,
+        "retries": 0,
+        "winerrors": [],
+        "residual_roots": [],
+        "errors": [],
+    }
+
+
+@contextmanager
+def managed_temp_dir(
+    prefix: str,
+    dir: Path | str | None = None,
+    *,
+    state: dict[str, Any] | None = None,
+    is_root: bool = False,
+    max_retries: int = DEFAULT_CLEANUP_MAX_RETRIES,
+    base_delay_s: float = DEFAULT_CLEANUP_BASE_DELAY_S,
+    max_delay_s: float = DEFAULT_CLEANUP_MAX_DELAY_S,
+    sleep_fn: Any = time.sleep,
+) -> Iterator[Path]:
+    """创建并清理临时目录：复用 TemporaryDirectory.cleanup()，仅对 WinError 32/33 有限重试，保护原异常。"""
+    td = tempfile.TemporaryDirectory(
+        prefix=prefix, dir=str(dir) if dir is not None else None
+    )
+    root = Path(td.name)
+    had_exc = False
+    try:
+        yield root
+    except BaseException:
+        had_exc = True
+        raise
+    finally:
+        retries = 0
+        last_exc: OSError | None = None
+        while root.exists():
+            try:
+                td.cleanup()
+                last_exc = None
+                break
+            except OSError as exc:
+                last_exc = exc
+                winerr = getattr(exc, "winerror", None)
+                if (
+                    winerr in RETRYABLE_WINERRORS
+                    and retries < max_retries
+                    and root.exists()
+                ):
+                    delay = min(max_delay_s, base_delay_s * (2**retries))
+                    retries += 1
+                    sleep_fn(delay)
+                    continue
+                break
+
+        if state is not None:
+            state["retries"] += retries
+            if last_exc is not None and root.exists():
+                winerr = getattr(last_exc, "winerror", None)
+                if winerr is not None and winerr not in state["winerrors"]:
+                    state["winerrors"].append(winerr)
+                state["errors"].append(
+                    {
+                        "root": str(root),
+                        "winerror": winerr,
+                        "errno": getattr(last_exc, "errno", None),
+                        "exception": type(last_exc).__name__,
+                        "message": str(last_exc),
+                        "retried": retries > 0,
+                        "retries": retries,
+                    }
+                )
+                state["status"] = "failed"
+                state["ok"] = False
+                if is_root:
+                    state["residual_roots"] = [str(root)]
+                elif str(root) not in state["residual_roots"]:
+                    state["residual_roots"].append(str(root))
+            elif is_root and not root.exists():
+                state["status"] = "ok"
+                state["ok"] = True
+                state["winerrors"] = []
+                state["residual_roots"] = []
+                state["errors"] = []
+        elif last_exc is not None and not had_exc:
+            raise last_exc
+
+
 def check_standalone(
     repo_root: Path,
     head_paths: set[str],
     patch: PatchInfo,
     tmp_parent: Path,
+    cleanup_state: dict[str, Any] | None = None,
 ) -> tuple[bool, str]:
-    with tempfile.TemporaryDirectory(prefix="standalone-", dir=tmp_parent) as tmp:
-        dest = Path(tmp)
+    with managed_temp_dir(
+        prefix="standalone-", dir=tmp_parent, state=cleanup_state
+    ) as dest:
         try:
             extract_head_paths(repo_root, head_paths, patch.touched_paths, dest)
         except InputError as exc:
@@ -886,10 +988,12 @@ def check_reverse_order(
     patch_a: PatchInfo,
     patch_b: PatchInfo,
     tmp_parent: Path,
+    cleanup_state: dict[str, Any] | None = None,
 ) -> tuple[bool, str]:
     """在干净 HEAD 快照上先应用 B 再应用 A，判断顺序是否敏感。"""
-    with tempfile.TemporaryDirectory(prefix="reverse-", dir=tmp_parent) as tmp:
-        dest = Path(tmp)
+    with managed_temp_dir(
+        prefix="reverse-", dir=tmp_parent, state=cleanup_state
+    ) as dest:
         union_paths = list(dict.fromkeys([*patch_a.touched_paths, *patch_b.touched_paths]))
         try:
             extract_head_paths(repo_root, head_paths, union_paths, dest)
@@ -1014,9 +1118,11 @@ def verify_patches(args: argparse.Namespace) -> dict[str, Any]:
 
     conflicts: list[dict[str, Any]] = []
     overlap_matrix: list[dict[str, Any]] = []
+    cleanup_state = new_cleanup_state()
 
-    with tempfile.TemporaryDirectory(prefix="r20-verify-patches-") as tmp_work:
-        tmp_root = Path(tmp_work)
+    with managed_temp_dir(
+        prefix="r20-verify-patches-", state=cleanup_state, is_root=True
+    ) as tmp_root:
         snapshot_dir = tmp_root / "snapshot"
         snapshot_dir.mkdir()
         archive_existing = extract_head_paths(repo_root, head_paths, all_touched, snapshot_dir)
@@ -1060,7 +1166,7 @@ def verify_patches(args: argparse.Namespace) -> dict[str, Any]:
                 patch.apply_error = stderr
                 patch.apply_error_lines, parsed_files = parse_apply_error_lines(stderr)
                 standalone_ok, standalone_error = check_standalone(
-                    repo_root, head_paths, patch, tmp_root
+                    repo_root, head_paths, patch, tmp_root, cleanup_state
                 )
                 overlaps_with: list[dict[str, Any]] = []
                 failed_files = {normalize_rel_path(item["file"]) for item in parsed_files}
@@ -1210,7 +1316,7 @@ def verify_patches(args: argparse.Namespace) -> dict[str, Any]:
                     continue
                 unique_pairs.add((patch_a.name, patch_b.name))
                 reverse_ok, reverse_error = check_reverse_order(
-                    repo_root, head_paths, patch_a, patch_b, tmp_root
+                    repo_root, head_paths, patch_a, patch_b, tmp_root, cleanup_state
                 )
                 forward_ok = bool(patch_a.applied and patch_b.applied)
                 for shared_path in shared:
@@ -1314,13 +1420,22 @@ def verify_patches(args: argparse.Namespace) -> dict[str, Any]:
         1 for hit in redline_violations if hit.get("rule") == "R-LARGE"
     )
 
+    cleanup_report = cleanup_state
+    cleanup_ok = bool(cleanup_report["ok"])
+
     passed = (
         patches_failed == 0
         and not conflicts
         and not redline_violations
         and whitespace_issues == 0
+        and cleanup_ok
     )
-    exit_code = EXIT_OK if passed else EXIT_FAIL
+    if not cleanup_ok:
+        exit_code = EXIT_INPUT
+    elif passed:
+        exit_code = EXIT_OK
+    else:
+        exit_code = EXIT_FAIL
     elapsed_s = time.perf_counter() - started
 
     patch_reports: list[dict[str, Any]] = []
@@ -1460,9 +1575,12 @@ def verify_patches(args: argparse.Namespace) -> dict[str, Any]:
             "overlapping_patch_pairs": len(unique_pairs),
             "overlap_entries": len(overlap_matrix),
             "order_dependent_pairs": order_dependent_pairs,
+            "cleanup_ok": cleanup_ok,
+            "cleanup_status": cleanup_report["status"],
             "pass": passed,
             "exit_code": exit_code,
         },
+        "cleanup": cleanup_report,
         "redline": {
             "rules": {
                 "point_light_added_limit": 0,
