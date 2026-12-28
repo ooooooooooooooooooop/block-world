@@ -5,7 +5,7 @@ import {facadeAtlasPixels} from './building-assets.mjs';
 // Signs retain their separate readable typography; photographed geometry is unchanged.
 const SPECS = {
   paving: [128, 8], grass: [128, 8], crop: [128, 8], yard: [128, 8], leaf: [64, 4], bark: [32, 2], iron: [32, 0.5],
-  asphalt: [64, 4], earth: [64, 4], gravel: [64, 4], sand:[64,2], kerb: [64, 2], stone:[64,2], revetment: [64, 2], facade: [128, 4], glass: [128, 16], 'stone-facade': [128, 16],
+  asphalt: [64, 4], earth: [64, 4], gravel: [64, 4], sand:[64,2], kerb: [64, 2], stone:[64,2], revetment: [64, 2], facade: [128, 4], glass: [128, 16], 'stone-facade': [256, 16],
   cloth: [32, 1], wood: [64, 2], hair: [32, 1], leather: [16, .5], skin: [32, 1], 'roof-tile':[128,4], 'roof-rod':[128,4], soffit:[64,2], brick:[128,4],
 };
 const hash = (x,y) => { let n = Math.imul(x+19,374761393)^Math.imul(y+43,668265263); n=Math.imul(n^(n>>>13),1274126177); return ((n^(n>>>16))>>>0)/4294967296; };
@@ -110,11 +110,13 @@ function groundPixels(kind,size,repeatMetres,worldVariation=false) {
   }
   return {data,size,repeatMetres};
 }
-export function surfacePixels(kind) {
+export function surfacePixels(kind,{pixelArt=true}={}) {
   if(kind==='buildingAtlas')return facadeAtlasPixels();
   if(kind==='buildingRoles'){const pixels=facadeAtlasPixels({separateRoles:true});return {...pixels,data:pixels.roleData};}
   if (typeof kind!=='string'||!Object.hasOwn(SPECS,kind)) throw new RangeError(`Unknown pixel surface: ${kind}`);
-  const [size, repeatMetres] = SPECS[kind];
+  const [resolution, repeatMetres] = SPECS[kind];
+  // Keep the original texel grid for callers requesting the pixel-art palette.
+  const size=kind==='stone-facade'&&pixelArt?128:resolution;
   if(isCleanGround(kind))return groundPixels(kind,size,repeatMetres);
   const data = new Uint8Array(size*size*4);
   for(let y=0;y<size;y++)for(let x=0;x<size;x++) {
@@ -185,6 +187,15 @@ export function surfacePixels(kind) {
       c=over(c,[106,151,158],pane*clamp01((25.5-v)/aa));
       c=over(c,[176,190,184],pane*clamp01(1-Math.abs(u-32)/aa));
       c=over(c,[119,162,166],pane*clamp01((u-43)/aa));
+    } else if(kind==='stone-facade'&&!pixelArt) {
+      const u=((x+.5)/size*8)%1,v=((y+.5)/size*4)%1;
+      const edge=Math.min((u-1/16)*32,(v-1/8)*64,(1-u)*32,(1-v)*64);
+      const grain=(hash(x,y)-.5)*5+Math.sin(2*Math.PI*(3*u+v))*1.5;
+      const joint=u<1/32||v<1/64;
+      const tone=grain+(joint?-16:edge> -1?8:0);
+      const stone=v<1/8?[222,222,211]:[213,217,208];
+      const reflection=3*Math.cos(Math.PI*v)+(u>.94?-4:0);
+      c=edge<0?stone.map(k=>k+tone):[104,141,148].map(k=>k+reflection-(edge<1?10:0));
     } else if(kind==='glass'||kind==='stone-facade') {
       const row=y%32, column=x%16, band=row<4, mullion=column===0;
       if(kind==='glass') {
@@ -352,7 +363,7 @@ export function prefetchExternalTextureManifest(baseUrl='./data/texture-manifest
 export function createPixelPalette({anisotropy=4,pixelArt}={}) {
   const textures=new Map(),overrides=new Map();
   let externalTexturesLoaded=0,facadeAtlasRows=3,facadeMeta=null,facadeEmissiveAtlas=null;
-  const getPixels=kind=>overrides.get(kind)??surfacePixels(kind);
+  const getPixels=kind=>overrides.get(kind)??surfacePixels(kind,{pixelArt});
   const getFacadeMeta=()=>{
     if(!facadeMeta)facadeMeta={rows:3,references:facadeAtlasPixels({separateRoles:true}).references,variants:null,variantProfiles:null,emissiveAtlas:null};
     return facadeMeta;
