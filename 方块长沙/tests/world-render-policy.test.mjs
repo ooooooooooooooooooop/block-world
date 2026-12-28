@@ -3,6 +3,7 @@ import test from 'node:test';
 import {readFileSync} from 'node:fs';
 import * as THREE from 'three';
 import {createPeopleBatch} from '../src/people-batch.mjs';
+import {createImmutableRenderPool} from '../src/immutable-render-pool.mjs';
 import {addIndoorSignBatches} from '../src/indoor-retail.mjs';
 import {compactDetachedCameraOccluders,nearCameraOccluders,snapshotCameraOccluders} from '../src/camera-rig.mjs';
 import {createPlanarIndex} from '../src/planar-index.mjs';
@@ -81,24 +82,34 @@ test('retail visibility follows the volume, floor and unobstructed entrance',()=
   disposeTree(wall);
 });
 
-test('retail signs share one atlas and one draw per floor, with one-time eviction disposal',()=>{
+test('retail signs batch per floor, reuse identical atlas pages and release through their owner',()=>{
   const drawn=[],doc={createElement(){return {getContext(){return {
     canvas:this,measureText:()=>({width:40}),fillText:text=>drawn.push(text),
   };}};}};
   const root=new THREE.Group(),l1=new THREE.Group(),l2=new THREE.Group();
   root.add(l1,l2);
   const front={width:4,height:4,nx:0,nz:1,floorY:0,localX:0,localZ:0};
-  addIndoorSignBatches([l1,l1,l2].map((level,i)=>({level,front:{...front,tenant:String(i),localX:i*5}})),doc);
+  const pool=createImmutableRenderPool();
+  const signs=[l1,l1,l2].map((level,i)=>({level,front:{...front,tenant:String(i),localX:i*5}}));
+  addIndoorSignBatches(signs,doc,{pool});
   assert.deepEqual(drawn,['0','1','2']);
   assert.equal(l1.children.length,1);
   assert.equal(l1.children[0].geometry.index.count,12);
-  assert.equal(l1.children[0].material,l2.children[0].material);
-  const material=l1.children[0].material;
-  const counts=[0,0,0,0];
-  [material,material.map,l1.children[0].geometry,l2.children[0].geometry]
-    .forEach((item,i)=>item.addEventListener('dispose',()=>counts[i]++));
+  const repeat=new THREE.Group();
+  addIndoorSignBatches(signs.slice(0,2).map(item=>({...item,level:repeat})),doc,{pool});
+  assert.deepEqual(drawn,['0','1','2']);
+  const [a,b,c]=[l1,l2,repeat].map(level=>level.children[0]);
+  assert.equal(a.material,c.material);
+  assert.notEqual(a.material.map,b.material.map);
+  const resources=[a.geometry,b.geometry,c.geometry,a.material,b.material,a.material.map,b.material.map];
+  const counts=resources.map(()=>0);
+  resources.forEach((item,i)=>item.addEventListener('dispose',()=>counts[i]++));
   disposeTree(root);
-  assert.deepEqual(counts,[1,1,1,1]);
+  disposeTree(repeat);
+  assert.deepEqual(counts,[1,1,1,0,0,0,0]);
+  pool.dispose();
+  pool.dispose();
+  assert.deepEqual(counts,[1,1,1,1,1,1,1]);
   assert.deepEqual([chunkCacheLimit(undefined,false),chunkCacheLimit(undefined,true),chunkCacheLimit(21,true)],[16,12,21]);
   const expectedBytes=l1.children.concat(l2.children).reduce((bytes,{geometry})=>
     bytes+geometry.index.array.byteLength+Object.values(geometry.attributes).reduce((n,a)=>n+a.array.byteLength,0),0);
@@ -129,7 +140,7 @@ test('NPC shadow refresh tracks rotation and part pose at a fixed position', t =
   const source = readFileSync(new URL('../src/world.mjs',import.meta.url),'utf8');
   const controller = new Function('worldRoot','npcs','peopleBatch','shouldRefreshShadow','performance',`
     let peopleDirty=true, shadowDirty=true, npcShadowDirty=false;
-    const shadowMode='full', shadowPageVersion=0;
+    const shadowMode='full', shadowPageVersion=0, moveVelocity={x:0,z:0};
     const syncShadowPolicy=()=>{};
     const cascades={syncFar:()=>false};
     const clockSample=null, facadeGlowCurrent=0, qualityMode='medium';
@@ -140,7 +151,7 @@ test('NPC shadow refresh tracks rotation and part pose at a fixed position', t =
     ${extractWorldFunction(source, 'syncNpcBatch')}
     ${extractWorldFunction(source, 'syncShadowUpdate')}
     return {
-      update(){peopleDirty=true;},
+      update(){peopleDirty=true;npcs[0]._matrixDirty=true;},
       syncNpcBatch,
       render(frustum){
         renderer.shadowMap.needsUpdate=false;
@@ -229,7 +240,7 @@ test('full cache preserves the working nine and destination pins, and repairs ab
     'entries','neighborhood','pending','requests','memoryGovernor',
     'mobile','welcomePreview','welcomeDirector','welcomeDirectorConfig','chunkSources','failed',
     `
-    const maxCache=10,trimFoggedHistory=false,player={x:0,z:0},keyAt=()=>'0_0',toIndex=()=>[0,0];
+    const maxCache=10,trimFoggedHistory=false,welcomeCoverRevealed=false,player={x:0,z:0},keyAt=()=>'0_0',toIndex=()=>[0,0];
     const pinned=k=>k==='destination',bikeAhead=new Set(),riding=()=>false;
     const inflight={cancelStale(){},has:k=>pending.has(k)},releaseChunk=e=>entries.delete(e.key);
     const supportChunkKeys=()=>neighborhood,ownedTextureBytes=new Map(),fixedTextureBytes=0,frameScheduler=null;

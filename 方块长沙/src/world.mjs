@@ -1752,6 +1752,31 @@ export function rankRecoveryCandidates(candidates, {
   return scored;
 }
 
+// A 65 degree vertical field of view needs about four metres for a standing
+// character to occupy a little over one third of the portrait frame.
+export function indoorFraming(height, aspect, clearance = Infinity) {
+  const tall = Math.max(0, Math.min(1, (height - 3.4) / 2));
+  const portrait = Math.max(0, Math.min(1, (1.35 - aspect) / 0.85));
+  const reach = 2.5 + tall * (0.95 + 0.5 * portrait);
+  const boom = Math.max(0, Math.min(reach, clearance));
+  const space = Math.min(1, boom / reach);
+  return {
+    boom,
+    eye: Math.min(height - 0.25, 1.48 + tall * space * (0.36 + 0.13 * portrait)),
+    tilt: 0.16 - tall * space * (0.035 + 0.025 * portrait),
+  };
+}
+
+export function indoorSightScore(yaw, inward, ray) {
+  const forward = ray(yaw, 24);
+  const flanks = Math.min(ray(yaw - 0.23, 12), ray(yaw + 0.23, 12));
+  const rear = ray(yaw + Math.PI, 4.2);
+  // The wider central sweep catches objects between the lens and the shoulders.
+  const shoulders = ray(yaw + Math.PI, 4.2, 0.42);
+  return forward + flanks * 0.7 + rear + shoulders * 1.5
+    + 3 * Math.cos(yaw - inward) - (forward < 1.6 ? 12 : 0);
+}
+
 export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch = null, buildingHeightEvidence=null, buildingHeightEvidenceResolver=null, buildingSourceSha256=null, buildingExteriorCatalog=null, buildingExteriorResolver=null, environmentObjects=null, publicAreas=null, waterBodies=null, streetLifeCatalog, facadeLookOptions=null, visualDetails = {}, actorSpatialGridEnabled=true, reuseCorridorCandidates=true, budgetNpcCorridorWidths=true, fogCullHistoryChunks = true, woodPassBatching = true, scenicStaticBatching = true, frameScheduler, resourceRegistry, memoryGovernor: memoryGovernorOverride = null, useWorker=true, useSlicedPipeline=true, rendererFactory=options=>new THREE.WebGLRenderer(options), sourceModelFactory=createSourceModelKit, wuyiModuleLoader=null, onState, onNotice, onWalkStep, onFootstep, onPositionReset, onStreetFind, onStreetActivityComplete, onStreetToyEvent, onStreetToySound, onFishingAction, fishingRuleVersion=1, cityAudio, playerAppearance, welcomePreview: initialWelcomePreview = false, welcomeDirectorOptions = null, buildingDirectoryOptions = null, atmosphereControllerOptions = null, venueSessionOptions = null } = {}) {
   if (!canvas) throw new TypeError('createWorld requires a canvas');
   if (!manifest || manifest.schemaVersion !== 1) throw new TypeError('Unsupported or missing world manifest schemaVersion');
@@ -7157,6 +7182,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   function isIndoorPathBlockedByWall(venue, fromPos, toPos) {
     if (!venue?.roomLayout?.rooms?.length || !fromPos || !toPos) return false;
     const layout = venue.roomLayout;
+    if (layout.openHall) return false;
     const width = layout?.footprint?.widthM ?? venue?.interior?.width ?? 0;
     const depth = layout?.footprint?.depthM ?? venue?.interior?.depth ?? 0;
     if (!(width > 0 && depth > 0)) return false;
@@ -7305,7 +7331,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       x=clamp(x,-halfW,halfW);
       z=clamp(z,-halfD,halfD);
       const rooms=Array.isArray(layout?.rooms)?layout.rooms:[];
-      if(rooms.length){
+      if(rooms.length && !layout.openHall){
         const rawX=pos.x+width/2,rawZ=pos.z+depth/2;
         const room=rooms.find(r=>r?.bounds&&rawX>=r.bounds.x-0.05&&rawX<=r.bounds.x+r.bounds.width+0.05&&rawZ>=r.bounds.z-0.05&&rawZ<=r.bounds.z+r.bounds.depth+0.05);
         if(room?.bounds&&room.bounds.width>safeClearance*2&&room.bounds.depth>safeClearance*2){
@@ -7357,7 +7383,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     return true;
   }
 
-  const INDOOR_THIRD_BOOM_M=2.5;
+  let previousVenueBoom=null;
   let venueCamOffsetX=0,venueCamOffsetZ=0;
   function syncVenueCamera(){
     const {x,y,z}=venues.position;
@@ -7367,21 +7393,28 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       // Third person: boom back along -forward from the avatar with indoor collider + room bounds clamping.
       venueCamOffsetX=0;venueCamOffsetZ=0;
       const fx=Math.sin(venueYaw),fz=-Math.cos(venueYaw);
-      const clearBoom=raycastIndoorDistance(inst?.colliders,x,z,-fx,-fz,INDOOR_THIRD_BOOM_M,0.2);
+      const height=activeVenue?.interior?.height ?? 3;
+      const reach=indoorFraming(height,venueCamera.aspect).boom;
+      const clearBoom=raycastIndoorDistance(inst?.colliders,x,z,-fx,-fz,reach,0.2);
       const raw={x:x-fx*clearBoom,z:z-fz*clearBoom};
       const clamped=clampIndoorCameraPosition(raw,activeVenue,0.28);
       let dx=clamped.x-x,dz=clamped.z-z;
       const rawLen=Math.hypot(dx,dz);
       if(rawLen>1e-6){
-        const proj=clamp((dx*(-fx)+dz*(-fz)),0,INDOOR_THIRD_BOOM_M);
+        const proj=clamp((dx*(-fx)+dz*(-fz)),0,reach);
         const ray=raycastIndoorDistance(inst?.colliders,x,z,-fx,-fz,proj+0.01,0.16);
-        const boom=Math.min(proj,ray);
+        const limit=Math.min(proj,ray);
+        const recovery=1-Math.exp(-10*Math.max(0,venueAvatarDt));
+        const boom=previousVenueBoom==null || limit<=previousVenueBoom
+          ? limit : previousVenueBoom+(limit-previousVenueBoom)*recovery;
         dx=-fx*boom;dz=-fz*boom;
       }else{dx=0;dz=0;}
       const camX=x+dx,camZ=z+dz;
       const boomLen=Math.hypot(dx,dz);
-      venueCamera.position.set(camX,y+1.48,camZ);
-      venueCamera.rotation.set(venuePitch-0.16,-venueYaw,0,'YXZ');
+      previousVenueBoom=boomLen;
+      const frame=indoorFraming(height,venueCamera.aspect,boomLen);
+      venueCamera.position.set(camX,y+frame.eye,camZ);
+      venueCamera.rotation.set(venuePitch-frame.tilt,-venueYaw,0,'YXZ');
       const showAvatar=boomLen>=0.5;
       venueCamera.userData.indoorThirdPerson=true;
       venueCamera.userData.indoorBoomLength=Number(boomLen.toFixed(3));
@@ -7398,6 +7431,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     venueCamOffsetZ+=(targetOZ-venueCamOffsetZ)*blendZ;
     venueCamera.position.set(x+venueCamOffsetX,y+1.58,z+venueCamOffsetZ);
     venueCamera.rotation.set(venuePitch,-venueYaw,0,'YXZ');
+    previousVenueBoom=null;
     venueCamera.userData.indoorThirdPerson=false;
     venueCamera.userData.indoorBoomLength=0;
     inst?.syncPlayerAvatar?.({position:venues.position,yaw:venueAvatarYaw,moving:venueAvatarMoving,dt:venueAvatarDt,visible:false});
@@ -7553,6 +7587,10 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     const teaEntry=isYuefangTeaVenue(resolvedVenue)
       ?resolveTeaEntry({venue:resolvedVenue,instance:venues.instance,position:venues.position})
       :null;
+    previousVenueBoom=null;
+    const hall=resolvedVenue?.roomLayout?.openHall;
+    venueCamera.far=hall ? Math.ceil(Math.hypot(resolvedVenue.interior.width,resolvedVenue.interior.depth))+2 : 35;
+    venueCamera.updateProjectionMatrix();
     const initialSpawn={x:venues.position.x,z:venues.position.z};
     if(teaEntry&&Number.isFinite(teaEntry.x)&&Number.isFinite(teaEntry.z)){
       const clamped=clampIndoorCameraPosition({x:teaEntry.x,z:teaEntry.z},resolvedVenue,0.28);
@@ -7604,7 +7642,17 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     if(entrance&&inst&&!authored){
       const edge=resolvedVenue?.roomLayout?.entryPoint?.edge;
       const inwardYaw=edge==='north'?Math.PI:edge==='east'?-Math.PI/2:edge==='west'?Math.PI/2:0;
-      const curClear=()=>raycastIndoorDistance(inst.colliders,venues.position.x,venues.position.z,Math.sin(venueYaw),-Math.cos(venueYaw),4.5,0.28);
+      if(hall){
+        const fx=Math.sin(inwardYaw),fz=-Math.cos(inwardYaw);
+        const reach=indoorFraming(resolvedVenue.interior.height,venueCamera.aspect).boom;
+        const advance=raycastIndoorDistance(inst.colliders,entrance.x,entrance.z,fx,fz,reach,0.4);
+        if(advance>1.5){
+          venues.setIndoorPosition({x:entrance.x+fx*advance,z:entrance.z+fz*advance});
+          spawnExitDist=advance;
+          stanceAdjusted=true;
+        }
+      }
+      const ray=(yaw,max,pad=0.28)=>raycastIndoorDistance(inst.colliders,venues.position.x,venues.position.z,Math.sin(yaw),-Math.cos(yaw),max,pad);
       if(spawnExitDist<=1.45||!isIndoorStanceClear(inst,venues.position,0.36)){
         const dirs=[];
         if(primaryCounter?.position)dirs.push({x:primaryCounter.position.x-venues.position.x,z:primaryCounter.position.z-venues.position.z});
@@ -7625,7 +7673,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
           }
         }
       }
-      if(!teaEntry&&curClear()<1.6){
+      if(!teaEntry&&(hall||ray(venueYaw,4.5)<1.6)){
         const rooms=Array.isArray(resolvedVenue?.roomLayout?.rooms)?resolvedVenue.roomLayout.rooms:[];
         const width=resolvedVenue?.roomLayout?.footprint?.widthM??resolvedVenue?.interior?.width??0;
         const depth=resolvedVenue?.roomLayout?.footprint?.depthM??resolvedVenue?.interior?.depth??0;
@@ -7640,10 +7688,10 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
           if(Math.hypot(lx-venues.position.x,lz-venues.position.z)>0.3)candidates.push(Math.atan2(lx-venues.position.x,-(lz-venues.position.z)));
         }
         for(let k=0;k<8;k++)candidates.push(venueYaw+k*Math.PI/4);
-        let bestYaw=venueYaw,bestClear=curClear();
+        let bestYaw=venueYaw,bestScore=indoorSightScore(venueYaw,inwardYaw,ray);
         for(const y of candidates){
-          const c=raycastIndoorDistance(inst.colliders,venues.position.x,venues.position.z,Math.sin(y),-Math.cos(y),4.5,0.28);
-          if(c>bestClear+0.25){bestClear=c;bestYaw=y;}
+          const score=indoorSightScore(y,inwardYaw,ray);
+          if(score>bestScore){bestScore=score;bestYaw=y;}
         }
         if(bestYaw!==venueYaw){venueYaw=bestYaw;venuePitch=0;}
       }

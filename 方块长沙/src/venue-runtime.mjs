@@ -18,7 +18,9 @@ import {
   YUEFANG_MILKTEA_DISPLAY_SPEC,
 } from './changsha-building-interiors.mjs';
 import { selectNearestServiceStation, SERVICE_COUNTER_MAX_DIST } from './walk-safety.mjs';
-import { PLAYER_APPEARANCE_OPTIONS } from './player-appearance.mjs';
+import { makeBlockPerson } from './character.mjs';
+import { createPixelPalette } from './pixel-surfaces.mjs';
+import { applyCharacterV2Decorations, normalizeCharacterIdentityV2 } from './character-creator-v2.mjs';
 
 const domain = 'mutable-slot';
 const skin = 0.0001;
@@ -526,12 +528,144 @@ export function createVenueInstance(THREE, {
     });
   }
 
+  const hall = venue.roomLayout?.openHall;
+  const warm = hall?.compactBays;
+  const department = venue.retailClass === 'department_store';
+  const stone = warm ? 0xead3b0 : 0xc5d6e1;
+  const metal = warm ? (department ? 0x77432c : 0x976537) : (department ? 0x305967 : 0x40647a);
+  const lamp = warm ? 0xffedd0 : 0xf1fcff;
+
+  function column(name, x, z, size, solid = true) {
+    piece(name, x, height / 2, z, size, height, size, stone, { surface: 'stone', solid });
+    piece('column-flute', x, height / 2, z, size * 0.23, height - 0.56, size + 0.015, warm ? 0xc59464 : 0x829eae);
+    piece('column-plinth', x, 0.14, z, size + 0.1, 0.28, size + 0.1, metal);
+    piece('column-capital', x, height - 0.35, z, size + 0.4, 0.32, size + 0.4, metal);
+    piece('column-light', x, height - 0.54, z, size + 0.1, 0.07, size + 0.1, lamp, { glow: true });
+  }
+
+  function buildConcourse(layout) {
+    const { bayWidth, bayDepth } = hall;
+    const front = depth / 2;
+    const side = width / 2;
+    const fixtures = layout.rooms.flatMap(room => room.fixtures);
+    // Recessed light runs over the central walk, inside the narrow portrait view.
+    for (const sign of [-1, 1]) {
+      const x = sign * bayWidth * 0.18;
+      piece('linear-recess', x, height - 0.05, 0, 0.32, 0.09, depth, metal);
+      piece('linear-light', x, height - 0.11, 0, 0.17, 0.04, depth, lamp, { glow: true });
+    }
+    for (let x = -side + 1; x < side - 0.9; x += 2) {
+      piece('fluted-end-wall', x, height / 2, -front + 0.11, 0.15, height, 0.08, metal);
+    }
+    piece('end-wall-cove', 0, height - 0.62, -front + 0.18, width, 0.18, 0.12, lamp, { glow: true });
+    // Small halls retain the template columns alone. Keep grid columns off furniture.
+    for (let z = front - bayDepth; z > -front + 1; z -= bayDepth) {
+      piece('coffer-beam', 0, height - 0.1, z, width, 0.2, 0.38, stone);
+      piece('coffer-cross-light', 0, height - 0.21, z, width, 0.025, 0.09, lamp, { glow: true });
+      polish.addGlowDecal('aisle-wash', 0, z, bayWidth, bayDepth, { color: lamp, opacity: 0.32, y: 0.019 });
+      if (width < 16) continue;
+      for (let x = bayWidth / 2; x < side - 1; x += bayWidth) {
+        for (const cx of [-x, x]) {
+          if (fixtures.some(f => Math.abs(cx + side - f.x) < f.width / 2 + 1.1
+            && Math.abs(z + front - f.z) < f.depth / 2 + 1.1)) continue;
+          column('grid-column', cx, z, 0.78);
+        }
+      }
+    }
+    for (const sign of [-1, 1]) {
+      for (let x = bayWidth / 2; x < side; x += bayWidth) {
+        piece('coffer-spine', sign * x, height - 0.14, 0, 0.74, 0.28, depth, stone);
+        piece('coffer-recess', sign * x, height - 0.29, 0, 0.45, 0.025, depth, metal);
+        piece('coffer-light', sign * x, height - 0.31, 0, 0.26, 0.025, depth, lamp, { glow: true });
+      }
+      const lane = sign * bayWidth * 0.31;
+      piece('aisle-inlay', lane, 0.009, 0, 0.24, 0.012, depth, metal);
+      piece('aisle-trim', lane * 0.91, 0.009, 0, 0.045, 0.012, depth, stone);
+    }
+    for (let z = front - bayDepth / 5; z > -front; z -= bayDepth / 5)
+      piece('slab-joint', 0, 0.002, z, width, 0.004, 0.025, metal);
+    for (let x = -side + bayWidth / 5; x < side; x += bayWidth / 5)
+      piece('slab-joint', x, 0.003, 0, 0.025, 0.004, depth, metal);
+
+    // South-facing curtain wall. The wash beyond the glass represents daylight only.
+    const door = layout.rooms.flatMap(room => room.doorways).find(d => d.connectsTo === 'exterior');
+    const dx = door.x - side, span = door.widthM, top = door.heightM;
+    piece('daylight', 0, height / 2, front + 0.3, width, height, 0.05, 0xe1f6ff, { glow: true });
+    piece('curtain-glass', 0, height / 2, front, width, height, 0.06, 0x83bed8, { surface: 'glass' });
+    for (const sign of [-1, 1]) {
+      for (let x = span / 2; x < side; x += 1.65)
+        piece('curtain-mullion', dx + sign * x, height / 2, front - 0.06, 0.11, height, 0.14, metal);
+      piece('portal-jamb', dx + sign * span / 2, top / 2, front - 0.16, 0.18, top, 0.28, metal);
+      piece('door-pull', dx + sign * span * 0.23, 1.08, front - 0.15, 0.065, 0.86, 0.12, metal);
+      piece('glass-door-rail', dx + sign * span / 4, 0.86, front - 0.08, span / 2, 0.08, 0.04, metal);
+    }
+    piece('exit-door', dx, top / 2, front - 0.05, span, top, 0.04, 0xc5e8eb, { surface: 'glass', solid: true });
+    piece('portal-seam', dx, top / 2, front - 0.09, 0.045, top, 0.05, metal);
+    piece('portal-header', dx, top + 0.16, front - 0.19, span + 0.32, 0.32, 0.42, metal);
+    piece(`exit-sign-${door.id}`, dx, top + 0.09, front - 0.41, span, 0.07, 0.02, lamp, { glow: true });
+    piece('transom', 0, top + 0.32, front - 0.1, width, 0.09, 0.16, metal);
+  }
+
+  // Batch repeated static details while leaving semantic fixture roots addressable.
+  function batchConcourse() {
+    const groups = new Map();
+    for (const mesh of root.children) {
+      if (mesh.geometry !== cube || mesh.material.transparent || mesh.name.startsWith('fixture-')) continue;
+      const key = mesh.name + mesh.material.uuid;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(mesh);
+    }
+    for (const meshes of groups.values()) {
+      if (meshes.length < 4) continue;
+      const batch = new THREE.InstancedMesh(cube, meshes[0].material, meshes.length);
+      batch.name = meshes[0].name;
+      meshes.forEach((mesh, index) => {
+        mesh.updateMatrix();
+        batch.setMatrixAt(index, mesh.matrix);
+        mesh.removeFromParent();
+      });
+      ownedDisposables.add(batch);
+      root.add(batch);
+    }
+  }
+
+  function hallFixture(f, name, x, z, solid) {
+    const { width: w, depth: d, height: h } = f;
+    if (f.kind.startsWith('structural-column')) return column(name, x, z, w, solid);
+    if (f.kind === 'entrance-floor-grille') {
+      const center = depth / 2 - d / 2 - 0.16;
+      piece(name, x, 0.018, center, w, 0.032, d, 0x394650);
+      for (let i = 1; i < 18; i++)
+        piece('grille-slat', x, 0.037, center + d * (i / 18 - 0.5), w, 0.008, 0.026, 0x929d9f);
+      return;
+    }
+    if (f.kind === 'public-bench-row') {
+      piece(name, x, h - 0.06, z, w, 0.12, d, 0xa56842, { surface: 'wood', solid });
+      for (const side of [-1, 1]) piece('bench-leg', x + side * w * 0.38, h / 2, z, 0.12, h, d * 0.8, metal);
+      piece('bench-back', x, h + 0.2, z - d * 0.44, w, 0.4, 0.1, 0xb88151);
+    } else if (f.kind === 'indoor-planter-generic') {
+      piece(name, x, h / 2, z, w, h, d, stone, { solid });
+      for (let i = -1; i <= 1; i++)
+        piece('foliage', x + i * w * 0.28, h + 0.16, z, w * 0.39, i ? 0.51 : 0.91, d * 0.79, i ? 0x518156 : 0x30613e);
+    } else if (f.kind === 'public-wayfinding-totem') {
+      piece(name, x, h / 2, z, w, h, d, metal, { solid });
+      piece('directory-face', x, h * 0.61, z + d / 2, w * 0.85, h * 0.66, 0.04, stone);
+      for (let i = 0; i < 4; i++)
+        piece('directory-band', x, h * (0.78 - i * 0.1), z + d / 2 + 0.03, w * 0.6, 0.07, 0.02, metal);
+    } else {
+      piece(name, x, h / 2, z, w, h, d, stone, { solid });
+      piece('desk-reveal', x, h - 0.13, z, w + 0.04, 0.08, d + 0.04, metal);
+      piece('desk-light', x, h - 0.2, z, w + 0.02, 0.04, d + 0.02, lamp, { glow: true });
+    }
+  }
+
   function buildMultiRoomFixture(fixture, cx, cz, solid) {
     const kind = fixture.kind || '';
     const fw = fixture.width;
     const fd = fixture.depth;
     const fh = fixture.height;
     const baseName = `fixture-${fixture.id}`;
+    if (hall) return hallFixture(fixture, baseName, cx, cz, solid);
     const isWallMounted = NON_SOLID_FIXTURE_KINDS.has(kind);
     if (!isWallMounted) {
       polish.addContactShadow(`${baseName}-shadow`, cx, cz, fw + 0.16, fd + 0.16, { opacity: 0.2 });
@@ -640,7 +774,8 @@ export function createVenueInstance(THREE, {
     const eps = 1e-3;
     const extThick = 0.16;
     const intThick = 0.12;
-    const extWallColor = dark;
+    const extWallColor = hall ? stone : dark;
+    if (hall) buildConcourse(layout);
     const intWallColor = 0xd9d2c5;
 
     // 1. Per-room distinct floor finish, ceiling slab, soft emissive light strip & floor glow pool
@@ -650,7 +785,9 @@ export function createVenueInstance(THREE, {
       const rh = room.floorHeightM;
       const cx = toLocalX(room.bounds.x + rw / 2);
       const cz = toLocalZ(room.bounds.z + rd / 2);
-      const floorColor = resolveRoomFloorColor(room);
+      const floorColor = hall
+        ? (room.role === 'entry-foyer' ? stone : warm ? 0xdfc6a6 : 0xafc4d0)
+        : resolveRoomFloorColor(room);
       const floorSurface = resolveSurfaceForFloorFinish(room.floorFinish, room.role);
 
       piece(`room-floor-${room.id}`, cx, -0.09, cz, rw + 0.02, 0.18, rd + 0.02, floorColor, { surface: floorSurface });
@@ -721,6 +858,7 @@ export function createVenueInstance(THREE, {
     // 3. Build solid wall segments with real passable interior doorway openings
     let wallIndex = 0;
     for (const line of wallLines.values()) {
+      if (hall && !line.isExterior) continue;
       const thick = line.isExterior ? extThick : intThick;
       const wallColor = line.isExterior ? extWallColor : intWallColor;
       const merged = mergeWallIntervals(line.intervals, eps);
@@ -741,7 +879,9 @@ export function createVenueInstance(THREE, {
           if (segLen <= 0.02) return;
           const mid = (segStart + segEnd) / 2;
           const name = line.isExterior ? `ext-wall-${++wallIndex}` : `partition-wall-${++wallIndex}`;
-          if (line.axis === 'x') {
+          if (hall && line.axis === 'x' && Math.abs(line.coord - depthM) < eps) {
+            addCollider(name, toLocalX(mid), halfD, segLen, thick);
+          } else if (line.axis === 'x') {
             piece(name, toLocalX(mid), wallH / 2, toLocalZ(line.coord), segLen, wallH, thick, wallColor, { solid: true, surface: 'matte' });
           } else {
             piece(name, toLocalX(line.coord), wallH / 2, toLocalZ(mid), thick, wallH, segLen, wallColor, { solid: true, surface: 'matte' });
@@ -760,6 +900,7 @@ export function createVenueInstance(THREE, {
 
           placeWallSegment(cursor, opStart);
 
+          if (hall && isExt) { cursor = opEnd; continue; }
           const opMid = (opStart + opEnd) / 2;
           const lintelH = Math.max(0.08, wallH - op.heightM);
           if (line.axis === 'x') {
@@ -805,6 +946,7 @@ export function createVenueInstance(THREE, {
 
     // 4. Exterior windows (visual frames & glazing on inner face of exterior walls)
     for (const win of layout.windows ?? []) {
+      if (hall && win.edge === 'south') continue;
       const wy = win.sillHeightM + win.heightM / 2;
       const offset = extThick / 2 + 0.02;
       if (win.edge === 'north' || win.edge === 'south') {
@@ -833,9 +975,9 @@ export function createVenueInstance(THREE, {
 
     // 5b. Mount counter showcase (clerk NPC, drink cup display, identity-aware signboard) and aligned stations for tea / Yuefang multi-room venues
     const multiIdentity = `${venue.id ?? ''} ${venue.name ?? ''} ${venue.buildingName ?? ''} ${venue.communityName ?? ''} ${venue.archetypeId ?? ''}`;
-    const isTeaMultiRoom = venue.kind === 'tea'
+    const isTeaMultiRoom = !hall && (venue.kind === 'tea'
       || venue.archetypeId === YUEFANG_MILKTEA_DISPLAY_SPEC.archetypeId
-      || /yuefang|悦方|tea|milk|cafe|beverage/i.test(multiIdentity);
+      || /yuefang|悦方|tea|milk|cafe|beverage/i.test(multiIdentity));
     if (isTeaMultiRoom) {
       let counterFixture = null;
       let counterRoom = null;
@@ -1057,13 +1199,18 @@ export function createVenueInstance(THREE, {
       }
     }
 
+    if (hall) {
+      batchConcourse();
+      materialPool.get(lamp, { glow: true }).toneMapped = false;
+      materialPool.get(0xe1f6ff, { glow: true }).toneMapped = false;
+    }
     // 6. Soft ambient lighting only (strictly 0 PointLight)
     const hemiLight = new THREE.HemisphereLight(0xfff1dc, 0x8a9cb0, 1.95);
     const ambientLight = new THREE.AmbientLight(0xfff6ea, 0.35);
     scene.add(hemiLight);
     scene.add(ambientLight);
-    polish.registerLight(hemiLight, 1.95);
-    polish.registerLight(ambientLight, 0.35);
+    polish.registerLight(hemiLight, hall ? 2.5 : 1.95);
+    polish.registerLight(ambientLight, hall ? 0.72 : 0.35);
   }
 
   function buildClerk() {
@@ -1156,52 +1303,14 @@ export function createVenueInstance(THREE, {
   const playerAvatar = new THREE.Group();
   playerAvatar.name = 'venue-player-avatar';
   playerAvatar.visible = false;
-  const avatarRig = new THREE.Group();
-  playerAvatar.add(avatarRig);
-  const avatarLimbs = {};
-  let avatarPhase = 0, avatarAmp = 0;
-
-  function appearanceColor(field) {
-    const palette = PLAYER_APPEARANCE_OPTIONS[field];
-    const raw = playerAppearance?.[field];
-    if (Number.isInteger(raw) && raw > 255) return raw;
-    const idx = Number.isInteger(raw) ? raw : 0;
-    return palette[((idx % palette.length) + palette.length) % palette.length];
-  }
-
+  let avatarPhase = 0, avatarBody, decorations;
   function buildPlayerAvatar() {
-    const skinColor = appearanceColor('skinTone');
-    const hairColor = appearanceColor('hairColor');
-    const shirtColor = appearanceColor('shirtColor');
-    // Face points toward local -Z so rotation.y = -facingYaw matches venueYaw forward (sin(yaw), -cos(yaw)).
-    piece('avatar-torso', 0, 1.09, 0, 0.4, 0.64, 0.25, shirtColor, { parent: avatarRig, surface: 'fabric' });
-    piece('avatar-backpack', 0, 1.1, 0.17, 0.3, 0.44, 0.12, 0x2e3d55, { parent: avatarRig, surface: 'fabric' });
-    piece('avatar-head', 0, 1.58, 0, 0.28, 0.3, 0.26, skinColor, { parent: avatarRig, surface: 'matte' });
-    piece('avatar-hair-top', 0, 1.73, 0.01, 0.31, 0.09, 0.29, hairColor, { parent: avatarRig, surface: 'matte' });
-    const longHair = playerAppearance?.hairStyle === 1 || playerAppearance?.hairStyle === 5;
-    piece('avatar-hair-back', 0, longHair ? 1.47 : 1.6, 0.13, 0.3, longHair ? 0.42 : 0.24, 0.05, hairColor, { parent: avatarRig, surface: 'matte' });
-    for (const ex of [-0.06, 0.06]) {
-      piece('avatar-eye', ex, 1.6, -0.132, 0.035, 0.04, 0.01, 0x1f232b, { parent: avatarRig, surface: 'matte' });
-    }
-    piece('avatar-mouth', 0, 1.51, -0.132, 0.06, 0.016, 0.01, 0x8a4b42, { parent: avatarRig, surface: 'matte' });
-    for (const [key, side] of [['leftLeg', -1], ['rightLeg', 1]]) {
-      const hip = new THREE.Group();
-      hip.name = `avatar-${key}`;
-      hip.position.set(side * 0.095, 0.77, 0);
-      avatarRig.add(hip);
-      piece(`avatar-${key}-leg`, 0, -0.36, 0, 0.16, 0.72, 0.19, 0x2f3545, { parent: hip, surface: 'fabric' });
-      piece(`avatar-${key}-shoe`, 0, -0.72, -0.03, 0.17, 0.1, 0.26, 0x242328, { parent: hip, surface: 'matte' });
-      avatarLimbs[key] = hip;
-    }
-    for (const [key, side] of [['leftArm', -1], ['rightArm', 1]]) {
-      const shoulder = new THREE.Group();
-      shoulder.name = `avatar-${key}`;
-      shoulder.position.set(side * 0.265, 1.36, 0);
-      avatarRig.add(shoulder);
-      piece(`avatar-${key}-sleeve`, 0, -0.22, 0, 0.12, 0.44, 0.14, shirtColor, { parent: shoulder, surface: 'fabric' });
-      piece(`avatar-${key}-hand`, 0, -0.47, 0, 0.11, 0.11, 0.12, skinColor, { parent: shoulder, surface: 'matte' });
-      avatarLimbs[key] = shoulder;
-    }
+    const look = normalizeCharacterIdentityV2(playerAppearance);
+    const surfaces = createPixelPalette();
+    ownedDisposables.add(surfaces);
+    avatarBody = makeBlockPerson({ surfaces, playerAppearance: look, appearance: { bag: 0 } });
+    decorations = applyCharacterV2Decorations(avatarBody.root, look);
+    playerAvatar.add(avatarBody.root);
     root.add(playerAvatar);
     playerAvatar.userData.indoorPlayerAvatar = true;
   }
@@ -1212,20 +1321,22 @@ export function createVenueInstance(THREE, {
     playerAvatar.rotation.y = -(Number.isFinite(yaw) ? yaw : 0);
     playerAvatar.visible = visible !== false;
     const stepDt = Number.isFinite(dt) ? Math.max(0, Math.min(dt, 0.1)) : 0;
-    avatarAmp += ((moving ? 1 : 0) - avatarAmp) * Math.min(1, stepDt * 14 || (moving ? 1 : 0.35));
-    avatarPhase += stepDt * 11.5;
-    const swing = Math.sin(avatarPhase) * 0.52 * avatarAmp;
-    avatarLimbs.leftLeg.rotation.x = swing;
-    avatarLimbs.rightLeg.rotation.x = -swing;
-    avatarLimbs.leftArm.rotation.x = -swing * 0.8;
-    avatarLimbs.rightArm.rotation.x = swing * 0.8;
-    avatarRig.position.y = moving ? Math.abs(Math.sin(avatarPhase)) * 0.025 * avatarAmp : 0;
+    if (moving) avatarPhase += stepDt * 11.5;
+    avatarBody.pose({ mode: moving ? 'walk' : 'idle', phase: avatarPhase, speed: moving ? 1 : 0, dt: stepDt });
     playerAvatar.userData.moving = Boolean(moving);
   }
 
   function dispose() {
     if (disposed) return;
     disposed = true;
+    decorations?.dispose();
+    avatarBody?.root.traverse(node => {
+      if (!node.isMesh) return;
+      ownedDisposables.add(node.geometry);
+      for (const mat of [node.material].flat()) {
+        if (mat && !mat.userData?.shared) ownedDisposables.add(mat);
+      }
+    });
     root.removeFromParent();
     root.clear();
     scene.clear();
@@ -1359,8 +1470,15 @@ export function createVenueTransitionController({
 
   function moveIndoor(delta, radius) {
     if (state !== 'inside') return null;
+    const previous = position;
     position = instance.resolveIndoorMove(position, delta, radius);
-    if (token && instance.findStation(position)?.id !== token.stationId) token = null;
+    // Discovery may extend to 3.5 m, even across the entrance in a small shop.
+    // Leaving a station's own service area ends that visit without hiding the card.
+    if (token) {
+      const station = instance.findStation(position);
+      if (station?.id !== token.stationId || (distance(previous, station.position) <= station.radius
+        && distance(position, station.position) > station.radius)) token = null;
+    }
     return { ...position };
   }
 

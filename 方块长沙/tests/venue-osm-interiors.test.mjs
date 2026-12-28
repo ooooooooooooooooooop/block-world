@@ -4,6 +4,9 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import * as THREE from 'three';
+import { makeBlockPerson } from '../src/character.mjs';
+import { applyCharacterV2Decorations, normalizeCharacterIdentityV2 } from '../src/character-creator-v2.mjs';
+import { indoorFraming, indoorSightScore } from '../src/world.mjs';
 
 import {
   CHANGSHA_INTERIOR_ARCHETYPES,
@@ -34,8 +37,8 @@ function outsideOf(door, lateral = 0.25, forward = 1.6) {
   };
 }
 
-test('all 8 Changsha archetypes build 3D multi-room interiors with distinct floors, passable doorways, zero PointLight, and clean dispose', t => {
-  assert.equal(ALL_ARCHETYPE_IDS.length, 8);
+test('all 10 Changsha archetypes build 3D multi-room interiors with distinct floors, passable doorways, zero PointLight, and clean dispose', t => {
+  assert.equal(ALL_ARCHETYPE_IDS.length, 10);
 
   for (const [index, archetypeId] of ALL_ARCHETYPE_IDS.entries()) {
     const archetype = CHANGSHA_INTERIOR_ARCHETYPES[archetypeId];
@@ -229,4 +232,87 @@ test('static guard: venue-registry and venue-runtime have zero requestAnimationF
   assert.equal(VENUES.length, 7);
   assert.equal(Object.keys(VENUE_REGISTRY).length, 7);
   assert.equal(getVenue('youlan-tea')?.id, 'youlan-tea');
+});
+
+function hall(t, width, buildingName = '', shop = 'mall', playerAppearance) {
+  const venue = createOsmBuildingVenueSpec({
+    buildingName, tags: { shop }, footprintWidthM: width, footprintDepthM: 64,
+    archetypeId: 'commercial-public-entry',
+  });
+  const instance = createVenueInstance(THREE, { venue, playerAppearance });
+  t.after(instance.dispose);
+  return instance;
+}
+
+test('commercial zones share an open floor, solid columns and a glazed threshold without local lights', t => {
+  const inst = hall(t, 54.7);
+  const names = new Set();
+  inst.scene.traverse(node => {
+    assert.ok(!node.isPointLight);
+    names.add(node.name);
+  });
+  for (const name of ['column-plinth', 'column-capital', 'coffer-light', 'slab-joint',
+    'aisle-inlay', 'curtain-glass', 'portal-jamb', 'grille-slat', 'bench-leg',
+    'foliage', 'directory-face', 'desk-reveal']) assert.ok(names.has(name), name);
+  assert.ok(inst.root.getObjectByName('exit-door').material.transparent);
+  assert.ok(inst.colliders.some(c => c.id === 'grid-column'));
+  assert.ok(!inst.colliders.some(c => c.id.startsWith('partition-wall')));
+  const end = inst.resolveIndoorMove(inst.entrance, { x: 0, z: -45 }, 0.32);
+  assert.ok(end.z < -10);
+  const narrow = hall(t, 10);
+  assert.ok(narrow.resolveIndoorMove(narrow.entrance, { x: 0, z: -45 }, 0.32).z < -10);
+  const shop = hall(t, 18, '', 'convenience');
+  assert.ok(!shop.roomLayout.openHall);
+  assert.ok(shop.colliders.some(c => c.id.startsWith('partition-wall')));
+});
+
+test('bay sizing and finishes respond to footprint and format, independent of store names', t => {
+  const describe = inst => [inst.roomLayout.openHall.bayWidth,
+    inst.root.getObjectByName('column-plinth').material.color.getHex()];
+  const first = describe(hall(t, 54.7, 'A'));
+  assert.deepEqual(first, describe(hall(t, 54.7, 'B')));
+  assert.notEqual(first[0], describe(hall(t, 56))[0]);
+  assert.notEqual(first[1], describe(hall(t, 54.7, 'A', 'department_store'))[1]);
+  for (const file of ['venue-runtime', 'changsha-building-interiors']) {
+    const source = fs.readFileSync(new URL('../src/' + file + '.mjs', import.meta.url), 'utf8');
+    assert.doesNotMatch(source, /\u6625\u5929\u767e\u8d27|\u5e73\u548c\u5802|chuntian|heiwado/i);
+  }
+});
+
+test('portrait framing shows the upper hall and adapts to ceiling and rear obstruction', () => {
+  const mobile = indoorFraming(5.4, 390 / 844);
+  const wide = indoorFraming(5.4, 1280 / 720);
+  assert.ok(mobile.boom > wide.boom && mobile.eye > wide.eye && mobile.tilt < wide.tilt);
+  assert.ok(wide.boom > indoorFraming(3, 1280 / 720).boom);
+  assert.equal(indoorFraming(5.4, 0.5, 1.1).boom, 1.1);
+  const project = y => Math.tan(Math.atan2(y - mobile.eye, mobile.boom) + mobile.tilt);
+  const fraction = (project(1.76) - project(0)) / (2 * Math.tan(65 * Math.PI / 360));
+  assert.ok(fraction >= 0.3 && fraction <= 0.4);
+});
+
+test('entry score penalizes a near wall, narrow opening, rear obstruction and shoulder clipping', () => {
+  const score = (front = 24, sides = 12, back = 4, shoulder = 4) =>
+    indoorSightScore(0, 0, (yaw, max, pad) => pad ? shoulder : yaw === Math.PI ? back : yaw ? sides : front);
+  for (const limited of [score(1), score(24, 1), score(24, 12, 0.5), score(24, 12, 4, 1)])
+    assert.ok(limited < score());
+});
+
+test('indoor V2 meshes match outdoor body, hair, accessories and custom dyes', t => {
+  const look = normalizeCharacterIdentityV2({ hairStyle: 10, backpack: 1,
+    customColors: { shirt: '#22AAFF', skin: '#FFAABB', hair: '#331122' } });
+  const indoor = hall(t, 56, '', 'mall', look);
+  const outdoor = makeBlockPerson({ playerAppearance: look, appearance: { bag: 0 } });
+  const decorations = applyCharacterV2Decorations(outdoor.root, look);
+  t.after(() => decorations.dispose());
+  function fingerprint(root) {
+    const meshes = [];
+    root.traverse(node => {
+      if (node.isMesh) meshes.push([node.name, node.material.color?.getHex(), node.scale.toArray(),
+        node.position.toArray(), node.geometry.attributes.position.count]);
+    });
+    return meshes;
+  }
+  const actual = fingerprint(indoor.playerAvatar);
+  assert.ok(actual.some(([, color]) => color === 0x22aaff));
+  assert.deepEqual(actual, fingerprint(outdoor.root));
 });

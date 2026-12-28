@@ -1102,7 +1102,7 @@ const RAW_ARCHETYPES = {
         floorFinish: 'honed-granite-slab',
         wallFinish: 'brushed-bronze-and-stone',
         fixtureTemplates: [
-          { kind: 'public-wayfinding-totem', nameZh: '公共指引牌（不含商户名录）', nameEn: 'Public Wayfinding Totem (No Tenant Directory)', fx: 0.3, fz: 0.45, width: 1.2, depth: 0.45, height: 2.2, facing: 'south' },
+          { kind: 'public-wayfinding-totem', nameZh: '公共指引牌（不含商户名录）', nameEn: 'Public Wayfinding Totem (No Tenant Directory)', fx: 0.91, fz: 0.66, width: 1.2, depth: 0.45, height: 2.2, facing: 'south' },
           { kind: 'info-desk-generic', nameZh: '公共问询台（非商户柜台）', nameEn: 'Generic Public Information Desk', fx: 0.64, fz: 0.52, width: 3.0, depth: 0.95, height: 1.05, facing: 'south' },
         ],
       }),
@@ -1115,8 +1115,8 @@ const RAW_ARCHETYPES = {
         floorFinish: 'terrazzo-and-wood-inlay',
         wallFinish: 'glass-and-stainless',
         fixtureTemplates: [
-          { kind: 'public-bench-row', nameZh: '公共休息座椅', nameEn: 'Public Seating Bench', fx: 0.35, fz: 0.55, width: 3.2, depth: 0.8, height: 0.45, facing: 'south' },
-          { kind: 'indoor-planter-generic', nameZh: '公共绿化花池', nameEn: 'Interior Planter', fx: 0.78, fz: 0.35, width: 1.6, depth: 1.2, height: 0.75, facing: 'south' },
+          { kind: 'public-bench-row', nameZh: '公共休息座椅', nameEn: 'Public Seating Bench', fx: 0.25, fz: 0.55, width: 3.2, depth: 0.8, height: 0.45, facing: 'south' },
+          { kind: 'indoor-planter-generic', nameZh: '公共绿化花池', nameEn: 'Interior Planter', fx: 0.17, fz: 0.78, width: 1.6, depth: 1.2, height: 0.75, facing: 'south' },
         ],
       }),
       makeRoomSpec({
@@ -1493,8 +1493,29 @@ export function buildChangshaRoomLayout(options) {
 
   const totalRoomAreaM2 = roundM(rooms.reduce((sum, r) => sum + r.areaM2, 0));
 
+  // These are public circulation zones, not surveyed partition walls.
+  // Fit nominal structural bays to the footprint, keeping the entry axis open.
+  const openHall = archetype.id === COMMERCIAL_PUBLIC_ENTRY_ARCHETYPE_ID;
+  const bays = Math.max(2, Math.round(widthM / 8.5));
+  if (openHall) {
+    // Preserve a continuous central aisle even when the footprint is narrow.
+    for (const room of rooms) {
+      if (room.role !== 'lounge' && room.role !== 'wayfinding') continue;
+      for (const fixture of room.fixtures) {
+        const offset = 1.2 + fixture.width / 2;
+        fixture.x = roundM(room.role === 'lounge'
+          ? Math.max(fixture.x, widthM / 2 + offset)
+          : Math.min(fixture.x, widthM / 2 - offset));
+      }
+    }
+  }
   return {
     archetypeId: archetype.id,
+    ...(openHall && { openHall: {
+      bayWidth: roundM(widthM / bays),
+      bayDepth: roundM(depthM / Math.max(2, Math.round(depthM / 8))),
+      compactBays: widthM / bays < 8.5,
+    } }),
     category: archetype.category,
     nameZh: archetype.nameZh,
     nameEn: archetype.nameEn,
