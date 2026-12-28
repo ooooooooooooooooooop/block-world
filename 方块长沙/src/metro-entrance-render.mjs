@@ -319,11 +319,21 @@ function addOneExit(group, entry, sample, m, sign, exit, signMaterials) {
     }
   }
 
+  // Ground is clipped under the entire entrance. Bridge the datum lift and
+  // bury the skirt below the paving, stopping before the first descending step.
+  const skirtBottom = baseYValue - .25;
+  const skirt = addBox(group, entry, exit, heading, m.pavement, 0, skirtBottom,
+    (profile.landingLength - profile.approach) / 2, profile.width,
+    baseY - skirtBottom, profile.approach + profile.landingLength);
+  skirt.userData.entranceSkirt = exit.id;
+
   // The visible solids and the walking sampler consume exactly the same treads.
   for(const tread of entranceTreads(profile)) {
     const run=tread.end-tread.start;
-    const thickness=tread.kind==='landing'?.12:tread.kind==='approach'?profile.topRise/profile.plinthSteps:Math.max(.08,tread.top+profile.depth);
-    const bottom=baseY+tread.top-thickness;
+    // Full-width boxes close both sides down to the plinth datum. Keep the
+    // underground flight on its own footing, including the final tread.
+    const thickness=tread.kind==='descent'?Math.max(.08,tread.top+profile.depth):tread.top;
+    const bottom=tread.kind==='descent'?baseY+tread.top-thickness:baseY;
     const mesh=addBox(group,entry,exit,heading,m.pavement,0,bottom,(tread.start+tread.end)/2,profile.width,thickness,run);
     mesh.userData.entranceTread={id:exit.id,...tread};
     walkSurface(mesh,{id:`metro:${exit.stationName??''}:${exit.id}`,kind:'stairs',priority:0,solid:true,placeName:exit.stationName,level:exit.id+'出入口',source:exit.source});

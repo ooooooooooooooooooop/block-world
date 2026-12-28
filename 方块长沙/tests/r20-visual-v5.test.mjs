@@ -26,6 +26,9 @@ test('segmented soffit and sign reveal share weather updates without covering te
   const exit = SURFACE_METRO_EXITS[0];
   const { group, m, signs, local, parts } = render(exit);
   const strips = parts('soffit-segment'), [reveal] = parts('totem-reveal');
+  const [soffit] = parts('canopy-soffit');
+  const underside = soffit.position.y - soffit.geometry.parameters.height / 2;
+  near(underside, base + exit.profile.topRise + 4.05 - .08);
   assert.equal(strips.length, 6);
   assert.equal(reveal.material, m.totem);
   assert.ok(signs.some(s => s.text === exit.stationName));
@@ -38,7 +41,7 @@ test('segmented soffit and sign reveal share weather updates without covering te
     for (const strip of row) {
       assert.equal(strip.material, m.glow);
       assert.ok(local(strip, -.5).along > last);
-      near(strip.position.y + strip.geometry.parameters.height / 2, base + 3.64);
+      near(strip.position.y + strip.geometry.parameters.height / 2, underside);
       last = local(strip, .5).along;
     }
     assert.ok(last < exit.profile.length);
