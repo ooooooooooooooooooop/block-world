@@ -24,7 +24,7 @@ import {createActivityCoordinator} from './activity-coordinator.mjs';
 // lazy-loaded via gameplay-runtime-loader.mjs: economy-ui.mjs
 // lazy-loaded via gameplay-runtime-loader.mjs: changsha-milktea.mjs
 // lazy-loaded via gameplay-runtime-loader.mjs: noodle-shop.mjs
-import {MOVE_SPEED,RUN_SPEED} from './motion.mjs';
+import {MOVE_SPEED} from './motion.mjs';
 // lazy-loaded via gameplay-runtime-loader.mjs: economy-core.mjs
 import {DEFAULT_FISHING_LOADOUT,PRODUCTS,quoteSharedRideFee} from './economy-catalog.mjs';
 // lazy-loaded via gameplay-runtime-loader.mjs: scooter-session.mjs
@@ -9532,10 +9532,7 @@ function tick(rafTimestamp){
         let movement=controls;
         if(preparedFood?.until>now&&Number.isFinite(preparedFood.walkSpeedBoost)&&!controls.run&&(controls.forward||controls.right)&&
             world.getState().mobility.mode==='walk'){
-          const length=Math.hypot(controls.forward,controls.right);
-          const divisor=controls.analog?Math.max(1,length):length;
-          const pace=MOVE_SPEED/RUN_SPEED*(1+preparedFood.walkSpeedBoost)/divisor;
-          movement={...controls,run:true,analog:true,forward:controls.forward*pace,right:controls.right*pace};
+          movement={...controls,walkSpeedBoost:preparedFood.walkSpeedBoost};
         }
         world.update(step,taxiPassenger||inCarpool?{}:movement,advanceClock,now,present);
         if(startup && !startup.has('input-ready') && advanceClock && !world.getTravelState().blocked){

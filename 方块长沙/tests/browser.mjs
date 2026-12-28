@@ -6,7 +6,7 @@ import {createServer} from 'node:net';
 import {join} from 'node:path';
 import assert from 'node:assert/strict';
 import {PHOTO_LOOKOUTS} from '../src/city-experience.mjs';
-import {MOVE_SPEED} from '../src/motion.mjs';
+import {WALK_SPEED} from '../src/motion.mjs';
 const require=createRequire(import.meta.url);
 const {chromium}=require(process.env.PLAYWRIGHT_PATH||'playwright');
 const errors=[];
@@ -1601,7 +1601,7 @@ async function checkWuyiTransit(browser,baseUrl,boot){
     await advance(32);
     assert.ok(Math.abs(angle((await state()).yaw-yaw))<.005,`${mode} mouse turn to ${yaw}`);
     const distance=Math.hypot(x-from.x,z-from.z);
-    const holdMs=distance<1?Math.max(32,Math.round(distance/MOVE_SPEED*1000-20)):Math.round(distance/MOVE_SPEED*1000+45);
+    const holdMs=distance<1?Math.max(32,Math.round(distance/WALK_SPEED*1000-20)):Math.round(distance/WALK_SPEED*1000+45);
     await page.keyboard.down('w');
     try{
      await advance(holdMs);
@@ -1612,11 +1612,11 @@ async function checkWuyiTransit(browser,baseUrl,boot){
      const clearance=await page.evaluate(async ({x,z})=>{
       const {world}=window.__game,p=world.getTravelState();
       const {actorPathBlocked,planActorDetour,planActorRetreat}=await import('/src/actor-motion.mjs');
-      const {MOVE_SPEED}=await import('/src/motion.mjs');
+      const {WALK_SPEED}=await import('/src/motion.mjs');
       const nearby=world.getNpcStates().filter(n=>Math.abs(n.y-p.y)<1.96&&Math.hypot(n.x-p.x,n.z-p.z)<4)
        .map(({id,x,y,z,pathId})=>({id,x,y,z,pathId}));
       const trace=(from,to)=>world.traceWalk(from,to,{body:true});
-      const target={x,y:p.y,z},options={speed:MOVE_SPEED,trace};
+      const target={x,y:p.y,z},options={speed:WALK_SPEED,trace};
       const spaceAt=point=>{
        const {level,spaceId}=world.getWuyiLocationAt(point);
        return level==='underground'?spaceId:level;
@@ -1641,7 +1641,7 @@ async function checkWuyiTransit(browser,baseUrl,boot){
       const detour=planActorDetour(p,target,nearby,options);
       const retreat=planActorRetreat(p,target,nearby,options);
       return {trace:trace(p,target),nearby,blocks:window.wuyiWalk.blocks,
-       occupied:!!actorPathBlocked(p,target,nearby,MOVE_SPEED),
+       occupied:!!actorPathBlocked(p,target,nearby,WALK_SPEED),
        detour:keepsSpace(detour)?detour:null,
        retreat:keepsSpace(retreat)?retreat:null};
      },{x,z});

@@ -147,7 +147,7 @@ import {createWorldAmbientTransitBridge} from './world-ambient-transit-bridge.mj
 import {COURT_TRANSIT} from './wuyi-transit.mjs';
 import {inPolygon} from './wuyi-site.mjs';
 import {clampCameraPitch,createThirdPersonRig,createPassageCameraClearance,snapshotCameraOccluders,snapshotCameraOccludersSteps,compactDetachedCameraOccluders,nearCameraOccluders,portraitFraming,resolvePortraitInitialPitch,createWalkingStride,evaluateCameraLivingFeel,STREET_ORBIT_METRES,PHOTO_ORBIT_METRES} from './camera-rig.mjs';
-import {MOVE_SPEED,RUN_SPEED,analogMoveSpeed,dampAngle,dampVelocity,arriveVelocity,bodyHeading} from './motion.mjs';
+import {WALK_SPEED,MOVE_SPEED,RUN_SPEED,analogMoveSpeed,dampAngle,dampVelocity,arriveVelocity,bodyHeading} from './motion.mjs';
 const AUTO_WALK_SPEED = 4.2;
 import { chunkKey } from './geo.mjs';
 import { createBudgetedChunkStreaming, createChunkStreamingScheduler, fetchChunkBytes, neighborPriority, shouldShortCircuitOfflineChunkLoad } from './chunk-streaming.mjs';
@@ -12395,8 +12395,10 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     let vz = forwardZ * command.forward + rightZ * command.right;
     const length = Math.hypot(vx, vz);
     if(length>0){vx/=length;vz/=length;}
+    const walkBoost=Number.isFinite(input.walkSpeedBoost)?Math.max(0,input.walkSpeedBoost):0;
     const speed=auto?command.speed??AUTO_WALK_SPEED:command.run?
-      RUN_SPEED*(command.analog?Math.min(1,length):1):command.analog?analogMoveSpeed(length):MOVE_SPEED;
+      RUN_SPEED*(command.analog?Math.min(1,length):1):
+      Math.min(RUN_SPEED,(command.analog?analogMoveSpeed(length):WALK_SPEED)*(1+walkBoost));
     moveVelocity=auto&&command.target?arriveVelocity(moveVelocity,{x:command.target.x-player.x,z:command.target.z-player.z},moveDt,speed):dampVelocity(moveVelocity,{x:vx*speed,z:vz*speed},moveDt);
     let nx=player.x+moveVelocity.x*moveDt,nz=player.z+moveVelocity.z*moveDt;
     let moving=Math.hypot(moveVelocity.x,moveVelocity.z)>.01;

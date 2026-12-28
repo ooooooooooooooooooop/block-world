@@ -3,7 +3,7 @@ import {CHARACTER_BODY, CHARACTER_REFERENCE_EYE_Y, makeBlockPerson} from './char
 import {boxSurfaceUV, createPixelPalette} from './pixel-surfaces.mjs';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {peopleVisual} from './shared-people-visuals.mjs';
-import {MOVE_SPEED, RUN_SPEED} from './motion.mjs';
+import {WALK_SPEED, RUN_SPEED} from './motion.mjs';
 import {
   CHARACTER_V2_OPTIONS,
   CHARACTER_STYLE_PRESETS,
@@ -453,7 +453,7 @@ export function createCharacterIdentityPreview({canvas, appearance, view = 'face
     const run=action==='run';
     const mode=run?'walk':action==='ride'?'bike':action;
     person.pose({mode,run,phase,polish:true,turntable:true,
-      speed:run?RUN_SPEED:mode==='walk'?MOVE_SPEED:0,reducedMotion:reducedMotion()});
+      speed:run?RUN_SPEED:mode==='walk'?WALK_SPEED:0,reducedMotion:reducedMotion()});
   }
 
   function measure() {
@@ -515,7 +515,7 @@ export function createCharacterIdentityPreview({canvas, appearance, view = 'face
     const dt=lastTime===undefined?0:Math.min(.05,(time-lastTime)/1000);
     lastTime=time;
     elapsed+=action==='run'?person.advanceGait(dt*RUN_SPEED,RUN_SPEED,true):
-      action==='walk'?person.advanceGait(dt*MOVE_SPEED,MOVE_SPEED):dt*6;
+      action==='walk'?person.advanceGait(dt*WALK_SPEED,WALK_SPEED):dt*6;
     trialPose(elapsed);
     resize();
     frame = previewWindow.requestAnimationFrame(animate);

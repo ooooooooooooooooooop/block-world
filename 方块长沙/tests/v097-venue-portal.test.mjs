@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createWorld } from '../src/world.mjs';
+import { MOVE_SPEED, WALK_SPEED } from '../src/motion.mjs';
 import { createSourceModelKit } from '../src/source-model-sites.mjs';
 import { VENUES } from '../src/venue-registry.mjs';
 import { readFileSync } from 'node:fs';
@@ -42,6 +43,7 @@ async function doorwayWorld(t, start, restoreStart = false) {
   return world;
 }
 
+const walkFrames = frames => Math.ceil(frames * MOVE_SPEED / WALK_SPEED);
 const originalDoors = ['pozi-noodles', 'xiangjiang-dealership'];
 for (const id of [...originalDoors, 'wuyi-fashion', 'youlan-tea']) {
   test(id + ': continuous street approach, release, enter, turn, exit and re-enter without a button', async t => {
@@ -74,7 +76,9 @@ for (const id of [...originalDoors, 'wuyi-fashion', 'youlan-tea']) {
       assert.ok(pose().s <= -.20);
     }
     assert.ok(Math.abs(pose().s - 2) < 1e-6);
-    for (let i = 0; i < 60 && pose().s > .12; i++) approach();
+    for (let i = 0; i < walkFrames(60) && pose().s > .12; i++) approach();
+    // Finish the last brisk-frame distance before releasing at the slower pace.
+    for (let i = 1; i < Math.round(MOVE_SPEED / WALK_SPEED); i++) approach();
     // Release the key and let normal velocity damping settle.
     for (let i = 0; i < 15; i++) step();
     const stopped = pose();
@@ -175,14 +179,14 @@ for (const id of originalDoors) {
     assert.equal(world.insideVenue, false);
     // Move into the neutral strip during cooldown, then leave the candidate
     // laterally. Re-entering at the same s must now be armed.
-    for (let i = 0; i < 9; i++) step({forward: 1});
+    for (let i = 0; i < walkFrames(9); i++) step({forward: 1});
     world.stopMovement();
     now += 1200;
     step();
     assert.equal(snap()?.autoPortalReason, 'not-armed');
     assert.equal(snap().visible, false);
     assert.equal(snap().autoPortalEligible, false);
-    for (let i = 0; i < 45 && pose().u <= 1.35; i++) step({right: 1});
+    for (let i = 0; i < walkFrames(45) && pose().u <= 1.35; i++) step({right: 1});
     assert.ok(pose().u > 1.35);
     const lateral = snap();
     if (lateral) {

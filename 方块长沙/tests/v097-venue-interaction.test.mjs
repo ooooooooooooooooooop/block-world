@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createWorld } from '../src/world.mjs';
+import { MOVE_SPEED, WALK_SPEED } from '../src/motion.mjs';
 import { createSourceModelKit } from '../src/source-model-sites.mjs';
 import { VENUES } from '../src/venue-registry.mjs';
 import { readFileSync } from 'node:fs';
@@ -108,10 +109,10 @@ test('OSM dynamic door remains manual across a physical crossing', async t => {
   assert.equal(snap.doorSource, 'osm-dynamic');
   assert.equal(streetPlayControls({venue: snap}).buttons[0].action, 'venue-enter');
   assert.equal(crossedStaticDoor(snap.doorSource, ready, 1, 0, {s: -.21, u: 0}, .1), false);
-  for (let i = 0; i < 15; i++) world.update(1/60, {forward: 1, yawDelta: -world.getTravelState().yaw});
+  for (let i = 0; i < Math.ceil(15 * MOVE_SPEED / WALK_SPEED); i++) world.update(1/60, {forward: 1, yawDelta: -world.getTravelState().yaw});
   assert.ok(doorCoordinates(door, world.getTravelState()).s < -.2);
   assert.equal(world.getVenueInteraction().inside, false);
-  for (let i = 0; i < 20; i++) world.update(1/60, {forward: -1});
+  for (let i = 0; i < Math.ceil(20 * MOVE_SPEED / WALK_SPEED); i++) world.update(1/60, {forward: -1});
   assert.equal(world.enterVenue(dynamic.portalId), true);
 });
 

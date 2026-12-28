@@ -7,7 +7,7 @@ import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {peopleVisual, npcStreetAccessory} from './shared-people-visuals.mjs';
 import {resolveBodyMetrics} from './character-freedom.mjs';
 import {createCharacterDecal} from './character-decal.mjs';
-import {groundGait, MOVE_SPEED, RUN_SPEED} from './motion.mjs';
+import {groundGait, WALK_SPEED, MOVE_SPEED, RUN_SPEED} from './motion.mjs';
 import {
   FOOD_HAND_PRIORITY,
   isFoodVisual,
@@ -1016,7 +1016,7 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
     // Reach toward the next support during the last part of the descent.
     const reach=jumping&&verticalVelocity<0?1-THREE.MathUtils.smoothstep(jumpHeight,0,.85):0;
     const walking=mode==='walk';
-    const gait=groundGait(walking?(speed??(run?RUN_SPEED:MOVE_SPEED)):reach*(speed??0),thigh+shin,run,isNpc);
+    const gait=groundGait(walking?(speed??(run?RUN_SPEED:isNpc?MOVE_SPEED:WALK_SPEED)):reach*(speed??0),thigh+shin,run,isNpc);
     const gaitActive=walking&&gait.range>0;
     const step=Math.PI;
     const cycle=step*2;
@@ -1115,7 +1115,7 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
     const lit=isNpc&&appearance?.nightGlow&&handGlow&&!photographing&&mode!=='stand'&&mode!=='wave';
     const recipeStride=(root.userData.peopleVisual??recipe).stride;
     const swing=-Math.cos(phase)*gait.arm*recipeStride*(isNpc?.30:1);
-    const sway=gaitActive&&!reducedMotion&&quality!=='low'?Math.sin(phase)*(isNpc?.018:.022):0;
+    const sway=gaitActive&&!reducedMotion&&quality!=='low'?Math.sin(phase)*(isNpc?.018:.022)*Math.min(1,gait.range/.18):0;
     torso.rotation.y=cycling?reachYaw:sway?-sway:0;
     pelvis.rotation.y=sway;
     contact.spread=gait.range*2;
@@ -1177,8 +1177,10 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
         const stance=half<1;
         const t=half%1;
         // Stance travels backwards at the same rate as the ground travels
-        // forwards. The cubic return matches its velocity at both contacts.
-        const z=gait.range*(stance?2*t-1:1+2*t-12*t*t+8*t*t*t);
+        // forwards. Ease the returning foot inward to limit lift. The correction
+        // and its derivative vanish at both contacts, preserving planted speed.
+        const inward=isNpc?0:2*t*t*(1-t)*(1-t)*(2*t-1);
+        const z=gait.range*(stance?2*t-1:1+2*t-12*t*t+8*t*t*t+inward);
         const lift=Math.sin(Math.PI*t)**2;
         const flex=stance?supportFlex:isNpc?gait.knee*lift:
           Math.max(supportFlex,Math.min(1.25,compression+Math.min(1,gait.range/.18)*.16*(1-lift)+gait.knee*lift));

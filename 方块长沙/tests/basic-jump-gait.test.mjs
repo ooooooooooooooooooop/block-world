@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createWorld} from '../src/world.mjs';
 import {makeBlockPerson} from '../src/character.mjs';
-import {MOVE_SPEED,groundGait} from '../src/motion.mjs';
+import {WALK_SPEED,MOVE_SPEED,RUN_SPEED,groundGait} from '../src/motion.mjs';
 import {ACTOR_BODY} from '../src/actor-motion.mjs';
 import {fixture} from './helpers/city-route-world.mjs';
 
@@ -69,19 +69,21 @@ test('released forward input coasts, grounded support follows the raised terrace
   assert.equal(s.h,0);
 });
 
-test('raised building stops upward travel and solid wall stops forward travel',async t=>{
+for(const hz of [30,60,120,'jitter'])test('raised building and solid wall block a running jump at '+hz,async t=>{
   const step=await scene(t,[
     {id:'way/1',height:8,polygon:[[56,56],[72,56],[72,72],[56,72]],
       assetSource:{key:'way/1',tags:{building:'yes',height:'8',min_height:'2.5'}}},
     {id:'way/2',height:8,polygon:[[56,61],[72,61],[72,62],[56,62]]},
   ]);
   let peak=0,s,blockedInAir=false;
-  for(let i=0;i<75;i++){
-    s=step(1/60,{jump:i===0,forward:1,run:true});
+  for(let i=0,time=0;time<1.25;i++){
+    const dt=hz==='jitter'?[.011,.032,.019,.007,.026][i%5]:1/hz;
+    time+=dt;
+    s=step(dt,{jump:i===0,forward:1,run:true});
     if(s.h>0&&s.blocked)blockedInAir=true;
     peak=Math.max(peak,s.h);
   }
-  t.diagnostic('roof peak='+peak+' final z='+s.z);
+  t.diagnostic(hz+' roof peak='+peak+' final z='+s.z);
   assert.ok(Math.abs(peak-(2.5-ACTOR_BODY.height))<.01);
   assert.ok(blockedInAir);
   assert.ok(s.z>=62+ACTOR_BODY.radius-1e-6&&s.z<63);
@@ -89,14 +91,35 @@ test('raised building stops upward travel and solid wall stops forward travel',a
 });
 
 const knee=leg=>leg.children.find(n=>n.isGroup);
-test('four complete cycles count actual support changes and bound sole drift',t=>{
-  const actor=makeBlockPerson();
-  const rate=actor.advanceGait(1,MOVE_SPEED);
+test('manual walk, food boost, Shift and release use the measured ground speed',async t=>{
+  const step=await scene(t);
+  let state=step(1/60);
+  for(const [input,speed] of [
+    [{forward:1},WALK_SPEED],
+    [{forward:1,walkSpeedBoost:.08},WALK_SPEED*1.08],
+    [{forward:.6,analog:true,walkSpeedBoost:.08},MOVE_SPEED*1.08],
+    [{forward:1,run:true,walkSpeedBoost:.08},RUN_SPEED],
+    [{forward:1,run:true},RUN_SPEED],
+    [{},0],
+  ]){
+    for(let i=0;i<60;i++)state=step(1/60,input);
+    const start=state.z;
+    for(let i=0;i<60;i++)state=step(1/60,input);
+    t.diagnostic('travel in 1s='+(start-state.z).toFixed(6)+' m');
+    assert.ok(Math.abs(start-state.z-speed)<1e-5);
+    if(!speed)assert.equal(state.z,start);
+  }
+});
+
+for(const bodyMorph of [{height:145,legs:-100},{},{height:205,legs:100}])
+test('four cycles keep the support foot planted at height '+(bodyMorph.height??174),t=>{
+  const actor=makeBlockPerson({playerAppearance:{bodyMorph}});
+  const rate=actor.advanceGait(1,WALK_SPEED);
   let changes=0,anchor,previous,peakKnee=0;
   for(let i=0;i<480;i++){
     const distance=i*Math.PI/(60*rate);
     actor.root.position.z=-distance;
-    actor.pose({mode:'walk',phase:actor.advanceGait(distance,MOVE_SPEED),speed:MOVE_SPEED});
+    actor.pose({mode:'walk',phase:actor.advanceGait(distance,WALK_SPEED),speed:WALK_SPEED});
     const feet=actor.getContactPoints().feet;
     assert.ok(feet.every(f=>f.y>=-1e-7));
     if(i%60===0)continue;
@@ -105,10 +128,10 @@ test('four complete cycles count actual support changes and bound sole drift',t=
     assert.ok(Math.abs(feet[support].z-anchor)<1e-7&&Math.abs(feet[support].y)<1e-7);
     peakKnee=Math.max(peakKnee,-knee(actor.legs[1-support]).rotation.x);
   }
-  const cadence=changes/(8*Math.PI/rate/MOVE_SPEED);
+  const cadence=changes/(8*Math.PI/rate/WALK_SPEED);
   t.diagnostic('contacts='+changes+' cadence='+cadence.toFixed(4)+' steps/s knee='+peakKnee);
   assert.equal(changes,8);
-  assert.ok(cadence>=2.5&&cadence<=4&&peakKnee<.7);
+  assert.ok(cadence*60>=105&&cadence*60<=130&&peakKnee<.62);
 });
 
 test('flight extends legs smoothly, landing absorbs impact with planted soles and stable root',()=>{

@@ -1,5 +1,6 @@
 // Frame-rate independent control response; geographic positions remain metres.
-export const MOVE_SPEED=3.4, JOG_SPEED=5.4, RUN_SPEED=6.4;
+// Manual walking has its own pace. Keep the brisk navigation and stick reference.
+export const WALK_SPEED=1.6, MOVE_SPEED=3.4, JOG_SPEED=5.4, RUN_SPEED=6.4;
 const clamp01 = value => Math.min(1,Math.max(0,value));
 const smooth = value => value*value*(3-2*value);
 
@@ -12,20 +13,22 @@ export function analogMoveSpeed(magnitude) {
 
 export function groundGait(speed, legLength, run = false, compact = false) {
   if (!(speed > 0)) return {range:0,lean:0,arm:0,elbow:0,elbowSwing:0,knee:0};
-  const pace = clamp01(speed/MOVE_SPEED);
-  const jog = run && speed > MOVE_SPEED || speed > (JOG_SPEED+MOVE_SPEED)/2;
+  const pace = clamp01(speed/(compact?MOVE_SPEED:WALK_SPEED));
+  const brisk = smooth(clamp01((speed-WALK_SPEED)/(MOVE_SPEED-WALK_SPEED)));
   const faster = smooth(clamp01((speed-MOVE_SPEED)/(JOG_SPEED-MOVE_SPEED)));
-  const power = clamp01((speed-JOG_SPEED)/(RUN_SPEED-JOG_SPEED));
+  const power = smooth(clamp01((speed-JOG_SPEED)/(RUN_SPEED-JOG_SPEED)));
+  const moving = clamp01(speed/.58);
   // Each planted half-cycle covers twice the range. Bound the reach by
   // inseam, including the overshoot of the returning foot near handoff.
   const range=compact?Math.min(.23,legLength*(.13+.19*pace+.06*faster)):
-    Math.min(.46+.045*faster,legLength*(.19+.41*pace+.045*faster));
+    Math.min(.40+.06*brisk+.045*faster,legLength*(.19+.53*pace));
   return {
-    range:range*clamp01(speed/.58),
-    lean:jog?.08+.05*power:.03+.02*pace,
-    arm:(.15+.22*pace+.20*faster)*pace,
-    elbow:jog?(compact?.62:.70+.04*power):.35, elbowSwing:jog?(compact?.07:.15+.03*power):.09,
-    knee:compact?.56+.25*pace+.32*faster+.10*power:(.42+.22*pace+.34*faster+.10*power)*clamp01(speed/.58),
+    range:range*moving,
+    lean:(.03+.02*pace+.03*faster+.05*power)*moving,
+    arm:(.15+.22*pace+.20*faster-(compact?0:.03*(1-brisk)))*pace,
+    elbow:(.35+(compact?.27:.35)*faster+(compact?0:.04*power))*moving,
+    elbowSwing:(.09+(compact?-.02:.06)*faster+(compact?0:.03*power))*moving,
+    knee:compact?.56+.25*pace+.32*faster+.10*power:(.42+.15*pace+.07*brisk+.34*faster+.10*power)*moving,
   };
 }
 export function dampAngle(current,target,dt,rate=12){const delta=Math.atan2(Math.sin(target-current),Math.cos(target-current));return current+delta*(1-Math.exp(-rate*Math.max(0,dt)));}
