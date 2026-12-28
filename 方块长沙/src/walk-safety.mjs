@@ -422,14 +422,23 @@ export function rearmStaticDoor(state, {s, u}, nowSec) {
   return nowSec >= state.cooldownUntilSec && (s >= .45 - DOOR_REARM_EPS || Math.abs(u) > 1.35);
 }
 
+// doorSource may be a source tag or a direct passable boolean (true for both fixed and stable OSM doors).
+function isCrossableDoorSource(doorSource) {
+  return doorSource === true || doorSource === 'static-authored';
+}
+
 export function crossedStaticDoor(doorSource, state, nowSec, prevS, {s, u}, dt) {
-  return doorSource === 'static-authored' && state.armed === true && nowSec >= state.cooldownUntilSec
+  return isCrossableDoorSource(doorSource) && state.armed === true && nowSec >= state.cooldownUntilSec
     && prevS > -.20 && s <= -.20 && Math.abs(u) <= 1.05
-    && dt > 1e-4 && (s - prevS) / dt < -.15 - 1e-9;
+    && dt > 1e-4 && prevS - s > 1e-4;
 }
 
 export function outdoorVenueInteraction(venue, doorSource, state, nowSec, {s, u}, passable) {
-  const autoPortalReason = doorSource !== 'static-authored' ? 'non-static-source'
+  const sourceKind = doorSource === true ? 'osm-dynamic' : doorSource;
+  // Stable OSM facade doors with passable=true share the static threshold rules;
+  // unanchored / non-passable OSM doors keep the explicit manual fallback button.
+  const thresholdManaged = sourceKind === 'static-authored' || sourceKind === 'osm-dynamic';
+  const autoPortalReason = !thresholdManaged || (sourceKind === 'osm-dynamic' && !passable) ? 'non-static-source'
     : !passable ? 'portal-blocked'
     : nowSec < state.cooldownUntilSec ? 'cooldown'
     : !state.armed ? 'not-armed'
@@ -437,9 +446,7 @@ export function outdoorVenueInteraction(venue, doorSource, state, nowSec, {s, u}
     : s <= -.20 ? 'inside-threshold'
     : s <= .25 ? 'neutral' : 'approach';
   const autoPortalEligible = autoPortalReason === 'neutral' || autoPortalReason === 'approach';
-  // Exit debounce suppresses crossing, but only off-axis or stranded players need a manual fallback.
-  const debouncingInDoorway = (autoPortalReason === 'cooldown' || autoPortalReason === 'not-armed')
-    && Math.abs(u) <= 1.05 && s > -.20 && s <= 2.80;
-  const visible = !autoPortalEligible && !debouncingInDoorway;
-  return {venue, inside: false, doorSource, autoPortalEligible, autoPortalReason, visible};
+  // A physical door stays button-free even when this step cannot trigger entry.
+  const visible = !thresholdManaged || !passable;
+  return {venue, inside: false, doorSource: sourceKind, autoPortalEligible, autoPortalReason, visible};
 }

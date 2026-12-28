@@ -5,7 +5,7 @@ import {createShadowPass, withProtectedRendererClear} from './shadow-pass.mjs';
 
 const MIB = 1024 ** 2;
 
-export function detectMobileRenderProfile({isMobileUA, isAppleMobile, coarsePointer, maxTouchPoints, shortSidePx, deviceMemoryGb} = {}) {
+export function detectMobileRenderProfile({isMobileUA, isAppleMobile, coarsePointer, maxTouchPoints, shortSidePx, deviceMemoryGb, hardwareConcurrency} = {}) {
   const hasTouch = maxTouchPoints > 0;
   const compact = shortSidePx > 0 && shortSidePx <= 1024;
   const mobile = Boolean(isMobileUA ||
@@ -13,16 +13,31 @@ export function detectMobileRenderProfile({isMobileUA, isAppleMobile, coarsePoin
     (coarsePointer == null && hasTouch && shortSidePx > 0 && shortSidePx <= 600));
   if (!mobile) return {mobile, quality: 'high'};
 
-  // Safari does not expose deviceMemory. Let its measured frame times drive fallback.
-  const weak = Number.isFinite(deviceMemoryGb) ? deviceMemoryGb <= 4 : !isAppleMobile;
+  // Privacy-restricted Android browsers omit deviceMemory. Non-Apple phones with
+  // <=4 logical cores stay on the weak safety tier (Apple mobile omits hardwareConcurrency
+  // or reports 4 on capable iPhones). Modern Android phones (>4 cores) with a
+  // mobile UA start sharp (antialias on, DPR capped at 1.5) instead of being
+  // misclassified as 4 GB weak devices; explicit RAM and Safari keep legacy caps.
+  const lowCoreCount = !isAppleMobile && Number.isFinite(hardwareConcurrency) && hardwareConcurrency > 0 && hardwareConcurrency <= 4;
+  const modernUnknownMemoryAndroid = !isAppleMobile && isMobileUA === true &&
+    Number.isFinite(hardwareConcurrency) && hardwareConcurrency > 4;
+  const weak = Number.isFinite(deviceMemoryGb)
+    ? deviceMemoryGb <= 4
+    : (lowCoreCount || (!isAppleMobile && !modernUnknownMemoryAndroid));
+  const maxDpr = weak ? 1 : (modernUnknownMemoryAndroid ? 1.5 : 2.0);
   return {
     mobile, weak, quality: 'low', antialias: !weak,
-    maxDpr: weak ? 1 : 2.0, maxPixels: weak ? 900_000 : 1_850_000, maxChunks: weak ? 9 : 12,
+    maxDpr, maxPixels: weak ? 900_000 : 1_850_000, maxChunks: weak ? 9 : 12,
     geometryHighBytes: (weak ? 64 : 80) * MIB,
     geometryLowBytes: (weak ? 48 : 64) * MIB,
     textureHighBytes: 48 * MIB,
     textureLowBytes: 36 * MIB,
   };
+}
+
+/** Lower DPR floor for dynamic resolution: 0.9 on weak phones, 0.95 on normal phones. */
+export function resolveMobileMinDpr(profile) {
+  return profile?.weak ? 0.9 : 0.95;
 }
 
 /** One governor per world. Byte estimates must count uniquely owned allocations once. */

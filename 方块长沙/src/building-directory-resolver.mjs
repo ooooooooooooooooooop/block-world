@@ -1,4 +1,8 @@
 import { toWorld } from './geo.mjs';
+import {
+  classifyRetail,
+  COMMERCIAL_PUBLIC_ENTRY_ARCHETYPE,
+} from './world/retail-classifier.mjs';
 
 export const ARCHETYPE_IDS = Object.freeze({
   SHOP_MILKTEA_BAR: 'shop-milktea-bar',
@@ -6,6 +10,7 @@ export const ARCHETYPE_IDS = Object.freeze({
   SHOP_CONVENIENCE_MART: 'shop-convenience-mart',
   SHOP_STREET_BARBER: 'shop-street-barber',
   OFFICE_TOWER_LOBBY: 'office-tower-lobby',
+  COMMERCIAL_PUBLIC_ENTRY: COMMERCIAL_PUBLIC_ENTRY_ARCHETYPE,
   OLD_WALKUP_2BR: 'changsha-old-walkup-2br',
   MODERN_HIGHRISE_3BR: 'changsha-modern-highrise-3br',
   RIVERVIEW_FLAT: 'changsha-riverview-flat',
@@ -345,11 +350,22 @@ function mergeTags(...sources) {
 }
 
 function classifyShopArchetype({ name, category, tags }) {
+  const retail = classifyRetail({ name: name ?? '', tags });
   const shop = String(tags?.shop ?? '').toLowerCase();
   const amenity = String(tags?.amenity ?? '').toLowerCase();
   const office = String(tags?.office ?? '').toLowerCase();
   const cat = String(category ?? '').toLowerCase();
   const text = `${name ?? ''} ${cat}`;
+
+  // Explicit OSM shop formats win over name keywords and nearby POI guesses:
+  // mall / department_store always use the public commercial entry space,
+  // never convenience-mart (and never hijacked by 茶/粉/百货 text alone).
+  if (retail.retailClass === 'mall' || retail.retailClass === 'department_store') {
+    return ARCHETYPE_IDS.COMMERCIAL_PUBLIC_ENTRY;
+  }
+  if (retail.explicitShopTag && (retail.retailClass === 'convenience' || retail.retailClass === 'supermarket')) {
+    return ARCHETYPE_IDS.SHOP_CONVENIENCE_MART;
+  }
 
   if (
     amenity === 'cafe'
@@ -401,7 +417,13 @@ function classifyShopArchetype({ name, category, tags }) {
     return ARCHETYPE_IDS.OFFICE_TOWER_LOBBY;
   }
 
-  return ARCHETYPE_IDS.SHOP_CONVENIENCE_MART;
+  if (retail.retailClass === 'convenience' || retail.retailClass === 'supermarket') {
+    return ARCHETYPE_IDS.SHOP_CONVENIENCE_MART;
+  }
+
+  // Generic non-convenience retail or commercial fallback: neutral public commercial
+  // entry space, never a fabricated 16x14 convenience store.
+  return ARCHETYPE_IDS.COMMERCIAL_PUBLIC_ENTRY;
 }
 
 function isCommunityName(name) {
@@ -564,7 +586,7 @@ function normalizePoi(raw, fallbackIndex) {
     isShop: false,
     isCommunity: false,
     isBuildingIdentity: false,
-    archetypeId: ARCHETYPE_IDS.SHOP_CONVENIENCE_MART,
+    archetypeId: ARCHETYPE_IDS.COMMERCIAL_PUBLIC_ENTRY,
   };
 
   normalized.isShop = isGroundFloorShopPoi(normalized);
@@ -765,6 +787,10 @@ function createFallbackDirectory() {
     groundFloorShops: Object.freeze([]),
     upperFloorUsage: 'unknown',
     recommendedArchetypeId: ARCHETYPE_IDS.OLD_WALKUP_2BR,
+    retailClass: 'non-retail',
+    retailShopSubtype: null,
+    retailBasis: 'no-retail-signal',
+    retailConfidence: 0,
     provenance: 'osm-tags-inferred',
     summaryZh: '未具名建筑 · 住宅（OSM 标签推断）',
     summaryEn: 'Unnamed building · Residential (inferred from OSM tags)',
@@ -967,20 +993,37 @@ export function resolveBuildingDirectory(options = {}) {
     }
   }
 
-  // Recommend interior archetype among the 8 canonical archetypes
+  // Recommend interior archetype among canonical archetypes.
+  // A building's own explicit OSM `shop` tag is authoritative and wins over nearby
+  // ground-floor POIs (e.g. a `shop=mall` building stays mall even if a tea POI is 8m away).
+  const hasExplicitShopTag = Boolean(shopTag && shopTag.toLowerCase() !== 'no');
+  const retailInfo = classifyRetail({
+    name: buildingName ?? '',
+    tags,
+    footprintWidthM: Number(building.footprintWidthM),
+    footprintDepthM: Number(building.footprintDepthM),
+  });
+
   let recommendedArchetypeId;
-  if (hasGroundShops) {
-    recommendedArchetypeId = groundFloorShopsList[0].archetypeId;
-  } else if (shopTag || COMMERCIAL_AMENITIES.has(amenityTag)) {
+  if (hasExplicitShopTag) {
     recommendedArchetypeId = classifyShopArchetype({
       name: buildingName ?? '',
-      category: shopTag ?? amenityTag,
+      category: shopTag,
+      tags,
+    });
+  } else if (hasGroundShops) {
+    recommendedArchetypeId = groundFloorShopsList[0].archetypeId;
+  } else if (COMMERCIAL_AMENITIES.has(amenityTag)) {
+    recommendedArchetypeId = classifyShopArchetype({
+      name: buildingName ?? '',
+      category: amenityTag,
       tags,
     });
   } else if (buildingKind === 'office' || buildingKind === 'civic' || buildingKind === 'historic') {
     recommendedArchetypeId = ARCHETYPE_IDS.OFFICE_TOWER_LOBBY;
   } else if (buildingKind === 'commercial') {
-    recommendedArchetypeId = ARCHETYPE_IDS.SHOP_CONVENIENCE_MART;
+    // Reuse unified retail archetype so name-only convenience (e.g. building=retail + 便利店) matches classifyRetail.
+    recommendedArchetypeId = retailInfo.archetypeId ?? ARCHETYPE_IDS.COMMERCIAL_PUBLIC_ENTRY;
   } else {
     const residentialNameText = `${buildingName ?? ''} ${communityName ?? ''}`;
     if (RIVERVIEW_NAME_RE.test(residentialNameText)) {
@@ -1028,6 +1071,10 @@ export function resolveBuildingDirectory(options = {}) {
     groundFloorShops,
     upperFloorUsage,
     recommendedArchetypeId,
+    retailClass: retailInfo.retailClass,
+    retailShopSubtype: retailInfo.shopSubtype,
+    retailBasis: retailInfo.basis,
+    retailConfidence: retailInfo.confidence,
     provenance,
     summaryZh,
     summaryEn,

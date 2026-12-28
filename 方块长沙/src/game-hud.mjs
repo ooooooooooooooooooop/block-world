@@ -358,7 +358,7 @@ export function streetPlayControls(state){
   let line=localizedText(state.line);
   const {spot,candidate,food,river,held,order,toy}=state;
   if(state.venue&&(state.venue.inside||state.venue.visible!==false)){
-    const {venue,inside,station,atExit,counterHint,counterDistance,counterDirection,allowIndependentExit,conflictActions}=state.venue;
+    const {venue,inside,station,atExit,counterHint,counterDistance,counterDirection,allowIndependentExit,exitButtonVisible,conflictActions}=state.venue;
     line=t(venue.name);
     if(!inside)add('venue-enter',t('进店'),{key:true,value:venue.portalId});
     else{
@@ -372,7 +372,11 @@ export function streetPlayControls(state){
             : (isTeaCounterVenue?localizedPack('点单','Order'):t('柜台服务'));
         add('venue-service',serviceLabel,{key:true,value:station.id});
       }
-      if(atExit||allowIndependentExit===true){
+      // Natural walk-out through the doorway is primary; show an exit button only for explicit fallback cases.
+      // Tri-state: false suppresses exit button, true forces fallback exit button, undefined preserves legacy contract.
+      const showVenueExit=exitButtonVisible===true
+        || (exitButtonVisible===undefined && (atExit||allowIndependentExit===true));
+      if(showVenueExit){
         add('venue-exit',t('出门'),{key:!station,value:venue?.portalId});
       }
       if(Array.isArray(conflictActions)){
@@ -2543,7 +2547,12 @@ function cleanNavText(value) {
 }
 
 export function resolveHudNavigation({state,inside,navFocus,route,deliveryTarget,tracked}) {
-  if(inside)return {inside:true,bearing:localizedPack('室内 · 第一人称','Indoors · First person')};
+  if(inside){
+    const mode=state?.cameraMode??state?.viewMode;
+    return mode==='third'
+      ? {inside:true,bearing:localizedPack('室内 · 第三人称','Indoors · Third person')}
+      : {inside:true,bearing:localizedPack('室内 · 第一人称','Indoors · First person')};
+  }
   const active=navFocus?.activeTarget??null;
   const delivery=Boolean(navFocus?.activeSource==='delivery'||(!navFocus?.deliverySuppressed&&deliveryTarget&&navFocus?.activeSource!=='place'));
   const place=route?.reachable?route.requestPoi:null;

@@ -4,6 +4,7 @@ import test from 'node:test';
 import { createSourceModelKit } from '../src/source-model-sites.mjs';
 import { formatBuildingPlate } from '../src/game-hud.mjs';
 import { createWorld } from '../src/world.mjs';
+import { computeBuildingEntrance } from '../src/world/retail-frontage.mjs';
 
 function makeRectPolygon(cx, cz, width, depth) {
   const hw = width / 2;
@@ -283,13 +284,14 @@ test('HUD building plate and tryEnterNearbyOsmBuilding remain 100% field-compati
     },
   };
 
+  const tile = makeTile(0, 0, 10, [teaShop]);
   const world = await createWorld({
     canvas,
     manifest: {
       schemaVersion: 1,
       chunkSize: 128,
       start: { x: 42, z: 64 },
-      chunks: { '0_0': makeTile(0, 0, 10, [teaShop]) },
+      chunks: { '0_0': tile },
     },
     rendererFactory: testRenderer,
     sourceModelFactory,
@@ -319,6 +321,19 @@ test('HUD building plate and tryEnterNearbyOsmBuilding remain 100% field-compati
   assert.ok(plate, 'formatBuildingPlate must accept delegated directory item');
   assert.equal(plate.title, '茶颜悦色（太平街店）');
   assert.equal(plate.buildingKind, 'tea');
+
+  // Fixed-door entry contract: interact()/enterVenue enter only when standing in the doorway zone
+  // (s in [0, 2.8], |u| <= 1.3 from the fixed frontage door shared with storefront signage), never from
+  // an arbitrary nearest wall point 8m away. Keep the directory query above at (42, 64) for distanceMeters=7,
+  // then step in front of the derived fixed entrance before invoking interact().
+  const frontage = computeBuildingEntrance(tile.buildings[0], { roads: tile.roads, buildings: tile.buildings });
+  const nx = frontage.outwardNormal.x, nz = frontage.outwardNormal.z;
+  const doorwayApproach = {
+    x: frontage.doorCenter.x + nx * 2.05,
+    z: frontage.doorCenter.z + nz * 2.05,
+    yaw: Math.atan2(-nx, nz),
+  };
+  assert.equal(await world.restore(doorwayApproach), true, 'doorway approach stance must restore');
 
   const entered = world.interact();
   assert.equal(entered.found, false);

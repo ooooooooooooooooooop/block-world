@@ -4,6 +4,7 @@ import test from 'node:test';
 import { createSourceModelKit } from '../src/source-model-sites.mjs';
 import { createWorld } from '../src/world.mjs';
 import { CHANGSHA_INTERIOR_PROVENANCE } from '../src/changsha-building-interiors.mjs';
+import { computeBuildingEntrance } from '../src/world/retail-frontage.mjs';
 
 function makeRectPolygon(cx, cz, width, depth) {
   const hw = width / 2;
@@ -39,6 +40,20 @@ function makeTile(ix, iz, height = 10, buildings = []) {
       },
     ],
     buildings,
+  };
+}
+
+// Fixed frontage doorway approach stance (door = doorCenter + n * 0.85; stance 2.05 m outside wall -> s = 1.2 m from door).
+// Under the fixed-door contract, outdoor prompts and enterVenue/isAtDoor only fire inside this threshold zone,
+// never at an arbitrary wall point 8m away from the derived frontage entrance.
+function frontageDoorwayApproach(building) {
+  const tile = makeTile(0, 0, 10, [building]);
+  const entrance = computeBuildingEntrance(building, { roads: tile.roads, buildings: tile.buildings });
+  const nx = entrance.outwardNormal.x, nz = entrance.outwardNormal.z;
+  return {
+    x: entrance.doorCenter.x + nx * 2.05,
+    z: entrance.doorCenter.z + nz * 2.05,
+    yaw: Math.atan2(-nx, nz),
   };
 }
 
@@ -221,12 +236,13 @@ test('world.interact() maps all 8 Changsha OSM building archetypes into 3D multi
 
   for (const { expectedArchetype, building } of ARCHETYPE_CASES) {
     let lastRenderedScene = null;
+    const approach = frontageDoorwayApproach(building);
     const world = await createWorld({
       canvas,
       manifest: {
         schemaVersion: 1,
         chunkSize: 128,
-        start: { x: 42, z: 64 },
+        start: { x: approach.x, z: approach.z },
         chunks: { '0_0': makeTile(0, 0, 10, [building]) },
       },
       rendererFactory: () => createCapturingRenderer((scene) => { lastRenderedScene = scene; }),
@@ -236,7 +252,8 @@ test('world.interact() maps all 8 Changsha OSM building archetypes into 3D multi
     });
 
     try {
-      const nearby = world.getNearbyBuildingDirectory(42, 64, 18, 1);
+      assert.equal(await world.restore(approach), true, `${expectedArchetype}: doorway approach must restore`);
+      const nearby = world.getNearbyBuildingDirectory(approach.x, approach.z, 18, 1);
       assert.equal(nearby.length, 1, `${expectedArchetype}: expected nearby named building`);
       assert.equal(nearby[0].name, building.name);
 
@@ -250,7 +267,9 @@ test('world.interact() maps all 8 Changsha OSM building archetypes into 3D multi
       const inside = world.getVenueInteraction();
       assert.ok(inside, `${expectedArchetype}: getVenueInteraction() must report active dynamic venue`);
       assert.equal(inside.inside, true);
-      assert.equal(inside.atExit, true);
+      // Entry stance is deliberately nudged clear of the 1.4 m indoor exit-trigger overlap
+      // (see enterVenue indoor stance separation), so we do not assert atExit here.
+      assert.ok(Number.isFinite(inside.exitDist) && inside.exitDist < 4, `${expectedArchetype}: landing stays within entrance hall`);
       assert.equal(inside.venue.archetypeId, expectedArchetype);
       assert.ok(inside.venue.roomLayout.rooms.length >= 2, `${expectedArchetype}: must have multi-room layout`);
 
@@ -285,9 +304,10 @@ test('world.interact() maps all 8 Changsha OSM building archetypes into 3D multi
         res.addEventListener('dispose', () => { disposedCount += 1; });
       }
 
-      // Advance past door cooldown and exit; verify GPU resources are released and outdoor door prompt is ready.
+      // Advance past door cooldown and exit (explicit programmatic exit: landing is nudged >1.4m from indoor entrance);
+      // verify GPU resources are released and outdoor door prompt is ready.
       clockOffsetMs += 600;
-      assert.equal(world.exitVenue(), true, `${expectedArchetype}: exitVenue() must succeed`);
+      assert.equal(world.exitVenue({ explicit: true }), true, `${expectedArchetype}: exitVenue() must succeed`);
       const afterExit = world.getVenueInteraction();
       assert.ok(afterExit, `${expectedArchetype}: standing outside enterable OSM building should expose outdoor door prompt`);
       assert.equal(afterExit.inside, false, `${expectedArchetype}: must be outside after exitVenue()`);
@@ -353,12 +373,13 @@ test('WP13-06 回归：8 类可进入 OSM 建筑室外 getVenueInteraction 返�
   });
 
   for (const { expectedArchetype, building } of ARCHETYPE_CASES) {
+    const approach = frontageDoorwayApproach(building);
     const world = await createWorld({
       canvas,
       manifest: {
         schemaVersion: 1,
         chunkSize: 128,
-        start: { x: 42, z: 64 },
+        start: { x: approach.x, z: approach.z },
         chunks: { '0_0': makeTile(0, 0, 10, [building]) },
       },
       rendererFactory: () => createCapturingRenderer(),
@@ -368,6 +389,7 @@ test('WP13-06 回归：8 类可进入 OSM 建筑室外 getVenueInteraction 返�
     });
 
     try {
+      assert.equal(await world.restore(approach), true, `${expectedArchetype}: doorway approach must restore`);
       const before = world.getState();
       // 室外靠近可进入 OSM 建筑时，getVenueInteraction() 必须返回推门进入候选
       const outdoorPortal = world.getVenueInteraction();
@@ -391,7 +413,7 @@ test('WP13-06 回归：8 类可进入 OSM 建筑室外 getVenueInteraction 返�
         assert.equal(inside?.venue?.archetypeId, expectedArchetype);
 
         clockOffsetMs += 600;
-        assert.equal(world.exitVenue(), true, `${expectedArchetype} round ${round}: exitVenue() must succeed`);
+        assert.equal(world.exitVenue({ explicit: true }), true, `${expectedArchetype} round ${round}: exitVenue() must succeed`);
         const after = world.getState();
         assert.ok(Math.abs(after.x - before.x) < 0.05, `${expectedArchetype} round ${round}: x must restore`);
         assert.ok(Math.abs(after.z - before.z) < 0.05, `${expectedArchetype} round ${round}: z must restore`);
@@ -481,12 +503,13 @@ test('WP13-06 回归：不可进入 OSM 建筑（无名/超距/废墟/变电站/
     suppressedWorld.dispose();
   }
 
+  const photoApproach = frontageDoorwayApproach(ARCHETYPE_CASES[0].building);
   const photoWorld = await createWorld({
     canvas,
     manifest: {
       schemaVersion: 1,
       chunkSize: 128,
-      start: { x: 42, z: 64 },
+      start: { x: photoApproach.x, z: photoApproach.z },
       chunks: { '0_0': makeTile(0, 0, 10, [ARCHETYPE_CASES[0].building]) },
     },
     rendererFactory: () => createCapturingRenderer(),
@@ -495,6 +518,7 @@ test('WP13-06 回归：不可进入 OSM 建筑（无名/超距/废墟/变电站/
     useSlicedPipeline: false,
   });
   try {
+    assert.equal(await photoWorld.restore(photoApproach), true, 'photo world doorway approach must restore');
     assert.ok(photoWorld.getVenueInteraction(), 'normal mode should see outdoor OSM door prompt');
     photoWorld.setPhotoMode(true);
     assert.equal(photoWorld.getVenueInteraction(), null, 'photo mode must suppress outdoor OSM door prompt');

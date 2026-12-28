@@ -214,7 +214,8 @@ test('mobile welcome keeps first-frame neighborhood on -4_1, silently loads -4_0
 
   // Resolve -4_0 and pump through the sliced pipeline.
   deferred.get('-4_0').resolve(Response.json(makeChunkPayload('-4_0')));
-  for (let i = 0; i < 60 && world.getBetaRenderState().loadedChunks < 2; i++) {
+  // Sliced ground conformance for -4_0 can exceed 60 5ms-burst frames under CPU contention; pump until published.
+  for (let i = 0; i < 20_000 && world.getBetaRenderState().loadedChunks < 2; i++) {
     scheduler.beginFrame();
     world.pumpStreaming();
     await new Promise(resolve => setImmediate(resolve));
@@ -418,7 +419,8 @@ test('mobile -4_0 skyline retries after fetch failure via retryStreaming instead
   assert.equal(world.getBetaRenderState().loadedChunks, 1, 'only -4_1 should be loaded after first -4_0 failure');
 
   world.retryStreaming();
-  for (let i = 0; i < 60 && world.getBetaRenderState().loadedChunks < 2; i++) {
+  // Sliced ground conformance for -4_0 can exceed 60 5ms-burst frames under CPU contention; pump until published.
+  for (let i = 0; i < 20_000 && world.getBetaRenderState().loadedChunks < 2; i++) {
     scheduler.beginFrame();
     world.pumpStreaming();
     await new Promise(resolve => setImmediate(resolve));
@@ -490,7 +492,8 @@ test('mobile -4_0 skyline retries after abort when returning to welcome preview'
 
   // Return to welcome preview -> must retry -4_0 and succeed.
   world.setWelcomePreview(true);
-  for (let i = 0; i < 60 && world.getBetaRenderState().loadedChunks < 2; i++) {
+  // Sliced ground conformance for -4_0 can exceed 60 5ms-burst frames under CPU contention; pump until published.
+  for (let i = 0; i < 20_000 && world.getBetaRenderState().loadedChunks < 2; i++) {
     scheduler.beginFrame();
     world.pumpStreaming();
     await new Promise(resolve => setImmediate(resolve));

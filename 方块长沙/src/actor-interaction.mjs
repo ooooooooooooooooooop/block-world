@@ -280,7 +280,9 @@ export function resolveUnifiedInteractionFrame({
         value: venue.station.id,
       });
     }
-    if (venue.atExit || venue.allowIndependentExit !== false) {
+    // Legacy branch when exitButtonVisible is omitted keeps baseline contract: allowIndependentExit !== false.
+    const showVenueExit = venue.exitButtonVisible === true || (venue.exitButtonVisible === undefined && (venue.atExit || venue.allowIndependentExit !== false));
+    if (showVenueExit) {
       push({
         action: 'venue-exit',
         targetId: `${venueId}:exit`,

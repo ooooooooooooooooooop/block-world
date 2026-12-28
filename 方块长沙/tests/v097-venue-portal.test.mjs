@@ -195,13 +195,14 @@ for (const id of originalDoors) {
   });
 }
 
-test('A2: single plane, direction, speed, time and lateral limits', () => {
+test('A2: single plane, direction, displacement, time and lateral limits', () => {
   for (const fps of [10, 30, 60, 120, 144]) {
     const dt = 1 / fps;
     const hit = (prevS, s, u = 0, elapsed = dt, armed = true, now = 2) =>
       crossedStaticDoor('static-authored', {armed, cooldownUntilSec: 2}, now, prevS, {s, u}, elapsed);
     assert.ok(hit(-.20 + .151 * dt, -.20, 1.05));
-    assert.ok(!hit(-.20 + .15 * dt, -.20));
+    assert.ok(hit(-.20 + .10 * dt, -.20));
+    assert.ok(!hit(-.20 + .00005, -.20));
     assert.ok(!hit(-.20, -.21));
     assert.ok(!hit(-.21, -.19));
     assert.ok(!hit(0, -.19));

@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { createSourceModelKit } from '../src/source-model-sites.mjs';
 import { createWorld } from '../src/world.mjs';
+import { computeBuildingEntrance } from '../src/world/retail-frontage.mjs';
 
 function makeRectPolygon(cx, cz, width, depth) {
   const hw = width / 2;
@@ -305,6 +306,7 @@ test('venueSession wiring: forwards venueSessionOptions, tracks session state & 
   let releasedLeases = 0;
   let enterHookCalls = 0;
   let exitHookCalls = 0;
+  const tile = makeTile(0, 0, { buildings: [teaShop] });
 
   const world = await createWorld({
     canvas,
@@ -312,7 +314,7 @@ test('venueSession wiring: forwards venueSessionOptions, tracks session state & 
       schemaVersion: 1,
       chunkSize: 128,
       start: { x: 42, z: 64 },
-      chunks: { '0_0': makeTile(0, 0, { buildings: [teaShop] }) },
+      chunks: { '0_0': tile },
     },
     rendererFactory: testRenderer,
     sourceModelFactory,
@@ -340,6 +342,15 @@ test('venueSession wiring: forwards venueSessionOptions, tracks session state & 
   });
 
   try {
+    const { doorCenter, outwardNormal } = computeBuildingEntrance(teaShop, {
+      roads: tile.roads, buildings: tile.buildings,
+    });
+    const { x: nx, z: nz } = outwardNormal;
+    assert.equal(await world.restore({
+      x: doorCenter.x + nx * 2.05,
+      z: doorCenter.z + nz * 2.05,
+      yaw: Math.atan2(-nx, nz),
+    }), true, 'way/9001 doorway approach stance must restore');
     const entered = world.interact();
     assert.equal(entered.venueEntered, true);
     assert.equal(entered.archetypeId, 'shop-noodle-house', 'custom resolveArchetype option must be honored');

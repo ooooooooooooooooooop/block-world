@@ -10,6 +10,7 @@ import {resolvePrimary} from '../src/r17-primary-action.mjs';
 import {createVenueEntryInputGuard,resolveUnifiedInteractionFrame} from '../src/actor-interaction.mjs';
 import {buildDeliveryTemporaryMapPlaces} from '../src/game-hud.mjs';
 import {dealerMapPlaces,mapSearchResults} from '../src/app-map.mjs';
+import {dockVehicleKind} from '../src/shared-dock-locator.mjs';
 
 const app=readFileSync(new URL('../src/app.mjs',import.meta.url),'utf8').replaceAll('\r\n','\n');
 // Run the application handlers with injected DOM/world edges, without booting WebGL.
@@ -55,6 +56,7 @@ test('arrival refreshes the street E action before the next throttled HUD tick',
   for(const moving of [true,false]){
     const calls=[];
     const env={auto:true,world:{getTravelState:()=>({autoWalk:moving})},now:20,lastStreetHud:10,activities:null,
+      session:{started:false},lastVenuePortalKey:'',explorationVisible:()=>false,
       syncRouteLocale:()=>calls.push('route'),syncStreetPlay:()=>calls.push('street')};
     run(env,code('const walkStopped=','friendsPanel?.updateCarpoolControls();')+'}');
     assert.deepEqual(calls,moving?[]:['route','street']);
@@ -100,7 +102,7 @@ test('0/16/32/48/64 ms tracked tea, dealer, stale refresh, arrival and cancellat
     route:{reachable:true,requestPoi:car,poiId:car.id},world:{getTravelState:()=>travel,getState:()=>travel,setAutoWalk:noop,setRoute:noop},
     hasItineraryRoute:()=>false,routePlanRequest:1,hud:{update:noop},selectedPoi:null,syncMapRouteBanner:noop,saveProgress:noop,clearDeliveryAutoAdvance:noop,
     planningPoi:null,pendingRoute:null,auto:false,$:id=>elements[id]??={},t:x=>x,routeProgressText:()=>'',MOVE_SPEED:1,itineraryChapter:()=>({})};
-  const {focus,restore,refresh,cancel}=run(env,code('const navigationFocus=','let deliveryAutoAdvance')+
+  const {focus,restore,refresh,cancel}=run(env,code('function hasNamedPlaceTarget','function restoreTrackedPlace')+code('const navigationFocus=','let deliveryAutoAdvance')+
     code('function restoreTrackedPlace','function quickTravelTarget')+code('function routeArrived','function startRouteWalk')+
     code('function syncRouteLocale()', '\n}')+'\n}\nreturn {focus:navigationFocus,restore:restoreTrackedPlace,refresh:syncRouteLocale,cancel:cancelRoute}');
   restore();
@@ -145,7 +147,7 @@ test('scan commits selected rate once, lost dock reverses at zero duration',asyn
       getSharedRideCandidate:(mode,dock)=>++scans>1&&lost?null:{shared:true,id:dock,vehicleKind:mode},
       prepareRide:(_,options)=>{assert.equal(options.mode,kind);return {ok:true};},
       commitRide:()=>{mounts++;return {accepted:true};}};
-    const toggle=run({world,taxiPassenger:false,friendsPanel:null,activities:null,garageTransition:null,route:null,
+    const toggle=run({world,taxiPassenger:false,friendsPanel:null,activities:null,garageTransition:null,route:null,dockVehicleKind,
       activityAllowed:()=>true,explorationVisible:()=>true,phoneEconomy:null,input:null,newEconomyOperationId:()=>`op-${++id}`,
       scooterSession:{commit:async work=>work(store)},afterRideToggle:r=>r},
       'let sharedTransition,sharedEndAt;'+code('function settleSharedScooter','function deliveryHudState')+'return toggleRide');

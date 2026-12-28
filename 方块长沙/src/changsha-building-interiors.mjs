@@ -5,6 +5,9 @@
 
 export const CHANGSHA_INTERIOR_PROVENANCE = 'changsha-typology-blueprint';
 
+export const COMMERCIAL_PUBLIC_ENTRY_ARCHETYPE_ID = 'commercial-public-entry';
+export const COMMERCIAL_PUBLIC_ENTRY_FIDELITY_NOTE = '合理简化：仅还原受建筑轮廓约束的首层公共入口与公共通行示意空间，不代表真实多楼层商场比例、具体楼层布局、品牌或商户分布（依据 OSM building/shop 标签与建筑外轮廓，非实测楼层测绘）。';
+
 function deepFreeze(value) {
   if (value === null || typeof value !== 'object') return value;
   if (!Object.isFrozen(value)) {
@@ -1053,6 +1056,92 @@ const RAW_ARCHETYPES = {
       { from: 'waiting-hall', to: 'department-core', widthM: 3.6, kind: 'open-passage' },
     ],
   },
+
+  [COMMERCIAL_PUBLIC_ENTRY_ARCHETYPE_ID]: {
+    id: COMMERCIAL_PUBLIC_ENTRY_ARCHETYPE_ID,
+    category: 'commercial-public',
+    nameZh: '商业公共入口空间',
+    nameEn: 'Commercial Public Entry Concourse',
+    districtContextZh: '商场、购物中心、百货大楼等具名商业建筑的首层公共入口与公共通行空间（合理简化示意）',
+    districtContextEn: 'Ground-floor public entrance and concourse for shopping malls / department stores (reasonable simplification)',
+    provenance: CHANGSHA_INTERIOR_PROVENANCE,
+    fidelityNote: COMMERCIAL_PUBLIC_ENTRY_FIDELITY_NOTE,
+    isReasonableSimplification: true,
+    pointLightCount: 0,
+    typicalFloors: { min: 1, max: 1, defaultFloor: 1 },
+    recommendedFootprintM: {
+      minWidth: 10,
+      maxWidth: 56,
+      defaultWidth: 40,
+      minDepth: 10,
+      maxDepth: 64,
+      defaultDepth: 48,
+    },
+    ceilingHeightM: 5.4,
+    entry: { roomId: 'public-entry-foyer', edge: 'south', ratio: 0.5, widthM: 4.2, kind: 'open-glass-entry' },
+    rooms: [
+      makeRoomSpec({
+        id: 'public-concourse',
+        role: 'concourse',
+        nameZh: '公共通行大厅',
+        nameEn: 'Public Circulation Concourse',
+        u0: 0, v0: 0, u1: 1, v1: 0.4,
+        floorFinish: 'polished-travertine-slab',
+        wallFinish: 'fluted-stone-feature-wall',
+        fixtureTemplates: [
+          { kind: 'structural-column-cluster', nameZh: '建筑结构柱阵（示意）', nameEn: 'Structural Column Cluster (Illustrative)', fx: 0.22, fz: 0.5, width: 1.2, depth: 1.2, height: 5.2, facing: 'south' },
+          { kind: 'structural-column-cluster-east', nameZh: '公共廊道结构柱（示意）', nameEn: 'Concourse Structural Column (Illustrative)', fx: 0.78, fz: 0.5, width: 1.2, depth: 1.2, height: 5.2, facing: 'south' },
+        ],
+      }),
+      makeRoomSpec({
+        id: 'wayfinding-gallery',
+        role: 'wayfinding',
+        nameZh: '公共指引与问询区',
+        nameEn: 'Public Wayfinding & Information Area',
+        u0: 0, v0: 0.4, u1: 0.45, v1: 0.72,
+        floorFinish: 'honed-granite-slab',
+        wallFinish: 'brushed-bronze-and-stone',
+        fixtureTemplates: [
+          { kind: 'public-wayfinding-totem', nameZh: '公共指引牌（不含商户名录）', nameEn: 'Public Wayfinding Totem (No Tenant Directory)', fx: 0.3, fz: 0.45, width: 1.2, depth: 0.45, height: 2.2, facing: 'south' },
+          { kind: 'info-desk-generic', nameZh: '公共问询台（非商户柜台）', nameEn: 'Generic Public Information Desk', fx: 0.64, fz: 0.52, width: 3.0, depth: 0.95, height: 1.05, facing: 'south' },
+        ],
+      }),
+      makeRoomSpec({
+        id: 'public-lounge',
+        role: 'lounge',
+        nameZh: '公共休息廊',
+        nameEn: 'Public Rest Gallery',
+        u0: 0.45, v0: 0.4, u1: 1, v1: 0.72,
+        floorFinish: 'terrazzo-and-wood-inlay',
+        wallFinish: 'glass-and-stainless',
+        fixtureTemplates: [
+          { kind: 'public-bench-row', nameZh: '公共休息座椅', nameEn: 'Public Seating Bench', fx: 0.35, fz: 0.55, width: 3.2, depth: 0.8, height: 0.45, facing: 'south' },
+          { kind: 'indoor-planter-generic', nameZh: '公共绿化花池', nameEn: 'Interior Planter', fx: 0.78, fz: 0.35, width: 1.6, depth: 1.2, height: 0.75, facing: 'south' },
+        ],
+      }),
+      makeRoomSpec({
+        id: 'public-entry-foyer',
+        role: 'entry-foyer',
+        nameZh: '首层公共入口门厅',
+        nameEn: 'Ground-Floor Public Entrance Foyer',
+        u0: 0, v0: 0.72, u1: 1, v1: 1,
+        floorFinish: 'light-grey-porcelain',
+        wallFinish: 'double-height-curtain-wall',
+        windowEdges: [
+          { edge: 'south', kind: 'floor-to-ceiling-curtain', sillHeightM: 0.0, heightM: 5.0, widthRatio: 0.86 },
+        ],
+        fixtureTemplates: [
+          { kind: 'entrance-floor-grille', nameZh: '入口防尘地垫格栅', nameEn: 'Entrance Floor Grille', fx: 0.5, fz: 0.72, width: 5.4, depth: 1.8, height: 0.05, facing: 'south' },
+        ],
+      }),
+    ],
+    connections: [
+      { from: 'public-entry-foyer', to: 'wayfinding-gallery', widthM: 4.2, kind: 'open-passage' },
+      { from: 'public-entry-foyer', to: 'public-lounge', widthM: 4.2, kind: 'open-passage' },
+      { from: 'wayfinding-gallery', to: 'public-concourse', widthM: 4.6, kind: 'open-passage' },
+      { from: 'public-lounge', to: 'public-concourse', widthM: 4.6, kind: 'open-passage' },
+    ],
+  },
 };
 
 export const CHANGSHA_INTERIOR_ARCHETYPES = deepFreeze(RAW_ARCHETYPES);
@@ -1266,18 +1355,26 @@ export function buildChangshaRoomLayout(options) {
     communityName = '',
   } = safe;
   const archetype = getChangshaInteriorArchetype(archetypeId) ?? CHANGSHA_INTERIOR_ARCHETYPES[DEFAULT_ARCHETYPE_ID];
-  const widthM = resolveDimension(
+  let widthM = resolveDimension(
     footprintWidthM,
     archetype.recommendedFootprintM.minWidth,
     archetype.recommendedFootprintM.maxWidth,
     archetype.recommendedFootprintM.defaultWidth,
   );
-  const depthM = resolveDimension(
+  let depthM = resolveDimension(
     footprintDepthM,
     archetype.recommendedFootprintM.minDepth,
     archetype.recommendedFootprintM.maxDepth,
     archetype.recommendedFootprintM.defaultDepth,
   );
+  if (archetype.id === COMMERCIAL_PUBLIC_ENTRY_ARCHETYPE_ID) {
+    // Constrained by the real building outline: never inflate interior footprint
+    // beyond a finite positive building footprint dimension.
+    const rawW = Number(footprintWidthM);
+    const rawD = Number(footprintDepthM);
+    if (Number.isFinite(rawW) && rawW > 0) widthM = Math.min(widthM, roundM(rawW));
+    if (Number.isFinite(rawD) && rawD > 0) depthM = Math.min(depthM, roundM(rawD));
+  }
   const safeFloor = resolveFloorNumber(floorNumber, archetype.typicalFloors);
 
   // Quantize unique normalized grid lines so adjacent rooms share exact coordinates without drift.
@@ -1414,6 +1511,9 @@ export function buildChangshaRoomLayout(options) {
     rooms,
     windows,
     provenance: CHANGSHA_INTERIOR_PROVENANCE,
+    fidelityNote: archetype.fidelityNote ?? null,
+    isReasonableSimplification: archetype.isReasonableSimplification === true,
+    pointLightCount: 0,
   };
 }
 

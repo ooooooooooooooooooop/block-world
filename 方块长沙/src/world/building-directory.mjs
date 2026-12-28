@@ -6,6 +6,8 @@
  * validators are injectable at construction time or registered at runtime.
  */
 
+import { classifyRetail } from './retail-classifier.mjs';
+
 export const BUILDING_DIRECTORY_DEFAULTS = Object.freeze({
   cellSizeM: 40,
   maxRadiusM: 80,
@@ -388,6 +390,12 @@ export function createBuildingDirectory({
       const cz = (bounds.minZ + bounds.maxZ) * 0.5;
       const footprintWidthM = Number((bounds.maxX - bounds.minX).toFixed(1));
       const footprintDepthM = Number((bounds.maxZ - bounds.minZ).toFixed(1));
+      const retailInfo = classifyRetail({
+        name,
+        tags,
+        footprintWidthM: Number.isFinite(Number(raw.footprintWidthM)) ? Number(raw.footprintWidthM) : footprintWidthM,
+        footprintDepthM: Number.isFinite(Number(raw.footprintDepthM)) ? Number(raw.footprintDepthM) : footprintDepthM,
+      });
 
       const record = {
         id,
@@ -397,6 +405,11 @@ export function createBuildingDirectory({
         tags,
         rawBuildingKind: typeof raw.buildingKind === 'string' ? raw.buildingKind : null,
         rawArchetype: typeof raw.archetype === 'string' ? raw.archetype : null,
+        retailClass: retailInfo.retailClass,
+        retailShopSubtype: retailInfo.shopSubtype,
+        retailArchetypeId: retailInfo.archetypeId,
+        retailBasis: retailInfo.basis,
+        retailConfidence: retailInfo.confidence,
         buildingKind: null,
         archetype: null,
         pluginRevision: -1,
@@ -530,6 +543,11 @@ export function createBuildingDirectory({
             tags: { ...b.tags },
             buildingKind: b.buildingKind,
             archetype: b.archetype,
+            retailClass: b.retailClass,
+            retailShopSubtype: b.retailShopSubtype,
+            retailArchetypeId: b.retailArchetypeId,
+            retailBasis: b.retailBasis,
+            retailConfidence: b.retailConfidence,
             distanceMeters: Number(dist.toFixed(1)),
             exactDistanceM: dist,
             footprintWidthM: b.footprintWidthM,

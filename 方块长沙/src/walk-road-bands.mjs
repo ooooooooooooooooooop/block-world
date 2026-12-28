@@ -4,7 +4,23 @@ const WALKING_ROAD_RE = /^(footway|path|pedestrian|steps|bridleway|cycleway)$/;
 const MOTOR_ROAD_RE = /^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|service)(_link)?$/;
 
 export const ROADSIDE_SAFETY_MARGIN = 0.55;
-export const ROADSIDE_CANDIDATE_MARGINS = Object.freeze([0.55, 0.35, 0.85]);
+export const ROADSIDE_CANDIDATE_MARGINS = Object.freeze([0.55, 0.35, 0.85, 1.25, 1.65]);
+export const REJECTED_DERIVED_REASON_KEYS = Object.freeze([
+  'missingNodes',
+  'missingSurface',
+  'verticalDelta',
+  'water',
+  'blocked',
+  'occupancy',
+  'slopeOrStep',
+  'segmentClear',
+]);
+
+export function createRejectedDerivedReasons() {
+  const result = {};
+  for (const key of REJECTED_DERIVED_REASON_KEYS) result[key] = 0;
+  return result;
+}
 export const ROADSIDE_MAX_SLOPE = 0.35;
 export const ROADSIDE_MAX_STEP = 0.72;
 export const ROADSIDE_SAMPLE_STEP = 2.0;
@@ -116,20 +132,23 @@ export function extractNativeNodeSpans(road, hasNode) {
   return spans;
 }
 
-function buildOffsetPoints(road, span, { offset, bandY = 0, liveRoadNodes, roadHeight, maxVerticalDelta = 1.25 }) {
-  if (!Array.isArray(road.frames) || road.frames.length !== road.points.length) return null;
+function buildOffsetPointsWithReason(road, span, { offset, bandY = 0, liveRoadNodes, roadHeight, maxVerticalDelta = 1.25 }) {
+  if (!Array.isArray(road.frames) || road.frames.length !== road.points.length) {
+    return { points: null, reason: 'missingNodes' };
+  }
   const pts = [];
+  const nominal = [];
   for (let pIdx = 0; pIdx < span.pointIndices.length; pIdx++) {
     const k = span.pointIndices[pIdx];
     const raw = road.points[k];
     const frame = road.frames[k];
-    if (!raw || !frame) return null;
+    if (!raw || !frame) return { points: null, reason: 'missingNodes' };
     if (pIdx === 0 || pIdx === span.pointIndices.length - 1) {
       const nodeId = pIdx === 0 ? span.fromId : span.toId;
       const node = liveRoadNodes?.get(nodeId);
-      if (!node) return null;
-      if (horizontal(raw, node) > 0.02 || Math.abs(raw.y + bandY - node.y) > maxVerticalDelta) {
-        return null;
+      if (!node || horizontal(raw, node) > 0.02) return { points: null, reason: 'missingNodes' };
+      if (Math.abs(raw.y + bandY - node.y) > maxVerticalDelta) {
+        return { points: null, reason: 'verticalDelta' };
       }
     }
     const candidate = {
@@ -138,12 +157,18 @@ function buildOffsetPoints(road, span, { offset, bandY = 0, liveRoadNodes, roadH
       y: raw.y + bandY,
     };
     const resolvedY = typeof roadHeight === 'function' ? roadHeight(candidate) : candidate.y;
-    if (!Number.isFinite(resolvedY) || Math.abs(resolvedY - candidate.y) > maxVerticalDelta) {
-      return null;
+    if (!Number.isFinite(resolvedY)) return { points: null, reason: 'missingSurface' };
+    if (Math.abs(resolvedY - candidate.y) > maxVerticalDelta) {
+      return { points: null, reason: 'verticalDelta' };
     }
     pts.push({ x: candidate.x, y: resolvedY, z: candidate.z });
+    nominal.push(candidate.y);
   }
-  return pts.length >= 2 ? pts : null;
+  return pts.length >= 2 ? { points: pts, nominal, reason: null } : { points: null, reason: 'missingNodes' };
+}
+
+function buildOffsetPoints(road, span, options) {
+  return buildOffsetPointsWithReason(road, span, options).points;
 }
 
 /**
@@ -176,19 +201,19 @@ export function buildExplicitBandSpan(road, band, span, { liveRoadNodes, roadHei
 }
 
 function validateRoadsidePoint(pt, refY, { surfaceAt, isWater, isBlocked, occupancyAt, maxVerticalDelta }) {
-  if (!pt || !Number.isFinite(pt.x) || !Number.isFinite(pt.z)) return null;
+  if (!pt || !Number.isFinite(pt.x) || !Number.isFinite(pt.z)) return { point: null, reason: 'missingSurface' };
   const y = typeof surfaceAt === 'function' ? surfaceAt(pt) : pt.y;
-  if (!Number.isFinite(y)) return null;
-  if (Number.isFinite(refY) && Math.abs(y - refY) > maxVerticalDelta) return null;
+  if (!Number.isFinite(y)) return { point: null, reason: 'missingSurface' };
+  if (Number.isFinite(refY) && Math.abs(y - refY) > maxVerticalDelta) return { point: null, reason: 'verticalDelta' };
   const probe = { x: pt.x, y, z: pt.z };
-  if (typeof isWater === 'function' && isWater(probe)) return null;
-  if (typeof isBlocked === 'function' && isBlocked(probe)) return null;
-  if (typeof occupancyAt === 'function' && occupancyAt(probe)) return null;
-  return probe;
+  if (typeof isWater === 'function' && isWater(probe)) return { point: null, reason: 'water' };
+  if (typeof isBlocked === 'function' && isBlocked(probe)) return { point: null, reason: 'blocked' };
+  if (typeof occupancyAt === 'function' && occupancyAt(probe)) return { point: null, reason: 'occupancy' };
+  return { point: probe, reason: null };
 }
 
-function validateRoadsidePolyline(points, query, { maxVerticalDelta = 1.25, maxSlope = ROADSIDE_MAX_SLOPE, maxStep = ROADSIDE_MAX_STEP, sampleStep = ROADSIDE_SAMPLE_STEP } = {}) {
-  if (!Array.isArray(points) || points.length < 2) return false;
+function validateRoadsidePolylineWithReason(points, query, { nominalHeights = null, maxVerticalDelta = 1.25, maxSlope = ROADSIDE_MAX_SLOPE, maxStep = ROADSIDE_MAX_STEP, sampleStep = ROADSIDE_SAMPLE_STEP } = {}) {
+  if (!Array.isArray(points) || points.length < 2) return { ok: false, reason: 'missingSurface' };
   const surfaceAt = query?.surfaceAt ?? null;
   const isWater = query?.isWater ?? null;
   const isBlocked = query?.isBlocked ?? null;
@@ -196,14 +221,17 @@ function validateRoadsidePolyline(points, query, { maxVerticalDelta = 1.25, maxS
   const segmentClear = query?.segmentClear ?? null;
 
   for (let i = 0; i < points.length; i++) {
-    const validated = validateRoadsidePoint(points[i], points[i].y, {
+    // Reference elevation is the expected roadside cross-section elevation (nominal
+    // road profile + band height), not the already-resolved point height itself.
+    const refY = Number.isFinite(nominalHeights?.[i]) ? nominalHeights[i] : points[i]?.y;
+    const { point: validated, reason } = validateRoadsidePoint(points[i], refY, {
       surfaceAt,
       isWater,
       isBlocked,
       occupancyAt,
       maxVerticalDelta,
     });
-    if (!validated) return false;
+    if (!validated) return { ok: false, reason };
     points[i] = validated;
   }
 
@@ -212,8 +240,9 @@ function validateRoadsidePolyline(points, query, { maxVerticalDelta = 1.25, maxS
     const b = points[i];
     const segLen = horizontal(a, b);
     const dy = Math.abs(b.y - a.y);
-    if (segLen > 0.05 && dy / segLen > maxSlope) return false;
-    if (segLen <= sampleStep && dy > maxStep) return false;
+    if ((segLen > 0.05 && dy / segLen > maxSlope) || (segLen <= sampleStep && dy > maxStep)) {
+      return { ok: false, reason: 'slopeOrStep' };
+    }
 
     const steps = Math.max(1, Math.ceil(segLen / sampleStep));
     let prev = a;
@@ -224,28 +253,85 @@ function validateRoadsidePolyline(points, query, { maxVerticalDelta = 1.25, maxS
         y: a.y + (b.y - a.y) * t,
         z: a.z + (b.z - a.z) * t,
       };
-      const checked = validateRoadsidePoint(sample, sample.y, {
+      const { point: checked, reason } = validateRoadsidePoint(sample, sample.y, {
         surfaceAt,
         isWater,
         isBlocked,
         occupancyAt,
         maxVerticalDelta,
       });
-      if (!checked) return false;
+      if (!checked) return { ok: false, reason };
       const subLen = horizontal(prev, checked);
       const subDy = Math.abs(checked.y - prev.y);
-      if (subDy > maxStep || (subLen > 0.05 && subDy / subLen > maxSlope)) return false;
+      if (subDy > maxStep || (subLen > 0.05 && subDy / subLen > maxSlope)) {
+        return { ok: false, reason: 'slopeOrStep' };
+      }
       prev = checked;
     }
     const tailLen = horizontal(prev, b);
     const tailDy = Math.abs(b.y - prev.y);
-    if (tailDy > maxStep || (tailLen > 0.05 && tailDy / tailLen > maxSlope)) return false;
+    if (tailDy > maxStep || (tailLen > 0.05 && tailDy / tailLen > maxSlope)) {
+      return { ok: false, reason: 'slopeOrStep' };
+    }
 
     if (typeof segmentClear === 'function' && !segmentClear(a, b)) {
-      return false;
+      return { ok: false, reason: 'segmentClear' };
     }
   }
-  return true;
+  return { ok: true, reason: null };
+}
+
+/**
+ * Detect whether a candidate roadside polyline runs parallel to (and inside)
+ * another motorized road's carriageway, as happens on parallel one-way pairs or
+ * closely spaced frontage lanes. Perpendicular crossings near a junction node
+ * are not rejected here: band-crossing edges handle cross-road movement.
+ */
+export function overlapsParallelOtherCarriageway(points, selfRoad, motorRoadIndex, { angleCos = Math.SQRT1_2, halfWidthMargin = 0.2, maxVerticalDelta = 1.25, sampleStep = 2.0 } = {}) {
+  if (!Array.isArray(points) || points.length < 2 || !Array.isArray(motorRoadIndex) || !motorRoadIndex.length) return false;
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  for (const p of points) {
+    if (p.x < minX) minX = p.x;
+    if (p.x > maxX) maxX = p.x;
+    if (p.z < minZ) minZ = p.z;
+    if (p.z > maxZ) maxZ = p.z;
+  }
+  const pad = 20;
+  const nearby = [];
+  for (const item of motorRoadIndex) {
+    if (item.road === selfRoad || (item.road.id != null && selfRoad?.id != null && String(item.road.id) === String(selfRoad.id))) continue;
+    const b = item.bounds;
+    if (b.maxX + pad < minX || b.minX - pad > maxX || b.maxZ + pad < minZ || b.minZ - pad > maxZ) continue;
+    nearby.push(item);
+  }
+  if (!nearby.length) return false;
+
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1], b = points[i];
+    const dx = b.x - a.x, dz = b.z - a.z;
+    const segLen = Math.hypot(dx, dz);
+    if (segLen <= 1e-6) continue;
+    const ux = dx / segLen, uz = dz / segLen;
+    const steps = Math.max(1, Math.ceil(segLen / sampleStep));
+    for (let s = 0; s <= steps; s++) {
+      const t = s / steps;
+      const px = a.x + dx * t, pz = a.z + dz * t, py = a.y + (b.y - a.y) * t;
+      for (const item of nearby) {
+        const { halfW } = item;
+        const limitW = halfW - halfWidthMargin;
+        if (limitW <= 0) continue;
+        for (const seg of item.segs) {
+          if (px < seg.minX || px > seg.maxX || pz < seg.minZ || pz > seg.maxZ) continue;
+          const proj = pointToSegment2D(px, pz, seg.a.x, seg.a.z, seg.b.x, seg.b.z);
+          if (proj.dist > limitW) continue;
+          const ry = seg.a.y + (seg.b.y - seg.a.y) * proj.t;
+          if (Math.abs(py - ry) > maxVerticalDelta) continue;
+          if (Math.abs(ux * proj.ux + uz * proj.uz) >= angleCos) return true;
+        }
+      }
+    }
+  }
+  return false;
 }
 
 /**
@@ -253,7 +339,7 @@ function validateRoadsidePolyline(points, query, { maxVerticalDelta = 1.25, maxS
  * sidewalk === 'unknown'. Never claims to be a surveyed sidewalk.
  * Rejects any side blocked by buildings, water, steep slopes, or missing ground.
  */
-export function buildDerivedRoadsideSpan(
+function buildDerivedRoadsideSpanResult(
   road,
   side,
   span,
@@ -265,56 +351,108 @@ export function buildDerivedRoadsideSpan(
     maxSlope = ROADSIDE_MAX_SLOPE,
     maxStep = ROADSIDE_MAX_STEP,
     candidateMargins = ROADSIDE_CANDIDATE_MARGINS,
+    motorRoadIndex = null,
   } = {},
 ) {
-  if (road?.walkable === false || road?.tunnel) return null;
-  if (!hasUnknownSidewalk(road, side)) return null;
+  if (road?.walkable === false || road?.tunnel) return { span: null, reason: 'blocked' };
+  if (!hasUnknownSidewalk(road, side)) return { span: null, reason: 'blocked' };
   const carriageway = getCarriagewayBand(road);
-  if (!carriageway) return null;
+  if (!carriageway) return { span: null, reason: 'missingNodes' };
 
   const sign = side === 'right' ? 1 : -1;
   const edgeOffset = side === 'right' ? carriageway.max : carriageway.min;
   const bandY = Number.isFinite(carriageway.y) ? carriageway.y : 0;
-  const surfaceAt = roadsideQuery?.surfaceAt ?? roadHeight;
+  // Reference height callback: try surfaceAt with candidate reference first, fall
+  // back to roadHeight only when surfaceAt is absent. Never substitute a far-away
+  // deck silently (verticalDelta check enforces the tolerance).
+  const surfaceAt = typeof roadsideQuery?.surfaceAt === 'function'
+    ? roadsideQuery.surfaceAt
+    : roadHeight;
 
+  let lastReason = 'segmentClear';
   for (const margin of candidateMargins) {
     if (!(margin >= 0.25)) continue;
     const offset = edgeOffset + sign * (ACTOR_BODY.radius + margin);
-    const points = buildOffsetPoints(road, span, {
+    const built = buildOffsetPointsWithReason(road, span, {
       offset,
       bandY,
       liveRoadNodes,
       roadHeight: surfaceAt,
       maxVerticalDelta,
     });
-    if (!points) continue;
-    const ok = validateRoadsidePolyline(points, {
+    if (!built.points) {
+      lastReason = built.reason;
+      continue;
+    }
+    const { points, nominal } = built;
+    if (overlapsParallelOtherCarriageway(points, road, motorRoadIndex, { maxVerticalDelta })) {
+      // Parallel overlap onto another motorized carriageway is a lane-clearance
+      // conflict (segment cannot be placed clear of adjacent traffic lanes).
+      lastReason = 'segmentClear';
+      continue;
+    }
+    const res = validateRoadsidePolylineWithReason(points, {
       ...roadsideQuery,
       surfaceAt,
-    }, { maxVerticalDelta, maxSlope, maxStep });
-    if (!ok) continue;
+    }, { nominalHeights: nominal, maxVerticalDelta, maxSlope, maxStep });
+    if (!res.ok) {
+      lastReason = res.reason;
+      continue;
+    }
 
     return {
-      ids: [span.fromId, span.toId],
-      points,
-      road,
-      band: {
-        role: 'derived-roadside',
-        kind: 'derived-roadside',
-        side,
-        min: Math.min(edgeOffset, offset + sign * ACTOR_BODY.radius),
-        max: Math.max(edgeOffset, offset + sign * ACTOR_BODY.radius),
-        y: bandY,
-        derived: true,
-        basis: 'scene-derived-roadside-safety-band',
-        margin,
+      span: {
+        ids: [span.fromId, span.toId],
+        points,
+        road,
+        band: {
+          role: 'derived-roadside',
+          kind: 'derived-roadside',
+          side,
+          min: Math.min(edgeOffset, offset + sign * ACTOR_BODY.radius),
+          max: Math.max(edgeOffset, offset + sign * ACTOR_BODY.radius),
+          y: bandY,
+          derived: true,
+          basis: 'scene-derived-roadside-safety-band',
+          margin,
+        },
+        startIdx: span.startIdx,
+        endIdx: span.endIdx,
+        offset,
       },
-      startIdx: span.startIdx,
-      endIdx: span.endIdx,
-      offset,
+      reason: null,
     };
   }
-  return null;
+  return { span: null, reason: REJECTED_DERIVED_REASON_KEYS.includes(lastReason) ? lastReason : 'segmentClear' };
+}
+
+export function buildDerivedRoadsideSpan(road, side, span, options = {}) {
+  return buildDerivedRoadsideSpanResult(road, side, span, options).span;
+}
+
+function buildMotorRoadIndex(loadedRoads) {
+  const index = [];
+  for (const road of loadedRoads ?? []) {
+    if (!isMotorizedCarriagewayRoad(road) || !Array.isArray(road.points) || road.points.length < 2) continue;
+    const cw = getCarriagewayBand(road);
+    const halfW = cw ? Math.max(Math.abs(cw.min), Math.abs(cw.max)) : (Number(road.width) || 0) / 2;
+    if (!(halfW > 0)) continue;
+    const bounds = getRoadPolylineBounds(road);
+    const segs = [];
+    for (let i = 1; i < road.points.length; i++) {
+      const a = road.points[i - 1], b = road.points[i];
+      segs.push({
+        a,
+        b,
+        minX: Math.min(a.x, b.x) - halfW,
+        maxX: Math.max(a.x, b.x) + halfW,
+        minZ: Math.min(a.z, b.z) - halfW,
+        maxZ: Math.max(a.z, b.z) + halfW,
+      });
+    }
+    index.push({ road, halfW, bounds, segs });
+  }
+  return index;
 }
 
 function* collectRoadBandsWork(
@@ -334,8 +472,10 @@ function* collectRoadBandsWork(
     explicitSidewalkSpans: 0,
     derivedRoadsideSpans: 0,
     rejectedDerivedSides: 0,
+    rejectedDerivedReasons: createRejectedDerivedReasons(),
     carriagewaySpans: 0,
   };
+  const motorRoadIndex = buildMotorRoadIndex(loadedRoads);
 
   const hasNode = (id) => Boolean(liveRoadNodes?.has(id));
   let processedSpans = 0;
@@ -397,21 +537,24 @@ function* collectRoadBandsWork(
       if (motorized && !road.tunnel) {
         for (const side of ['left', 'right']) {
           if (!hasUnknownSidewalk(road, side)) continue;
-          const derived = buildDerivedRoadsideSpan(road, side, span, {
+          const res = buildDerivedRoadsideSpanResult(road, side, span, {
             liveRoadNodes,
             roadHeight,
             roadsideQuery,
             maxVerticalDelta,
             maxSlope,
             maxStep,
+            motorRoadIndex,
           });
-          if (derived) {
+          if (res.span) {
             if (!bandsByPair.has(pk)) bandsByPair.set(pk, []);
-            bandsByPair.get(pk).push(derived);
+            bandsByPair.get(pk).push(res.span);
             stats.derivedRoadsideSpans++;
             if (cwInfo) cwInfo.hasDerivedRoadside = true;
           } else {
             stats.rejectedDerivedSides++;
+            const rk = Object.prototype.hasOwnProperty.call(stats.rejectedDerivedReasons, res.reason) ? res.reason : 'segmentClear';
+            stats.rejectedDerivedReasons[rk]++;
           }
         }
       }

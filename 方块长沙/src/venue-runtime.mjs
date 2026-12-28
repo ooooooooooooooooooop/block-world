@@ -18,6 +18,7 @@ import {
   YUEFANG_MILKTEA_DISPLAY_SPEC,
 } from './changsha-building-interiors.mjs';
 import { selectNearestServiceStation, SERVICE_COUNTER_MAX_DIST } from './walk-safety.mjs';
+import { PLAYER_APPEARANCE_OPTIONS } from './player-appearance.mjs';
 
 const domain = 'mutable-slot';
 const skin = 0.0001;
@@ -205,6 +206,7 @@ export function createVenueInstance(THREE, {
   createVehicleModel = buildVehicleModel,
   quality = 'high',
   transitionDuration,
+  playerAppearance,
 } = {}) {
   const venue = venueOverride ?? venueSpec ?? getVenue(venueId);
   if (!venue) throw new RangeError(`Unknown venue: ${venueId}`);
@@ -1151,6 +1153,76 @@ export function createVenueInstance(THREE, {
     return disposed ? { ...pos } : slide(colliders, pos, delta, radius);
   }
 
+  const playerAvatar = new THREE.Group();
+  playerAvatar.name = 'venue-player-avatar';
+  playerAvatar.visible = false;
+  const avatarRig = new THREE.Group();
+  playerAvatar.add(avatarRig);
+  const avatarLimbs = {};
+  let avatarPhase = 0, avatarAmp = 0;
+
+  function appearanceColor(field) {
+    const palette = PLAYER_APPEARANCE_OPTIONS[field];
+    const raw = playerAppearance?.[field];
+    if (Number.isInteger(raw) && raw > 255) return raw;
+    const idx = Number.isInteger(raw) ? raw : 0;
+    return palette[((idx % palette.length) + palette.length) % palette.length];
+  }
+
+  function buildPlayerAvatar() {
+    const skinColor = appearanceColor('skinTone');
+    const hairColor = appearanceColor('hairColor');
+    const shirtColor = appearanceColor('shirtColor');
+    // Face points toward local -Z so rotation.y = -facingYaw matches venueYaw forward (sin(yaw), -cos(yaw)).
+    piece('avatar-torso', 0, 1.09, 0, 0.4, 0.64, 0.25, shirtColor, { parent: avatarRig, surface: 'fabric' });
+    piece('avatar-backpack', 0, 1.1, 0.17, 0.3, 0.44, 0.12, 0x2e3d55, { parent: avatarRig, surface: 'fabric' });
+    piece('avatar-head', 0, 1.58, 0, 0.28, 0.3, 0.26, skinColor, { parent: avatarRig, surface: 'matte' });
+    piece('avatar-hair-top', 0, 1.73, 0.01, 0.31, 0.09, 0.29, hairColor, { parent: avatarRig, surface: 'matte' });
+    const longHair = playerAppearance?.hairStyle === 1 || playerAppearance?.hairStyle === 5;
+    piece('avatar-hair-back', 0, longHair ? 1.47 : 1.6, 0.13, 0.3, longHair ? 0.42 : 0.24, 0.05, hairColor, { parent: avatarRig, surface: 'matte' });
+    for (const ex of [-0.06, 0.06]) {
+      piece('avatar-eye', ex, 1.6, -0.132, 0.035, 0.04, 0.01, 0x1f232b, { parent: avatarRig, surface: 'matte' });
+    }
+    piece('avatar-mouth', 0, 1.51, -0.132, 0.06, 0.016, 0.01, 0x8a4b42, { parent: avatarRig, surface: 'matte' });
+    for (const [key, side] of [['leftLeg', -1], ['rightLeg', 1]]) {
+      const hip = new THREE.Group();
+      hip.name = `avatar-${key}`;
+      hip.position.set(side * 0.095, 0.77, 0);
+      avatarRig.add(hip);
+      piece(`avatar-${key}-leg`, 0, -0.36, 0, 0.16, 0.72, 0.19, 0x2f3545, { parent: hip, surface: 'fabric' });
+      piece(`avatar-${key}-shoe`, 0, -0.72, -0.03, 0.17, 0.1, 0.26, 0x242328, { parent: hip, surface: 'matte' });
+      avatarLimbs[key] = hip;
+    }
+    for (const [key, side] of [['leftArm', -1], ['rightArm', 1]]) {
+      const shoulder = new THREE.Group();
+      shoulder.name = `avatar-${key}`;
+      shoulder.position.set(side * 0.265, 1.36, 0);
+      avatarRig.add(shoulder);
+      piece(`avatar-${key}-sleeve`, 0, -0.22, 0, 0.12, 0.44, 0.14, shirtColor, { parent: shoulder, surface: 'fabric' });
+      piece(`avatar-${key}-hand`, 0, -0.47, 0, 0.11, 0.11, 0.12, skinColor, { parent: shoulder, surface: 'matte' });
+      avatarLimbs[key] = shoulder;
+    }
+    root.add(playerAvatar);
+    playerAvatar.userData.indoorPlayerAvatar = true;
+  }
+
+  function syncPlayerAvatar({ position: at, yaw = 0, moving = false, dt = 0, visible = true } = {}) {
+    if (disposed || !hasXZ(at)) return;
+    playerAvatar.position.set(at.x, Number.isFinite(at.y) ? at.y : 0, at.z);
+    playerAvatar.rotation.y = -(Number.isFinite(yaw) ? yaw : 0);
+    playerAvatar.visible = visible !== false;
+    const stepDt = Number.isFinite(dt) ? Math.max(0, Math.min(dt, 0.1)) : 0;
+    avatarAmp += ((moving ? 1 : 0) - avatarAmp) * Math.min(1, stepDt * 14 || (moving ? 1 : 0.35));
+    avatarPhase += stepDt * 11.5;
+    const swing = Math.sin(avatarPhase) * 0.52 * avatarAmp;
+    avatarLimbs.leftLeg.rotation.x = swing;
+    avatarLimbs.rightLeg.rotation.x = -swing;
+    avatarLimbs.leftArm.rotation.x = -swing * 0.8;
+    avatarLimbs.rightArm.rotation.x = swing * 0.8;
+    avatarRig.position.y = moving ? Math.abs(Math.sin(avatarPhase)) * 0.025 * avatarAmp : 0;
+    playerAvatar.userData.moving = Boolean(moving);
+  }
+
   function dispose() {
     if (disposed) return;
     disposed = true;
@@ -1177,6 +1249,7 @@ export function createVenueInstance(THREE, {
       buildFixtures();
     }
     buildClerk();
+    buildPlayerAvatar();
     scene.traverse(node => {
       if (node.isPointLight) throw new Error('A venue cannot contain local point lights');
       node.userData.renderDomain = domain;
@@ -1209,6 +1282,8 @@ export function createVenueInstance(THREE, {
     get transition() { return polish.getTransitionState(); },
     get clerkState() { return clerkState; },
     get disposed() { return disposed; },
+    playerAvatar,
+    syncPlayerAvatar,
     resolveIndoorMove, getStation, findStation, update, dispose,
   });
 }
@@ -1357,12 +1432,22 @@ export function createVenueTransitionController({
     previous?.dispose();
   }
 
+  function setIndoorPosition(next) {
+    if (state !== 'inside' || !hasXZ(next)) return false;
+    position = {
+      x: next.x,
+      y: Number.isFinite(next.y) ? next.y : (position?.y ?? 0),
+      z: next.z,
+    };
+    return true;
+  }
+
   return Object.freeze({
     get state() { return state; },
     get instance() { return instance; },
     get position() { return position && { ...position }; },
     get transition() { return instance?.transition ?? null; },
-    beginEnter, completeEnter, cancelEnter, exit, moveIndoor, update,
+    beginEnter, completeEnter, cancelEnter, exit, moveIndoor, setIndoorPosition, update,
     issueServiceToken, validateServiceToken, dispose,
   });
 }

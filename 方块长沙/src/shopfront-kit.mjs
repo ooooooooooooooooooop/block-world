@@ -10,6 +10,8 @@ import {
   computeStorefrontEmissiveIntensity,
   hasVerifiedOsmSource,
 } from './real-storefront-signs.mjs';
+import { computeBuildingEntrance } from './world/retail-frontage.mjs';
+import { classifyRetail } from './world/retail-classifier.mjs';
 
 export const OSM_SIGN_TEXTURE_ANISOTROPY = 4;
 
@@ -952,6 +954,233 @@ export function createOsmSignCanvasTexture(THREE, displayName, palette, signWidt
   return texture;
 }
 
+export const BUILDING_FACADE_SIGN_PROVENANCE = 'osm-building-facade';
+
+function normalizeSignNameKey(name) {
+  return String(name ?? '').replace(/\s+/g, '').toLowerCase();
+}
+
+function extractPoiWorldXZ(poi) {
+  const wx = poi?.world?.x ?? poi?.x ?? poi?.position?.x;
+  const wz = poi?.world?.z ?? poi?.z ?? poi?.position?.z;
+  return Number.isFinite(Number(wx)) && Number.isFinite(Number(wz))
+    ? { x: Number(wx), z: Number(wz) }
+    : null;
+}
+
+function parseBuildingOsmIdentity(building) {
+  const sourceKey = building?.sourceKey ?? building?.assetSource?.key ?? null;
+  const match = typeof sourceKey === 'string' ? /^(node|way|relation)\/([1-9]\d*)$/.exec(sourceKey.trim()) : null;
+  if (match) return { sourceKey: match[0], osmType: match[1], osmId: match[2] };
+  const rawId = building?.id != null ? String(building.id).trim() : '';
+  if (/^[1-9]\d*$/.test(rawId)) return { sourceKey: `way/${rawId}`, osmType: 'way', osmId: rawId };
+  return { sourceKey: null, osmType: null, osmId: null };
+}
+
+/**
+ * Builds storefront-sign candidates from real named OSM commercial buildings
+ * (malls, department stores, supermarkets, retail buildings) whose names may not
+ * appear in `pois.json`.
+ *
+ * - Reuses `computeBuildingEntrance` (src/world/retail-frontage.mjs) for a stable
+ *   entrance anchor (`basis` + `entranceBasis` preserved verbatim, never claiming
+ *   an estimated door is measured GPS).
+ * - Deduplicates against real POIs by normalized name (within `dedupePoiRadiusM`,
+ *   or sharing OSM id) and against other building candidates by normalized name
+ *   and mount proximity, preventing stacked duplicate boards or swapped names.
+ */
+export function buildNamedCommercialBuildingSignCandidates({
+  buildings = [],
+  roads = null,
+  pois = [],
+  chunkBounds = null,
+  dedupePoiRadiusM = 120,
+  minMountSpacingM = 12,
+} = {}) {
+  const list = Array.isArray(buildings)
+    ? buildings
+    : (Array.isArray(buildings?.buildings) ? buildings.buildings : []);
+  const rawPois = Array.isArray(pois) ? pois : (Array.isArray(pois?.records) ? pois.records : []);
+
+  const poiEntries = [];
+  const poiIds = new Set();
+  const poiOsmKeys = new Set();
+  for (const p of rawPois) {
+    if (!p || typeof p !== 'object') continue;
+    const coords = extractPoiWorldXZ(p);
+    const nameKey = typeof p.name === 'string' ? normalizeSignNameKey(p.name) : '';
+    if (nameKey || coords) poiEntries.push({ nameKey, coords });
+    if (p.id != null && String(p.id).trim()) poiIds.add(String(p.id).trim());
+    const osmId = p.position?.osmId ?? p.osmId;
+    if (osmId != null && String(osmId).trim()) poiOsmKeys.add(String(osmId).trim());
+  }
+
+  const candidates = [];
+  const preResolvedAnchors = new Map();
+  const entranceByCandidateId = {};
+  const seenNames = new Map(); // normalized name -> emitted door positions
+  const skippedDuplicates = [];
+  const skippedCount = { unnamed: 0, nonCommercial: 0, invalidGeometry: 0, duplicatePoi: 0, duplicateBuilding: 0, outOfBounds: 0 };
+
+  // Deterministic candidate ordering independent of input array order.
+  const ordered = list.slice().sort((a, b) => {
+    const an = String(a?.name ?? ''), bn = String(b?.name ?? '');
+    if (an !== bn) return an < bn ? -1 : 1;
+    const ak = String(a?.sourceKey ?? a?.assetSource?.key ?? a?.id ?? '');
+    const bk = String(b?.sourceKey ?? b?.assetSource?.key ?? b?.id ?? '');
+    return ak < bk ? -1 : (ak > bk ? 1 : 0);
+  });
+
+  for (const building of ordered) {
+    const name = typeof building?.name === 'string' ? building.name.trim() : '';
+    if (!name || name === 'yes') { skippedCount.unnamed++; continue; }
+
+    const retail = classifyRetail(building);
+    if (!retail.isRetail) { skippedCount.nonCommercial++; continue; }
+
+    const poly = building?.polygon;
+    const hasPoly = Array.isArray(poly) && poly.length >= 3;
+    const center = extractPoiWorldXZ({ x: building?.cx ?? building?.baseDatum?.x, z: building?.cz ?? building?.baseDatum?.z })
+      ?? extractPoiWorldXZ({ x: building?.x, z: building?.z });
+    if (!hasPoly && !center) { skippedCount.invalidGeometry++; continue; }
+
+    const identity = parseBuildingOsmIdentity(building);
+
+    // OSM identity / POI deduplication: never stack a building board over the same POI board.
+    if ((identity.sourceKey && poiIds.has(identity.sourceKey)) || (identity.osmId && poiOsmKeys.has(identity.osmId))) {
+      skippedCount.duplicatePoi++;
+      skippedDuplicates.push(name);
+      continue;
+    }
+
+    let entrance;
+    try {
+      entrance = computeBuildingEntrance(building, { roads, buildings: list });
+    } catch {
+      skippedCount.invalidGeometry++;
+      continue;
+    }
+
+    const door = entrance.doorCenter;
+    const refX = door.x, refZ = door.z;
+    const normName = normalizeSignNameKey(name);
+
+    if (chunkBounds && (
+      refX < chunkBounds.minX || refX > chunkBounds.maxX ||
+      refZ < chunkBounds.minZ || refZ > chunkBounds.maxZ
+    )) {
+      skippedCount.outOfBounds++;
+      continue;
+    }
+
+    let dupPoi = false;
+    for (const entry of poiEntries) {
+      if (entry.nameKey !== normName) continue;
+      // Same-name POI nearby (or without coords) already represents this storefront.
+      if (!entry.coords || Math.hypot(entry.coords.x - refX, entry.coords.z - refZ) <= dedupePoiRadiusM) {
+        dupPoi = true;
+        break;
+      }
+    }
+    if (dupPoi) {
+      skippedCount.duplicatePoi++;
+      skippedDuplicates.push(name);
+      continue;
+    }
+
+    const priorSameNames = seenNames.get(normName);
+    if (priorSameNames && priorSameNames.some(p => Math.hypot(p.x - refX, p.z - refZ) < dedupePoiRadiusM)) {
+      skippedCount.duplicateBuilding++;
+      skippedDuplicates.push(name);
+      continue;
+    }
+
+    let tooClose = false;
+    for (const prev of candidates) {
+      const p = prev.entranceAnchor;
+      if (Math.hypot(p.worldX - refX, p.worldZ - refZ) < minMountSpacingM) { tooClose = true; break; }
+    }
+    if (tooClose) {
+      skippedCount.duplicateBuilding++;
+      continue;
+    }
+
+    const nx = entrance.outwardNormal.x, nz = entrance.outwardNormal.z;
+    const mountStandOff = 0.16;
+    const anchorId = identity.sourceKey
+      ? `osm-bldg:${identity.sourceKey}`
+      : `osm-bldg:${refX.toFixed(2)}_${refZ.toFixed(2)}`;
+
+    const anchor = {
+      worldX: Math.round((door.x + nx * mountStandOff) * 10000) / 10000,
+      worldZ: Math.round((door.z + nz * mountStandOff) * 10000) / 10000,
+      x: Math.round((door.x + nx * mountStandOff) * 10000) / 10000,
+      z: Math.round((door.z + nz * mountStandOff) * 10000) / 10000,
+      yaw: entrance.yaw,
+      mountKind: 'wall',
+      supportKind: 'wall-bracket',
+      wallNormal: [nx, nz],
+      distanceM: 0,
+      entranceBasis: entrance.basis,
+      entranceEstimated: entrance.estimated,
+    };
+    preResolvedAnchors.set(anchorId, anchor);
+
+    const candidate = Object.freeze({
+      id: anchorId,
+      name,
+      category: retail.retailClass,
+      tags: Object.freeze({ ...(building.tags ?? building.assetSource?.tags ?? {}), name }),
+      ...(identity.osmType ? { osmType: identity.osmType, osmId: identity.osmId } : {}),
+      ...(identity.sourceKey ? { assetSource: Object.freeze({ key: identity.sourceKey }) } : {}),
+      world: Object.freeze({ x: door.x, y: door.y ?? 0, z: door.z }),
+      signSource: BUILDING_FACADE_SIGN_PROVENANCE,
+      provenance: BUILDING_FACADE_SIGN_PROVENANCE,
+      entranceBasis: entrance.basis,
+      entranceEstimated: entrance.estimated,
+      entranceAnchor: Object.freeze({
+        x: anchor.worldX,
+        y: door.y ?? 0,
+        z: anchor.worldZ,
+        yaw: entrance.yaw,
+        outwardNormal: Object.freeze({ x: nx, z: nz }),
+        basis: entrance.basis,
+        estimated: entrance.estimated,
+      }),
+    });
+    candidates.push(candidate);
+    if (!seenNames.has(normName)) seenNames.set(normName, []);
+    seenNames.get(normName).push({ x: refX, z: refZ });
+    entranceByCandidateId[anchorId] = entrance;
+  }
+
+  return Object.freeze({
+    candidates: Object.freeze(candidates),
+    preResolvedAnchors,
+    entranceByCandidateId,
+    stats: Object.freeze({ emitted: candidates.length, skippedDuplicates: Object.freeze(skippedDuplicates), ...skippedCount }),
+  });
+}
+
+function mergePreResolvedAnchors(primary, secondary) {
+  const out = new Map();
+  const ingest = (src) => {
+    if (!src) return;
+    if (typeof src.forEach === 'function' && typeof src.get === 'function') {
+      src.forEach((value, key) => { if (key != null) out.set(String(key), value); });
+      return;
+    }
+    if (typeof src === 'object') {
+      for (const [key, value] of Object.entries(src)) {
+        if (value && typeof value === 'object') out.set(key, value);
+      }
+    }
+  };
+  ingest(secondary); // building entrance anchors first
+  ingest(primary);   // explicit caller anchors take precedence for matching ids
+  return out.size > 0 ? out : null;
+}
+
 /**
  * Creates a low-DrawCall Three.js Group of real OSM POI-aligned 3D storefront signs
  * and residential compound granite steles for a terrain/city chunk.
@@ -973,6 +1202,7 @@ export function createAlignedOsmSignGroup({
   roads = null,
   preResolvedAnchors = null,
   maxAnisotropy = null,
+  commercialBuildings = null,
 } = {}) {
   if (!THREE || typeof THREE.Group !== 'function') {
     throw new TypeError('createAlignedOsmSignGroup requires a valid THREE namespace');
@@ -986,9 +1216,22 @@ export function createAlignedOsmSignGroup({
   group.name = 'osm-aligned-storefront-signs';
 
   const verifiedPois = filterVerifiedOsmPois(pois);
-  const recipes = safeMaxSigns > 0 && verifiedPois.length > 0
-    ? buildAlignedStorefrontSigns({
+  const buildingCandidateHandle = Array.isArray(commercialBuildings) && commercialBuildings.length > 0
+    ? buildNamedCommercialBuildingSignCandidates({
+        buildings: commercialBuildings,
+        roads,
         pois: verifiedPois,
+        chunkBounds,
+      })
+    : null;
+  const buildingPois = buildingCandidateHandle ? buildingCandidateHandle.candidates : [];
+  const mergedPois = buildingPois.length > 0 ? [...verifiedPois, ...buildingPois] : verifiedPois;
+  const buildingCandidateIds = new Set(buildingPois.map(c => c.id));
+  const effectiveAnchors = mergePreResolvedAnchors(preResolvedAnchors, buildingCandidateHandle?.preResolvedAnchors);
+
+  const recipes = safeMaxSigns > 0 && mergedPois.length > 0
+    ? buildAlignedStorefrontSigns({
+        pois: mergedPois,
         chunkBounds,
         maxSigns: safeMaxSigns,
         hour,
@@ -1080,8 +1323,11 @@ export function createAlignedOsmSignGroup({
         recipe,
         buildings,
         roads,
-        preResolvedAnchors,
+        preResolvedAnchors: effectiveAnchors,
       });
+      const isBuildingSign = buildingCandidateIds.has(recipe.poiId);
+      const signProvenance = isBuildingSign ? BUILDING_FACADE_SIGN_PROVENANCE : STOREFRONT_PROVENANCE;
+      const entranceMeta = isBuildingSign ? buildingCandidateHandle.entranceByCandidateId[recipe.poiId] : null;
       const groundY = resolveGroundElevation(sampleGroundY, mount.worldX, mount.worldZ, recipe.worldY);
       const localX = mount.worldX - safeOriginX;
       const localZ = mount.worldZ - safeOriginZ;
@@ -1111,7 +1357,13 @@ export function createAlignedOsmSignGroup({
         mountHeightM: recipe.mountHeightM,
         emissiveIntensity: initialEmissive,
         hasCanvasTexture: Boolean(texture),
-        provenance: STOREFRONT_PROVENANCE,
+        provenance: signProvenance,
+        signSource: isBuildingSign ? 'osm-building-facade' : 'osm-poi',
+        ...(entranceMeta ? {
+          entranceBasis: entranceMeta.basis,
+          entranceEstimated: entranceMeta.estimated,
+          entranceDoorWorld: { x: entranceMeta.doorCenter.x, z: entranceMeta.doorCenter.z },
+        } : {}),
       };
 
       group.add(mesh);
@@ -1129,7 +1381,7 @@ export function createAlignedOsmSignGroup({
         signHeightM: recipe.signHeightM,
         mountHeightM: recipe.mountHeightM,
         emissiveIntensity: initialEmissive,
-        provenance: STOREFRONT_PROVENANCE,
+        provenance: signProvenance,
         mesh,
         faceMaterial,
         texture,
@@ -1334,7 +1586,6 @@ export function createAlignedOsmSignGroup({
     provenance: entry.provenance,
     mesh: entry.mesh,
   })));
-
   const triangleCount = (publicSigns.length + steleBases.length + signSupports.length) * 12;
 
   group.userData = {

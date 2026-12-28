@@ -1,6 +1,10 @@
 import streetLife from '../data/street-life.json' with { type: 'json' };
 import { DEALERSHIP_LAYOUTS } from './dealership-world.mjs';
 import { RENTAL_SHOPS } from './rental-shop.mjs';
+import {
+  classifyRetail,
+  COMMERCIAL_PUBLIC_ENTRY_ARCHETYPE,
+} from './world/retail-classifier.mjs';
 
 export const CHANGSHA_INTERIOR_PROVENANCE = 'changsha-typology-blueprint';
 
@@ -57,6 +61,7 @@ const ARCHETYPE_VENUE_KIND = Object.freeze({
   'shop-street-barber': 'barber',
   'office-tower-lobby': 'office',
   'hospital-lobby': 'hospital',
+  [COMMERCIAL_PUBLIC_ENTRY_ARCHETYPE]: COMMERCIAL_PUBLIC_ENTRY_ARCHETYPE,
 });
 
 function venue(id, kind, name, anchorId, offsetX, offsetZ, {
@@ -137,6 +142,7 @@ export function createOsmBuildingVenueSpec({
   buildingName = '',
   communityName = '',
   archetypeId,
+  tags = null,
   footprintWidthM,
   footprintDepthM,
   floorNumber,
@@ -144,6 +150,18 @@ export function createOsmBuildingVenueSpec({
   roomLayout: providedRoomLayout = null,
   buildRoomLayout = null,
 } = {}) {
+  let effectiveArchetypeId = archetypeId;
+  let retailInfo = null;
+  if (tags && typeof tags === 'object') {
+    retailInfo = classifyRetail({ name: buildingName, tags });
+    // Explicit OSM retail format protects against stale/convenience archetype overrides.
+    if (retailInfo.explicitShopTag && (retailInfo.retailClass === 'mall' || retailInfo.retailClass === 'department_store')) {
+      effectiveArchetypeId = COMMERCIAL_PUBLIC_ENTRY_ARCHETYPE;
+    } else if (retailInfo.explicitShopTag && retailInfo.retailClass === 'convenience' && archetypeId === COMMERCIAL_PUBLIC_ENTRY_ARCHETYPE) {
+      effectiveArchetypeId = 'shop-convenience-mart';
+    }
+  }
+
   let roomLayout = providedRoomLayout;
   if (!roomLayout) {
     const builder = typeof buildRoomLayout === 'function'
@@ -154,7 +172,7 @@ export function createOsmBuildingVenueSpec({
       return null;
     }
     roomLayout = builder({
-      archetypeId,
+      archetypeId: effectiveArchetypeId,
       footprintWidthM,
       footprintDepthM,
       floorNumber,
@@ -167,7 +185,14 @@ export function createOsmBuildingVenueSpec({
     ? id.trim()
     : (typeof explicitVenueId === 'string' && explicitVenueId.trim() ? explicitVenueId.trim() : '');
   const venueId = rawId || `osm-${roomLayout.archetypeId}`;
-  const kind = explicitKind ?? ARCHETYPE_VENUE_KIND[roomLayout.archetypeId] ?? roomLayout.category ?? 'residential';
+  const isPublicEntry = roomLayout.archetypeId === COMMERCIAL_PUBLIC_ENTRY_ARCHETYPE;
+  const defaultKind = isPublicEntry
+    ? (retailInfo && (retailInfo.retailClass === 'mall' || retailInfo.retailClass === 'department_store')
+        ? retailInfo.kind
+        : ARCHETYPE_VENUE_KIND[roomLayout.archetypeId])
+    : (ARCHETYPE_VENUE_KIND[roomLayout.archetypeId] ?? roomLayout.category ?? 'residential');
+  let kind = explicitKind ?? defaultKind;
+  if (isPublicEntry && kind === 'convenience') kind = defaultKind;
   const displayName = explicitDisplayName || roomLayout.buildingName || roomLayout.communityName || roomLayout.nameZh;
 
   const doorX = Number.isFinite(doorWorld?.x) ? doorWorld.x : 0;
@@ -237,6 +262,9 @@ export function createOsmBuildingVenueSpec({
       entrance,
     }),
     roomLayout,
+    fidelityNote: roomLayout.fidelityNote ?? null,
+    isReasonableSimplification: roomLayout.isReasonableSimplification === true,
+    retailClass: retailInfo?.retailClass ?? (isPublicEntry ? 'retail' : null),
     stations: Object.freeze([]),
     clerk: null,
   });

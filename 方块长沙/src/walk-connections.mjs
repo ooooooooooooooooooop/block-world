@@ -2,7 +2,7 @@ export {stableWalkPolicy} from './routes.mjs';
 import {stableWalkPolicy,buildGraphAsync,routeProjections,findRouteAsync} from './routes.mjs';
 import {ACTOR_BODY} from './actor-motion.mjs';
 import {regionClearance} from './space-boundaries.mjs';
-import {collectRoadBandsAsync,pairKey,ROADSIDE_MAX_SLOPE,ROADSIDE_MAX_STEP} from './walk-road-bands.mjs';
+import {collectRoadBandsAsync,pairKey,segmentOverlapsCarriagewayLongitudinally,ROADSIDE_MAX_SLOPE,ROADSIDE_MAX_STEP} from './walk-road-bands.mjs';
 
 const distance=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z);
 const horizontal=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
@@ -77,7 +77,6 @@ export function traceLoadedWalk(from,to,{trace,isLoaded,heightAt,chunkSize,suppo
 
 const walkTraceCacheGraph=new WeakMap();
 const alwaysCurrent=()=>true;
-
 /** Lazy physical validation on the explicit graph, never new shortcut edges.
  * Rejected directed intervals are excluded from this query. Partial start and
  * target intervals retain their own validity and source fractional costs.
@@ -95,7 +94,25 @@ export async function findWalkRoute(graph,start,target,{trace,isCurrent=alwaysCu
  const check=()=>{if(!isCurrent())throw new Error('navigation-environment-changed');};
  const checkpoint=async()=>{check();if(now()-slice<budgetMs)return;await new Promise(resolve=>setTimeout(resolve,0));evidence.yieldCount++;slice=now();check();};
  const key=(edgeId,fromT,toT)=>JSON.stringify([edgeId,fromT,toT]);
- let preferBands=graph?.hasWalkingBands;
+ const preferBands=Boolean(graph?.hasWalkingBands);
+ // Generic band edges (test graphs or non-carriageway road bands lacking explicit
+ // carriageway identity) retain their historical road-penalty retry. Restricted
+ // motorized carriageways never flip globally: they only open per affected
+ // sourceEdge mapped from a physically rejected parallel band segment.
+ const isCarriagewayEdge=edge=>Boolean((edge.onCarriageway===true||edge.role==='carriageway')&&!edge.crossing);
+ const hasParallelBand=edge=>Boolean(edge.hasSidewalk||edge.hasDerivedRoadside);
+ const isRestrictedCarriageway=edge=>hasParallelBand(edge)&&!edge.crossing&&(edge.onCarriageway===true||edge.role==='carriageway'||edge.carriageway===true||edge.network==='road');
+ // Only parallel band chains tied to a single native sourceEdge can relax onto
+ // that sourceEdge's carriageway. Corner 'sidewalk-continuation' links join two
+ // different bands at a junction and carry no sourceEdge, so they never qualify.
+ const isRelaxableBandEdge=edge=>Boolean(edge&&edge.network==='local'&&edge.crossing!==true&&edge.sourceEdge!=null&&(edge.kind==='sidewalk'||edge.kind==='walkway'||edge.kind==='derived-roadside'));
+ let hasGenericBandEdges=false;
+ for(const e of graph?.edges??[])if(hasParallelBand(e)&&!isRestrictedCarriageway(e)){hasGenericBandEdges=true;break;}
+ // Precise edge-level carriageway relaxation: only the native sourceEdge whose
+ // band segment actually failed physical trace is released (all native graph
+ // pieces sharing that sourceEdge). Neighbouring sourceEdges stay closed.
+ const relaxedSourceEdges=new Set();
+ let allowGenericBands=false;
  let bestVerifiedPoint=null,bestVerifiedDist=Infinity;
  const considerVerified=(pt,fallbackY=0)=>{
   if(!pt||!Number.isFinite(Number(pt.x))||!Number.isFinite(Number(pt.z)))return;
@@ -105,30 +122,49 @@ export async function findWalkRoute(graph,start,target,{trace,isCurrent=alwaysCu
  };
  while(true){
   await checkpoint();evidence.attempts++;
+  // Snapshot relaxations so segmentAccept/edgeCost closures remain constant
+  // throughout this single findRouteAsync search (stableWalkPolicy contract).
+  const relaxedSourceSnapshot=new Set(relaxedSourceEdges);
+  const isRelaxedCarriageway=edge=>isRestrictedCarriageway(edge)&&relaxedSourceSnapshot.has(edge.sourceEdge);
+  const excludedSnapshot=new Set(excluded);
+  const allowGenericSnapshot=allowGenericBands;
   const userEdgeCost=typeof options.edgeCost==='function'?options.edgeCost:null;
-  const isCarriagewayEdge=edge=>Boolean((edge.onCarriageway===true||edge.role==='carriageway')&&!edge.crossing);
-  const hasParallelBand=edge=>Boolean(edge.hasSidewalk||edge.hasDerivedRoadside);
   const edgeCost=(edge,dist)=>{
-   if(preferBands){
-    if(userEdgeCost)return userEdgeCost(edge,dist);
-    return isCarriagewayEdge(edge)?dist*2.15:dist;
+   let base;
+   if(allowGenericSnapshot&&hasParallelBand(edge)&&!isRestrictedCarriageway(edge)){
+    const genericBase=dist*6.0;
+    base=userEdgeCost?userEdgeCost(edge,genericBase):genericBase;
+   }else if(userEdgeCost){
+    base=userEdgeCost(edge,dist);
+   }else{
+    base=isCarriagewayEdge(edge)?dist*2.15:dist;
    }
-   const base=hasParallelBand(edge)?dist*6.0:(isCarriagewayEdge(edge)?dist*2.15:dist);
-   return userEdgeCost?userEdgeCost(edge,base):base;
+   // Relaxed carriageways carry an extra fixed lane deterrent so remaining open
+   // sidewalks/crossings are always preferred when physically passable.
+   if(preferBands&&isRelaxedCarriageway(edge))base=Math.max(base,dist*2.15)*4.0;
+   return base;
+  };
+  const segmentAccept=(edge,fromT,toT)=>{
+   if(excludedSnapshot.has(key(edge.id,fromT,toT)))return false;
+   if(preferBands&&fromT!==toT&&hasParallelBand(edge)){
+    if(isRestrictedCarriageway(edge)){if(!relaxedSourceSnapshot.has(edge.sourceEdge))return false;}
+    else if(!allowGenericSnapshot)return false;
+   }
+   return !options.segmentAccept||options.segmentAccept(edge,fromT,toT);
   };
   const route=await findRouteAsync(graph,start,target,{
    allStarts:true,
    compareByTotalDistance:true,
    ...options,
-   // Exclusions change only between attempts. The road retry multiplies
-   // nonnegative lengths by six. External predicates/costs retain full search.
+   // Exclusions and local relaxations change only between attempts. Every
+   // relaxed carriageway segment still uses positive, fixed non-negative cost.
    [stableWalkPolicy]:options[stableWalkPolicy]===true||(isCurrent===alwaysCurrent&&!userEdgeCost&&!options.segmentAccept&&!options.startAccept&&!options.targetAccept&&!options.targetEndTrace),
    checkpoint,
    edgeCost,
-   segmentAccept:(edge,fromT,toT)=>(!preferBands||!hasParallelBand(edge)||fromT===toT)&&!excluded.has(key(edge.id,fromT,toT))&&(!options.segmentAccept||options.segmentAccept(edge,fromT,toT)),
+   segmentAccept,
   });
   check();
-  if(!route.reachable&&preferBands){preferBands=false;continue;}
+  if(!route.reachable&&!allowGenericBands&&hasGenericBandEdges){allowGenericBands=true;continue;}
   route.anchorId=anchorId;
   route.rejectReason=route.reachable?null:evidence.rejected.at(-1)?.rejectReason??route.reason;
   if(!route.reachable){
@@ -152,7 +188,7 @@ export async function findWalkRoute(graph,start,target,{trace,isCurrent=alwaysCu
    await checkpoint();
    const edge=graph.edges[segment.edgeId];
    const onCarriageway=Boolean(edge.onCarriageway===true||edge.role==='carriageway'||(edge.network==='road'&&hasParallelBand(edge)));
-   Object.assign(segment,{kind:edge.kind,role:edge.role,source:edge.source,sourceSegment:edge.sourceSegment,side:edge.side,derived:edge.derived===true,onCarriageway});
+   Object.assign(segment,{kind:edge.kind,role:edge.role,source:edge.source,sourceSegment:edge.sourceSegment,side:edge.side,derived:edge.derived===true,crossing:edge.crossing===true,onCarriageway});
    const k=key(segment.edgeId,segment.fromT,segment.toT);let result;
    if(cache.has(k)){result=cache.get(k);evidence.reused++;}else{
     result=await trace(segment.from,segment.to,segment);check();
@@ -167,7 +203,16 @@ export async function findWalkRoute(graph,start,target,{trace,isCurrent=alwaysCu
     if(result.allowed){considerVerified(segment.to,segment.from?.y??0);}
     else{considerVerified(result.last,segment.from?.y??0);considerVerified(segment.from,segment.from?.y??0);prefixValid=false;}
    }
-   if(!result.allowed){excluded.add(k);invalid=true;evidence.rejected.push({...segment,anchorId,rejectReason:result.reason,reason:result.reason,at:result.last});}
+   if(!result.allowed){
+    excluded.add(k);invalid=true;
+    evidence.rejected.push({...segment,anchorId,rejectReason:result.reason,reason:result.reason,at:result.last});
+    // Release only the affected band's own sourceEdge native carriageway when a
+    // real physical obstacle blocks the band. Never relax on a lane-shortcut
+    // rejection, whose very reason is that the segment occupied a carriageway.
+    if(isRelaxableBandEdge(edge)&&result.reason!=='carriageway-longitudinal-shortcut'&&edge.sourceEdge!=null){
+     relaxedSourceEdges.add(edge.sourceEdge);
+    }
+   }
    if(result.deferred?.length)deferred.push({edgeId:segment.edgeId,sourceEdge:segment.sourceEdge,fromT:segment.fromT,toT:segment.toT,from:segment.from,to:segment.to,ranges:result.deferred});
   }
   check();if(!invalid){evidence.deferred=deferred;return{...route,physicalValidation:evidence};}
@@ -437,8 +482,26 @@ export async function buildWalkNetwork(roads,connections,{trace,bodyTrace=trace,
  evidence.roadBands=roadBandStats;
  timings.roadBands=now()-assemblyBegan;
  const bandNodes=new Map(),bandEdges=new Set(),bandEndpointsByNode=new Map();
- let bandMidCounter=0;
+ let bandMidCounter=0,bandPortNodeCounter=0;
  let sourceEdges=0;
+ const continuationEdges=new Set();
+ // Transverse curb/sidewalk connector validation: never creates a longitudinal
+ // carriageway link, and requires physical clearance on the finished scene.
+ const checkCurbLinkSeg=(a,b)=>{
+  const hDist=horizontal(a,b),dy=Math.abs(a.y-b.y);
+  if(dy>ROADSIDE_MAX_STEP||(hDist>0.05&&dy/hDist>ROADSIDE_MAX_SLOPE))return false;
+  if(Array.isArray(loadedRoads)&&loadedRoads.length&&segmentOverlapsCarriagewayLongitudinally(a,b,loadedRoads))return false;
+  if(roadsideQuery){
+   const mid={x:(a.x+b.x)/2,y:(a.y+b.y)/2,z:(a.z+b.z)/2};
+   if(typeof roadsideQuery.isWater==='function'&&roadsideQuery.isWater(mid))return false;
+   if(typeof roadsideQuery.isBlocked==='function'&&roadsideQuery.isBlocked(mid))return false;
+   if(typeof roadsideQuery.occupancyAt==='function'&&roadsideQuery.occupancyAt(mid))return false;
+   if(typeof roadsideQuery.segmentClear==='function'&&!roadsideQuery.segmentClear(a,b))return false;
+  }
+  return true;
+ };
+ const checkCornerSeg=checkCurbLinkSeg;
+ let bandCornerCounter=0;
  for(const e of roads.edges){
   if(++sourceEdges%512===0)await yieldFrame();
   const pk=pairKey(e.fromId,e.toId);
@@ -451,7 +514,9 @@ export async function buildWalkNetwork(roads,connections,{trace,bodyTrace=trace,
    ...(e.sourceBinding?{sourceBinding:e.sourceBinding,physicalValidation:e.physicalValidation}:{}),
    ...(area?{sourceBinding:area,physicalValidation:'required-at-runtime'}:{}),
   };
+  const chainsForEdge=[];
   for(const span of bandsByPair.get(pk)??[]){
+   const chainRows=[];
    const {ids,points,road,band,startIdx}=span;
    const forwardOrder=ids[0]===e.fromId;
    const orderedPoints=forwardOrder?points:[...points].reverse();
@@ -493,38 +558,64 @@ export async function buildWalkNetwork(roads,connections,{trace,bodyTrace=trace,
     const ek=JSON.stringify([aId,bId,e.id,m]);
     if(!bandEdges.has(ek)){
      const sourceSegment=forwardOrder?startIdx+m-1:span.endIdx-m;
+     chainRows.push(edges.length);
      edges.push([aId,bId,distance(pA,pB),!e.reverse,{...baseMeta,sourceSegment}]);
      bandEdges.add(ek);
+    }else{
+     chainRows.push(edges.findIndex(r=>r[0]===aId&&r[1]===bId));
     }
    }
+   chainsForEdge.push({ids:chainIds,points:orderedPoints,side:band.side,role:band.role,rowIndices:chainRows});
    if(band.derived===true)source.hasDerivedRoadside=true;
    else source.hasSidewalk=true;
   }
-  const group=portGroups.get(e.id);if(!group){edges.push([e.fromId,e.toId,e.distance,!e.reverse,source]);continue;}
+  const group=portGroups.get(e.id);
+  // Road-contact ports sit on the native centreline; attach each port laterally
+  // to its parallel band chain by perpendicular polyline projection (splitting
+  // the band segment when interior) so curb access never requires riding native
+  // carriageway edges or taking long diagonal links to distant band vertices.
+  if(group&&chainsForEdge.length){
+   for(const p of group){
+    const portNode={x:p.x,y:p.y,z:p.z};
+    for(const ch of chainsForEdge){
+     let best=null;
+     for(let m=0;m<ch.points.length-1;m++){
+      const a=ch.points[m],b=ch.points[m+1],dx=b.x-a.x,dz=b.z-a.z,len2=dx*dx+dz*dz;
+      const t=len2>1e-8?Math.max(0,Math.min(1,((portNode.x-a.x)*dx+(portNode.z-a.z)*dz)/len2)):0;
+      const q={x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t,z:a.z+(b.z-a.z)*t};
+      const d=horizontal(portNode,q);
+      if(!best||d<best.d-1e-6)best={m,t,q,d};
+     }
+     if(!best||best.d>26||Math.abs(best.q.y-portNode.y)>1.25)continue;
+     let qId,qPoint;
+     if(best.t<=1e-5){qId=ch.ids[best.m];qPoint=ch.points[best.m];}
+     else if(best.t>=1-1e-5){qId=ch.ids[best.m+1];qPoint=ch.points[best.m+1];}
+     else{
+      qId='walk-band-port:'+(bandPortNodeCounter++);qPoint=best.q;
+      const m=best.m,rowIdx=ch.rowIndices[m],oldRow=edges[rowIdx];
+      if(rowIdx==null||!oldRow)continue;
+      nodes.push([qId,qPoint.x,qPoint.y,qPoint.z,{network:'local',kind:ch.role,side:ch.side}]);
+      const leftId=ch.ids[m],rightId=ch.ids[m+1],leftPt=ch.points[m],rightPt=ch.points[m+1];
+      ch.ids.splice(m+1,0,qId);ch.points.splice(m+1,0,qPoint);
+      edges[rowIdx]=[leftId,qId,distance(leftPt,qPoint),oldRow[3],{...oldRow[4]}];
+      const rightIndex=edges.length;
+      edges.push([qId,rightId,distance(qPoint,rightPt),oldRow[3],{...oldRow[4]}]);
+      ch.rowIndices.splice(m+1,0,rightIndex);
+     }
+     const ck='port-link:'+p.id+'|'+qId;
+     if(continuationEdges.has(ck))continue;
+     continuationEdges.add(ck);bandEdges.add(ck);
+     edges.push([p.id,qId,distance(portNode,qPoint),false,{network:'local',kind:'band-crossing',role:'band-crossing',crossing:true,onCarriageway:false,sourceEdge:e.id,side:ch.side,curbAccess:true}]);
+    }
+   }
+  }
+  if(!group){edges.push([e.fromId,e.toId,e.distance,!e.reverse,source]);continue;}
   const chain=[{id:e.fromId,t:0},...group.sort((a,b)=>a.t-b.t),{id:e.toId,t:1}];
   for(let i=1;i<chain.length;i++){
    const segDist=e.distance*(chain[i].t-chain[i-1].t);
    edges.push([chain[i-1].id,chain[i].id,segDist,!e.reverse,{...source,...(source.carriageway?{carriagewayLength:segDist}:{})}]);
   }
  }
- // Prefer same-side / corner sidewalk continuation across road records at a
- // shared native node so pedestrians do not zig-zag back through the centreline.
- // At perpendicular junctions, route around the outer sidewalk corner (center+vu+vv)
- // rather than cutting diagonally across the intersection carriageway.
- const continuationEdges=new Set();
- let bandCornerCounter=0;
- const checkCornerSeg=(a,b)=>{
-  const hDist=horizontal(a,b),dy=Math.abs(a.y-b.y);
-  if(dy>ROADSIDE_MAX_STEP||(hDist>0.05&&dy/hDist>ROADSIDE_MAX_SLOPE))return false;
-  if(roadsideQuery){
-   const mid={x:(a.x+b.x)/2,y:(a.y+b.y)/2,z:(a.z+b.z)/2};
-   if(typeof roadsideQuery.isWater==='function'&&roadsideQuery.isWater(mid))return false;
-   if(typeof roadsideQuery.isBlocked==='function'&&roadsideQuery.isBlocked(mid))return false;
-   if(typeof roadsideQuery.occupancyAt==='function'&&roadsideQuery.occupancyAt(mid))return false;
-   if(typeof roadsideQuery.segmentClear==='function'&&!roadsideQuery.segmentClear(a,b))return false;
-  }
-  return true;
- };
  for(const [nativeId,endpoints] of bandEndpointsByNode){
   if(endpoints.length<2)continue;
   const center=liveRoadNodes.get(nativeId);

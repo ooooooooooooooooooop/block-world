@@ -5,7 +5,7 @@ import {facadeAtlasPixels} from './building-assets.mjs';
 // Signs retain their separate readable typography; photographed geometry is unchanged.
 const SPECS = {
   paving: [128, 8], grass: [128, 8], crop: [128, 8], yard: [128, 8], leaf: [64, 4], bark: [32, 2], iron: [32, 0.5],
-  asphalt: [64, 4], earth: [64, 4], gravel: [64, 4], sand:[64,2], kerb: [64, 2], stone:[64,2], revetment: [64, 2], facade: [64,4], glass: [128, 16], 'stone-facade': [128, 16],
+  asphalt: [64, 4], earth: [64, 4], gravel: [64, 4], sand:[64,2], kerb: [64, 2], stone:[64,2], revetment: [64, 2], facade: [128, 4], glass: [128, 16], 'stone-facade': [128, 16],
   cloth: [32, 1], wood: [64, 2], hair: [32, 1], leather: [16, .5], skin: [32, 1], 'roof-tile':[128,4], 'roof-rod':[128,4], soffit:[64,2], brick:[128,4],
 };
 const hash = (x,y) => { let n = Math.imul(x+19,374761393)^Math.imul(y+43,668265263); n=Math.imul(n^(n>>>13),1274126177); return ((n^(n>>>16))>>>0)/4294967296; };
@@ -170,11 +170,21 @@ export function surfacePixels(kind) {
       const v=Math.round(3.0*Math.sin(ax*2+ay)+2.0*Math.cos(ay*2-ax));
       c=[163+v,156+v,141+v];
     } else if(kind==='facade') {
-      const window=x>=14&&x<50&&y>=18&&y<49;
-      const frame=x>=12&&x<52&&y>=16&&y<51;
-      const joint=y<2;
-      c=window?(x===31||x===32?[176,190,184]:y<25?[106,151,158]:[79,121,132]):frame?[167,178,171]:joint?[186,189,177]:[213,214,200];
-      if(window&&x>43)c=[119,162,166];
+      // 128 px over 4 m (32 px/m). Coordinates stay in the original 64-unit grid
+      // with linear box-filter edge coverage (bounded [0,1], no cubic overshoot).
+      const u=(x+.5)*64/size, v=(y+.5)*64/size, aa=.9;
+      const clamp01=value=>Math.max(0,Math.min(1,value));
+      const cover=(value,lo,hi)=>clamp01(Math.min((value-lo)/aa+.5,(hi-value)/aa+.5));
+      const box=(u0,v0,u1,v1)=>cover(u,u0,u1)*cover(v,v0,v1);
+      const over=(base,top,alpha)=>base.map((b,i)=>Math.round(b+(top[i]-b)*alpha));
+      const pane=box(14,18,50,49);
+      c=[213,214,200];
+      c=over(c,[186,189,177],clamp01((2.2-v)/aa));
+      c=over(c,[167,178,171],box(12,16,52,51));
+      c=over(c,[79,121,132],pane);
+      c=over(c,[106,151,158],pane*clamp01((25.5-v)/aa));
+      c=over(c,[176,190,184],pane*clamp01(1-Math.abs(u-32)/aa));
+      c=over(c,[119,162,166],pane*clamp01((u-43)/aa));
     } else if(kind==='glass'||kind==='stone-facade') {
       const row=y%32, column=x%16, band=row<4, mullion=column===0;
       if(kind==='glass') {
@@ -339,7 +349,7 @@ export function prefetchExternalTextureManifest(baseUrl='./data/texture-manifest
   return promise;
 }
 
-export function createPixelPalette({anisotropy=4,pixelArt=false}={}) {
+export function createPixelPalette({anisotropy=4,pixelArt}={}) {
   const textures=new Map(),overrides=new Map();
   let externalTexturesLoaded=0,facadeAtlasRows=3,facadeMeta=null,facadeEmissiveAtlas=null;
   const getPixels=kind=>overrides.get(kind)??surfacePixels(kind);
@@ -354,10 +364,15 @@ export function createPixelPalette({anisotropy=4,pixelArt=false}={}) {
       const pixels=broad?groundPixels(kind,broadSize,WORLD_GROUND_REPEAT,true):getPixels(kind);
       const {data,size,width=size,height=size,depth,repeatMetres}=pixels;
       const t=depth?new THREE.DataArrayTexture(data,width,height,depth):new THREE.DataTexture(data,width,height,THREE.RGBAFormat);
-      t.colorSpace=THREE.SRGBColorSpace;t.magFilter=clean&&!pixelArt?THREE.LinearFilter:THREE.NearestFilter;
-      t.minFilter=groundSurface?THREE.LinearMipmapLinearFilter:THREE.NearestMipmapLinearFilter;t.generateMipmaps=true;t.flipY=false;
+      // Explicit pixelArt:false (world.mjs) filters non-ground surfaces smoothly
+      // with >=8x anisotropy. Omitted pixelArt and buildingRoles masks keep legacy
+      // NearestFilter defaults so role-mask thresholds and old tests stay intact.
+      const smoothNonGround=pixelArt===false&&!groundSurface&&kind!=='buildingRoles';
+      t.colorSpace=THREE.SRGBColorSpace;
+      t.magFilter=(clean&&!pixelArt)||smoothNonGround?THREE.LinearFilter:THREE.NearestFilter;
+      t.minFilter=groundSurface||smoothNonGround?THREE.LinearMipmapLinearFilter:THREE.NearestMipmapLinearFilter;t.generateMipmaps=true;t.flipY=false;
       // WebGLTextures clamps this request to the device's supported maximum.
-      t.wrapS=t.wrapT=THREE.RepeatWrapping;t.anisotropy=clean?16:groundSurface?Math.max(8,anisotropy):anisotropy;
+      t.wrapS=t.wrapT=THREE.RepeatWrapping;t.anisotropy=clean?16:(groundSurface||smoothNonGround)?Math.max(8,anisotropy):anisotropy;
       const uvRepeat=broad?SPECS[kind][1]:repeatMetres;
       if(broad)t.repeat.setScalar(uvRepeat/repeatMetres);
       t.userData={pixelSurface:kind,repeatMetres:uvRepeat,sharedSurface:true};t.needsUpdate=true;

@@ -5,6 +5,8 @@ import {doorCoordinates,rearmStaticDoor,crossedStaticDoor,outdoorVenueInteractio
 import {createFrameContext} from './frame-context.mjs';
 import {createSpatialGrid} from './spatial-grid.mjs';
 import {createBuildingDirectory} from './world/building-directory.mjs';
+import {classifyRetail} from './world/retail-classifier.mjs';
+import {computeBuildingEntrance} from './world/retail-frontage.mjs';
 import {createAtmosphereController} from './render/atmosphere-controller.mjs';
 import {createVenueSession} from './gameplay/venue-session.mjs';
 import {createWorldNpc} from './world-npc.mjs';
@@ -82,7 +84,7 @@ import {createChunkBufferUploads} from './chunk-pipeline.mjs';
 import {createResourcePool} from './resource-pool.mjs';
 import {createResourceRegistry} from './frame-metrics.mjs';
 import {batchScenicStaticMeshes,SCENIC_QUERY_LAYER} from './scenic-static-batches.mjs';
-import {cacheSceneryShadow,chunkCacheLimit,chunkGeometryBytes,createMobileMemoryGovernor,createRetailPortalSight,createShadowRefreshPolicy,detectMobileRenderProfile,indoorRetailVisible} from './world-render-policy.mjs';
+import {cacheSceneryShadow,chunkCacheLimit,chunkGeometryBytes,createMobileMemoryGovernor,createRetailPortalSight,createShadowRefreshPolicy,detectMobileRenderProfile,indoorRetailVisible,resolveMobileMinDpr} from './world-render-policy.mjs';
 import {createGarageShowcase} from './garage-runtime.mjs';
 import {housingSpec} from './housing-catalog.mjs';
 export {shadowRefreshDue} from './world-render-policy.mjs';
@@ -1813,6 +1815,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     isAppleMobile,isMobileUA:isAppleMobile||(nav?.userAgentData?.mobile??/Android|Mobile/i.test(nav?.userAgent??'')),
     coarsePointer:win.matchMedia?.('(pointer: coarse)').matches, maxTouchPoints:nav?.maxTouchPoints,
     shortSidePx:Math.min(win.innerWidth??0,win.innerHeight??0),deviceMemoryGb:nav?.deviceMemory,
+    hardwareConcurrency:nav?.hardwareConcurrency,
   });
   const {mobile}=mobileProfile;
   const memoryGovernor=memoryGovernorOverride??(mobile?createMobileMemoryGovernor(mobileProfile):null);
@@ -2711,9 +2714,9 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   }
   const cityWeather=createCityWeather(scene,{quality:qualityMode,mobile,sampleSurface:sampleRainImpactSurface});
   let weatherPrewarmed=false,weatherPrewarmSkipFrames=0,bvhSceneSeeded=false,bvhSeedQueue=null;
-  const surfaces=createPixelPalette({anisotropy:Math.min(4,renderer.capabilities.getMaxAnisotropy())});
+  const surfaces=createPixelPalette({pixelArt:false,anisotropy:Math.min(8,renderer.capabilities.getMaxAnisotropy())});
   const [sourceModelKit,loadedSkyline]=await Promise.all([
-    sourceModelFactory({anisotropy:Math.min(4,renderer.capabilities.getMaxAnisotropy()),
+    sourceModelFactory({anisotropy:Math.min(8,renderer.capabilities.getMaxAnisotropy()),
       deferModels:streamingRenderDetails && sourceModelFactory===createSourceModelKit}),
     skylineData,
     surfaces.loadExternalTextures().catch(e=>{console.warn('外部材质未加载：',e.message);return {loaded:0,fallback:true};}),
@@ -2725,7 +2728,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     return inWuyi(rawStart.x,rawStart.z)?{...rawStart,...wuyiStart}:rawStart;
   })();
   const nonGeoPropKit=createNonGeoPropKit({
-    anisotropy:Math.min(4,renderer.capabilities.getMaxAnisotropy()),
+    anisotropy:Math.min(8,renderer.capabilities.getMaxAnisotropy()),
     start:nonGeoPropStart,
     chunkSize:size,
     defer:true,
@@ -2767,7 +2770,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   const CHUNK_OSM_SIGN_MAX = 12;
   function mountChunkOsmSigns(entry, sampleGroundY) {
     const hasPoiCandidates = Array.isArray(pois) ? pois.length > 0 : Boolean(pois?.records?.length);
-    if (!hasPoiCandidates) {
+    const commercialBuildings = Array.isArray(entry.buildings) && entry.buildings.length ? entry.buildings : null;
+    if (!hasPoiCandidates && !commercialBuildings) {
       entry.osmSigns = null;
       return null;
     }
@@ -2787,6 +2791,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       originZ: entry.originZ,
       sampleGroundY,
       buildings: entry.buildings,
+      commercialBuildings,
       roads: entry.roads,
       maxAnisotropy: renderer?.capabilities?.getMaxAnisotropy?.(),
     });
@@ -3008,7 +3013,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       wuyiKitPromise=Promise.resolve().then(loadWuyiModule).then(({createWuyiKit})=>{
         if(disposed)return null;
         realWuyiKit=createWuyiKit({
-          anisotropy:Math.min(4,renderer.capabilities.getMaxAnisotropy()),surfaces,createMaterial:materials.create,environmentSource,streamingRenderDetails,
+          anisotropy:Math.min(8,renderer.capabilities.getMaxAnisotropy()),surfaces,createMaterial:materials.create,environmentSource,streamingRenderDetails,
           outdoorPavement:surfaceMaterial({texture:'paving'}),outdoorGrass:groundMat,prepareOutdoorRoad,onInteriorHydrated:handleWuyiInteriorHydrated,
         });
         if(pendingWuyiTimeMode)realWuyiKit.setTime?.(pendingWuyiTimeMode);
@@ -3762,6 +3767,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   scene.add(venueFront);
   let shownVenue=null,activeVenueSpec=null;
   let venueYaw=0,venuePitch=0,venueThresholdState={armed:false};
+  let venueAvatarYaw=0,venueAvatarMoving=false,venueAvatarDt=0;
   const outdoorDoor={armed:true,cooldownUntilSec:0,lastDoor:null};
   const venues=createVenueTransitionController({checkOutdoorSafe:checkVenueLanding,canUsePortal:canUseVenuePortal});
   const streetFx=new THREE.Group();
@@ -6849,11 +6855,18 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     }
     if(before.x===at.x&&before.z===at.z)return false;
     const entry=findNearbyStaticVenue(at);
-    if(!entry)return false;
-    // Use only this walk step, never a cached sample from before a teleport or exit.
-    const prevS=doorCoordinates(entry.door,before).s;
-    return crossedStaticDoor('static-authored',outdoorDoor,nowSec,prevS,doorCoordinates(entry.door,at),dt)
-      &&enterVenue(entry.portalId);
+    if(entry){
+      // Use only this walk step, never a cached sample from before a teleport or exit.
+      const prevS=doorCoordinates(entry.door,before).s;
+      if(crossedStaticDoor('static-authored',outdoorDoor,nowSec,prevS,doorCoordinates(entry.door,at),dt)
+        &&enterVenue(entry.portalId))return true;
+    }
+    // Stable facade-anchored OSM shop doors share the same threshold crossing rules.
+    const osm=findNearbyOsmVenueCandidate(at);
+    if(!osm?.stableAnchor||!canUseVenuePortal(osm.venue,at))return false;
+    const prevS=doorCoordinates(osm.venue.door,before).s;
+    return crossedStaticDoor(true,outdoorDoor,nowSec,prevS,doorCoordinates(osm.venue.door,at),dt)
+      &&enterVenue(osm.venue,osm.building);
   }
 
   function resolveOsmBuildingArchetype(building){
@@ -6869,10 +6882,19 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     const width=Number.isFinite(Number(building?.footprintWidthM))?Number(building.footprintWidthM):10;
     const depth=Number.isFinite(Number(building?.footprintDepthM))?Number(building.footprintDepthM):8;
     const area=width*depth;
+    const retailInfo=classifyRetail({name,tags,footprintWidthM:width,footprintDepthM:depth});
+    // Explicit OSM convenience / supermarket formats reuse classifyRetail archetypeId (never promoted to mall concourse).
+    if(shop==='convenience'||(retailInfo.explicitShopTag&&(retailInfo.retailClass==='convenience'||retailInfo.retailClass==='supermarket')))return retailInfo.archetypeId;
+    // Mall / department store keep the public commercial entry space.
+    if(retailInfo.retailClass==='mall'||retailInfo.retailClass==='department_store')return retailInfo.archetypeId;
     if(/^(hairdresser|barber|beauty|salon)$/.test(shop)||/^(barber|hairdresser)$/.test(amenity)||/理发|美发|发廊|造型|剪发|barber|salon/i.test(label))return 'shop-street-barber';
     if(/^(tea|coffee|beverages|bubble_tea|drinks?)$/.test(shop)||/^(cafe|tea_house|bubble_tea)$/.test(amenity)||/茶颜|奶茶|茶饮|茶局|饮品|果茶|咖啡|星巴克|瑞幸|蜜雪|古茗|霸王茶姬|喜茶|奈雪|茶百道|\b(?:tea|cafe|coffee)\b/i.test(label))return 'shop-milktea-bar';
     if(/^(restaurant|fast_food|food_court|pub|bar|biergarten|ice_cream)$/.test(amenity)||/^(bakery|pastry|deli|food|butcher|seafood|confectionery|pasta)$/.test(shop)||/粉馆|米粉|面馆|饭店|餐馆|餐厅|小吃|烧烤|龙虾|臭豆腐|糖油粑粑|火锅|湘菜|土菜|煲仔|酒家|酒楼|大排档|夜宵|noodle|restaurant/i.test(label))return 'shop-noodle-house';
-    if(shop||/便利店|超市|商店|百货|小卖部|生鲜|零食|药房|药店|罗森|全家|7-?11|美宜佳|芙蓉兴盛|步步高|mart|store/i.test(label))return 'shop-convenience-mart';
+    // Name-derived convenience / supermarket (including shop=yes + 便利店) matches classifyRetail before generic shop fallback.
+    if(retailInfo.retailClass==='convenience'||retailInfo.retailClass==='supermarket')return retailInfo.archetypeId;
+    if(/便利店|便利超市|小卖部|便民商店|罗森|全家|7-?11|美宜佳|芙蓉兴盛/i.test(label))return 'shop-convenience-mart';
+    // Other explicit shop tags and generic retail podiums share the public commercial entrance concourse.
+    if(shop||bld==='retail')return 'commercial-public-entry';
     if(office)return 'office-tower-lobby';
     if(isMedicalBuilding({building:bld,amenity,name}))return 'hospital-lobby';
     const isResidential=Boolean(residential)||/^(apartments|residential|house|detached|terrace|dormitory|semidetached_house|bungalow)$/.test(bld)
@@ -6890,8 +6912,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   }
 
   function resolveOsmBuildingDoorWorld(position){
-    const baseYaw=finite(player.yaw)?player.yaw:0;
-    for(const yaw of [baseYaw,baseYaw+Math.PI]){
+    // Deterministic cardinal orientations only: never reads player.yaw.
+    for(const yaw of [0,Math.PI/2,Math.PI,-Math.PI/2]){
       const sin=Math.sin(yaw),cos=Math.cos(yaw);
       for(const dist of [0.45,0.2,0.05,0]){
         const x=position.x-sin*dist,z=position.z-cos*dist,floor=walkingSurface(findEntry(x,z),x,z);
@@ -6901,15 +6923,126 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     return null;
   }
 
-  function buildOsmBuildingVenueSpec(building,position,archetypeOverride=null){
-    const doorWorld=resolveOsmBuildingDoorWorld(position);
+  function buildOsmBuildingVenueSpec(building,position,archetypeOverride=null,doorWorldOverride=null){
+    const doorWorld=doorWorldOverride||resolveStableOsmDoorWorld(building,position);
     if(!doorWorld)return null;
     const archetypeId=archetypeOverride||resolveOsmBuildingArchetype(building);
     const rawKey=String(building.sourceKey||building.id||archetypeId).replace(/[^a-zA-Z0-9_-]+/g,'-');
     return createOsmBuildingVenueSpec({
-      id:`osm-${rawKey}`,buildingName:building.name||'',communityName:building.tags?.brand||'',
+      id:`osm-${rawKey}`,buildingName:building.name||'',communityName:building.tags?.brand||building?.assetSource?.tags?.brand||'',
       archetypeId,footprintWidthM:building.footprintWidthM,footprintDepthM:building.footprintDepthM,doorWorld,
+      tags:building?.tags??building?.assetSource?.tags??null,
     });
+  }
+
+  // Find the full chunk building record (which carries the outer polygon; queryNearby items do not).
+  function findOsmBuildingPolygonRecord(building){
+    if(!building)return null;
+    if(Array.isArray(building.polygon)&&building.polygon.length>=3){
+      return {fullBuilding:building,chunkEntry:entries.get(building.chunkKey)??null};
+    }
+    const idStr=building.id!=null?String(building.id):null;
+    const keyStr=building.sourceKey??building.assetSource?.key??null;
+    if(!idStr&&!keyStr)return null;
+    const pools=[];
+    if(building.chunkKey&&entries.get(building.chunkKey))pools.push(entries.get(building.chunkKey));
+    for(const entry of entries.values())if(!pools.includes(entry))pools.push(entry);
+    for(const entry of pools){
+      if(!Array.isArray(entry?.buildings))continue;
+      const item=entry.buildings.find(b=>b&&Array.isArray(b.polygon)&&b.polygon.length>=3&&(
+        (idStr&&String(b.id)===idStr)||(keyStr&&(b.sourceKey??b.assetSource?.key)===keyStr)));
+      if(item)return {fullBuilding:item,chunkEntry:entry};
+    }
+    return null;
+  }
+
+  // Road/facade-derived fixed entrance from computeBuildingEntrance (yaw- and position-orientation independent).
+  // Uses only the owning chunk's static roads/buildings so the anchor is reproducible and never drifts.
+  // Cached per spatialRevision so a building's door never moves as the player walks around it.
+  const osmFrontageDoorCache=new Map();
+  let osmFrontageDoorCacheRevision=-1;
+  function resolveFrontageOsmDoorAnchor(building){
+    if(!building)return null;
+    if(osmFrontageDoorCacheRevision!==spatialRevision){
+      osmFrontageDoorCache.clear();
+      osmFrontageDoorCacheRevision=spatialRevision;
+    }
+    const cacheKey=(building.sourceKey||building.id)!=null?String(building.sourceKey||building.id):building;
+    if(osmFrontageDoorCache.has(cacheKey))return osmFrontageDoorCache.get(cacheKey);
+    const found=findOsmBuildingPolygonRecord(building);
+    if(!found)return null;
+    let entrance=null;
+    try{
+      entrance=computeBuildingEntrance(found.fullBuilding,{roads:found.chunkEntry?.roads??[],buildings:found.chunkEntry?.buildings??[]});
+    }catch{ osmFrontageDoorCache.set(cacheKey,null);return null; }
+    if(!entrance?.doorCenter||!entrance?.outwardNormal){
+      osmFrontageDoorCache.set(cacheKey,null);
+      return null;
+    }
+    const nx=entrance.outwardNormal.x,nz=entrance.outwardNormal.z;
+    const x=entrance.doorCenter.x+nx*.85,z=entrance.doorCenter.z+nz*.85;
+    const floor=walkingSurface(findEntry(x,z),x,z);
+    const y=Number.isFinite(floor)?floor:(Number.isFinite(entrance.doorCenter.y)?entrance.doorCenter.y:0);
+    const result={door:{x,y,z,yaw:entrance.yaw},frontage:entrance};
+    osmFrontageDoorCache.set(cacheKey,result);
+    return result;
+  }
+
+  function resolveStableOsmDoorWorld(building,position){
+    const frontage=resolveFrontageOsmDoorAnchor(building);
+    if(frontage)return frontage.door;
+    const fallback=resolveStableOsmDoorAnchor(building);
+    if(fallback)return fallback.door;
+    return resolveOsmBuildingDoorWorld(position);
+  }
+
+  // Deterministic geometry-only fallback door anchor for buildings without a frontage/road derivation.
+  // NEVER uses the player position to pick a wall: picks the longest exterior wall of the building polygon
+  // so the door is a fixed world anchor and never opens on an arbitrary wall near the player.
+  // Outward offset 0.85 m keeps the crossing plane (s = -0.20) clear of the 0.47 m player body radius.
+  function resolveStableOsmDoorAnchor(building){
+    const found=findOsmBuildingPolygonRecord(building);
+    const idStr=String(building?.id??'');
+    const polygons=[];
+    if(found?.fullBuilding?.polygon?.length>=3)polygons.push(found.fullBuilding.polygon);
+    if(!polygons.length&&Array.isArray(building?.polygon)&&building.polygon.length>=3)polygons.push(building.polygon);
+    if(!polygons.length&&idStr){
+      for(const entry of entries.values()){
+        if(!Array.isArray(entry?.buildings))continue;
+        for(const item of entry.buildings){
+          if(String(item.id)===idStr&&Array.isArray(item.polygon)&&item.polygon.length>=3)polygons.push(item.polygon);
+        }
+        if(polygons.length)break;
+      }
+    }
+    if(!polygons.length)return null;
+    let best=null;
+    for(const poly of polygons){
+      for(let i=0,j=poly.length-1;i<poly.length;j=i++){
+        const a=poly[j],b=poly[i];
+        if(!Array.isArray(a)||!Array.isArray(b))continue;
+        const ax=Number(a[0]),az=Number(a[1]),bx=Number(b[0]),bz=Number(b[1]);
+        if(!Number.isFinite(ax)||!Number.isFinite(az)||!Number.isFinite(bx)||!Number.isFinite(bz))continue;
+        const dx=bx-ax,dz=bz-az,len=Math.hypot(dx,dz);
+        if(len<0.5)continue;
+        const qx=(ax+bx)*.5,qz=(az+bz)*.5;
+        let nx=dz/len,nz=-dx/len;
+        for(const probe of [0.6,0.25]){
+          if(!pointInPolygon(qx+nx*probe,qz+nz*probe,poly)&&pointInPolygon(qx-nx*probe,qz-nz*probe,poly))break;
+          nx=-nx;nz=-nz;
+        }
+        if(pointInPolygon(qx+nx*0.6,qz+nz*0.6,poly)&&!pointInPolygon(qx-nx*0.6,qz-nz*0.6,poly))continue;
+        const tieKey=`${Math.round(qx*1000)}:${Math.round(qz*1000)}`;
+        if(!best||len>best.len+1e-6||(Math.abs(len-best.len)<=1e-6&&tieKey<best.tieKey)){
+          best={len,tieKey,qx,qz,nx,nz};
+        }
+      }
+    }
+    if(!best)return null;
+    const x=best.qx+best.nx*.85,z=best.qz+best.nz*.85,yaw=Math.atan2(best.nx,best.nz);
+    const floor=walkingSurface(findEntry(x,z),x,z);
+    const baseY=Number.isFinite(building?.groundY)?building.groundY:0;
+    return {door:{x,y:Number.isFinite(floor)?floor:baseY,z,yaw}};
   }
 
   const venueOpts=venueSessionOptions&&typeof venueSessionOptions==='object'?venueSessionOptions:null;
@@ -6961,30 +7094,55 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       vehicleCandidate()||streetCandidate())return null;
     const queryCtx={position,x:position.x,y:position.y,z:position.z,radiusM:venueEnterRadiusM,maxDistanceM:venueEnterRadiusM};
     if(venueOpts?.findStaticVenue&&venueOpts.findStaticVenue(queryCtx))return null;
-    const rawBuildings=venueOpts?.queryNearbyBuildings?venueOpts.queryNearbyBuildings(queryCtx):getNearbyBuildingDirectory(position.x,position.z,venueEnterRadiusM,1);
-    const [building]=Array.isArray(rawBuildings)?rawBuildings:[];
-    if(!building)return null;
-    const resolvedArchetype=venueOpts?.resolveArchetype?venueOpts.resolveArchetype(building,queryCtx):undefined;
-    const archetypeId=resolvedArchetype===undefined?resolveOsmBuildingArchetype(building):resolvedArchetype;
-    if(!archetypeId)return null;
-    const yaw=finite(player.yaw)?player.yaw:0;
+    const rawBuildings=venueOpts?.queryNearbyBuildings
+      ?venueOpts.queryNearbyBuildings(queryCtx)
+      :getNearbyBuildingDirectory(position.x,position.z,venueEnterRadiusM,6);
+    const list=Array.isArray(rawBuildings)?rawBuildings.filter(Boolean).slice(0,6):[];
+    if(!list.length)return null;
+
+    // Reuse a previously locked facade door while the player stays in its approach zone.
+    // The lock never depends on player.yaw, so turning the camera cannot make the door drift.
+    if(!venueOpts?.buildDynamicVenueSpec&&osmVenueCache?.stableAnchor&&osmVenueCache.spatialRevision===spatialRevision){
+      const {door}=osmVenueCache.venue;
+      const {s,u}=doorCoordinates(door,position);
+      if(s>=-1.2&&s<=8.5&&Math.abs(u)<=3.2&&Math.abs(position.y-door.y)<=1.5){
+        const cacheKey=osmVenueCache.key;
+        const matched=list.find(b=>`${b.sourceKey||b.id||''}:${resolveOsmBuildingArchetype(b)}`===cacheKey)
+          ||list.find(b=>`${b.sourceKey||b.id||''}`===osmVenueCache.rawKey);
+        if(matched)return {venue:osmVenueCache.venue,building:matched,stableAnchor:true};
+      }
+    }
+
+    let best=null;
+    for(const building of list){
+      const resolvedArchetype=venueOpts?.resolveArchetype?venueOpts.resolveArchetype(building,queryCtx):undefined;
+      const archetypeId=resolvedArchetype===undefined?resolveOsmBuildingArchetype(building):resolvedArchetype;
+      if(!archetypeId)continue;
+      // Fixed frontage door is ALWAYS primary; never project a door onto the nearest wall next to the player.
+      const frontage=resolveFrontageOsmDoorAnchor(building);
+      const stable=frontage||resolveStableOsmDoorAnchor(building);
+      const doorX=stable?stable.door.x:(finite(building.cx)?building.cx:building.x);
+      const doorZ=stable?stable.door.z:(finite(building.cz)?building.cz:building.z);
+      const dist=Number.isFinite(doorX)&&Number.isFinite(doorZ)?Math.hypot(position.x-doorX,position.z-doorZ):Infinity;
+      const score=(frontage?0:stable?10:100)+dist;
+      if(!best||score<best.score)best={building,archetypeId,stable,score};
+    }
+    if(!best)return null;
+    const {building,archetypeId,stable}=best;
     const cacheKey=`${building.sourceKey||building.id||''}:${archetypeId}`;
-    if(!venueOpts?.buildDynamicVenueSpec&&osmVenueCache&&osmVenueCache.key===cacheKey
-      &&osmVenueCache.spatialRevision===spatialRevision
-      &&Math.hypot(position.x-osmVenueCache.x,position.z-osmVenueCache.z)<=0.15
-      &&Math.abs(position.y-osmVenueCache.y)<=0.1
-      &&Math.abs(yaw-osmVenueCache.yaw)<=0.15
-      &&canUseVenuePortal(osmVenueCache.venue,position)){
-      return {venue:osmVenueCache.venue,building};
+    let venue=null,stableAnchor=false;
+    if(venueOpts?.buildDynamicVenueSpec){
+      venue=venueOpts.buildDynamicVenueSpec({building,archetype:archetypeId,position,context:queryCtx});
+      stableAnchor=Boolean(stable)&&Boolean(venue);
+    }else if(stable){
+      venue=buildOsmBuildingVenueSpec(building,position,archetypeId,stable.door);
+      stableAnchor=Boolean(venue);
+      if(venue)osmVenueCache={key:cacheKey,rawKey:String(building.sourceKey||building.id||''),spatialRevision,venue,stableAnchor:true};
+    }else{
+      venue=buildOsmBuildingVenueSpec(building,position,archetypeId);
     }
-    const venue=venueOpts?.buildDynamicVenueSpec
-      ?venueOpts.buildDynamicVenueSpec({building,archetype:archetypeId,position,context:queryCtx})
-      :buildOsmBuildingVenueSpec(building,position,archetypeId);
     if(!venue||!venue.portalId||!venue.door)return null;
-    if(!venueOpts?.buildDynamicVenueSpec){
-      osmVenueCache={key:cacheKey,spatialRevision,x:position.x,y:position.y,z:position.z,yaw,venue};
-    }
-    return {venue,building};
+    return {venue,building,stableAnchor};
   }
 
   function tryEnterNearbyOsmBuilding(){
@@ -7081,6 +7239,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         exitOverlap,
         serviceBlockedByWall,
         counterDirection,
+        // Normal indoor exit is walking out through the doorway; only surface a button on reload fallback.
+        exitButtonVisible:Boolean(blocked?.code==='venue-exit-chunk-reloading'),
         entryDiagnostics:venueEntryDiagnostics?{...venueEntryDiagnostics}:null,
       };
     }
@@ -7089,8 +7249,17 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     if(venue)return outdoorVenueInteraction(venue,'static-authored',outdoorDoor,performance.now()/1000,
       doorCoordinates(venue.door,at),canUseVenuePortal(venue,at));
     const osm=findNearbyOsmVenueCandidate(at);
-    return osm?{...outdoorVenueInteraction(osm.venue,'osm-dynamic',outdoorDoor,performance.now()/1000,
-      doorCoordinates(osm.venue.door,at),false),building:osm.building}:null;
+    if(!osm)return null;
+    const osmCoords=doorCoordinates(osm.venue.door,at);
+    if(osm.stableAnchor){
+      if(osmCoords.s<-.9||osmCoords.s>3.4||Math.abs(osmCoords.u)>1.5)return null;
+      const passable=canUseVenuePortal(osm.venue,at);
+      return {...outdoorVenueInteraction(osm.venue,'osm-dynamic',outdoorDoor,performance.now()/1000,osmCoords,passable),building:osm.building};
+    }
+    if(venueOpts?.buildDynamicVenueSpec||venueOpts?.queryNearbyBuildings){
+      return {...outdoorVenueInteraction(osm.venue,'osm-dynamic',outdoorDoor,performance.now()/1000,osmCoords,false),building:osm.building};
+    }
+    return null;
   }
 
   function syncVenueFront(){
@@ -7152,10 +7321,73 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     return {x,z};
   }
 
+  // Horizontal ray vs yawed indoor collider boxes (same local axes convention as venue-runtime sweepBox).
+  function raycastIndoorDistance(colliders,ox,oz,dirX,dirZ,maxDist,pad=0.16){
+    const len=Math.hypot(dirX,dirZ);
+    if(!(len>1e-6))return 0;
+    const nx=dirX/len,nz=dirZ/len;
+    let best=maxDist;
+    for(const box of colliders||[]){
+      if(!Number.isFinite(box?.halfX)||!Number.isFinite(box?.halfZ)||!Number.isFinite(box.cos)||!Number.isFinite(box.sin))continue;
+      const px=ox-box.x,pz=oz-box.z;
+      const lx=px*box.cos-pz*box.sin,lz=px*box.sin+pz*box.cos;
+      const vx=nx*box.cos-nz*box.sin,vz=nx*box.sin+nz*box.cos;
+      const hx=box.halfX+pad,hz=box.halfZ+pad;
+      let tMin=0,tMax=best,hit=true;
+      for(const [p,d,ext] of [[lx,vx,hx],[lz,vz,hz]]){
+        if(Math.abs(d)<1e-9){if(Math.abs(p)>ext){hit=false;break;}continue;}
+        const a=(-ext-p)/d,b=(ext-p)/d;
+        tMin=Math.max(tMin,Math.min(a,b));
+        tMax=Math.min(tMax,Math.max(a,b));
+        if(tMin>tMax){hit=false;break;}
+      }
+      if(hit&&tMax>=0&&tMin<best)best=Math.max(0,tMin);
+    }
+    return best;
+  }
+
+  function isIndoorStanceClear(inst,pos,radius=0.38){
+    if(!inst||!Number.isFinite(pos?.x)||!Number.isFinite(pos?.z))return false;
+    for(const box of inst.colliders||[]){
+      if(!Number.isFinite(box?.halfX))continue;
+      const px=pos.x-box.x,pz=pos.z-box.z;
+      const lx=px*box.cos-pz*box.sin,lz=px*box.sin+pz*box.cos;
+      if(Math.abs(lx)<box.halfX+radius&&Math.abs(lz)<box.halfZ+radius)return false;
+    }
+    return true;
+  }
+
+  const INDOOR_THIRD_BOOM_M=2.5;
   let venueCamOffsetX=0,venueCamOffsetZ=0;
   function syncVenueCamera(){
     const {x,y,z}=venues.position;
     const activeVenue=getVenue(venues.instance?.venueId)??activeVenueSpec;
+    const inst=venues.instance;
+    if(cameraMode!=='first'){
+      // Third person: boom back along -forward from the avatar with indoor collider + room bounds clamping.
+      venueCamOffsetX=0;venueCamOffsetZ=0;
+      const fx=Math.sin(venueYaw),fz=-Math.cos(venueYaw);
+      const clearBoom=raycastIndoorDistance(inst?.colliders,x,z,-fx,-fz,INDOOR_THIRD_BOOM_M,0.2);
+      const raw={x:x-fx*clearBoom,z:z-fz*clearBoom};
+      const clamped=clampIndoorCameraPosition(raw,activeVenue,0.28);
+      let dx=clamped.x-x,dz=clamped.z-z;
+      const rawLen=Math.hypot(dx,dz);
+      if(rawLen>1e-6){
+        const proj=clamp((dx*(-fx)+dz*(-fz)),0,INDOOR_THIRD_BOOM_M);
+        const ray=raycastIndoorDistance(inst?.colliders,x,z,-fx,-fz,proj+0.01,0.16);
+        const boom=Math.min(proj,ray);
+        dx=-fx*boom;dz=-fz*boom;
+      }else{dx=0;dz=0;}
+      const camX=x+dx,camZ=z+dz;
+      const boomLen=Math.hypot(dx,dz);
+      venueCamera.position.set(camX,y+1.48,camZ);
+      venueCamera.rotation.set(venuePitch-0.16,-venueYaw,0,'YXZ');
+      const showAvatar=boomLen>=0.5;
+      venueCamera.userData.indoorThirdPerson=true;
+      venueCamera.userData.indoorBoomLength=Number(boomLen.toFixed(3));
+      inst?.syncPlayerAvatar?.({position:venues.position,yaw:venueAvatarYaw,moving:venueAvatarMoving,dt:venueAvatarDt,visible:showAvatar});
+      return;
+    }
     const clamped=clampIndoorCameraPosition({x,z},activeVenue,0.28);
     const targetOX=clamped.x-x;
     const targetOZ=clamped.z-z;
@@ -7166,6 +7398,9 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     venueCamOffsetZ+=(targetOZ-venueCamOffsetZ)*blendZ;
     venueCamera.position.set(x+venueCamOffsetX,y+1.58,z+venueCamOffsetZ);
     venueCamera.rotation.set(venuePitch,-venueYaw,0,'YXZ');
+    venueCamera.userData.indoorThirdPerson=false;
+    venueCamera.userData.indoorBoomLength=0;
+    inst?.syncPlayerAvatar?.({position:venues.position,yaw:venueAvatarYaw,moving:venueAvatarMoving,dt:venueAvatarDt,visible:false});
   }
 
   function computeVenueEntryYaw(venue,pos){
@@ -7270,13 +7505,19 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         const {x,z,yaw}=authored.door;
         returnPoint={x:x+.45*Math.sin(yaw),y:position.y,z:z+.45*Math.cos(yaw)};
       }
+    }else if(dynamicVenue){
+      const {s,u}=doorCoordinates(dynamicVenue.door,position);
+      if(s<0&&Math.abs(u)<=1.25){
+        const {x,z,yaw}=dynamicVenue.door;
+        returnPoint={x:x+.55*Math.sin(yaw)+u*Math.cos(yaw),y:position.y,z:z+.55*Math.cos(yaw)-u*Math.sin(yaw)};
+      }
     }
     const ticket=venues.beginEnter(dynamicVenue
-      ?{portalId,venue:dynamicVenue,position,active:true}
+      ?{portalId,venue:dynamicVenue,position:returnPoint,active:true}
       :{portalId,position:returnPoint,active:true});
     if(!ticket)return false;
     try{
-      const instance=createVenueInstance(THREE,{...(dynamicVenue?{venue:dynamicVenue}:{venueId:ticket.venueId}),quality:qualityMode});
+      const instance=createVenueInstance(THREE,{...(dynamicVenue?{venue:dynamicVenue}:{venueId:ticket.venueId}),quality:qualityMode,playerAppearance:playerLook});
       if(!venues.completeEnter(ticket,instance,returnPoint))return false;
     }catch(error){
       venues.cancelEnter(ticket);
@@ -7315,8 +7556,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     const initialSpawn={x:venues.position.x,z:venues.position.z};
     if(teaEntry&&Number.isFinite(teaEntry.x)&&Number.isFinite(teaEntry.z)){
       const clamped=clampIndoorCameraPosition({x:teaEntry.x,z:teaEntry.z},resolvedVenue,0.28);
-      venues.position.x=clamped.x;
-      venues.position.z=clamped.z;
+      venues.setIndoorPosition?.(clamped);
       venueYaw=Number.isFinite(teaEntry.yaw)?teaEntry.yaw:computeVenueEntryYaw(resolvedVenue,venues.position);
       venuePitch=Number.isFinite(teaEntry.pitch)?clamp(teaEntry.pitch,-0.35,0.25):0;
     }else{
@@ -7345,8 +7585,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
           if(isIndoorPathBlockedByWall(resolvedVenue,venues.position,cand))continue;
           const candExitDist=Math.hypot(cand.x-entrance.x,cand.z-entrance.z);
           if(candExitDist>spawnExitDist+0.25){
-            venues.position.x=cand.x;
-            venues.position.z=cand.z;
+            if(!authored)venues.setIndoorPosition?.(cand);
             spawnExitDist=candExitDist;
             stanceAdjusted=true;
             break;
@@ -7359,9 +7598,65 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       }
     }
     venueYaw=resolveHospitalEntryYaw(venues.instance,venueYaw);
+    // Ensure indoor landing stance clears furniture and lies outside the exit rearm trigger while facing clear main space.
+    // Dynamic OSM layouts place entrance on a template boundary; nudge those spawns clear of colliders/exit overlap.
+    // Authored venues use their curated interior.entrance directly (entry-bounce guard handles threshold overlap).
+    if(entrance&&inst&&!authored){
+      const edge=resolvedVenue?.roomLayout?.entryPoint?.edge;
+      const inwardYaw=edge==='north'?Math.PI:edge==='east'?-Math.PI/2:edge==='west'?Math.PI/2:0;
+      const curClear=()=>raycastIndoorDistance(inst.colliders,venues.position.x,venues.position.z,Math.sin(venueYaw),-Math.cos(venueYaw),4.5,0.28);
+      if(spawnExitDist<=1.45||!isIndoorStanceClear(inst,venues.position,0.36)){
+        const dirs=[];
+        if(primaryCounter?.position)dirs.push({x:primaryCounter.position.x-venues.position.x,z:primaryCounter.position.z-venues.position.z});
+        dirs.push({x:Math.sin(venueYaw),z:-Math.cos(venueYaw)},{x:Math.sin(inwardYaw),z:-Math.cos(inwardYaw)});
+        let placed=false;
+        for(const d of dirs){
+          if(placed)break;
+          const len=Math.hypot(d.x,d.z);
+          if(len<0.05)continue;
+          for(const adv of [2.1,1.7,1.3,0.9]){
+            const cand=clampIndoorCameraPosition({x:venues.position.x+d.x/len*adv,z:venues.position.z+d.z/len*adv},resolvedVenue,0.36);
+            const candDist=Math.hypot(cand.x-entrance.x,cand.z-entrance.z);
+            if(candDist<=Math.max(1.5,spawnExitDist-0.1)&&spawnExitDist<=1.45)continue;
+            if(isIndoorPathBlockedByWall(resolvedVenue,venues.position,cand)||!isIndoorStanceClear(inst,cand,0.38))continue;
+            venues.setIndoorPosition?.(cand);
+            spawnExitDist=candDist;stanceAdjusted=true;placed=true;
+            break;
+          }
+        }
+      }
+      if(!teaEntry&&curClear()<1.6){
+        const rooms=Array.isArray(resolvedVenue?.roomLayout?.rooms)?resolvedVenue.roomLayout.rooms:[];
+        const width=resolvedVenue?.roomLayout?.footprint?.widthM??resolvedVenue?.interior?.width??0;
+        const depth=resolvedVenue?.roomLayout?.footprint?.depthM??resolvedVenue?.interior?.depth??0;
+        const largest=[...rooms].sort((a,b)=>(b?.bounds?.width??0)*(b?.bounds?.depth??0)-(a?.bounds?.width??0)*(a?.bounds?.depth??0))[0];
+        const candidates=[inwardYaw];
+        if(primaryCounter?.position){
+          const cdx=primaryCounter.position.x-venues.position.x,cdz=primaryCounter.position.z-venues.position.z;
+          if(Math.hypot(cdx,cdz)>0.2)candidates.push(Math.atan2(cdx,-cdz));
+        }
+        if(largest?.bounds){
+          const lx=largest.bounds.x+largest.bounds.width/2-width/2,lz=largest.bounds.z+largest.bounds.depth/2-depth/2;
+          if(Math.hypot(lx-venues.position.x,lz-venues.position.z)>0.3)candidates.push(Math.atan2(lx-venues.position.x,-(lz-venues.position.z)));
+        }
+        for(let k=0;k<8;k++)candidates.push(venueYaw+k*Math.PI/4);
+        let bestYaw=venueYaw,bestClear=curClear();
+        for(const y of candidates){
+          const c=raycastIndoorDistance(inst.colliders,venues.position.x,venues.position.z,Math.sin(y),-Math.cos(y),4.5,0.28);
+          if(c>bestClear+0.25){bestClear=c;bestYaw=y;}
+        }
+        if(bestYaw!==venueYaw){venueYaw=bestYaw;venuePitch=0;}
+      }
+    }
+    venueAvatarYaw=venueYaw;
+    venueAvatarMoving=false;
+    venueAvatarDt=0;
+    Object.assign(outdoorDoor,{armed:false,cooldownUntilSec:performance.now()/1000+1.2,lastDoor:resolvedVenue?.door??outdoorDoor.lastDoor});
     const finalCounterDist=primaryCounter?.position
       ?Math.hypot(primaryCounter.position.x-venues.position.x,primaryCounter.position.z-venues.position.z)
       :null;
+    if(entrance)spawnExitDist=Math.hypot(venues.position.x-entrance.x,venues.position.z-entrance.z);
+    if(!authored&&initialExitOverlap)stanceAdjusted=true;
     venueEntryDiagnostics={
       venueId:resolvedVenue?.id??inst?.venueId??null,
       entryYaw:Number(venueYaw.toFixed(4)),
@@ -7410,9 +7705,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       return false;
     }
     const exitingVenue=activeVenueSpec;
-    if(VENUES.includes(exitingVenue)){
-      Object.assign(outdoorDoor,{armed:false,cooldownUntilSec:performance.now()/1000+1.2,lastDoor:exitingVenue.door});
-    }
+    Object.assign(outdoorDoor,{armed:false,cooldownUntilSec:performance.now()/1000+1.2,lastDoor:exitingVenue?.door??outdoorDoor.lastDoor});
+    venueAvatarMoving=false;
     activeVenueSpec=null;
     venueThresholdState={armed:false};
     pendingVenueLease=null;
@@ -7466,9 +7760,25 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     const {nativeAreaEdges,nativeAreaNodes}=sourceAreaBindings([...entries.values()].flatMap(entry=>entry.elevatedPublicAreas??[]));
     const loadedRoads=[...entries.values()].flatMap(e=>e.roads);
     const roadsideQuery={
-      surfaceAt:p=>query.surfaceAt(p.x,p.z,p.y),
-      occupancyAt:p=>query.occupancyAt(p.x,p.z,p.y),
-      isWater:p=>waterAt(findEntry(p.x,p.z),p.x,p.z,p.y),
+      surfaceAt:p=>{
+        const entry=findEntry(p.x,p.z);
+        if(!entry||!Number.isFinite(p?.y))return null;
+        const y=query.surfaceAt(p.x,p.z,p.y);
+        return Number.isFinite(y)?y:null;
+      },
+      occupancyAt:p=>{
+        const entry=findEntry(p.x,p.z);
+        if(!entry)return {code:'unloaded-terrain'};
+        return query.occupancyAt(p.x,p.z,p.y)??null;
+      },
+      isWater:p=>{
+        const entry=findEntry(p.x,p.z);
+        return entry?Boolean(waterAt(entry,p.x,p.z,p.y)):false;
+      },
+      isBlocked:p=>{
+        const entry=findEntry(p.x,p.z);
+        return entry?Boolean(buildingsAt(p.x,p.z,p.y)):false;
+      },
       segmentClear:(a,b)=>staticWalk(a,b,query).allowed,
     };
     const task=buildWalkNetwork(roads,fittedConnections(),{loadedRoads,roadsideQuery,nativeAreaEdges,nativeAreaNodes,sourceFootways:scenicSourceFootways,bodyTrace:(a,b)=>bodyWalk(a,b,{countProbes:false}),
@@ -7801,7 +8111,18 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
             return !segmentHitsBlockedZone(segFrom,segTo,activeAvoidance);
           }}:{}),
           trace:(a,b,segment)=>{
-            if(segment.network!=='road')return traceBody(a,b);
+            const graphEdge=segment?.edgeId!=null?network.graph.edges[segment.edgeId]:null;
+            const isCrossing=graphEdge?.crossing===true||segment?.crossing===true;
+            if(segment.network!=='road'){
+              // Body-only traces prove collision freedom, not lane safety: local
+              // ground/connector segments must never run longitudinally down a
+              // motorized carriageway (perpendicular band-crossings excepted).
+              const needsLaneCheck=!isCrossing||graphEdge?.curbAccess===true;
+              if(needsLaneCheck&&segmentOverlapsCarriagewayLongitudinally(a,b,activeLoadedRoads)){
+                return {allowed:false,reason:'carriageway-longitudinal-shortcut',last:a};
+              }
+              return traceBody(a,b);
+            }
             const forward=traceLoaded(a,b);
             if(!forward.allowed||roads.edges[segment.sourceEdge]?.reverse===false)return forward;
             const reverse=traceLoaded(b,a);
@@ -11927,7 +12248,12 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       const step=dt*2.6/Math.max(1,Math.hypot(forward,right));
       const sin=Math.sin(venueYaw),cos=Math.cos(venueYaw);
       const moveDelta=(forward||right)?{x:(forward*sin+right*cos)*step,z:(right*sin-forward*cos)*step}:null;
-      if(moveDelta)venues.moveIndoor(moveDelta,ACTOR_BODY.radius);
+      if(moveDelta){
+        venues.moveIndoor(moveDelta,ACTOR_BODY.radius);
+        venueAvatarYaw=Math.atan2(moveDelta.x,-moveDelta.z);
+        venueAvatarMoving=true;
+      }else venueAvatarMoving=false;
+      venueAvatarDt=dt;
       venues.update(dt);
       if(venues.instance?.entrance){
         const nextExitState=evaluateThresholdExit(venueThresholdState,venues.instance.entrance,venues.position,moveDelta);
@@ -12248,9 +12574,10 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     const width = Math.max(1, Math.round(rect?.width || canvas.clientWidth || canvas.width || 1));
     const height = Math.max(1, Math.round(rect?.height || canvas.clientHeight || canvas.height || 1));
     appliedMobileDprCap=memoryGovernor?.getSnapshot().maxDpr;
+    const minDpr=resolveMobileMinDpr(mobileProfile);
     const nextRatio=memoryGovernor
       ?Math.min(Math.max(1,win.devicePixelRatio||1),appliedMobileDprCap,
-        Math.max(1,Math.sqrt(mobileProfile.maxPixels/(width*height))))
+        Math.max(minDpr,Math.sqrt(mobileProfile.maxPixels/(width*height))))
       :Math.min(win.devicePixelRatio||1,QUALITY_PRESETS[qualityMode].maxDpr);
     if(pixelRatio!==nextRatio){
       pixelRatio=nextRatio;
