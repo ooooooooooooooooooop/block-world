@@ -6,6 +6,7 @@ import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import { audioPreferences, createCityAudio } from '../src/city-audio.mjs';
 import { DRIVER_VEHICLE_ELIGIBILITY, getDriverVehicleEligibility } from '../src/driver-session.mjs';
+import { RENTAL_SHOPS } from '../src/rental-shop.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const appSource = fs.readFileSync(path.resolve(__dirname, '../src/app.mjs'), 'utf8');
@@ -18,6 +19,20 @@ function extractReadAudioPreferences() {
   return (storage) => {
     const context = vm.createContext({ localStorage: storage });
     return vm.runInContext(`${match[0]}; readAudioPreferences();`, context);
+  };
+}
+
+function extractDealershipNavigator() {
+  const match = appSource.match(
+    /const findNearestCarDealership=[\s\S]*?const navigateToCarDealership=\(\)=>\{[\s\S]*?\n  \};/,
+  );
+  assert.ok(match, 'src/app.mjs must define findNearestCarDealership and navigateToCarDealership');
+  return (deps) => {
+    const context = vm.createContext({
+      RENTAL_SHOPS,
+      ...deps,
+    });
+    return vm.runInContext(`${match[0]}; ({ findNearestCarDealership, navigateToCarDealership });`, context);
   };
 }
 
@@ -97,22 +112,108 @@ test('W3-1: createCityAudio handles autoplay blocked/NotAllowedError without thr
   await audio.dispose();
 });
 
-test('W3-1: garage phone return loop and driver order vehicle/dealership guidance are wired in app.mjs', () => {
+test('W3-1: getDriverVehicleEligibility rejects walking, two-wheelers, and standard rentals, and accepts owned 4-wheel cars across all tiers', () => {
+  const now = 1_750_000_000_000;
+
+  // 1. Walking / unmounted -> rejected
+  assert.equal(getDriverVehicleEligibility(undefined, { kind: undefined, source: 'none', mode: 'none' }, now).ok, false);
+  assert.equal(getDriverVehicleEligibility(null, null, now).ok, false);
+  assert.equal(getDriverVehicleEligibility('walk', { kind: 'walk', source: 'owned', mode: 'owned' }, now).ok, false);
+
+  // 2. Two-wheelers (owned or shared) -> rejected
+  for (const kind of ['shared-bike', 'shared-ebike', 'scooter', 'city-moped', 'motorcycle']) {
+    assert.equal(
+      getDriverVehicleEligibility(kind, { kind, source: 'owned', mode: 'owned' }, now).ok,
+      false,
+      `expected two-wheeler ${kind} to be ineligible`,
+    );
+  }
+
+  // 3. Standard rentals (single-rent / day-rent without commercialUse) -> rejected even for 4-wheel cars
+  for (const kind of ['changsha-taxi', 'star-hatch', 'hybrid-sedan', 'luxury-sedan']) {
+    for (const mode of ['single-rent', 'day-rent']) {
+      assert.equal(
+        getDriverVehicleEligibility(kind, {
+          kind,
+          source: 'rental',
+          mode,
+          expiresAt: now + 3_600_000,
+        }, now).ok,
+        false,
+        `expected standard ${mode} of ${kind} to be ineligible`,
+      );
+    }
+  }
+
+  // 4. Owned 4-wheel cars across all 4 tiers (taxi, economy, comfort, luxury) -> accepted
+  const coveredTiers = new Set();
+  for (const [kind, expectedTiers] of Object.entries(DRIVER_VEHICLE_ELIGIBILITY)) {
+    const res = getDriverVehicleEligibility(kind, { kind, source: 'owned', mode: 'owned' }, now);
+    assert.equal(res.ok, true, `expected owned ${kind} to be eligible`);
+    assert.deepEqual([...res.tiers], [...expectedTiers]);
+    for (const tier of res.tiers) coveredTiers.add(tier);
+  }
+  assert.deepEqual([...coveredTiers].sort(), ['comfort', 'economy', 'luxury', 'taxi']);
+});
+
+test('W3-1: driver dealership guide routes to nearest 4-wheel car dealership (skipping motorcycle shop) instead of remote shop-panel', () => {
+  const buildNav = extractDealershipNavigator();
+  const wuyi = RENTAL_SHOPS.find(s => s.id === 'wuyi-rental');
+  const xiangjiang = RENTAL_SHOPS.find(s => s.id === 'xiangjiang-rental');
+  const taiping = RENTAL_SHOPS.find(s => s.id === 'taiping-rental');
+  assert.ok(wuyi && xiangjiang && taiping, 'expected all three RENTAL_SHOPS entries');
+
+  let travelState = { x: taiping.x, z: taiping.z };
+  const calls = { clearTimer: 0, shellClose: 0, overlayClosed: [], located: [], shopPanelOpened: 0 };
+  const shell = { id: 'smartphone-shell', open: true, close() { this.open = false; calls.shellClose += 1; } };
+  const overlays = { close(id) { calls.overlayClosed.push(id); } };
+  const { findNearestCarDealership, navigateToCarDealership } = buildNav({
+    world: { getTravelState: () => travelState },
+    clearSharedRideMeterTimer: () => { calls.clearTimer += 1; },
+    shell,
+    overlays,
+    locateEconomyShop: (target) => { calls.located.push({ ...target }); },
+    openGarageFromPhone: () => { calls.shopPanelOpened += 1; },
+  });
+
+  // Standing directly at motorcycle-only Taiping shop must still skip taiping-rental
+  const fromTaiping = findNearestCarDealership({ x: taiping.x, z: taiping.z });
+  assert.notEqual(fromTaiping.id, 'taiping-rental');
+  assert.ok(['wuyi-rental', 'xiangjiang-rental'].includes(fromTaiping.id));
+
+  // Standing near Xiangjiang luxury dealership selects xiangjiang-rental
+  assert.equal(findNearestCarDealership({ x: xiangjiang.x, z: xiangjiang.z }).id, 'xiangjiang-rental');
+
+  // Standing near Wuyi car dealership selects wuyi-rental
+  assert.equal(findNearestCarDealership({ x: wuyi.x, z: wuyi.z }).id, 'wuyi-rental');
+
+  // Missing/invalid position falls back cleanly to first 4-wheel car dealership
+  assert.equal(findNearestCarDealership(null).id, 'wuyi-rental');
+
+  // Clicking driver dealership guide closes phone and invokes locateEconomyShop (never remote shop-panel)
+  travelState = { x: wuyi.x + 10, z: wuyi.z - 5 };
+  const chosen = navigateToCarDealership();
+  assert.equal(chosen.id, 'wuyi-rental');
+  assert.equal(calls.clearTimer, 1);
+  assert.equal(calls.shellClose, 1);
+  assert.equal(shell.open, false);
+  assert.deepEqual(calls.overlayClosed, ['smartphone-shell']);
+  assert.deepEqual(calls.located, [{ id: wuyi.anchorId, name: wuyi.name }]);
+  assert.equal(calls.shopPanelOpened, 0);
+});
+
+test('W3-1: garage phone return loop and honest driver guidance copy are wired in app.mjs', () => {
   // Garage open helper closes phone, attaches phone return, binds overlay Escape back to phone, and focuses #vehicle-picker
   assert.match(appSource, /const openGarageFromPhone=\(\)=>\{/);
   assert.match(appSource, /if\(appId==='garage'\)\{\s*event\.preventDefault\(\);\s*openGarageFromPhone\(\);\s*return;\s*\}/);
   assert.match(appSource, /overlays\.open\('garage-phone-return',\{layer:'modal',element:shopEl,onClose:\(\)=>\{/);
   assert.match(appSource, /heading\.focus\(\{preventScroll:true\}\)/);
 
-  // Driver tab lists real eligible 4-wheel car categories and provides clickable dealership/garage shortcut
-  assert.match(appSource, /需驾驶自有或含营运租约的四轮汽车（出租车、经济快车、舒适专车、豪华商务，不含步行与两轮车）后才可接单。/);
-  assert.match(appSource, /Drive an owned or commercial-lease 4-wheel car \(Taxi, Economy, Comfort, or Luxury; walking and two-wheelers ineligible\) to accept orders\./);
-  assert.match(appSource, /guideBtn\.dataset\.driverGarageGuide='true'/);
-  assert.match(appSource, /guideBtn\.onclick=\(\)=>openGarageFromPhone\(\)/);
-
-  // Verify the documented vehicle categories match DRIVER_VEHICLE_ELIGIBILITY
-  const allTiers = new Set(Object.values(DRIVER_VEHICLE_ELIGIBILITY).flat());
-  assert.deepEqual([...allTiers].sort(), ['comfort', 'economy', 'luxury', 'taxi']);
-  assert.equal(getDriverVehicleEligibility('scooter', { kind: 'scooter', source: 'owned', mode: 'owned' }).ok, false);
-  assert.equal(getDriverVehicleEligibility('changsha-taxi', { kind: 'changsha-taxi', source: 'owned', mode: 'owned' }).ok, true);
+  // Driver tab copy is 100% honest (no nonexistent commercial-lease/rental claim) and binds navigateToCarDealership
+  assert.match(appSource, /需驾驶自有四轮汽车（出租车、经济快车、舒适专车、豪华商务；步行、两轮车与普通租车不可接单），请前往实体车行购车。/);
+  assert.match(appSource, /Drive an owned 4-wheel car \(Taxi, Economy, Comfort, or Luxury; walking, two-wheelers, and standard rentals are ineligible\)\. Visit a car dealership to buy one\./);
+  assert.doesNotMatch(appSource, /含营运租约/);
+  assert.doesNotMatch(appSource, /commercial-lease/);
+  assert.match(appSource, /guideBtn\.dataset\.driverDealershipGuide='true'/);
+  assert.match(appSource, /guideBtn\.onclick=\(\)=>navigateToCarDealership\(\)/);
 });

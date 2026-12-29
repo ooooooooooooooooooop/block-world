@@ -2541,6 +2541,23 @@ function bindSmartphone(listen){
       }
     });
   };
+  const findNearestCarDealership=(position=world?.getTravelState?.())=>{
+    const carShops=RENTAL_SHOPS.filter(shop=>shop.supportedCategories.some(cat=>cat==='car'||cat==='luxury'));
+    if(!carShops.length)return null;
+    if(!Number.isFinite(position?.x)||!Number.isFinite(position?.z))return carShops[0];
+    return carShops.reduce((best,shop)=>
+      Math.hypot(position.x-shop.x,position.z-shop.z)<Math.hypot(position.x-best.x,position.z-best.z)?shop:best,
+      carShops[0]);
+  };
+  const navigateToCarDealership=()=>{
+    const shop=findNearestCarDealership();
+    if(!shop)return null;
+    clearSharedRideMeterTimer();
+    if(shell.open)shell.close();
+    if(typeof overlays!=='undefined'&&typeof overlays?.close==='function')overlays.close(shell.id);
+    locateEconomyShop({id:shop.anchorId,name:shop.name});
+    return shop;
+  };
   listen(shell,'phone-app-open',event=>{
     const {appId,content,closePhone}=event.detail;
     if(!Object.hasOwn(PHONE_APPS,appId))return;
@@ -2787,13 +2804,13 @@ function bindSmartphone(listen){
         const line=document.createElement('p');
         line.setAttribute('role','status');
         const ineligibleHint=localizedText({
-          zh:'需驾驶自有或含营运租约的四轮汽车（出租车、经济快车、舒适专车、豪华商务，不含步行与两轮车）后才可接单。',
-          en:'Drive an owned or commercial-lease 4-wheel car (Taxi, Economy, Comfort, or Luxury; walking and two-wheelers ineligible) to accept orders.',
+          zh:'需驾驶自有四轮汽车（出租车、经济快车、舒适专车、豪华商务；步行、两轮车与普通租车不可接单），请前往实体车行购车。',
+          en:'Drive an owned 4-wheel car (Taxi, Economy, Comfort, or Luxury; walking, two-wheelers, and standard rentals are ineligible). Visit a car dealership to buy one.',
         });
         const eligibleHint=eligibility.ok
           ?localizedText({
-            zh:`当前车辆可接单（${eligibility.tiers.map(tier=>t(TAXI_PHONE_TIERS[tier]??tier)).join(' / ')}）。`,
-            en:`Current vehicle eligible (${eligibility.tiers.map(tier=>t(TAXI_PHONE_TIERS[tier]??tier)).join(' / ')}).`,
+            zh:`当前车辆可接单（${eligibility.tiers.map(tier=>t(TAXI_PHONE_TIERS[tier]??'经济快车')).join(' / ')}）。`,
+            en:`Current vehicle eligible (${eligibility.tiers.map(tier=>({taxi:'Taxi',economy:'Economy',comfort:'Comfort',luxury:'Luxury'}[tier]??tier)).join(' / ')}).`,
           })
           :ineligibleHint;
         line.textContent=status||(driverLoading?t('正在寻找附近订单…'):eligibleHint);
@@ -2808,9 +2825,9 @@ function bindSmartphone(listen){
           const guideBtn=document.createElement('button');
           guideBtn.type='button';
           guideBtn.className='secondary';
-          guideBtn.dataset.driverGarageGuide='true';
-          guideBtn.textContent=localizedText({zh:'前往车行租车 / 购车',en:'Open Dealership / Garage'});
-          guideBtn.onclick=()=>openGarageFromPhone();
+          guideBtn.dataset.driverDealershipGuide='true';
+          guideBtn.textContent=localizedText({zh:'导航前往车行购车',en:'Navigate to Car Dealership'});
+          guideBtn.onclick=()=>navigateToCarDealership();
           driver.append(guideBtn);
         }
         addButton(driver,'刷新附近订单',()=>void loadDriverOrders());
