@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { globSync, readFileSync } from 'node:fs';
 import { availableParallelism, freemem, totalmem } from 'node:os';
 import { resolve } from 'node:path';
@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 const SCRIPT_DIR = fileURLToPath(new URL('.', import.meta.url));
 const PROJECT_ROOT = resolve(SCRIPT_DIR, '../../方块长沙');
 const TIMING_SCRIPT = resolve(PROJECT_ROOT, 'scripts/test-timing.mjs');
+const DUAL_MODE_ITINERARY = 'tests/itineraries-yanghu-houhu-ride.test.mjs';
 
 function parseArgs(argv) {
   const opts = { tier: 'slow', shard: '1/1', concurrency: null, dryRun: false };
@@ -42,6 +43,29 @@ function loadSlowFilesSet() {
     throw new Error(`Parsed empty slowFiles list from ${TIMING_SCRIPT}`);
   }
   return new Set(names.map(name => `tests/${name}.test.mjs`));
+}
+
+function runNodeTestBuffered(label, args) {
+  return new Promise((resolveRun, rejectRun) => {
+    const t0 = Date.now();
+    const chunks = [];
+    const child = spawn(process.execPath, args, {
+      cwd: PROJECT_ROOT,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    child.stdout.on('data', chunk => chunks.push(chunk));
+    child.stderr.on('data', chunk => chunks.push(chunk));
+    child.on('error', rejectRun);
+    child.on('close', code => {
+      const elapsedSec = ((Date.now() - t0) / 1000).toFixed(2);
+      resolveRun({
+        label,
+        code: code ?? 1,
+        elapsedSec,
+        output: Buffer.concat(chunks).toString('utf8'),
+      });
+    });
+  });
 }
 
 const { opts, passthrough } = parseArgs(process.argv.slice(2));
@@ -105,15 +129,69 @@ if (opts.dryRun || selected.length === 0) {
 }
 
 const startedAt = Date.now();
-const args = ['--test', `--test-concurrency=${concurrency}`, ...selected, ...passthrough];
-const child = spawnSync(process.execPath, args, {
-  cwd: PROJECT_ROOT,
-  stdio: 'inherit',
-});
-if (child.error) throw child.error;
+let code = 0;
+
+// `itineraries-yanghu-houhu-ride.test.mjs` runs 12 independent legs (6 walk +
+// 6 ride-then-walk) inside one test file (~28m serially). When >=2 memory slots
+// are available, split its walk vs ride-then-walk subtests across the 2 slots
+// using disjoint `--test-skip-pattern` filters (100% coverage, ~2x faster).
+if (
+  opts.tier === 'slow' &&
+  concurrency >= 2 &&
+  selected.includes(DUAL_MODE_ITINERARY) &&
+  passthrough.length === 0
+) {
+  const otherFiles = selected.filter(file => file !== DUAL_MODE_ITINERARY);
+  console.log(
+    `[shard-tests] splitting ${DUAL_MODE_ITINERARY} (walk legs vs ride-then-walk legs) across 2 memory slots`
+  );
+
+  const slotA = runNodeTestBuffered('yanghu-houhu-ride:walk', [
+    '--test',
+    '--test-concurrency=1',
+    '--test-skip-pattern=\\(骑行转步行\\)$',
+    DUAL_MODE_ITINERARY,
+  ]);
+
+  const slotB = (async () => {
+    const results = [];
+    if (otherFiles.length > 0) {
+      results.push(
+        await runNodeTestBuffered(`others(${otherFiles.length})`, [
+          '--test',
+          '--test-concurrency=1',
+          ...otherFiles,
+        ])
+      );
+    }
+    results.push(
+      await runNodeTestBuffered('yanghu-houhu-ride:ride-then-walk', [
+        '--test',
+        '--test-concurrency=1',
+        '--test-skip-pattern=→(?:(?!\\(骑行转步行\\)$).)*$',
+        DUAL_MODE_ITINERARY,
+      ])
+    );
+    return results;
+  })();
+
+  const [resA, resBList] = await Promise.all([slotA, slotB]);
+  for (const res of [resA, ...resBList]) {
+    console.log(`--- [shard-tests] ${res.label} exit=${res.code} elapsed=${res.elapsedSec}s ---`);
+    process.stdout.write(res.output);
+    if (res.code !== 0) code = res.code;
+  }
+} else {
+  const args = ['--test', `--test-concurrency=${concurrency}`, ...selected, ...passthrough];
+  const child = spawnSync(process.execPath, args, {
+    cwd: PROJECT_ROOT,
+    stdio: 'inherit',
+  });
+  if (child.error) throw child.error;
+  code = child.status ?? 1;
+}
 
 const elapsedSec = ((Date.now() - startedAt) / 1000).toFixed(2);
-const code = child.status ?? 1;
 console.log(
   `[shard-tests] done tier=${opts.tier} shard=${shardIndex}/${totalShards} ` +
     `files=${selected.length} exit=${code} elapsed=${elapsedSec}s`
