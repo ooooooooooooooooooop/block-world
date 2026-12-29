@@ -54,15 +54,15 @@ function transformPointMat4(x, y, z, e) {
 export function projectBoxToNdcRect(bounds, camera, { transform = null } = {}) {
   const view = camera?.matrixWorldInverse?.elements;
   const proj = camera?.projectionMatrix?.elements;
-  if (!bounds || !view || !proj) return null;
+  if (!bounds || !view || !proj || view.length < 16 || proj.length < 16) return null;
   const near = Math.max(0.05, Number.isFinite(camera.near) ? camera.near : 0.1);
   const { minX, maxX, minY, maxY, minZ, maxZ } = bounds;
   if (![minX, maxX, minY, maxY, minZ, maxZ].every(Number.isFinite)) return null;
 
-  const tx = transform?.x ?? 0;
-  const ty = transform?.y ?? 0;
-  const tz = transform?.z ?? 0;
-  const yaw = transform?.yaw ?? 0;
+  const tx = Number.isFinite(transform?.x) ? transform.x : 0;
+  const ty = Number.isFinite(transform?.y) ? transform.y : 0;
+  const tz = Number.isFinite(transform?.z) ? transform.z : 0;
+  const yaw = Number.isFinite(transform?.yaw) ? transform.yaw : 0;
   const cos = Math.cos(yaw);
   const sin = Math.sin(yaw);
 
@@ -75,22 +75,25 @@ export function projectBoxToNdcRect(bounds, camera, { transform = null } = {}) {
         const wy = transform ? ty + ly : ly;
         const wz = transform ? tz - lx * sin + lz * cos : lz;
         const vp = transformPointMat4(wx, wy, wz, view);
+        if (!Number.isFinite(vp.x) || !Number.isFinite(vp.y) || !Number.isFinite(vp.z)) return null;
         const depth = -vp.z;
         if (depth > maxDepth) maxDepth = depth;
         viewPts.push(vp);
       }
     }
   }
-  if (maxDepth <= 0.05) return null;
+  if (!(maxDepth > 0.05)) return null;
 
   let ndcMinX = Infinity, ndcMaxX = -Infinity;
   let ndcMinY = Infinity, ndcMaxY = -Infinity;
   for (const vp of viewPts) {
     const vz = vp.z > -near ? -near : vp.z;
     const clip = transformPointMat4(vp.x, vp.y, vz, proj);
+    if (!Number.isFinite(clip.x) || !Number.isFinite(clip.y) || !Number.isFinite(clip.w)) return null;
     const invW = Math.abs(clip.w) > 1e-6 ? 1 / clip.w : 1;
     const nx = clip.x * invW;
     const ny = clip.y * invW;
+    if (!Number.isFinite(nx) || !Number.isFinite(ny)) return null;
     if (nx < ndcMinX) ndcMinX = nx;
     if (nx > ndcMaxX) ndcMaxX = nx;
     if (ny < ndcMinY) ndcMinY = ny;
@@ -101,7 +104,7 @@ export function projectBoxToNdcRect(bounds, camera, { transform = null } = {}) {
   const cMaxX = Math.min(1, ndcMaxX);
   const cMinY = Math.max(-1, ndcMinY);
   const cMaxY = Math.min(1, ndcMaxY);
-  if (cMaxX <= cMinX || cMaxY <= cMinY) return null;
+  if (!(cMaxX > cMinX && cMaxY > cMinY)) return null;
   return {
     minX: cMinX,
     maxX: cMaxX,
@@ -1484,6 +1487,7 @@ export function createVenueInstance(THREE, {
   const avatarLocalBounds = { minX: -0.36, maxX: 0.36, minY: 0, maxY: 1.92, minZ: -0.38, maxZ: 0.32 };
   const clerkTargets = [];
   const activeClones = new Map();
+  let materialsCloned = false;
   let lastActiveStation = null;
   let visibilityFading = false;
   let visibilityOpacity = 1;
@@ -1554,7 +1558,8 @@ export function createVenueInstance(THREE, {
   }
 
   function ensureClonedAvatarMaterials() {
-    if (activeClones.size > 0) return;
+    if (materialsCloned) return;
+    materialsCloned = true;
     for (const entry of avatarMeshes) {
       const orig = entry.originalMaterial;
       if (!orig) continue;
@@ -1570,7 +1575,13 @@ export function createVenueInstance(THREE, {
     if (!mat || typeof mat.clone !== 'function') return mat;
     let rec = activeClones.get(mat);
     if (!rec) {
-      const cloned = mat.clone();
+      let cloned;
+      try {
+        cloned = mat.clone();
+      } catch {
+        return mat;
+      }
+      if (!cloned || typeof cloned !== 'object') return mat;
       cloned.userData = { ...(mat.userData ?? {}), shared: false, counterVisibilityClone: true };
       rec = {
         cloned,
@@ -1585,20 +1596,28 @@ export function createVenueInstance(THREE, {
   }
 
   function releaseClonedAvatarMaterials() {
-    for (const entry of avatarMeshes) {
-      entry.mesh.material = entry.originalMaterial;
-      entry.mesh.renderOrder = entry.originalRenderOrder;
+    if (materialsCloned) {
+      for (const entry of avatarMeshes) {
+        entry.mesh.material = entry.originalMaterial;
+        entry.mesh.renderOrder = entry.originalRenderOrder;
+      }
+      materialsCloned = false;
     }
     if (activeClones.size === 0) return;
     for (const rec of activeClones.values()) {
-      rec.cloned?.dispose?.();
+      try {
+        rec.cloned?.dispose?.();
+      } catch {
+        // Ignore custom material dispose errors so remaining clones still release.
+      }
       cloneDisposedCount += 1;
     }
     activeClones.clear();
   }
 
   function applyAvatarFadeOpacity(opacity) {
-    const clamped = Math.max(0.05, Math.min(1, opacity));
+    const safeOpacity = Number.isFinite(opacity) ? opacity : 1;
+    const clamped = Math.max(0.05, Math.min(1, safeOpacity));
     if (clamped >= 1 - COUNTER_VISIBILITY_DEFAULTS.fullOpaqueEpsilon) {
       visibilityOpacity = 1;
       releaseClonedAvatarMaterials();
@@ -1611,8 +1630,16 @@ export function createVenueInstance(THREE, {
       rec.cloned.opacity = rec.baseOpacity * clamped;
       rec.cloned.depthWrite = false;
     }
-    for (const entry of avatarMeshes) {
-      entry.mesh.renderOrder = Math.max(entry.originalRenderOrder, 2);
+    if (activeClones.size > 0) {
+      for (const entry of avatarMeshes) {
+        const current = entry.mesh.material;
+        const hasClonedMat = Array.isArray(current)
+          ? current.some(m => m?.userData?.counterVisibilityClone === true)
+          : current?.userData?.counterVisibilityClone === true;
+        if (hasClonedMat) {
+          entry.mesh.renderOrder = Math.max(entry.originalRenderOrder, 2);
+        }
+      }
     }
   }
 
@@ -1736,7 +1763,7 @@ export function createVenueInstance(THREE, {
 
     const targetOpacity = visibilityFading ? COUNTER_VISIBILITY_DEFAULTS.fadeOpacity : 1;
     const rate = visibilityFading ? COUNTER_VISIBILITY_DEFAULTS.fadeInRate : COUNTER_VISIBILITY_DEFAULTS.fadeOutRate;
-    const blend = dt > 0 ? 1 - Math.exp(-rate * dt) : 1;
+    const blend = dt > 0 ? 1 - Math.exp(-rate * dt) : 0;
     const nextOpacity = visibilityOpacity + (targetOpacity - visibilityOpacity) * blend;
     applyAvatarFadeOpacity(nextOpacity);
     syncCounterVisibilityUserData();
@@ -1830,9 +1857,11 @@ export function createVenueInstance(THREE, {
     buildClerk();
     collectClerkTargets();
     buildPlayerAvatar();
-    scene.onBeforeRender = (_renderer, _scene, camera) => {
-      updateCounterVisibility(camera);
-    };
+    if (clerkTargets.length > 0 && resolvedStations.length > 0) {
+      scene.onBeforeRender = (_renderer, _scene, camera) => {
+        updateCounterVisibility(camera);
+      };
+    }
     scene.traverse(node => {
       if (node.isPointLight) throw new Error('A venue cannot contain local point lights');
       node.userData.renderDomain = domain;

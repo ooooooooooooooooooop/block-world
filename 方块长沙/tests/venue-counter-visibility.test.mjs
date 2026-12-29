@@ -373,3 +373,186 @@ test('projectBoxToNdcRect: returns null when target box is entirely behind camer
   );
   assert.equal(behind, null);
 });
+
+test('counter visibility: gracefully handles NaN camera matrices and NaN coordinates without NaN opacity', () => {
+  const venue = getVenue('youlan-tea');
+  const instance = createVenueInstance(THREE, { venueId: venue.id });
+  try {
+    const station = instance.stations[0];
+    const clerkPos = venue.clerk.position;
+    const standPos = { x: station.position.x + 0.35, y: 0, z: station.position.z + 0.15 };
+    instance.syncPlayerAvatar({ position: standPos, yaw: 0.35, visible: true, dt: 1 / 30 });
+
+    const nanCam = makeCamera({
+      pos: { x: standPos.x, y: 1.62, z: standPos.z + 1.1 },
+      lookAt: { x: clerkPos.x, y: 1.38, z: clerkPos.z },
+    });
+    nanCam.matrixWorldInverse.elements[0] = Number.NaN;
+    assert.equal(
+      projectBoxToNdcRect({ minX: -0.5, maxX: 0.5, minY: 0, maxY: 1.8, minZ: -0.5, maxZ: 0.5 }, nanCam),
+      null,
+    );
+
+    stepFrames(instance, nanCam, 5);
+    const st1 = instance.getCounterVisibilityState();
+    assert.equal(Number.isFinite(st1.opacity), true);
+    assert.equal(st1.fading, false);
+    assert.equal(st1.opacity, 1);
+
+    // Also test NaN projectionMatrix after already fading
+    const validCam = makeCamera({
+      pos: { x: standPos.x - 0.5, y: 1.62, z: standPos.z + 0.9 },
+      lookAt: { x: clerkPos.x, y: 1.38, z: clerkPos.z },
+    });
+    stepFrames(instance, validCam, 12);
+    assert.equal(instance.getCounterVisibilityState().fading, true);
+
+    validCam.projectionMatrix.elements[5] = Number.NaN;
+    stepFrames(instance, validCam, 30);
+    const st2 = instance.getCounterVisibilityState();
+    assert.equal(Number.isFinite(st2.opacity), true, 'opacity must stay finite on NaN projection matrix');
+    assert.equal(st2.fading, false, 'must safely recover to non-fading on invalid matrix');
+    assert.equal(st2.opacity, 1, 'must never leave avatar permanently invisible');
+  } finally {
+    instance.dispose();
+  }
+});
+
+test('counter visibility: same-frame repeated onBeforeRender is idempotent and extreme dt is clamped', () => {
+  const venue = getVenue('youlan-tea');
+  const instance = createVenueInstance(THREE, { venueId: venue.id });
+  const origPerfNow = performance.now;
+  try {
+    let fakeNow = 1000;
+    performance.now = () => fakeNow;
+
+    const station = instance.stations[0];
+    const clerkPos = venue.clerk.position;
+    const standPos = { x: station.position.x + 0.35, y: 0, z: station.position.z + 0.15 };
+    const dx = clerkPos.x - standPos.x;
+    const dz = clerkPos.z - standPos.z;
+    const len = Math.hypot(dx, dz);
+    const camBehind = makeCamera({
+      pos: { x: standPos.x - (dx / len) * 1.1, y: 1.62, z: standPos.z - (dz / len) * 1.1 },
+      lookAt: { x: clerkPos.x, y: 1.38, z: clerkPos.z },
+    });
+
+    instance.syncPlayerAvatar({ position: standPos, yaw: 0.35, visible: true, dt: 1 / 60 });
+    instance.scene.onBeforeRender(null, instance.scene, camBehind, null);
+    const firstOpacity = instance.getCounterVisibilityState().opacity;
+    assert.ok(firstOpacity < 1 && firstOpacity > COUNTER_VISIBILITY_DEFAULTS.fadeOpacity + 0.1,
+      `first frame should fade gradually, got ${firstOpacity}`);
+
+    // Same timestamp (dt === 0) repeated render calls must be idempotent, never snapping to 0.24
+    instance.scene.onBeforeRender(null, instance.scene, camBehind, null);
+    instance.scene.onBeforeRender(null, instance.scene, camBehind, null);
+    assert.equal(instance.getCounterVisibilityState().opacity, firstOpacity,
+      'same-frame repeated onBeforeRender must not snap opacity');
+
+    // Extreme large / negative / Infinity dt must be clamped safely without NaN
+    instance.update(30, standPos);
+    instance.scene.onBeforeRender(null, instance.scene, camBehind, null);
+    const afterBigDt = instance.getCounterVisibilityState().opacity;
+    assert.equal(Number.isFinite(afterBigDt), true);
+    assert.ok(afterBigDt >= COUNTER_VISIBILITY_DEFAULTS.fadeOpacity && afterBigDt < firstOpacity);
+
+    instance.update(Number.POSITIVE_INFINITY, standPos);
+    instance.update(-5, standPos);
+    instance.scene.onBeforeRender(null, instance.scene, camBehind, null);
+    assert.equal(Number.isFinite(instance.getCounterVisibilityState().opacity), true);
+  } finally {
+    performance.now = origPerfNow;
+    instance.dispose();
+  }
+});
+
+test('counter visibility: material arrays, missing clone()/dispose() custom materials, and early/repeated dispose are safe', () => {
+  const venue = getVenue('youlan-tea');
+  let injectedArrayMesh = null;
+  let originalArrayRef = null;
+  const nonClonableMat = { opacity: 1, transparent: false, depthWrite: true, userData: { shared: true } };
+  const noDisposeCustomMat = {
+    opacity: 0.9,
+    transparent: false,
+    depthWrite: true,
+    userData: {},
+    clone() {
+      return { ...this, userData: { ...this.userData } };
+    },
+  };
+  class SelectiveGroup extends THREE.Group {
+    add(...objects) {
+      if (this.name === 'venue-player-avatar' && !injectedArrayMesh && objects[0]?.traverse) {
+        objects[0].traverse(node => {
+          if (injectedArrayMesh || !node.isMesh || !node.material || typeof node.material.clone !== 'function') return;
+          originalArrayRef = [node.material, nonClonableMat, noDisposeCustomMat];
+          node.material = originalArrayRef;
+          injectedArrayMesh = node;
+        });
+      }
+      return super.add(...objects);
+    }
+  }
+  const TestTHREE = { ...THREE, Group: SelectiveGroup };
+  const inst2 = createVenueInstance(TestTHREE, { venueId: venue.id });
+  try {
+    assert.ok(injectedArrayMesh && Array.isArray(originalArrayRef), 'array material must be attached to an avatar mesh');
+    const station = inst2.stations[0];
+    const clerkPos = venue.clerk.position;
+    const standPos = { x: station.position.x + 0.35, y: 0, z: station.position.z + 0.15 };
+    const dx = clerkPos.x - standPos.x;
+    const dz = clerkPos.z - standPos.z;
+    const len = Math.hypot(dx, dz);
+    const camBehind = makeCamera({
+      pos: { x: standPos.x - (dx / len) * 1.1, y: 1.62, z: standPos.z - (dz / len) * 1.1 },
+      lookAt: { x: clerkPos.x, y: 1.38, z: clerkPos.z },
+    });
+
+    inst2.syncPlayerAvatar({ position: standPos, yaw: 0.35, visible: true, dt: 1 / 30 });
+    stepFrames(inst2, camBehind, 10);
+    assert.equal(inst2.getCounterVisibilityState().fading, true);
+    assert.equal(Array.isArray(injectedArrayMesh.material), true);
+    assert.equal(injectedArrayMesh.material[1], nonClonableMat, 'non-clonable material must be skipped without throwing');
+    assert.equal(nonClonableMat.opacity, 1, 'non-clonable shared material must not be mutated');
+    assert.equal(nonClonableMat.transparent, false);
+    assert.equal(injectedArrayMesh.material[2].userData.counterVisibilityClone, true);
+
+    // Early dispose while mid-fade + repeated dispose calls must restore original array ref and release all clones
+    inst2.dispose();
+    assert.equal(injectedArrayMesh.material, originalArrayRef, 'original material array reference must be restored on dispose');
+    assert.equal(inst2.scene.onBeforeRender, null);
+    const stAfter = inst2.getCounterVisibilityState();
+    assert.equal(stAfter.activeCloneCount, 0);
+    assert.equal(stAfter.cloneCreatedCount, stAfter.cloneDisposedCount);
+
+    // Repeated dispose and post-dispose calls must be no-op without throwing
+    assert.doesNotThrow(() => {
+      inst2.dispose();
+      inst2.dispose();
+      inst2.syncPlayerAvatar({ position: standPos, yaw: 0, visible: true, dt: 1 / 30 });
+      inst2.update(1 / 30, standPos);
+    });
+  } finally {
+    inst2.dispose();
+  }
+});
+
+test('counter visibility: non-counter residential venue attaches no onBeforeRender hook (zero overhead)', () => {
+  const residentialSpec = {
+    id: 'test-flat',
+    kind: 'residential',
+    name: '测试住宅',
+    interior: { width: 6, depth: 6, height: 3, counterZ: -2, entrance: { x: 0, y: 0, z: 2.2 } },
+    stations: [],
+  };
+  const instance = createVenueInstance(THREE, { venueSpec: residentialSpec });
+  try {
+    assert.equal(
+      instance.scene.onBeforeRender,
+      THREE.Object3D.prototype.onBeforeRender,
+      'non-counter venue should not attach custom onBeforeRender hook',
+    );
+  } finally {
+    instance.dispose();
+  }
+});
