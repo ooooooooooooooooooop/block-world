@@ -108,6 +108,20 @@ export const FIREWORKS_SCHEDULE = Object.freeze([
     sourceUrl: null,
     note: '待核实长沙橘子洲官方燃放公告（国庆假日预设）',
   }),
+  Object.freeze({
+    id: 'daily-evening-experience',
+    labelKey: 'schedule.daily_evening',
+    kind: 'daily',
+    startMinute: 20 * 60,
+    durationS: 1800,
+    preWindowS: 300,
+    postWindowS: 300,
+    finaleS: 90,
+    enabled: true,
+    provenance: 'authored-local',
+    sourceUrl: null,
+    note: '游戏内每晚常规体验场次（非官方真实燃放公告）',
+  }),
 ]);
 
 /**
@@ -353,6 +367,7 @@ const I18N_MESSAGES = Object.freeze({
   'zh-CN': Object.freeze({
     'title': '橘子洲夜空焰火',
     'schedule.weekly_saturday': '周六晚间常态燃放时段',
+    'schedule.daily_evening': '每晚常规体验时段',
     'schedule.holiday_new_year': '元旦夜场燃放时段',
     'schedule.holiday_labor_day': '五一夜场燃放时段',
     'schedule.holiday_national_day': '国庆夜场燃放时段',
@@ -386,6 +401,7 @@ const I18N_MESSAGES = Object.freeze({
   en: Object.freeze({
     'title': 'Orange Isle Night Sky Fireworks',
     'schedule.weekly_saturday': 'Saturday Evening Regular Slot',
+    'schedule.daily_evening': 'Nightly Regular Experience Slot',
     'schedule.holiday_new_year': 'New Year Holiday Slot',
     'schedule.holiday_labor_day': 'Labor Day Holiday Slot',
     'schedule.holiday_national_day': 'National Day Holiday Slot',
@@ -494,6 +510,7 @@ function matchOverride(overrides, parts) {
 function matchRuleForDay(rules, parts) {
   if (!Array.isArray(rules)) return null;
   let weeklyMatch = null;
+  let dailyMatch = null;
   for (const rule of rules) {
     if (!rule || typeof rule !== 'object' || rule.enabled === false) continue;
     if (typeof rule.date === 'string' && rule.date === parts.isoDate) return rule;
@@ -503,8 +520,11 @@ function matchRuleForDay(rules, parts) {
     if (!weeklyMatch && (rule.kind === 'weekly' || Number.isFinite(rule.dayOfWeek)) && rule.dayOfWeek === parts.dayOfWeek) {
       weeklyMatch = rule;
     }
+    if (!dailyMatch && rule.kind === 'daily') {
+      dailyMatch = rule;
+    }
   }
-  return weeklyMatch;
+  return weeklyMatch ?? dailyMatch;
 }
 
 /**
