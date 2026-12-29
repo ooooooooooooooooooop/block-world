@@ -2028,7 +2028,7 @@ function taxiAction(action){
   if(action==='taxi-board'&&ride.status==='boarding'){
     if(!activityAllowed('board'))return true;
     const player=world.getTravelState();
-    if(world.getState().mobility.mode!=='walk'||Math.abs(player.y-ride.position.y)>2.4||
+    if(player.mobility.mode!=='walk'||Math.abs(player.y-ride.position.y)>2.4||
       Math.hypot(player.x-ride.position.x,player.z-ride.position.z)>18){
       toast(t('请走到接驾车辆旁上车。'));
       return true;
@@ -2080,7 +2080,7 @@ async function callTaxi(tier,destination){
     position:start,originSnapshot:start,destination:{world:destination},
     balance:phoneEconomy?.balance??null,estimatedFare:quoteTaxiFare({tier,hour,distanceMeters:0}),
     quoteVersion:requestSeq,expectedQuoteVersion:taxiPreflightSeq,
-    mobilityMode:world.getState().mobility.mode,hasPendingReceipt:Boolean(taxiReceipt),
+    mobilityMode:start.mobility.mode,hasPendingReceipt:Boolean(taxiReceipt),
   });
   if(precheck&&!precheck.canRequest){
     taxiPreflightState=precheck;
@@ -2091,7 +2091,7 @@ async function callTaxi(tier,destination){
   taxiPreflightState={status:'checking',label:'检查中',canRequest:false};
   taxiPhoneRefresh?.();
   try{
-    if(world.getState().mobility.mode!=='walk'){taxiError='TAXI_WALK_REQUIRED';return;}
+    if(world.getTravelState().mobility.mode!=='walk'){taxiError='TAXI_WALK_REQUIRED';return;}
     if(!phoneEconomy){taxiError=economyCodes.DB_UNAVAILABLE;return;}
     if(phoneEconomy.balance<quoteTaxiFare({tier,hour,distanceMeters:0})){taxiError='INSUFFICIENT_FUNDS';return;}
     const size=manifest.chunkSize;
@@ -2119,7 +2119,7 @@ async function callTaxi(tier,destination){
       pickupRoute:trip?.pickup?trip.pickup:null,rideRoute:trip?.rideRoute??null,
       balance:phoneEconomy.balance,estimatedFare:fare,
       quoteVersion:requestSeq,expectedQuoteVersion:taxiPreflightSeq,
-      mobilityMode:world.getState().mobility.mode,hasPendingReceipt:Boolean(taxiReceipt),
+      mobilityMode:now.mobility.mode,hasPendingReceipt:Boolean(taxiReceipt),
     });
     if(postcheck?.discard)return;
     if(postcheck&&!postcheck.canRequest){
@@ -2558,13 +2558,13 @@ function bindSmartphone(listen){
         const hasMountable=Boolean(scanned);
         const nearestVehicle=hasMountable?null:world.getNearestVehicle(undefined,mode);
         const candidate=scanned??(nearestVehicle?{nearestVehicle}:null);
-        const mobility=world.getState?.().mobility??world.getTravelState?.()?.mobility??null;
+        const mobility=world.getTravelState?.()?.mobility??world.getState?.()?.mobility??null;
         const sharedRide=phoneEconomy?.sharedRide??null;
         const activeRideId=sharedRide?.rideId??null;
         const nowMs=Date.now();
         const onPark=()=>{
           if(!current())return;
-          const liveMobility=world.getState?.().mobility??world.getTravelState?.()?.mobility;
+          const liveMobility=world.getTravelState?.()?.mobility??world.getState?.()?.mobility;
           const liveRide=phoneEconomy?.sharedRide;
           if(!liveRide||!activeRideId||liveRide.rideId!==activeRideId){
             toast(t('当前没有进行中的共享骑行订单。'));
@@ -4779,7 +4779,7 @@ function enterPhoto({companionId=null,view=world?.getStreetPlayState?.().held?'s
   if(world.getVenueInteraction?.()?.inside)return;
   if(taxiPassenger||friendsPanel?.isPassenger())return;
   if(!session.started)return;
-  if(world.getState().mobility.mode!=='walk'){
+  if((world.getTravelState?.()?.mobility?.mode??world.getState().mobility.mode)!=='walk'){
     world.requestBikeDismount(()=>enterPhoto({companionId,view}));return;
   }
   hideTimeEasterEgg();
@@ -8424,7 +8424,7 @@ function afterRideToggle(result){
     dismissDeliveryCompletedBanner();
     input?.clear();trail?.breakSegment();lastWalkPosition=null;
   }
-  syncBikeControls(world.getState().mobility);
+  syncBikeControls(world.getTravelState?.()?.mobility??world.getState().mobility);
   syncMotionActivity();
   if(result?.reason==='vehicle-unavailable')toast(t('请先在车库选用这辆车'));
   return result;
@@ -8449,7 +8449,8 @@ function toggleRide(mode=null,id=null){
   if(world.getTravelState?.()?.mobility?.mode==='walk'&&isGaragedVehicle(world.getStreetPlayState?.().candidate?.vehicleKind)){
     return afterRideToggle({accepted:false,reason:'vehicle-unavailable'});
   }
-  if(world.getState().mobility.mode==='walk'&&!activityAllowed('board'))return;
+  const mobilityMode=world.getTravelState?.()?.mobility?.mode??world.getState().mobility.mode;
+  if(mobilityMode==='walk'&&!activityAllowed('board'))return;
   const tracked=route?.requestPoi;
   if(!mode&&tracked?.sharedDockTrack&&tracked.vehicleKind&&world.getSharedRideCandidate(tracked.vehicleKind,tracked.dockId)){
     mode=tracked.vehicleKind;id=tracked.dockId;
@@ -8460,8 +8461,8 @@ function toggleRide(mode=null,id=null){
       ??(candidate.vehicleKind==='shared-bike'||candidate.vehicleKind==='bike'?'shared-bike'
         :candidate.vehicleKind==='shared-ebike'||candidate.vehicleKind==='ebike'?'shared-ebike':null))
     :null;
-  if(mode&&(!candidate?.shared||(candidateKind&&candidateKind!==mode)||world.getState().mobility.mode!=='walk'))return;
-  if(world.getState().mobility.mode!=='walk'||!candidate?.shared){
+  if(mode&&(!candidate?.shared||(candidateKind&&candidateKind!==mode)||mobilityMode!=='walk'))return;
+  if(mobilityMode!=='walk'||!candidate?.shared){
     return afterRideToggle(world.requestBikeToggle());
   }
   mode??=candidateKind??'shared-ebike';
@@ -8990,7 +8991,7 @@ function handleAction(action,value){
   }
   if(action==='interact'&&explorationVisible()){
     if(taxiPassenger)return taxiAction('taxi-exit');
-    if(world.getState().mobility.mode!=='walk')return toggleRide();
+    if((world.getTravelState?.()?.mobility?.mode??world.getState().mobility.mode)!=='walk')return toggleRide();
     const primary=verifyInteraction(lastUnifiedInteractionFrame?.primary);
     if(!primary)return;
     if(primary.kind==='delivery')return tryPrimaryDeliveryInteract();
@@ -9036,7 +9037,7 @@ function handleAction(action,value){
       return;
     }
     if(restingBenchId){clearRest();return;}
-    if(world.getState().mobility.mode==='walk'&&!activityAllowed('board'))return;
+    if((world.getTravelState?.()?.mobility?.mode??world.getState().mobility.mode)==='walk'&&!activityAllowed('board'))return;
     streetAction('exit');
     return toggleRide();
   }
@@ -9047,7 +9048,7 @@ function handleAction(action,value){
   }
   if(action==='shutter'&&session.photography){takePhoto();return;}
   if(action==='interact'&&explorationVisible()){
-    if(world.getState().mobility.mode!=='walk')return toggleRide();
+    if((world.getTravelState?.()?.mobility?.mode??world.getState().mobility.mode)!=='walk')return toggleRide();
     const result=world.interact({touch:isMobileDevice});
     if(result?.found){clearRest();openNpc(result);return;}
     const candidate=result?.placeCandidate??world.getPlaceInteractionCandidate();
@@ -9531,7 +9532,7 @@ function tick(rafTimestamp){
         if(!advanceClock&&activities?.getSnapshot().mode==='fishing')return;
         let movement=controls;
         if(preparedFood?.until>now&&Number.isFinite(preparedFood.walkSpeedBoost)&&!controls.run&&(controls.forward||controls.right)&&
-            world.getState().mobility.mode==='walk'){
+            world.getTravelState().mobility.mode==='walk'){
           movement={...controls,walkSpeedBoost:preparedFood.walkSpeedBoost};
         }
         world.update(step,taxiPassenger||inCarpool?{}:movement,advanceClock,now,present);
@@ -9564,7 +9565,7 @@ function tick(rafTimestamp){
         });
         const shared=phoneEconomy?.sharedRide;
         if(!shared)void scooterSession?.observeMobility();
-        else if(!sharedTransition&&sharedEndAt===undefined&&world.getState().mobility.mode==='walk'){
+        else if(!sharedTransition&&sharedEndAt===undefined&&world.getTravelState().mobility.mode==='walk'){
           sharedEndAt=Date.now();
           sharedTransition=reportScooterResult(settleSharedScooter(shared,sharedEndAt))
             .finally(()=>{sharedTransition=undefined;});
@@ -10469,7 +10470,7 @@ async function boot(){try{
  syncEntryButton();
  let debug=new URLSearchParams(location.search).get('debug')==='1';
  try{debug ||= ['1','true'].includes(localStorage.getItem('debug'));}catch{}
- if(debug)window.__game={world,get audio(){return audio;},get bootSnapshot(){return bootOrchestrator?.getSnapshot?.()??null;},get hudPresenterSnapshot(){return hudPresenter?.getSnapshot?.()??null;},getJourney(){return journey??null;},getActiveInteraction(){const state=world?.getStreetPlayState?.();if(!state)return null;const rawVenue=world?.getVenueInteraction?.();state.venue=rawVenue?.inside?{...rawVenue,allowIndependentExit:true,exitButtonVisible:rawVenue.exitButtonVisible===true}:rawVenue;state.interactionFrame=interactionFrame(state);const {buttons}=streetControls(state);const first=pickPrimaryStreetAction(buttons);if(!first)return null;return {action:String(first.action||''),targetId:String(first.targetId||first.value||first.action||''),label:String(first.label||''),source:'street-controls'};},getActiveRental(){const s=world?.getState?.()||{};const mode=s.mobility?.mode||'walk';const ride=phoneEconomy?.sharedRide||null;const nv=world?.getNearestVehicle?.()||null;return {active:Boolean(ride)||mode!=='walk',mounted:mode!=='walk',frameId:s.mobility?.frameId||nv?.id||'',rentalId:ride?.rideId||'',vehicleType:ride?.kind||(mode!=='walk'?mode:''),mobilityMode:mode,balance:Number(phoneEconomy?.balance??0)};},manifest,pois,get frameMetrics(){return frameMetrics.snapshot();},setTestTime,resetRealtimeClock,get narratives(){return poiNarratives;},get narrativesEn(){return poiNarrativesEn;},get dialogues(){return npcDialogues;},get dialoguesV2(){return npcDialoguesV2;},audioGuides,get audioGuidesV2(){return audioGuidesV2;},get audioGuidesEn(){return audioGuidesEn;},get poiVisuals(){return poiVisuals;},get pack6Art(){return pack6Art;},get walkStories(){return walkStories;},get walkStoriesEn(){return walkStoriesEn;},get poiChronicles(){return poiChronicles;},setManualSimulation(enabled){manualSimulation=Boolean(enabled);world.setClockSuspended(manualSimulation);},get graph(){return graph;},ensureGraph,planRoute,start,get route(){return route;},get pendingRoute(){return pendingRoute?{poiId:pendingRoute.poi.id,name:pendingRoute.poi.name,roadStart:{...pendingRoute.roadStart}}:null;},takePhoto,get photo(){return previewBlob;},get report(){return report;}};
+ if(debug)window.__game={world,get audio(){return audio;},get bootSnapshot(){return bootOrchestrator?.getSnapshot?.()??null;},get hudPresenterSnapshot(){return hudPresenter?.getSnapshot?.()??null;},getJourney(){return journey??null;},getActiveInteraction(){const state=world?.getStreetPlayState?.();if(!state)return null;const rawVenue=world?.getVenueInteraction?.();state.venue=rawVenue?.inside?{...rawVenue,allowIndependentExit:true,exitButtonVisible:rawVenue.exitButtonVisible===true}:rawVenue;state.interactionFrame=interactionFrame(state);const {buttons}=streetControls(state);const first=pickPrimaryStreetAction(buttons);if(!first)return null;return {action:String(first.action||''),targetId:String(first.targetId||first.value||first.action||''),label:String(first.label||''),source:'street-controls'};},getActiveRental(){const mobility=world?.getTravelState?.()?.mobility??world?.getState?.()?.mobility;const mode=mobility?.mode||'walk';const ride=phoneEconomy?.sharedRide||null;const nv=world?.getNearestVehicle?.()||null;return {active:Boolean(ride)||mode!=='walk',mounted:mode!=='walk',frameId:mobility?.frameId||nv?.id||'',rentalId:ride?.rideId||'',vehicleType:ride?.kind||(mode!=='walk'?mode:''),mobilityMode:mode,balance:Number(phoneEconomy?.balance??0)};},manifest,pois,get frameMetrics(){return frameMetrics.snapshot();},setTestTime,resetRealtimeClock,get narratives(){return poiNarratives;},get narrativesEn(){return poiNarrativesEn;},get dialogues(){return npcDialogues;},get dialoguesV2(){return npcDialoguesV2;},audioGuides,get audioGuidesV2(){return audioGuidesV2;},get audioGuidesEn(){return audioGuidesEn;},get poiVisuals(){return poiVisuals;},get pack6Art(){return pack6Art;},get walkStories(){return walkStories;},get walkStoriesEn(){return walkStoriesEn;},get poiChronicles(){return poiChronicles;},setManualSimulation(enabled){manualSimulation=Boolean(enabled);world.setClockSuspended(manualSimulation);},get graph(){return graph;},ensureGraph,planRoute,start,get route(){return route;},get pendingRoute(){return pendingRoute?{poiId:pendingRoute.poi.id,name:pendingRoute.poi.name,roadStart:{...pendingRoute.roadStart}}:null;},takePhoto,get photo(){return previewBlob;},get report(){return report;}};
  const runAfterWelcomeReady=(fn)=>{
   const welcomeEl=$('welcome');
   if(!welcomeEl||welcomeEl.hidden||welcomeEl.dataset.sceneReady==='true'||session.started){fn();return;}
