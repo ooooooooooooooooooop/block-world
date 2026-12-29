@@ -908,47 +908,67 @@ const activeModal=()=>$('smartphone-shell')?.open?$('smartphone-shell'):
 const escapeHtml=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const loadJson=async path=>{const r=await fetch(path);if(!r.ok)throw new Error(`${path} 读取失败 (${r.status})`);return r.json();};
 const loadHeightEvidenceJson=async()=>{
-  const indexUrl='./data/building-height-evidence-index.json';
-  const idxRes=await fetch(indexUrl);
-  if(idxRes.ok){
-    const index=await idxRes.json();
-    return {
-      __chunkedHeightEvidenceConfig:true,
-      index,
-      loadChunkHeightEvidence:key=>loadJson(`./data/building-height-evidence-chunks/${key}.json`),
-    };
+  const hasWindow=typeof globalThis.window!=='undefined';
+  const dataArtifacts=hasWindow?(globalThis.window?.__BLOCK_CHANGSHA_BUILD__?.dataArtifacts??null):null;
+  const tryIndex=!hasWindow||dataArtifacts?.heightEvidenceIndex===true;
+  const tryRuntime=!hasWindow||dataArtifacts?.heightEvidenceRuntime===true;
+  if(tryIndex){
+    const indexUrl='./data/building-height-evidence-index.json';
+    const idxRes=await fetch(indexUrl);
+    if(idxRes.ok){
+      const index=await idxRes.json();
+      return {
+        __chunkedHeightEvidenceConfig:true,
+        index,
+        loadChunkHeightEvidence:key=>loadJson(`./data/building-height-evidence-chunks/${key}.json`),
+      };
+    }
+    if(idxRes.status!==404)throw new Error(`${indexUrl} 读取失败 (${idxRes.status})`);
   }
-  if(idxRes.status!==404)throw new Error(`${indexUrl} 读取失败 (${idxRes.status})`);
-  const primary='./data/building-height-evidence.runtime.json';
-  const r=await fetch(primary);
-  if(r.status===404)return expandRuntimeHeightEvidence(await loadJson('./data/building-height-evidence.json'));
-  if(!r.ok)throw new Error(`${primary} 读取失败 (${r.status})`);
-  return expandRuntimeHeightEvidence(await r.json());
+  if(tryRuntime){
+    const primary='./data/building-height-evidence.runtime.json';
+    const r=await fetch(primary);
+    if(r.ok)return expandRuntimeHeightEvidence(await r.json());
+    if(r.status!==404)throw new Error(`${primary} 读取失败 (${r.status})`);
+  }
+  return expandRuntimeHeightEvidence(await loadJson('./data/building-height-evidence.json'));
 };
 const loadPoisJson=async()=>{
-  const primary='./data/pois.runtime.json';
-  const r=await fetch(primary);
-  if(r.status===404)return loadJson('./data/pois.json');
-  if(!r.ok)throw new Error(`${primary} 读取失败 (${r.status})`);
-  return expandRuntimePois(await r.json());
+  const hasWindow=typeof globalThis.window!=='undefined';
+  const dataArtifacts=hasWindow?(globalThis.window?.__BLOCK_CHANGSHA_BUILD__?.dataArtifacts??null):null;
+  if(!hasWindow||dataArtifacts?.poisRuntime===true){
+    const primary='./data/pois.runtime.json';
+    const r=await fetch(primary);
+    if(r.ok)return expandRuntimePois(await r.json());
+    if(r.status!==404)throw new Error(`${primary} 读取失败 (${r.status})`);
+  }
+  return loadJson('./data/pois.json');
 };
 const loadBuildingExteriorsJson=async()=>{
-  const indexUrl='./data/building-exteriors-index.json';
-  const idxRes=await fetch(indexUrl);
-  if(idxRes.ok){
-    const index=await idxRes.json();
-    return {
-      __chunkedExteriorConfig:true,
-      index,
-      loadChunkExteriors:key=>loadJson(`./data/building-exteriors-chunks/${key}.json`),
-    };
+  const hasWindow=typeof globalThis.window!=='undefined';
+  const dataArtifacts=hasWindow?(globalThis.window?.__BLOCK_CHANGSHA_BUILD__?.dataArtifacts??null):null;
+  const tryIndex=!hasWindow||dataArtifacts?.buildingExteriorsIndex===true;
+  const tryRuntime=!hasWindow||dataArtifacts?.buildingExteriorsRuntime===true;
+  if(tryIndex){
+    const indexUrl='./data/building-exteriors-index.json';
+    const idxRes=await fetch(indexUrl);
+    if(idxRes.ok){
+      const index=await idxRes.json();
+      return {
+        __chunkedExteriorConfig:true,
+        index,
+        loadChunkExteriors:key=>loadJson(`./data/building-exteriors-chunks/${key}.json`),
+      };
+    }
+    if(idxRes.status!==404)throw new Error(`${indexUrl} 读取失败 (${idxRes.status})`);
   }
-  if(idxRes.status!==404)throw new Error(`${indexUrl} 读取失败 (${idxRes.status})`);
-  const primary='./data/building-exteriors.runtime.json';
-  const r=await fetch(primary);
-  if(r.status===404)return loadJson('./data/building-exteriors.json');
-  if(!r.ok)throw new Error(`${primary} 读取失败 (${r.status})`);
-  return r.json();
+  if(tryRuntime){
+    const primary='./data/building-exteriors.runtime.json';
+    const r=await fetch(primary);
+    if(r.ok)return r.json();
+    if(r.status!==404)throw new Error(`${primary} 读取失败 (${r.status})`);
+  }
+  return loadJson('./data/building-exteriors.json');
 };
 const buildInfo=globalThis.window?.__BLOCK_CHANGSHA_BUILD__;
 const pageLocation=globalThis.location??globalThis.window?.location;
