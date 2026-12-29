@@ -3983,6 +3983,23 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     bridges.intercity?.dispose?.();
     bridges.precincts?.dispose?.();
   }
+  const transitOnDebitFare=typeof arguments[0]?.onDebitFare==='function'?arguments[0].onDebitFare:undefined;
+  async function loadOptionalTransitNetwork(url,importModule,exportName,label){
+    if(typeof globalThis.fetch!=='function')return null;
+    try{
+      const [mod,res]=await Promise.all([importModule(),globalThis.fetch(url)]);
+      if(!res?.ok){
+        console.warn(`[transit] ${label} network fetch failed (${res?.status??'unknown'}): ${url}`);
+        return null;
+      }
+      const doc=await res.json();
+      if(disposed)return null;
+      return mod[exportName](doc);
+    }catch(err){
+      console.warn(`[transit] ${label} network unavailable: ${err?.message??err}`);
+      return null;
+    }
+  }
   function ensureExpansionBridgesLoaded(){
     if(disposed)return Promise.resolve(null);
     if(expansionBridges)return Promise.resolve(expansionBridges);
@@ -3992,13 +4009,17 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         import('./home-living-bridge.mjs'),
         import('./intercity-rail-bridge.mjs'),
         import('./precinct-life-bridge.mjs'),
-      ]).then(([transitMod,homeLivingMod,intercityMod,precinctsMod])=>{
+        loadOptionalTransitNetwork('./data/transit/bus-changsha.json',()=>import('./bus-network.mjs'),'loadBusNetwork','bus'),
+        loadOptionalTransitNetwork('./data/transit/metro-changsha.json',()=>import('./metro-network.mjs'),'loadMetroNetwork','metro'),
+      ]).then(([transitMod,homeLivingMod,intercityMod,precinctsMod,busNetwork,metroNetwork])=>{
         if(disposed){
           expansionBridgesPromise=null;
           return null;
         }
+        const transitOpts={scene:worldRoot,groundAt:fxGroundAt,busNetwork,metroNetwork};
+        if(transitOnDebitFare)transitOpts.onDebitFare=transitOnDebitFare;
         const created={
-          transit:transitMod.createTransitRideBridge({scene:worldRoot,groundAt:fxGroundAt}),
+          transit:transitMod.createTransitRideBridge(transitOpts),
           homeLiving:homeLivingMod.createHomeLivingBridge({THREE,parent:worldRoot}),
           intercity:intercityMod.createIntercityRailBridge({parent:worldRoot}),
           precincts:precinctsMod.createPrecinctLifeBridge({THREE,parent:worldRoot,sampleGroundY:fxGroundAt}),
