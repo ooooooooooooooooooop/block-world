@@ -2508,13 +2508,74 @@ function bindSmartphone(listen){
     if(event.repeat)return;
     toggle.click();
   },{capture:true});
+  const openGarageFromPhone=()=>{
+    clearSharedRideMeterTimer();
+    if(shell.open)shell.close();
+    if(typeof overlays!=='undefined'&&typeof overlays?.close==='function')overlays.close(shell.id);
+    if(typeof showPanel==='function')showPanel('shop-panel',toggle);
+    if(typeof attachPhoneReturn==='function')attachPhoneReturn(toggle);
+    const garageRevision=panelRevision;
+    const shopEl=$('shop-panel');
+    if(shopEl&&typeof overlays!=='undefined'&&typeof overlays?.open==='function'){
+      overlays.close('garage-phone-return');
+      let cleanupObserver=null;
+      const stopObserver=()=>{cleanupObserver?.disconnect();cleanupObserver=null;};
+      overlays.open('garage-phone-return',{layer:'modal',element:shopEl,onClose:()=>{
+        stopObserver();
+        if(session.panel!=='shop-panel'||panelRevision!==garageRevision)return;
+        if(typeof closePanels==='function')closePanels();
+        toggle.click();
+      }});
+      if(typeof MutationObserver==='function'){
+        cleanupObserver=new MutationObserver(()=>{
+          if(shopEl.hidden||session.panel!=='shop-panel'||panelRevision!==garageRevision){
+            stopObserver();
+            overlays.close('garage-phone-return');
+          }
+        });
+        cleanupObserver.observe(shopEl,{attributes:true,attributeFilter:['hidden']});
+      }
+    }
+    requestAnimationFrame(()=>{
+      if(session.panel!=='shop-panel'||panelRevision!==garageRevision)return;
+      const picker=document.querySelector('#vehicle-picker');
+      picker?.scrollIntoView({block:'start'});
+      const heading=picker?.querySelector('h3, h2')??picker;
+      if(heading&&typeof heading.focus==='function'){
+        if(!heading.hasAttribute('tabindex'))heading.setAttribute('tabindex','-1');
+        heading.focus({preventScroll:true});
+      }
+    });
+  };
+  const findNearestCarDealership=(position=world?.getTravelState?.())=>{
+    const carShops=RENTAL_SHOPS.filter(shop=>shop.supportedCategories.some(cat=>cat==='car'||cat==='luxury'));
+    if(!carShops.length)return null;
+    if(!Number.isFinite(position?.x)||!Number.isFinite(position?.z))return carShops[0];
+    return carShops.reduce((best,shop)=>
+      Math.hypot(position.x-shop.x,position.z-shop.z)<Math.hypot(position.x-best.x,position.z-best.z)?shop:best,
+      carShops[0]);
+  };
+  const navigateToCarDealership=()=>{
+    const shop=findNearestCarDealership();
+    if(!shop)return null;
+    clearSharedRideMeterTimer();
+    if(shell.open)shell.close();
+    if(typeof overlays!=='undefined'&&typeof overlays?.close==='function')overlays.close(shell.id);
+    locateEconomyShop({id:shop.anchorId,name:shop.name});
+    return shop;
+  };
   listen(shell,'phone-app-open',event=>{
     const {appId,content,closePhone}=event.detail;
     if(!Object.hasOwn(PHONE_APPS,appId))return;
     dismissDeliveryCompletedBanner();
     const phoneStateBefore=phoneOS.getState();
     const inSplitView=Boolean(resolveSplitViewState(phoneStateBefore.phoneId,phoneStateBefore).splitView);
-    if((appId==='map'&&!inSplitView)||['garage','friends','bag'].includes(appId)){
+    if(appId==='garage'){
+      event.preventDefault();
+      openGarageFromPhone();
+      return;
+    }
+    if((appId==='map'&&!inSplitView)||['friends','bag'].includes(appId)){
       event.preventDefault();
       clearSharedRideMeterTimer();
       closePhone();
@@ -2522,9 +2583,6 @@ function bindSmartphone(listen){
       if(typeof overlays!=='undefined'&&typeof overlays?.close==='function')overlays.close(shell.id);
       if(appId==='map'){
         if(typeof openMap==='function')void openMap(null,toggle);
-      }else if(appId==='garage'){
-        if(typeof showPanel==='function')showPanel('shop-panel',toggle);
-        requestAnimationFrame(()=>document.querySelector('#vehicle-picker')?.scrollIntoView({block:'start'}));
       }else{
         // Friends may route to LAN or online play depending on the host.
         $(appId==='friends'?'friends-button':'inventory-button')?.click();
@@ -2757,13 +2815,32 @@ function bindSmartphone(listen){
         driver.dataset.signature=signature;
         const line=document.createElement('p');
         line.setAttribute('role','status');
-        line.textContent=status||(driverLoading?t('正在寻找附近订单…'):t('驾驶符合条件的车辆后可接单。'));
+        const ineligibleHint=localizedText({
+          zh:'需驾驶自有四轮汽车（出租车、经济快车、舒适专车、豪华商务；步行、两轮车与普通租车不可接单），请前往实体车行购车。',
+          en:'Drive an owned 4-wheel car (Taxi, Economy, Comfort, or Luxury; walking, two-wheelers, and standard rentals are ineligible). Visit a car dealership to buy one.',
+        });
+        const eligibleHint=eligibility.ok
+          ?localizedText({
+            zh:`当前车辆可接单（${eligibility.tiers.map(tier=>t(TAXI_PHONE_TIERS[tier]??'经济快车')).join(' / ')}）。`,
+            en:`Current vehicle eligible (${eligibility.tiers.map(tier=>({taxi:'Taxi',economy:'Economy',comfort:'Comfort',luxury:'Luxury'}[tier]??tier)).join(' / ')}).`,
+          })
+          :ineligibleHint;
+        line.textContent=status||(driverLoading?t('正在寻找附近订单…'):eligibleHint);
         driver.replaceChildren(line);
         if(active){
           if(['pickup','onboard','driving'].includes(current.status))addButton(driver,'取消司机订单',()=>{
             if(driverSession.cancel().ok)finishDriverActivity();
           });
           return;
+        }
+        if(!eligibility.ok){
+          const guideBtn=document.createElement('button');
+          guideBtn.type='button';
+          guideBtn.className='secondary';
+          guideBtn.dataset.driverDealershipGuide='true';
+          guideBtn.textContent=localizedText({zh:'导航前往车行购车',en:'Navigate to Car Dealership'});
+          guideBtn.onclick=()=>navigateToCarDealership();
+          driver.append(guideBtn);
         }
         addButton(driver,'刷新附近订单',()=>void loadDriverOrders());
         driver.lastElementChild.disabled=Boolean(driverLoading);
@@ -6982,7 +7059,14 @@ let mapBase, mapBaseSignature='';
 
 
 
-function readAudioPreferences(){try{return JSON.parse(localStorage.getItem('block-changsha-audio-v1')||'null');}catch{return null;}}
+const FIRST_VISIT_AUDIO_PREFERENCES=Object.freeze({enabled:true,volume:.35,musicVolume:.4});
+function readAudioPreferences(){
+  try{
+    const raw=localStorage.getItem('block-changsha-audio-v1');
+    if(raw===null)return {...FIRST_VISIT_AUDIO_PREFERENCES};
+    return JSON.parse(raw);
+  }catch{return null;}
+}
 function saveAudioPreferences(){if(!audio)return;try{localStorage.setItem('block-changsha-audio-v1',JSON.stringify(audio.preferences()));}catch{toast(t('声音设置暂未保存，请检查浏览器存储空间。'),{safety:true});}}
 function readGuideAudioPreferences(){try{return JSON.parse(localStorage.getItem('block-changsha-guide-audio-v1')||'null');}catch{return null;}}
 function saveGuideAudioPreferences(){if(!audio)return;try{localStorage.setItem('block-changsha-guide-audio-v1',JSON.stringify(audio.guidePreferences()));}catch{toast(t('导览设置暂未保存，请检查浏览器存储空间。'),{safety:true});}}
