@@ -512,7 +512,10 @@ export function createRoomParty({members, now = () => performance.now(), newId =
   };
 }
 
-function createNoodleReceiptOutbox(now) {
+export function createNoodleReceiptOutbox(now, {
+  maxPending = MAX_PENDING_NOODLE_RECEIPTS,
+  ttlMs = NOODLE_RECEIPT_TTL_MS,
+} = {}) {
   const pending = new Map();
   function sweep() {
     const at = now();
@@ -523,10 +526,13 @@ function createNoodleReceiptOutbox(now) {
   }
   return {
     sweep,
-    hasCapacity: () => pending.size <= MAX_PENDING_NOODLE_RECEIPTS - NOODLE_STATIONS.length,
+    hasCapacity() {
+      sweep();
+      return pending.size <= maxPending - NOODLE_STATIONS.length;
+    },
     enqueue(receipt, peer) {
       const event = {v: PROTOCOL_VERSION, type: 'noodle_receipt', receipt};
-      pending.set(receipt.id, {event, expires: now() + NOODLE_RECEIPT_TTL_MS});
+      pending.set(receipt.id, {event, expires: now() + ttlMs});
       peer?.send(event);
     },
     resend(peerId, peer) {
@@ -536,6 +542,7 @@ function createNoodleReceiptOutbox(now) {
     acknowledge(peerId, eventId) {
       pending.delete(`${eventId}:${peerId}`);
     },
+    size: () => pending.size,
   };
 }
 
@@ -546,6 +553,28 @@ export function attachRoomServer(server, { allowedOrigins = null, acceptsUpgrade
   const routes = createRideChallengeRoutes(rideRoutes);
   const sockets = new Set();
   const receipts = createNoodleReceiptOutbox(now);
+  let closed = false;
+  let sweepTimer = null;
+  function stopSweepTimer() {
+    if (sweepTimer === null) return;
+    clearInterval(sweepTimer);
+    sweepTimer = null;
+  }
+  function ensureSweepTimer() {
+    if (sweepTimer !== null || closed || !rooms.size) return;
+    sweepTimer = setInterval(() => {
+      if (!rooms.size) {
+        stopSweepTimer();
+        return;
+      }
+      receipts.sweep();
+      for (const room of rooms.values()) {
+        room.challenges.sweep();
+        room.party.sweep();
+      }
+    }, 250);
+    sweepTimer.unref();
+  }
   server.on('upgrade', (req, socket, head) => {
     socket.on('error', () => socket.destroy());
     if (!(acceptsUpgrade ? acceptsUpgrade(req) : acceptOrigin(req.headers.origin, allowed))) {
@@ -708,6 +737,7 @@ export function attachRoomServer(server, { allowedOrigins = null, acceptsUpgrade
         if (member.party) party.welcome(peer);
         if (receivesNoodleReceipts) receipts.resend(peerId, peer);
         rooms.set(roomCode, entry);
+        ensureSweepTimer();
         return broadcast({ v: 1, type: 'peer_join', ...member });
       }
       if (!room) return error('join_required');
@@ -776,19 +806,20 @@ export function attachRoomServer(server, { allowedOrigins = null, acceptsUpgrade
       challenges.drop(peerId);
       for (const peer of room.values()) if (peer.invite?.targetId === peerId) peer.invite = null;
       if (room.size) broadcast({ v: 1, type: 'peer_leave', peerId });
-      else rooms.delete(roomCode);
+      else {
+        rooms.delete(roomCode);
+        if (!rooms.size) {
+          receipts.sweep();
+          stopSweepTimer();
+        }
+      }
     });
     if (head.length) transport.consume(head);
   });
-  const sweep = setInterval(() => {
-    receipts.sweep();
-    for (const room of rooms.values()) {
-      room.challenges.sweep();
-      room.party.sweep();
-    }
-  }, 250);
-  sweep.unref();
-  server.once('close', () => clearInterval(sweep));
+  server.once('close', () => {
+    closed = true;
+    stopSweepTimer();
+  });
   return {
     getRoomCount: () => rooms.size,
     disconnect: () => { for (const socket of sockets) socket.destroy(); },

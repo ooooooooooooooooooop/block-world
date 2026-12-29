@@ -732,9 +732,10 @@ let diagnostics;
 const TAXI_RECEIPT_PREFIX='block-changsha-pending-taxi-v1:';
 const TAXI_PHONE_TIERS={taxi:'巡游出租车',comfort:'舒适快车',luxury:'行政专车'};
 let taxiSession,taxiPlanning=false,taxiError,taxiReceipt,taxiPhoneRefresh,taxiPassenger=false,taxiBumpPhase=0,taxiLandingSample=-1;
-let sharedTransition,sharedEndAt,sharedRideMeterTimer=null;
+let sharedTransition,sharedEndAt,sharedRideMeterTimer=null,sharedRideMeterRefresh=null;
 function clearSharedRideMeterTimer(){
   if(sharedRideMeterTimer!==null){clearInterval(sharedRideMeterTimer);sharedRideMeterTimer=null;}
+  sharedRideMeterRefresh=null;
 }
 let fishingLoadout,fishingPress=null;
 const activities=typeof createActivityCoordinator==='function'?createActivityCoordinator({
@@ -1045,13 +1046,15 @@ function ensureHudMotionAndA11y(){
   if(!hudMotionMediaQuery&&matchMediaFn){
     try{
       const mq=matchMediaFn('(prefers-reduced-motion: reduce)');
-      if(mq&&typeof mq.addEventListener==='function'){
-        hudMotionMediaListener=()=>{
-          syncHudAccessibility();
-          if(world&&!session.started&&!mq.matches){last=performance.now();scheduleTick();}
-        };
-        mq.addEventListener('change',hudMotionMediaListener);
+      if(mq){
         hudMotionMediaQuery=mq;
+        if(typeof mq.addEventListener==='function'){
+          hudMotionMediaListener=()=>{
+            syncHudAccessibility();
+            if(world&&!session.started&&!mq.matches){last=performance.now();scheduleTick();}
+          };
+          mq.addEventListener('change',hudMotionMediaListener);
+        }
       }
     }catch{}
   }
@@ -2663,15 +2666,19 @@ function bindSmartphone(listen){
         });
         content.replaceChildren(sheet);
         if(activeRideId&&typeof mobilitySheetUi.updateSharedRideMeter==='function'){
-          sharedRideMeterTimer=setInterval(()=>{
+          const refreshSharedRideMeter=()=>{
             if(!current())return;
+            if(typeof document!=='undefined'&&document.hidden)return;
             const activeRide=phoneEconomy?.sharedRide;
             if(!activeRide||activeRide.rideId!==activeRideId){clearSharedRideMeterTimer();return;}
             mobilitySheetUi.updateSharedRideMeter(sheet,{sharedRide:activeRide,nowMs:Date.now()});
-          },1000);
+          };
+          sharedRideMeterRefresh=refreshSharedRideMeter;
+          sharedRideMeterTimer=setInterval(refreshSharedRideMeter,1000);
         }else if(!hasMountable&&nearestVehicle&&typeof mobilitySheetUi.formatNearestDockText==='function'){
-          sharedRideMeterTimer=setInterval(()=>{
+          const refreshNearestDock=()=>{
             if(!current())return;
+            if(typeof document!=='undefined'&&document.hidden)return;
             if(phoneEconomy?.sharedRide){clearSharedRideMeterTimer();return;}
             const dirEl=sheet.querySelector?.('[data-shared-ride-direction]');
             if(!dirEl){clearSharedRideMeterTimer();return;}
@@ -2679,7 +2686,9 @@ function bindSmartphone(listen){
             if(!nextNearest||!Number.isFinite(nextNearest.distance))return;
             const nextText=mobilitySheetUi.formatNearestDockText(nextNearest,t);
             if(dirEl.textContent!==nextText)dirEl.textContent=nextText;
-          },500);
+          };
+          sharedRideMeterRefresh=refreshNearestDock;
+          sharedRideMeterTimer=setInterval(refreshNearestDock,500);
         }
       };
       renderSharedRide();
@@ -7338,6 +7347,7 @@ function bind(){
     if(document.hidden){invalidateEntryModuleWarmup('hidden');breakWalk();stopMapDrawing();release();saveProgress();}
     else{
       drawMap();
+      if(typeof sharedRideMeterRefresh==='function')sharedRideMeterRefresh();
       if(world&&explorationVisible()&&!graphicsPaused&&!appSuspended){lastStreetHud=performance.now();syncStreetPlay();}
     }
     syncAudioActivity();
@@ -9519,7 +9529,11 @@ function tick(rafTimestamp){
   try{
   frameScheduler.beginFrame(rafTimestamp);
   const now=performance.now(),start=Math.max(last,now-250);last=now;
-  const welcomeReducedMotion=Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+  const welcomeReducedMotion=!session.started && Boolean(
+    typeof hudMotionMediaQuery!=='undefined'&&hudMotionMediaQuery
+      ? hudMotionMediaQuery.matches
+      : window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+  );
   const welcomeStaticCover=!session.started && welcomeReducedMotion;
   const preparingWelcome=welcomeStreaming && !session.started;
   frameScheduler.runStage('sim',()=>{
