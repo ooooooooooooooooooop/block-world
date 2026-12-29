@@ -370,7 +370,7 @@ function loadGameplayModules(){
   const tasks=[ensureGameplayRuntime()];
   if(!easterEggFeed&&!_easterEggLoadPromise){
     _easterEggLoadPromise=import('./changsha-easter-eggs.mjs').then(m=>{
-      if(typeof m.createEasterEggFeed==='function')easterEggFeed=m.createEasterEggFeed({cooldownSeconds:90});
+      if(typeof m.createEasterEggFeed==='function')easterEggFeed=m.createEasterEggFeed({cooldownSeconds:30});
       return m;
     }).catch(()=>{_easterEggLoadPromise=null;return null;});
   }
@@ -7335,33 +7335,63 @@ function bind(){
     const target=event.target?.closest?.('button, summary, [role="button"]');
     if(target&&!target.disabled&&audioEventBridge?.ingestUi){try{audioEventBridge.ingestUi('chip');}catch{}}
   });
+  const EMOTE_TAP_MAX_MS=220;
+  let emotePressAt=0,emoteToggleLatched=false,emotePointerMovedToSector=false;
+  const resetEmoteKeyState=()=>{emotePressAt=0;emoteToggleLatched=false;emotePointerMovedToSector=false;};
   listen(window,'keydown',event=>{
+    const inEditable=Boolean(event.target?.isContentEditable||event.target?.closest?.('input, select, textarea, [contenteditable]'));
     if(emoteWheel?.isOpen()){
       const code=event.code||event.key||'';
-      if(code==='Escape'){event.preventDefault();event.stopImmediatePropagation();emoteWheel.close({cancelled:true});return;}
-      if(code!=='KeyT'&&emoteWheel.handleKeyDown(event)){event.stopImmediatePropagation();return;}
-      if(code==='KeyT')return;
+      if(code==='Escape'){event.preventDefault();event.stopImmediatePropagation();resetEmoteKeyState();emoteWheel.close({cancelled:true});return;}
+      if(code==='KeyT'){
+        if(!event.repeat&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&!inEditable&&emoteToggleLatched){
+          event.preventDefault();event.stopImmediatePropagation();
+          resetEmoteKeyState();
+          emoteWheel.close({cancelled:true});
+        }
+        return;
+      }
+      if(!inEditable&&emoteWheel.handleKeyDown(event)){
+        event.stopImmediatePropagation();
+        if(!emoteWheel.isOpen())resetEmoteKeyState();
+        return;
+      }
+      return;
     }
     if(event.code!=='KeyT'||event.repeat||event.ctrlKey||event.metaKey||event.altKey)return;
-    if(event.target?.closest?.('input, select, textarea, [contenteditable]'))return;
-    if(appSuspended||document.hidden||!explorationVisible())return;
+    if(inEditable)return;
+    if(appSuspended||document.hidden||!explorationVisible()||$('smartphone-shell')?.open||session.panel||overlays?.isWorldInputBlocked?.())return;
     if(!emoteWheel)mountV7Overlays();
     if(!emoteWheel)return;
     event.preventDefault();
     event.stopImmediatePropagation();
     const x=Number.isFinite(emotePointer?.x)?emotePointer.x:(window.innerWidth||1280)/2;
     const y=Number.isFinite(emotePointer?.y)?emotePointer.y:(window.innerHeight||720)/2;
+    emotePressAt=performance.now();
+    emoteToggleLatched=false;
+    emotePointerMovedToSector=false;
     emoteWheel.open(x,y);
     if(audioEventBridge?.ingestUi){try{audioEventBridge.ingestUi('chip');}catch{}}
   },{capture:true});
   listen(window,'keyup',event=>{
     if(event.code!=='KeyT'||!emoteWheel?.isOpen())return;
     event.preventDefault();
+    if(emoteToggleLatched)return;
+    const heldMs=emotePressAt>0?performance.now()-emotePressAt:EMOTE_TAP_MAX_MS;
+    const activeIdx=Number(emoteWheel.el?.dataset?.activeIndex??-1);
+    if(heldMs<EMOTE_TAP_MAX_MS&&!emotePointerMovedToSector&&!(activeIdx>=0)){
+      emoteToggleLatched=true;
+      return;
+    }
+    resetEmoteKeyState();
     emoteWheel.confirm();
   },{capture:true});
   listen(window,'pointermove',event=>{
     emotePointer={x:event.clientX,y:event.clientY};
-    if(emoteWheel?.isOpen())emoteWheel.pointerMove(event.clientX,event.clientY);
+    if(emoteWheel?.isOpen()){
+      const idx=emoteWheel.pointerMove(event.clientX,event.clientY);
+      if(!emoteToggleLatched&&idx>=0)emotePointerMovedToSector=true;
+    }
   });
   bindSmartphone(listen);
   const detachDiagnostics=diagnostics?.attachWindowListeners(window);
@@ -8303,11 +8333,14 @@ function streetAction(action,value,streetOnly=false,explicitSpotId=null){
           }
         }
       }
-    }else if(portal&&portal.visible!==false&&activityAllowed('board')&&(!value||value===portal.venue.portalId)&&world.enterVenue(portal.venue.portalId)){
-      venueEntryGuard.markEntered(monotonicNowMs());
-      activities?.enter('indoor');
-      input?.clear();clearRest();trail?.breakSegment();lastWalkPosition=null;
-      if(auto){auto=false;$('auto-walk').textContent=t('沿路线前行');}
+    }else if(portal&&portal.visible!==false&&activityAllowed('board')){
+      const targetPortalId=typeof value==='string'&&value?value:portal.venue?.portalId;
+      if(targetPortalId&&world.enterVenue(targetPortalId)){
+        venueEntryGuard.markEntered(monotonicNowMs());
+        activities?.enter('indoor');
+        input?.clear();clearRest();trail?.breakSegment();lastWalkPosition=null;
+        if(auto){auto=false;$('auto-walk').textContent=t('沿路线前行');}
+      }
     }
     syncStreetPlay();
     return true;
@@ -9093,7 +9126,10 @@ function handleAction(action,value){
     const primary=verifyInteraction(lastUnifiedInteractionFrame?.primary);
     if(!primary)return;
     if(primary.kind==='delivery')return tryPrimaryDeliveryInteract();
-    if(primary.action.startsWith('venue-'))return streetAction('interact');
+    if(primary.action.startsWith('venue-')){
+      const portalId=typeof primary.value==='string'&&primary.value?primary.value:(typeof primary.portalId==='string'&&primary.portalId?primary.portalId:null);
+      return streetAction('interact',portalId);
+    }
     if(primary.action==='taxi-board'){
       if(activityAllowed('board',false)&&taxiAction('taxi-board'))dismissDeliveryCompletedBanner();
       return;
