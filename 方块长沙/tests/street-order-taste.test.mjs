@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createStreetOrders} from '../src/street-orders.mjs';
+import {createStreetOrders, describeOrderHeat} from '../src/street-orders.mjs';
 
 const tofu = {id: 'taiping-tofu', interactionKind: 'food-stinky-tofu', x: 0, z: 0};
 const ordinary = {min: 0.8, max: 1.12, ideal: 0.95, perfectTolerance: 0.1};
@@ -98,4 +98,78 @@ test('No fixed hundredth of a second earns full price across all three tastes', 
     }
     assert.ok(total < 75, `fixed time ${tick / 100}s`);
   }
+});
+
+test('Abnormal heat values (NaN, negative, >2) and malformed targetHeat degrade safely', () => {
+  for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+    assert.equal(describeOrderHeat(bad, ordinary), null);
+  }
+  const neg = describeOrderHeat(-0.5, {min: 0.8, max: 1.12, ideal: 0.90, perfectTolerance: 0.08});
+  assert.equal(neg.stage, 'warming');
+  assert.equal(neg.canPlate, false);
+  assert.equal(neg.progress, 0);
+
+  const high = describeOrderHeat(2.5, {min: 0.8, max: 1.12, ideal: 1.06, perfectTolerance: 0.06});
+  assert.equal(high.stage, 'scorched');
+  assert.equal(high.canPlate, true);
+  assert.equal(high.progress, 1);
+
+  const fallback = describeOrderHeat(0.95, {min: Number.NaN, max: Number.NaN, ideal: Number.NaN, perfectTolerance: -1});
+  assert.equal(fallback.stage, 'prime');
+
+  const orders = createStreetOrders();
+  start(orders);
+  assert.equal(orders.update(Number.NaN, tofu), false);
+  assert.equal(orders.update(-5, tofu), false);
+  assert.equal(orders.update(0, tofu), false);
+  assert.equal(orders.plate().reason, 'undercooked');
+  // Exactly at cook timeout boundary (24s => heat = 2.0) is scorched and pays standard 15.
+  assert.equal(orders.update(24, tofu), true);
+  assert.equal(orders.getState().heatStage, 'scorched');
+  assert.equal(orders.plate().outcome, 'standard');
+  assert.equal(orders.deliver(tofu).completedActivity.suggestedReward, 15);
+  // Exceeding 24s (>2.0 heat) auto-expires without reward and does not advance taste.
+  const next = start(orders);
+  assert.equal(next.taste, 'tender');
+  assert.equal(orders.update(24.1, tofu), true);
+  assert.equal(orders.getState().phase, 'idle');
+  assert.equal(start(orders).taste, 'tender');
+});
+
+test('Non-Taiping stalls stay 100% unchanged and never carry taste or advance Taiping state', () => {
+  const orders = createStreetOrders();
+  const others = [
+    {id: 'pozi-tofu', interactionKind: 'food-stinky-tofu', x: 10, z: 10},
+    {id: 'noodle-stall', interactionKind: 'food-noodles', x: 20, z: 20},
+    {id: 'night-market-tofu', interactionKind: 'food-stinky-tofu', x: 30, z: 30},
+    {id: 'taiping-tofu', interactionKind: 'food-noodles', x: 0, z: 0},
+  ];
+  for (const spot of others) {
+    const order = start(orders, spot);
+    assert.equal(order.taste, undefined);
+    assert.deepEqual(order.targetHeat, ordinary);
+    assert.equal(finish(orders, 0.95, spot), 25);
+  }
+  const firstTaiping = start(orders, tofu);
+  assert.equal(firstTaiping.taste, 'regular');
+  assert.deepEqual(firstTaiping.targetHeat, ordinary);
+});
+
+test('Fresh session re-entry starts at regular and duplicate settlement cannot double-advance taste', () => {
+  const sessionA = createStreetOrders();
+  assert.ok(sessionA.accept(tofu, tofu, {settlementId: 'dup-1'}));
+  for (const id of sessionA.getState().order.requiredSelections) assert.ok(sessionA.select(id));
+  sessionA.update(12 * 0.95, tofu);
+  assert.ok(sessionA.plate().ok);
+  const first = sessionA.deliver(tofu);
+  assert.ok(first.ok);
+  assert.equal(sessionA.deliver(tofu).reason, 'no-active-order');
+  assert.equal(sessionA.accept(tofu, tofu, {settlementId: 'dup-1'}), false);
+  // Only 1 successful delivery -> next taste must be tender (not crispy).
+  assert.equal(start(sessionA).taste, 'tender');
+  sessionA.cancel();
+
+  // Simulated reload / old save without persisted taipingServed starts cleanly at regular.
+  const sessionB = createStreetOrders({});
+  assert.equal(start(sessionB).taste, 'regular');
 });

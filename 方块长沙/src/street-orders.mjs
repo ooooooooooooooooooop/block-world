@@ -208,10 +208,12 @@ export function describeOrderHeat(heat, targetHeat = TARGET_HEAT, {
   readySeconds = 0,
 } = {}) {
   if (phase === 'idle' || !Number.isFinite(heat)) return null;
-  const min = targetHeat?.min ?? TARGET_HEAT.min;
-  const max = targetHeat?.max ?? TARGET_HEAT.max;
-  const ideal = targetHeat?.ideal ?? TARGET_HEAT.ideal;
-  const perfectTolerance = targetHeat?.perfectTolerance ?? TARGET_HEAT.perfectTolerance;
+  const min = Number.isFinite(targetHeat?.min) ? targetHeat.min : TARGET_HEAT.min;
+  const max = Number.isFinite(targetHeat?.max) ? targetHeat.max : TARGET_HEAT.max;
+  const ideal = Number.isFinite(targetHeat?.ideal) ? targetHeat.ideal : TARGET_HEAT.ideal;
+  const perfectTolerance = Number.isFinite(targetHeat?.perfectTolerance) && targetHeat.perfectTolerance >= 0
+    ? targetHeat.perfectTolerance
+    : TARGET_HEAT.perfectTolerance;
   let stage;
   if (heat > max + HEAT_EPSILON) {
     stage = 'scorched';
@@ -246,7 +248,7 @@ export function describeOrderHeat(heat, targetHeat = TARGET_HEAT, {
 }
 
 function evaluateHeatQuality(heat, targetHeat) {
-  if (heat > targetHeat.max + HEAT_EPSILON) {
+  if (!Number.isFinite(heat) || heat < 0 || heat > targetHeat.max + HEAT_EPSILON) {
     return {
       quality: 'ok',
       outcome: 'standard',
@@ -254,7 +256,7 @@ function evaluateHeatQuality(heat, targetHeat) {
       suggestedReward: STREET_ORDER_REWARD_PROFILE.minReward,
     };
   }
-  if (Math.abs(heat - targetHeat.ideal) <= targetHeat.perfectTolerance + HEAT_EPSILON) {
+  if (heat + HEAT_EPSILON >= targetHeat.min && Math.abs(heat - targetHeat.ideal) <= targetHeat.perfectTolerance + HEAT_EPSILON) {
     return {
       quality: 'perfect',
       outcome: 'excellent',
@@ -410,7 +412,7 @@ export function createStreetOrders({
     if (!withinRadius(spot, player, STREET_ORDER_RADIUS)) return false;
 
     const recipe = FOOD_RECIPES[spot.interactionKind];
-    const taiping = spot.id === 'taiping-tofu';
+    const taiping = spot.id === 'taiping-tofu' && spot.interactionKind === 'food-stinky-tofu';
     const taste = !taipingServed ? 'regular' : taipingServed % 2 ? 'tender' : 'crispy';
     const defaults = defaultRequirements(spot.interactionKind, taiping ? taipingServed : seq);
     const validChoiceIds = new Set(recipe.choices.map(choice => choice.id));
@@ -545,7 +547,7 @@ export function createStreetOrders({
       expire(expireReason);
       return {ok: false, reason: 'expired', expireReason};
     }
-    if (heat + HEAT_EPSILON < order.targetHeat.min) {
+    if (!Number.isFinite(heat) || heat + HEAT_EPSILON < order.targetHeat.min) {
       return {ok: false, reason: 'undercooked', heat, minHeat: order.targetHeat.min};
     }
     platedHeat = heat;
@@ -632,7 +634,7 @@ export function createStreetOrders({
     });
 
     settledIds.add(order.settlementId);
-    if (order.stallId === 'taiping-tofu') taipingServed++;
+    if (order.stallId === 'taiping-tofu' && order.interactionKind === 'food-stinky-tofu') taipingServed++;
     lastCompletedAt = completedAt;
     lastCompleted = completedActivity;
     resetActive();

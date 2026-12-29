@@ -7651,11 +7651,14 @@ function streetControls(state){
     return {line:t(state.candidate.label),buttons:applyStreetActionPriority(filterExecutableButtons(merged),{holdingConsumable})};
   }
   function tasteLine(){
-    const {taste,targetHeat:{ideal,perfectTolerance}}=order.order;
+    const target=order.order?.targetHeat??{};
+    const ideal=Number.isFinite(target.ideal)?target.ideal:0.95;
+    const perfectTolerance=Number.isFinite(target.perfectTolerance)?target.perfectTolerance:0.1;
+    const taste=order.order?.taste;
     const ready=order.phase==='ready';
     const name=localizedText({
-      zh:{regular:'普通',tender:'外酥里嫩',crispy:'焦脆'}[taste],
-      en:{regular:'Classic',tender:'Tender inside',crispy:'Extra crispy'}[taste],
+      zh:{regular:'普通',tender:'外酥里嫩',crispy:'焦脆'}[taste]??'普通',
+      en:{regular:'Classic',tender:'Tender inside',crispy:'Extra crispy'}[taste]??'Classic',
     });
     const early=order.heatStage==='almost';
     const prime=order.heatStage==='prime';
@@ -7663,11 +7666,13 @@ function streetControls(state){
       zh:prime?'正合口味':early?'过早偏生':order.heatStage==='scorched'?'过火微焦':'过火偏老',
       en:prime?'Just right':early?'Too early':order.heatStage==='scorched'?'Scorched':'Overdone',
     }):localizedText({
-      zh:prime?'正合口味':order.heatLabel,
+      zh:prime?'正合口味':(order.heatLabel||'刚下锅'),
       en:prime?'Just right':early?'Almost there':order.heatStage==='scorched'?'Scorched':order.heatStage==='well-done'?'Overdone':'Heating',
     });
     const range=Math.round((ideal-perfectTolerance)*100)+'–'+Math.round((ideal+perfectTolerance)*100)+'%';
-    const heat=(ready?order.platedHeat:order.heat)*100;
+    const rawHeat=ready?order.platedHeat:order.heat;
+    const safeHeat=Number.isFinite(rawHeat)?Math.max(0,Math.min(2,rawHeat)):0;
+    const heat=safeHeat*100;
     // A rounded reading just outside the window must not look like a hit.
     const percent=prime?Math.round(heat):heat<ideal*100?Math.floor(heat):Math.ceil(heat);
     return name+' '+range+' · '+cue+' '+percent+'%';
