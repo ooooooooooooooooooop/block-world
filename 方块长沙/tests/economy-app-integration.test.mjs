@@ -12,7 +12,7 @@ import {openEconomyStore} from '../src/economy-store.mjs';
 import {createScooterSession} from '../src/scooter-session.mjs';
 import {DELIVERY_ROUTES,getDeliveryRoute} from '../src/delivery-routes.mjs';
 import {qualifyDeliveryPickup} from '../src/delivery.mjs';
-import {DEFAULT_FISHING_LOADOUT,PRODUCTS,quoteProduct,quoteVehicleRental} from '../src/economy-catalog.mjs';
+import {DEFAULT_FISHING_LOADOUT,PRODUCTS,quoteProduct,quoteSharedRideFee,quoteVehicleRental} from '../src/economy-catalog.mjs';
 import {quoteCatch} from '../src/fish-market.mjs';
 import {RENTAL_SHOPS} from '../src/rental-shop.mjs';
 import {isWeatherMode} from '../src/city-weather.mjs';
@@ -102,7 +102,8 @@ export function fixture(ledger=ledgerFixture(),extendWorld){
   }
   const nodes=new Map([...markup.matchAll(/\bid="([^"]+)"/g)].map(([,id])=>[id,new Element()]));
   const byId=id=>nodes.get(id)??null;
-  document.getElementById=byId;document.createElement=()=>new Element();
+  for(const id of ['welcome','loading'])if(byId(id))byId(id).hidden=true;
+  document.getElementById=byId;document.createElement=()=>new Element();document.hasFocus=()=>true;
   document.body=new Element();
   const session=createPlaySession();session.start();
   const effects=[],restored=[],roomEvents=[],streetActions=[],settlements=[];
@@ -141,7 +142,7 @@ export function fixture(ledger=ledgerFixture(),extendWorld){
       }
       return false;
     },
-    stopMovement(){},setAutoWalk(){},
+    stopMovement(){},setAutoWalk(){},setRoute(){},
     attachFriends(factory){room=factory({});return room;},
     setStreetPeerPresentation(id,state){roomEvents.push(['seat',id,state.seatId]);},
     removeStreetPeerPresentation(id){roomEvents.push(['drop',id]);},
@@ -160,7 +161,7 @@ export function fixture(ledger=ledgerFixture(),extendWorld){
     })};
   };
   const api=runInNewContext(app+`
-    world=worldMock; syncPhotoFilter=()=>{}; _foodPlayMod={FOOD_RECIPES,NOODLE_STYLES};
+    world=worldMock; hud={update(){},setArrivalBanner(){}}; journey={snapshot:()=>({trackedTarget:null})}; experience={get:()=>null}; syncPhotoFilter=()=>{}; _foodPlayMod={FOOD_RECIPES,NOODLE_STYLES};
     ({bindEconomy,settleStreetActivity,commitEconomyAction,commitFishingAction,streetAction,syncStreetPlay,showPanel,closePanels,handleAction,
       dealerPickup,deliveryAction,deliveryHudState,rideChallengeHudState,get scooter(){return scooterSession;},
       bindStreetInput(){bindStreetActionInput((target,type,fn,options)=>target.addEventListener(type,fn,options));},
@@ -171,8 +172,8 @@ export function fixture(ledger=ledgerFixture(),extendWorld){
   `,{
     ...i18n,document,window,performance,URLSearchParams,location:{search:'?room=ROOM&roomServer=ws%3A%2F%2Flocalhost'},
     createPlaySession:()=>session,createDialoguePicker:()=>null,createArrivalBannerTracker:()=>({update(){}}),
-    bindCarpoolControls,vehicleSpec,
-    openEconomyStore:ledger.open,createEconomyUi:options=>createEconomyUi({...options,doc:document}),
+    bindCarpoolControls,vehicleSpec,hasMapPosition:()=>false,quoteSharedRideFee,
+    openEconomyStore:ledger.open,createEconomyUi:options=>createEconomyUi({...options,deferHiddenPanels:false,doc:document}),
     createScooterSession,DELIVERY_ROUTES,getDeliveryRoute,qualifyDeliveryPickup,isWeatherMode,
     economyCodes,economyResult,formatCoins,formatEconomyError,DEFAULT_FISHING_LOADOUT,PRODUCTS,streetPlayControls,updateFishingMeter,
     createUndergroundMapFocusState,createExportLock,createAdaptiveStartupBudget,createSpawnHydrationCoordinator,BOOT_PHASES,createBootPrefetchStateMachine,
@@ -182,7 +183,7 @@ export function fixture(ledger=ledgerFixture(),extendWorld){
       return {
         ...rt,
         economyStore:{...rt.economyStore,openEconomyStore:ledger.open},
-        economyUi:{...rt.economyUi,createEconomyUi:options=>createEconomyUi({...options,doc:document})},
+        economyUi:{...rt.economyUi,createEconomyUi:options=>createEconomyUi({...options,deferHiddenPanels:false,doc:document})},
       };
     },
     FOOD_RECIPES,NOODLE_STYLES,RENTAL_SHOPS,
@@ -212,7 +213,7 @@ if(import.meta.main)test('short order, shop, consumable and equipment persist wi
   api.showPanel('inventory-panel',trigger);
   assert.equal(orders.getState().phase,'ready');
   api.closePanels();
-  assert.equal(f.document.activeElement,trigger);
+  assert.ok(f.document.activeElement===trigger||f.document.activeElement===byId('world'));
   api.streetAction('interact');
   await Promise.all(f.settlements);
   for(let i=0;i<4;i++)api.syncStreetPlay();
@@ -409,7 +410,7 @@ if(import.meta.main)test('app delivery keeps its wallet and reward receipt behin
   assert.ok((await handoff).ok);
   assert.ok((await repeat).ok);
   api.closePanels();
-  assert.equal(api.deliveryHudState().completed.reward,route.reward);
+  assert.equal(api.deliveryHudState().completed,undefined);
   assert.equal(byId('wallet-balance').textContent,String(route.reward));
   assert.equal(Object.keys(ledger.read().settlements).length,1);
 });

@@ -2951,7 +2951,6 @@ async function commitFishingAction(method,request={}){
         rodSku:rodSku??(PRODUCTS[sku]?.kind==='fishing-rod'?sku:loadout.rodSku),
         baitSku:baitSku??(PRODUCTS[sku]?.kind==='fishing-bait'?sku:loadout.baitSku),
         operationId:request.operationId??newEconomyOperationId(),
-        requirePaidGear:true,
       };
     }
     if(method==='purchase'||method==='sellCatch'){

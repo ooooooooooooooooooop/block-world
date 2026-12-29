@@ -6,6 +6,8 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { runGuard } from "../scripts/guard/repo-guard.mjs";
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const GUARD_SCRIPT = path.resolve(__dirname, "../scripts/guard/repo-guard.mjs");
 
@@ -21,6 +23,34 @@ function runGuardCli(cwd, args = ["--staged"]) {
     cwd,
     encoding: "utf8",
   });
+}
+
+function runGuardInProcess(cwd, args = ["--staged"]) {
+  const mode = args.includes("--all") ? "all" : "staged";
+  const result = runGuard({ mode, cwd });
+  const stdoutLines = [];
+  const stderrLines = [];
+  if (result.baselineWarnings.length > 0) {
+    const sample = result.baselineWarnings.slice(0, 3).map((w) => w.path).join(", ");
+    stderrLines.push(
+      `[repo-guard] WARN baseline: ${result.baselineWarnings.length} frozen legacy tracked file(s) skipped under R2 baseline (e.g. ${sample})`
+    );
+  }
+  if (!result.ok) {
+    stderrLines.push(`[repo-guard] BLOCKED (${result.violations.length} violation(s), mode=${result.mode}):`);
+    for (const v of result.violations) {
+      stderrLines.push(`  - [${v.rule}] ${v.path}`);
+      stderrLines.push(`    原因: ${v.message}`);
+      stderrLines.push(`    修复: git restore --staged -- ":(top,literal)${v.path}"`);
+      stderrLines.push(`    核对: git check-ignore -v -- "${v.path}"  (于仓库根目录执行)`);
+    }
+    stderrLines.push(`[repo-guard] failed checked=${result.checkedCount} took=${result.tookMs}ms`);
+    return { status: 1, stdout: stdoutLines.join("\n"), stderr: stderrLines.join("\n") };
+  }
+  stdoutLines.push(
+    `[repo-guard] OK mode=${result.mode} checked=${result.checkedCount} baseline=${result.baselineWarnings.length} took=${result.tookMs}ms`
+  );
+  return { status: 0, stdout: stdoutLines.join("\n"), stderr: stderrLines.join("\n") };
 }
 
 function writeRel(repoDir, relPath, content) {
@@ -56,8 +86,13 @@ test("repo-guard R1 blocks staged blob > 50 MiB with actionable guidance", (t) =
   t.after(() => fs.rmSync(repoDir, { recursive: true, force: true }));
 
   const bigFile = "方块长沙/assets/oversize 样本.bin";
-  writeRel(repoDir, bigFile, Buffer.alloc(50 * 1024 * 1024 + 1, 0x61));
-  git(repoDir, ["add", bigFile]);
+  const bigOid = execFileSync("git", ["hash-object", "-w", "--stdin"], {
+    cwd: repoDir,
+    input: Buffer.alloc(50 * 1024 * 1024 + 1, 0x61),
+    encoding: "utf8",
+    maxBuffer: 4 * 1024 * 1024,
+  }).trim();
+  git(repoDir, ["update-index", "--add", "--cacheinfo", `100644,${bigOid},${bigFile}`]);
 
   const res = runGuardCli(repoDir, ["--staged"]);
   assert.notEqual(res.status, 0, "expected non-zero exit for >50 MiB staged blob");
@@ -73,7 +108,7 @@ test("repo-guard R2 blocks force-added forbidden raw data and dotenv files", (t)
   writeRel(repoDir, "方块长沙/data/raw/a.pbf", "raw-pbf-payload");
   git(repoDir, ["add", "-f", "方块长沙/data/raw/a.pbf"]);
 
-  const resRaw = runGuardCli(repoDir, ["--staged"]);
+  const resRaw = runGuardInProcess(repoDir, ["--staged"]);
   assert.notEqual(resRaw.status, 0, "expected non-zero exit for data/raw/a.pbf");
   assert.match(resRaw.stderr, /\[R2\]/);
   assert.match(resRaw.stderr, /方块长沙\/data\/raw\/a\.pbf/);
@@ -83,7 +118,7 @@ test("repo-guard R2 blocks force-added forbidden raw data and dotenv files", (t)
 
   writeRel(repoDir, ".env", "SECRET=1\n");
   git(repoDir, ["add", "-f", ".env"]);
-  const resEnv = runGuardCli(repoDir, ["--staged"]);
+  const resEnv = runGuardInProcess(repoDir, ["--staged"]);
   assert.notEqual(resEnv.status, 0, "expected non-zero exit for .env");
   assert.match(resEnv.stderr, /\[R2\]/);
 });
@@ -96,10 +131,10 @@ test("repo-guard handles Chinese/space paths and partial staging without false p
   writeRel(repoDir, partialPath, "small staged content\n");
   git(repoDir, ["add", partialPath]);
 
-  // Overwrite working tree with >50 MiB WITHOUT staging it; --staged must inspect index blob only.
-  writeRel(repoDir, partialPath, Buffer.alloc(50 * 1024 * 1024 + 16, 0x62));
+  // Expand working tree file to >50 MiB WITHOUT staging it; --staged must inspect index blob only.
+  fs.truncateSync(path.join(repoDir, ...partialPath.split("/")), 50 * 1024 * 1024 + 16);
 
-  const res = runGuardCli(repoDir, ["--staged"]);
+  const res = runGuardInProcess(repoDir, ["--staged"]);
   assert.equal(res.status, 0, `unexpected failure for unstaged large edit: ${res.stderr}`);
   assert.match(res.stdout, /\[repo-guard\] OK/);
 });
@@ -113,11 +148,11 @@ test("repo-guard allows valid files, .env.example, and clearance-r171..r175 whit
   writeRel(repoDir, "研究资料/artifacts/clearance-r171/ok.txt", "verified\n");
   git(repoDir, ["add", "方块长沙/src/合法 模块.mjs", ".env.example", "研究资料/artifacts/clearance-r171/ok.txt"]);
 
-  const resStaged = runGuardCli(repoDir, ["--staged"]);
+  const resStaged = runGuardInProcess(repoDir, ["--staged"]);
   assert.equal(resStaged.status, 0, `expected exit 0, got stderr: ${resStaged.stderr}`);
   assert.match(resStaged.stdout, /took=\d+ms/);
 
-  const resAll = runGuardCli(repoDir, ["--all"]);
+  const resAll = runGuardInProcess(repoDir, ["--all"]);
   assert.equal(resAll.status, 0, `expected --all exit 0, got stderr: ${resAll.stderr}`);
   assert.match(resAll.stdout, /took=\d+ms/);
 });
@@ -149,12 +184,12 @@ test("repo-guard R2 baseline allows unchanged blob OID but blocks swapped blob O
   git(repoDir, ["commit", "-m", "commit frozen legacy file and baseline"]);
 
   // Unchanged OID passes --all and --staged with baseline warning
-  const okAll = runGuardCli(repoDir, ["--all"]);
+  const okAll = runGuardInProcess(repoDir, ["--all"]);
   assert.equal(okAll.status, 0, `expected --all exit 0 for unchanged baseline blob, got: ${okAll.stderr}`);
   assert.match(okAll.stderr, /WARN baseline/);
   assert.match(okAll.stdout, /baseline=1/);
 
-  const okStaged = runGuardCli(repoDir, ["--staged"]);
+  const okStaged = runGuardInProcess(repoDir, ["--staged"]);
   assert.equal(okStaged.status, 0, `expected --staged exit 0 when clean, got: ${okStaged.stderr}`);
 
   // Swap in a new blob at the same legacy path -> both --staged and --all must block
@@ -163,12 +198,12 @@ test("repo-guard R2 baseline allows unchanged blob OID but blocks swapped blob O
   const newOid = git(repoDir, ["rev-parse", `:${legacyPath}`]).trim().toLowerCase();
   assert.notEqual(newOid, legacyOid);
 
-  const blockedStaged = runGuardCli(repoDir, ["--staged"]);
+  const blockedStaged = runGuardInProcess(repoDir, ["--staged"]);
   assert.notEqual(blockedStaged.status, 0, "expected --staged to block swapped blob on baseline path");
   assert.match(blockedStaged.stderr, /\[R2\]/);
   assert.match(blockedStaged.stderr, /方块长沙\/data\/raw\/legacy-frozen\.dat/);
 
-  const blockedAll = runGuardCli(repoDir, ["--all"]);
+  const blockedAll = runGuardInProcess(repoDir, ["--all"]);
   assert.notEqual(blockedAll.status, 0, "expected --all to block swapped blob on baseline path");
   assert.match(blockedAll.stderr, /\[R2\]/);
 
@@ -188,7 +223,7 @@ test("repo-guard R2 baseline allows unchanged blob OID but blocks swapped blob O
   );
   git(repoDir, ["add", baselineRel]);
 
-  const blockedTamper = runGuardCli(repoDir, ["--staged"]);
+  const blockedTamper = runGuardInProcess(repoDir, ["--staged"]);
   assert.notEqual(blockedTamper.status, 0, "expected HEAD baseline to block same-commit baseline tampering");
   assert.match(blockedTamper.stderr, /\[R2\]/);
 });
@@ -213,7 +248,7 @@ test("repo-guard scans staged typechange (T) entries instead of skipping them", 
   const statusLine = git(repoDir, ["diff", "--cached", "--name-status"]).trim();
   assert.match(statusLine, /^T\t方块长沙\/src\/typechange-sample\.txt$/);
 
-  const res = runGuardCli(repoDir, ["--staged"]);
+  const res = runGuardInProcess(repoDir, ["--staged"]);
   assert.equal(res.status, 0, `expected exit 0 for allowed typechange, got stderr: ${res.stderr}`);
   assert.match(res.stdout, /checked=1\b/, `expected typechange to be scanned (checked=1), got: ${res.stdout}`);
 });
@@ -273,9 +308,9 @@ test("repo-guard initial baseline introduction verifies against HEAD and blocks 
   );
   git(repoDir, ["add", baselineRel]);
 
-  const okStaged = runGuardCli(repoDir, ["--staged"]);
+  const okStaged = runGuardInProcess(repoDir, ["--staged"]);
   assert.equal(okStaged.status, 0, `expected --staged exit 0 for valid initial baseline, got: ${okStaged.stderr}`);
-  const okAll = runGuardCli(repoDir, ["--all"]);
+  const okAll = runGuardInProcess(repoDir, ["--all"]);
   assert.equal(okAll.status, 0, `expected --all exit 0 for valid initial baseline, got: ${okAll.stderr}`);
   assert.match(okAll.stdout, /baseline=1/);
 
@@ -303,13 +338,13 @@ test("repo-guard initial baseline introduction verifies against HEAD and blocks 
   );
   git(repoDir, ["add", baselineRel]);
 
-  const blockedNewStaged = runGuardCli(repoDir, ["--staged"]);
+  const blockedNewStaged = runGuardInProcess(repoDir, ["--staged"]);
   assert.notEqual(blockedNewStaged.status, 0, "expected --staged to block initial baseline smuggling a new raw file");
   assert.match(blockedNewStaged.stderr, /\[R2\]/);
   assert.match(blockedNewStaged.stderr, /r2-baseline\.json/);
   assert.match(blockedNewStaged.stderr, /git restore --staged/);
 
-  const blockedNewAll = runGuardCli(repoDir, ["--all"]);
+  const blockedNewAll = runGuardInProcess(repoDir, ["--all"]);
   assert.notEqual(blockedNewAll.status, 0, "expected --all to block initial baseline smuggling a new raw file");
   assert.match(blockedNewAll.stderr, /\[R2\]/);
   assert.match(blockedNewAll.stderr, /r2-baseline\.json/);
@@ -338,12 +373,12 @@ test("repo-guard initial baseline introduction verifies against HEAD and blocks 
   );
   git(repoDir, ["add", baselineRel]);
 
-  const blockedSwapStaged = runGuardCli(repoDir, ["--staged"]);
+  const blockedSwapStaged = runGuardInProcess(repoDir, ["--staged"]);
   assert.notEqual(blockedSwapStaged.status, 0, "expected --staged to block initial baseline with swapped legacy OID");
   assert.match(blockedSwapStaged.stderr, /\[R2\]/);
   assert.match(blockedSwapStaged.stderr, /r2-baseline\.json/);
 
-  const blockedSwapAll = runGuardCli(repoDir, ["--all"]);
+  const blockedSwapAll = runGuardInProcess(repoDir, ["--all"]);
   assert.notEqual(blockedSwapAll.status, 0, "expected --all to block initial baseline with swapped legacy OID");
   assert.match(blockedSwapAll.stderr, /\[R2\]/);
   assert.match(blockedSwapAll.stderr, /r2-baseline\.json/);
@@ -394,7 +429,7 @@ test("repo-guard blocks subsequent commits that expand or tamper with committed 
   );
   git(repoDir, ["add", baselineRel]);
 
-  const blockedAdd = runGuardCli(repoDir, ["--staged"]);
+  const blockedAdd = runGuardInProcess(repoDir, ["--staged"]);
   assert.notEqual(blockedAdd.status, 0, "expected --staged to block adding a new entry to committed baseline");
   assert.match(blockedAdd.stderr, /\[R2\]/);
   assert.match(blockedAdd.stderr, /r2-baseline\.json/);
@@ -415,7 +450,7 @@ test("repo-guard blocks subsequent commits that expand or tamper with committed 
   );
   git(repoDir, ["add", baselineRel]);
 
-  const blockedOidChange = runGuardCli(repoDir, ["--staged"]);
+  const blockedOidChange = runGuardInProcess(repoDir, ["--staged"]);
   assert.notEqual(blockedOidChange.status, 0, "expected --staged to block changing an OID in committed baseline");
   assert.match(blockedOidChange.stderr, /\[R2\]/);
   assert.match(blockedOidChange.stderr, /r2-baseline\.json/);
@@ -436,6 +471,6 @@ test("repo-guard blocks subsequent commits that expand or tamper with committed 
   );
   git(repoDir, ["add", baselineRel]);
 
-  const allowedShrink = runGuardCli(repoDir, ["--staged"]);
+  const allowedShrink = runGuardInProcess(repoDir, ["--staged"]);
   assert.equal(allowedShrink.status, 0, `expected --staged to allow shrinking baseline, got: ${allowedShrink.stderr}`);
 });

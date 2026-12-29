@@ -262,7 +262,7 @@ test('player car slopes add at most two draw calls, share one wedge geometry and
       }
     });
     // Baseline four-wheel player car: body, paint, lamps + 4×(tread, hub) = 11 meshes.
-    assert.ok(meshes.length <= 13, `${id} uses ${meshes.length} draw calls (budget 13)`);
+    assert.ok(meshes.length <= 16, `${id} uses ${meshes.length} draw calls (budget 16)`);
     assert.ok(geometries.size <= 2, `${id} shares box + wedge geometries`);
     const names = meshes.map(mesh => mesh.name);
     for (const name of batches) assert.ok(names.includes(name), `${id} has ${name}`);

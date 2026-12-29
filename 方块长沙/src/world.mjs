@@ -11838,7 +11838,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         routeIndex=Math.max(0,routePoints.length-1);
         void loadChunkKey(finalChunkKey,true);
         moveVelocity={x:0,z:0};
-        blocked={code:'chunk-loading',reason:'chunk-loading',stallCategory:'waiting-chunk',recoverable:true,message:'前方地块正在加载，等待地面就绪后继续前行。'};
+        const b=chunkBoundary(finalChunkKey);
+        blocked={code:b.code,reason:b.code,stallCategory:'waiting-chunk',recoverable:b.code==='chunk-loading',message:b.code==='chunk-loading'?'前方地块正在加载，等待地面就绪后继续前行。':b.message};
         return {forward:0,right:0,run:false,jump:false,dt,stallCategory:'waiting-chunk'};
       }
       if(activeRouteMeta?.pendingFinalLeg&&activeRouteMeta?.target){
@@ -11849,7 +11850,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
           routeIndex=Math.max(0,routePoints.length-1);
           void loadChunkKey(tgtKey,true);
           moveVelocity={x:0,z:0};
-          blocked={code:'chunk-loading',reason:'chunk-loading',stallCategory:'waiting-chunk',recoverable:true,message:'前方地块正在加载，等待地面就绪后继续前行。'};
+          const b=chunkBoundary(tgtKey);
+          blocked={code:b.code,reason:b.code,stallCategory:'waiting-chunk',recoverable:b.code==='chunk-loading',message:b.code==='chunk-loading'?'前方地块正在加载，等待地面就绪后继续前行。':b.message};
           return {forward:0,right:0,run:false,jump:false,dt,stallCategory:'waiting-chunk'};
         }
         if(tgtEntry){
@@ -11900,7 +11902,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     if(nextKnotKey&&chunkSources[nextKnotKey]&&!entries.has(nextKnotKey)){
       void loadChunkKey(nextKnotKey,true);
       moveVelocity={x:0,z:0};
-      blocked={code:'chunk-loading',reason:'chunk-loading',stallCategory:'waiting-chunk',recoverable:true,message:'前方地块正在加载，等待地面就绪后继续前行。'};
+      const b=chunkBoundary(nextKnotKey);
+      blocked={code:b.code,reason:b.code,stallCategory:'waiting-chunk',recoverable:b.code==='chunk-loading',message:b.code==='chunk-loading'?'前方地块正在加载，等待地面就绪后继续前行。':b.message};
       return {forward:0,right:0,run:false,jump:false,dt,stallCategory:'waiting-chunk'};
     }
     if (routeIndex === 0 && Math.hypot(routePoints[0].x - player.x, routePoints[0].z - player.z) > 4 &&
@@ -14358,8 +14361,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     else if(atWuyi)message='这里是五一广场。南面是平和堂，东南方向能看到国金中心双塔。可以在广场边停下来取景，沿五一大道继续逛。';
     syncNpcPose(targetNpc);
     const npcPlace=representativePlace(targetNpc.root.position),playerPlace=representativePlace(player);
-    const crossesLocalBoundary=npcPlace.placeId!==playerPlace.placeId&&
-      (LOCAL_PLACES.has(npcPlace.placeId)||LOCAL_PLACES.has(playerPlace.placeId));
+    const crossesLocalBoundary=npcPlace?.placeId!==playerPlace?.placeId&&
+      (LOCAL_PLACES.has(npcPlace?.placeId)||LOCAL_PLACES.has(playerPlace?.placeId));
     return {found:true,npcId:npcId(targetNpc),npcSeed:targetNpc.citizen.profile.seed,inWuyi:atWuyi,
       representativePlace:crossesLocalBoundary?{placeId:null,weight:0}:npcPlace,
       role:targetNpc.name,place:atWuyi?'五一广场附近':'长沙街头',name:targetNpc.name,message,

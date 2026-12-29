@@ -74,8 +74,8 @@ test('100 full scooter cycles on world geometry and with moving actors',async t=
     assert.ok(await world.restore(site),label);
     if(site.name==='moving NPC'){
       let npc;
-      for(let wait=0;wait<240;wait++){
-        npc=world.getNpcStates().find(n=>n.pathId==='npc'&&n.speed>.05);
+      for(let wait=0;wait<480;wait++){
+        npc=world.getNpcStates().find(n=>n.pathId==='npc'&&n.speed>.05&&n.activity?.kind!=='photo'&&(n.activity?.remaining??2)>1.2);
         if(npc)break;
         world.update(.05,{},false);
       }

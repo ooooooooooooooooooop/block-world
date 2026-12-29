@@ -10,6 +10,7 @@ import {getLocale,localizedText,message,setLocale,t,TIME_EASTER_EGG_NOTICE} from
 import * as story from '../src/story-quests.mjs';
 import * as scoring from '../src/photo-scoring.mjs';
 import * as filters from '../src/photo-filters.mjs';
+import {resolvePhotoCaptionContext} from '../src/photo-caption-context.mjs';
 import {POSTCARD_FRAMES} from '../src/custom-postcard.mjs';
 import {RENTAL_SHOPS} from '../src/rental-shop.mjs';
 
@@ -35,7 +36,7 @@ test('photo scoring accepts a landmark whose mesh comes from a different OSM ele
 });
 
 const source=await readFile(new URL('../src/app.mjs',import.meta.url),'utf8');
-const appBody=appControllers()+source.slice(source.indexOf('const $=')).replace(/\bboot\(\);\s*$/,'');
+const appBody=appControllers()+source.slice(source.indexOf('const $=')).replace(/\bboot\(\);[\s\S]*$/,'');
 const markup=await readFile(new URL('../index.html',import.meta.url),'utf8');
 const noop=()=>{};
 function appHarness(){
@@ -44,10 +45,10 @@ function appHarness(){
   let written=true;
   const gallery=[],covers=[],cards=[];
   function element(){
-    return {hidden:true,style:{},dataset:{},options:[],children:[],value:'',textContent:'',
+    return {hidden:true,style:{},dataset:{},options:[],children:[],value:'',textContent:'',classList:{add:noop,remove:noop,toggle:noop},
       replaceChildren(...items){this.children=items;this.options=items;this.value=items[0]?.value??'';},
       get firstElementChild(){return this.children[0];},
-      closest:()=>({open:false}),removeAttribute:noop,setAttribute:noop,focus:noop,
+      closest:()=>({open:false}),removeAttribute:noop,setAttribute:noop,remove:noop,focus:noop,
       listeners:new Map(),addEventListener(type,fn){this.listeners.set(type,fn);},
       append(...nodes){this.children.push(...nodes);},
     };
@@ -61,7 +62,9 @@ function appHarness(){
     getContext:()=>({fillRect:noop,strokeRect:noop,fillText:value=>paints.push(value)}),
     toBlob:callback=>callback(new Blob(['png'],{type:'image/png'})),
   };
-  const context=createContext({...filters,...story,...scoring,POSTCARD_FRAMES,createJourney,RENTAL_SHOPS,
+  const context=createContext({...filters,...story,...scoring,resolvePhotoCaptionContext,POSTCARD_FRAMES,createJourney,RENTAL_SHOPS,
+    _storyInit:story,_scoringInit:scoring,_gameHudInit:{completionReceiptText,itineraryFinale,storyObjective,formatWorldTimeText},
+    loadGameplayRuntime:async()=>({storyQuests:story,photoScoring:scoring,gameHud:{completionReceiptText,itineraryFinale,storyObjective,formatWorldTimeText}}),
     completionReceiptText,itineraryFinale,getLocale,t,message,localizedText,storyObjective,formatWorldTimeText,TIME_EASTER_EGG_NOTICE,
     PHOTO_LOOKOUTS:[], canvasFont:()=> '18px serif',formatClockHour:()=> '17:45',
     createPlaySession:()=>({panel:null,started:true,photography:true,
@@ -72,13 +75,15 @@ function appHarness(){
     gallery,fetch:async path=>{covers.push(path);return {ok:true,blob:async()=>new Blob(['cover'])};},
     renderCustomPostcard:async(photo,options)=>{cards.push({photo,options});return new Blob(['card'],{type:'image/png'});},
     performance:{now:()=>now},URL,Blob,CustomEvent,window:{dispatchEvent:event=>events.push(event)},
-    setTimeout:()=>0,clearTimeout:noop,requestAnimationFrame:noop,downloadBlob:(blob,name)=>downloads.push({blob,name}),
+    setTimeout:(cb,ms)=>{if(!ms||ms<=200)setImmediate(cb);return 0;},clearTimeout:noop,requestAnimationFrame:(()=>{let n=0;return cb=>{if(++n<=8)setImmediate(()=>cb(0));return n;};})(),downloadBlob:(blob,name)=>downloads.push({blob,name}),
     storeAlbumPhoto:async(db,photo)=>{
       if(!written)throw Error('failed transaction');
       return {photo,previousStamps:[],stamps:[]};
     },pickAlbumCaption:()=>null,photoId:()=> 'captured',
   });
   runInContext(appBody+`
+    _storyQuestsMod=_storyInit;_photoScoringMod=_scoringInit;_gameHudMod=_gameHudInit;
+    scheduleTick=()=>{};
     journey=createJourney({onComplete:showCompletion});
     db={};dbAction=async()=>gallery;
     world={getState:()=>({x:0,y:62,z:0,mobility:{mode:'walk'}}),getClockState:()=>({kind:'realtime',hour:12}),
@@ -106,12 +111,13 @@ test('welcome opens free roaming on the realtime clock with no story note or tut
   evaluate(`hud=activeHud;session.started=false;
     world.getClockState=()=>({kind:'realtime',hour:6});
     world.setClockHour=()=>{throw Error('unexpected override');};
-    syncAudioActivity=()=>{};bindWelcomeStarts()`);
+    world.setWelcomePreview=()=>{};world.update=()=>{};world.render=()=>{};
+    syncAudioActivity=()=>{};bindWelcomeStarts();welcomeEntryController?.ready?.();`);
   evaluate(`characterCreator={open:({enter})=>{if(enter)return start();},close(){}};
     openCharacterCreator=async options=>characterCreator.open(options);`);
   byId('start-button').onclick();
-  await Promise.resolve();
-  assert.match(markup,/id="start-button"[^>]*>单人游戏/);
+  for(let i=0;i<15;i++)await new Promise(setImmediate);
+  assert.match(markup,/id="start-button"[^>]*>(?:单人游戏|正在准备…)/);
   assert.doesNotMatch(markup,/id="welcome-(photo|egg)"/);
   assert.doesNotMatch(markup,/id="(?:objectives|story-objective|story-note|story-show|story-guide)"/);
   assert.equal(evaluate('world.getClockState().hour'),6);
@@ -121,6 +127,8 @@ test('welcome opens free roaming on the realtime clock with no story note or tut
   assert.equal(evaluate('storyObjective(journey,world.getState())'),null);
 
   evaluate(`world.interact=()=>({found:true,npcId:'zhou',namedNpcId:'zhou'});
+    world.getInteractionCandidate=()=>({id:'zhou',namedNpc:true,distance:1});
+    world.getPlaceInteractionCandidate=()=>null;
     handleAction('interact');`);
   assert.deepEqual(byId('npc-story-choices').children.map(button=>button.dataset.storyChoice),['egg-first']);
   byId('npc-story-choices').children[0].onclick();

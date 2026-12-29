@@ -194,7 +194,8 @@ test('equipped horn, motor, wet brake and skid share ambience output and release
     assert.equal(graph.ringBikeBell(),false);
     const tones=context.nodes.slice(-2);
     assert.deepEqual(tones.map(tone=>[tone.frequency.value,tone.type]),[[410,'triangle'],[525,'triangle']]);
-    assert.equal(motorGain.target,tones[0].target.target);
+    assert.equal(motorGain.target.target.target,context.destination);
+    assert.equal(tones[0].target.target.target,context.destination);
     if(i%2){
       tones.at(-1).onended();
       ride({speed:0,throttle:0});

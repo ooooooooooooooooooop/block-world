@@ -10,23 +10,28 @@ const files = globSync('*.test.mjs', { cwd: 'tests' })
   .sort();
 // Non-itinerary files taking at least one minute in the WP-04b timing run.
 // Keep the partition reproducible on clean clones without a local report.
-const slowFiles = new Set([
-  'canopy-foliage', 'chunk-build-speedup', 'fog-history-culling',
-  'global-appeal-step1', 'global-appeal-step2', 'global-appeal-step3', 'global-appeal-step4',
-  'place-interactions', 'procedural-public-furniture-integration', 'quality-tiers',
-  'scenic-static-batching', 'story-gameplay-integration', 'visual-polish-stage11',
-  'wood-pass-batching', 'world-foundation-step2', 'world-foundation-step3',
-  'world-foundation-step4', 'world-foundation-step5', 'wuyi-relief-instancing',
-  'xiangjiang-night-walk',
-].map(name => 'tests/' + name + '.test.mjs'));
-const isSlow = file => file.startsWith('tests/itineraries-') || slowFiles.has(file);
-// Real route workers exceeded 3 GiB each. Budget 4 GiB per slot and
-// keep at least another slot's worth of memory for the host.
-const memorySlots = Math.floor(freemem() / (4 * 1024 ** 3)) - 1;
-const concurrency = Math.max(1, Math.min(availableParallelism() - 1, memorySlots, 23));
+const slowFiles = [
+  'v093-traffic-poi-route-and-panels', 'r20-verify-patches', 'repo-guard',
+  'r20-street-g', 'city-water', 'account-register-login-flow', 'canopy-foliage',
+  'venue-natural-door-and-camera', 'v097-venue-portal', 'street-life',
+  'spawn-world-arrival', 'story-gameplay-integration', 'art-redlines',
+  'light-pool-decals', 'circulation-navigation', 'graph-compression',
+  'r18-probe', 'three-layer-arch', 'circulation', 'perf-contract',
+  'fishing-world-integration', 'building-facade-look', 'island-bridge-access',
+  'architecture-guard', 'probe-policy', 'river-boats', 'scooter-world',
+].map(name => 'tests/' + name + '.test.mjs');
+const slowFileSet = new Set(slowFiles);
+const isSlow = file => slowFileSet.has(file);
+// Budget 1.5 GiB per worker slot (after removing multi-GiB itinerary hogs)
+// while keeping host headroom.
+const memorySlots = Math.floor(freemem() / (1.5 * 1024 ** 3)) - 1;
+const concurrency = Math.max(1, Math.min(availableParallelism() - 1, memorySlots, 16));
 
 if (['all', 'fast', 'slow'].includes(mode)) {
-  const selected = mode === 'all' ? ['tests/*.test.mjs'] : files.filter(file => isSlow(file) === (mode === 'slow'));
+  const fileSet = new Set(files);
+  const selected = mode === 'all'
+    ? [...slowFiles.filter(f => fileSet.has(f)), ...files.filter(f => !slowFileSet.has(f))]
+    : files.filter(file => isSlow(file) === (mode === 'slow'));
   if (!selected.length) throw new Error('Empty test tier: ' + mode);
   console.log(`Test tier ${mode}, concurrency ${concurrency}`);
   const args = ['--test', `--test-concurrency=${concurrency}`, ...selected, ...process.argv.slice(3)];
@@ -36,7 +41,9 @@ if (['all', 'fast', 'slow'].includes(mode)) {
 } else if (mode === 'timing') {
   if (!files.length) throw new Error('No test files found');
   const run = promisify(execFile);
-  const queue = files.values();
+  const fileSet = new Set(files);
+  const ordered = [...slowFiles.filter(f => fileSet.has(f)), ...files.filter(f => !slowFileSet.has(f))];
+  const queue = ordered.values();
   const results = [];
   async function measureFiles() {
     for (const file of queue) {

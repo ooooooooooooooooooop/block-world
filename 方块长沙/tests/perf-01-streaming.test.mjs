@@ -31,7 +31,8 @@ test('budgeted streaming reserves critical capacity, reprioritizes turns and abo
  assert.deepEqual(fetches.map(f=>f.key),['1_0','0_0','9_9']);
  fx=-1;
  keep.delete('9_9');
- stream.cancelStale();
+ keep.delete('1_0');
+ stream.cancelStale({ignoreLookahead:true});
  assert.equal(fetches[0].signal.aborted,true);
  assert.equal(fetches[2].signal.aborted,false);
  assert.equal(await ahead,null);
@@ -43,7 +44,7 @@ test('budgeted streaming reserves critical capacity, reprioritizes turns and abo
  pump();
  assert.equal(fetches.at(-1).key,'-1_0');
  keep.delete('-1_0');keep.delete('0_1');
- stream.cancelStale();
+ stream.cancelStale({ignoreLookahead:true});
  assert.equal(await left,null);assert.equal(await side,null);
  assert.equal(fetches.at(-1).signal.aborted,true);
  assert.deepEqual(published,['0_0','9_9']);

@@ -427,7 +427,7 @@ async function runPostcardExport(current,task){
       syncAlbumSelection();
       return task();
     });
-  }catch(e){if(current())ui.toast(message`明信片导出未完成：${e.message}`);}
+  }catch(e){if(current())ui.toast(message`明信片导出未完成：${e.message}`,{allowInModal:true});}
   finally{
     for(const id of ui.postcardButtons)$(id).disabled=false;
     syncAlbumSelection();
