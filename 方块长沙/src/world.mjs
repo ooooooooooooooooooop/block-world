@@ -9406,6 +9406,9 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     }
   }
 
+  const SHARED_DOCK_LANDING_OPTIONS=Object.freeze({maxVertical:.35,maxStepDelta:.35,standingMaxVertical:.35});
+  let sharedMountLandingOptions=null;
+
   function mountVehicleAt(kind,heading){
     if(!VEHICLE_KINDS.includes(kind)){
       const site=universalMountSite(kind,heading);
@@ -9414,7 +9417,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       return null;
     }
     mobility.vehicleKind=kind;
-    if(!mountBike(heading))return 'ride-restricted';
+    if(!mountBike(heading,sharedMountLandingOptions))return 'ride-restricted';
     parkedUniversal?.dispose();
     parkedUniversal=null;
     clearRideTiming();
@@ -9433,9 +9436,11 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     if(kind&&vehicleSpec(kind))return kind;
     return mode==='shared-bike'?'bike':'scooter';
   }
-  function createRideClearanceChecks(physicsKind){
+  function createRideClearanceChecks(physicsKind,{sharedDock=false}={}){
     const actors=refreshActorBodies().filter(a=>a.id!=='parked-bike');
     const profile=vehicleProfile(physicsKind);
+    const landingOptions=sharedDock?SHARED_DOCK_LANDING_OPTIONS:undefined;
+    const supportMaxVertical=sharedDock?SHARED_DOCK_LANDING_OPTIONS.standingMaxVertical:.16;
     let lastAnchor=null;
     let lastPoint=null;
     const probe=(sample,d,heading,_kind,origin)=>{
@@ -9456,7 +9461,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       const startSite=bikeSite(origin,heading,{kind:physicsKind,full:true,moving:false});
       if(startSite.reason)return false;
       const grounded={x:origin.x,y:startSite.y,z:origin.z};
-      return Boolean(standingSupport(grounded,{maxVertical:.16})&&bikeLanding(grounded,heading,physicsKind));
+      return Boolean(standingSupport(grounded,{maxVertical:supportMaxVertical})&&bikeLanding(grounded,heading,physicsKind,landingOptions));
     };
     return {probe,dismountCheck};
   }
@@ -9466,16 +9471,33 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     if(sharedDockKind(target)){
       const {x,y,z,yaw,width,depth}=target;
       const end=(width??2)/2+1.15,side=(depth??1)/2+.85;
-      const offsets=[[0,side],[0,-side],[0,2.2],[0,-2.2],
+      const midAlong=end*.5,midAcross=side+.22;
+      const primaryOffsets=[[0,side],[0,-side],[0,2.2],[0,-2.2],
         [end,0],[-end,0],[end,side],[-end,side],[end,-side],[-end,-side]];
+      const extendedOffsets=[
+        [midAlong,midAcross],[-midAlong,midAcross],[midAlong,-midAcross],[-midAlong,-midAcross],
+        [0,1.85],[0,-1.85],[0,3.1],[0,-3.1],[end,2.2],[-end,2.2],[end,-2.2],[-end,-2.2],
+        [end+.9,0],[-end-.9,0],[end+.9,side],[-end-.9,side],[end+.9,-side],[-end-.9,-side],
+      ];
       const baseHeading=Math.PI/2-(yaw??0);
-      const sorted=offsets.map(([along,across])=>({
+      const primaryHeadings=[baseHeading,baseHeading+Math.PI,baseHeading+Math.PI/2,baseHeading-Math.PI/2,player.yaw];
+      const diagHeadings=[baseHeading+Math.PI/4,baseHeading-Math.PI/4,baseHeading+3*Math.PI/4,baseHeading-3*Math.PI/4];
+      const toPoint=([along,across])=>({
         x:x+Math.cos(yaw??0)*along+Math.sin(yaw??0)*across,
         y:Number.isFinite(y)?y:player.groundY,
         z:z-Math.sin(yaw??0)*along+Math.cos(yaw??0)*across,
-      })).sort((a,b)=>Math.hypot(a.x-player.x,a.z-player.z)-Math.hypot(b.x-player.x,b.z-player.z));
-      for(const pt of sorted){
-        for(const h of [baseHeading,baseHeading+Math.PI,baseHeading+Math.PI/2,baseHeading-Math.PI/2,player.yaw]){
+      });
+      const byPlayerDist=(a,b)=>Math.hypot(a.x-player.x,a.z-player.z)-Math.hypot(b.x-player.x,b.z-player.z);
+      const primarySorted=primaryOffsets.map(toPoint).sort(byPlayerDist);
+      for(const pt of primarySorted){
+        for(const h of primaryHeadings){
+          baseSites.push({...pt,heading:h,frameId});
+        }
+      }
+      const fallbackPts=[{x:player.x,y:player.groundY,z:player.z},...extendedOffsets.map(toPoint)].sort(byPlayerDist);
+      for(const pt of [...primarySorted,...fallbackPts]){
+        const headings=primarySorted.includes(pt)?diagHeadings:[...primaryHeadings,...diagHeadings];
+        for(const h of headings){
           baseSites.push({...pt,heading:h,frameId});
         }
       }
@@ -9510,7 +9532,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       :{x:player.x,y:player.groundY,z:player.z});
     const fallbackHeading=finite(target?.heading)?target.heading:(finite(target?.yaw)?target.yaw:player.yaw);
     const physicsKind=resolveRidePhysicsKind(target?.vehicleKind,mode);
-    const {probe,dismountCheck}=createRideClearanceChecks(physicsKind);
+    const isSharedDock=Boolean(sharedDockKind(target));
+    const {probe,dismountCheck}=createRideClearanceChecks(physicsKind,{sharedDock:isSharedDock});
     const candidates=rideCandidateDepartureSites(target,origin,fallbackHeading);
     const selection=selectClearRidePose(candidates,{
       vehicleKind:physicsKind,
@@ -9521,11 +9544,20 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       ttlMs,
       probe,
       dismountCheck,
-      canApproach:(site)=>{
-        if(!target)return {allowed:true,y:site.y};
-        const walk=bodyWalk({x:player.x,y:player.groundY,z:player.z},site,{countProbes:false});
-        return walk.allowed?{allowed:true,y:walk.last.y}:{allowed:false,reason:'approach-blocked'};
-      },
+      canApproach:(()=>{
+        const approachCache=new Map();
+        return (site)=>{
+          if(!target)return {allowed:true,y:site.y};
+          const key=`${site.x.toFixed(3)},${site.z.toFixed(3)}`;
+          let cached=approachCache.get(key);
+          if(!cached){
+            const walk=bodyWalk({x:player.x,y:player.groundY,z:player.z},site,{countProbes:false});
+            cached=walk.allowed?{allowed:true,y:walk.last.y}:{allowed:false,reason:'approach-blocked'};
+            approachCache.set(key,cached);
+          }
+          return cached;
+        };
+      })(),
     });
     if(!selection.ok){
       activeRidePrep=null;
@@ -9570,7 +9602,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       activeRidePrep=null;
       return {accepted:false,mode:mobility.mode,reason:'vehicle-not-nearby'};
     }
-    const {probe,dismountCheck}=createRideClearanceChecks(physicsKind);
+    const isSharedDock=Boolean(expectedPrep.shared&&expectedPrep.frameId!=='parked-vehicle');
+    const {probe,dismountCheck}=createRideClearanceChecks(physicsKind,{sharedDock:isSharedDock});
     const verified=verifyRidePrepToken(token,{
       expectedToken:expectedPrep,
       nowMs:Date.now(),
@@ -9604,7 +9637,14 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     }
     activeRidePrep=null;
     Object.assign(player,{x:expectedPrep.x,y:expectedPrep.y,z:expectedPrep.z,groundY:expectedPrep.y});
-    const mountFailure=mountVehicleAt(physicsKind,expectedPrep.heading);
+    const prevMountLanding=sharedMountLandingOptions;
+    sharedMountLandingOptions=isSharedDock?SHARED_DOCK_LANDING_OPTIONS:null;
+    let mountFailure;
+    try{
+      mountFailure=mountVehicleAt(physicsKind,expectedPrep.heading);
+    }finally{
+      sharedMountLandingOptions=prevMountLanding;
+    }
     if(mountFailure){
       Object.assign(player,previous);
       mobility.vehicleKind=previousKind;
