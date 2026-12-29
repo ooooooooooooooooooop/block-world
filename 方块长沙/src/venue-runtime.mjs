@@ -27,6 +27,172 @@ const skin = 0.0001;
 const defaultRadius = 0.32;
 const distance = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 const hasXZ = p => Number.isFinite(p?.x) && Number.isFinite(p?.z);
+
+export const COUNTER_VISIBILITY_DEFAULTS = Object.freeze({
+  fadeOpacity: 0.24,
+  enterOverlap: 0.06,
+  exitOverlap: 0.02,
+  closeBoomEnterOverlap: 0.03,
+  closeBoomDistanceM: 1.35,
+  serviceExitHysteresisM: 0.45,
+  minBetweenMarginM: 0.12,
+  fadeInRate: 14,
+  fadeOutRate: 7.5,
+  fullOpaqueEpsilon: 0.004,
+});
+
+function transformPointMat4(x, y, z, e) {
+  const w = e[3] * x + e[7] * y + e[11] * z + e[15];
+  return {
+    x: e[0] * x + e[4] * y + e[8] * z + e[12],
+    y: e[1] * x + e[5] * y + e[9] * z + e[13],
+    z: e[2] * x + e[6] * y + e[10] * z + e[14],
+    w,
+  };
+}
+
+export function projectBoxToNdcRect(bounds, camera, { transform = null } = {}) {
+  const view = camera?.matrixWorldInverse?.elements;
+  const proj = camera?.projectionMatrix?.elements;
+  if (!bounds || !view || !proj) return null;
+  const near = Math.max(0.05, Number.isFinite(camera.near) ? camera.near : 0.1);
+  const { minX, maxX, minY, maxY, minZ, maxZ } = bounds;
+  if (![minX, maxX, minY, maxY, minZ, maxZ].every(Number.isFinite)) return null;
+
+  const tx = transform?.x ?? 0;
+  const ty = transform?.y ?? 0;
+  const tz = transform?.z ?? 0;
+  const yaw = transform?.yaw ?? 0;
+  const cos = Math.cos(yaw);
+  const sin = Math.sin(yaw);
+
+  const viewPts = [];
+  let maxDepth = -Infinity;
+  for (const lx of [minX, maxX]) {
+    for (const ly of [minY, maxY]) {
+      for (const lz of [minZ, maxZ]) {
+        const wx = transform ? tx + lx * cos + lz * sin : lx;
+        const wy = transform ? ty + ly : ly;
+        const wz = transform ? tz - lx * sin + lz * cos : lz;
+        const vp = transformPointMat4(wx, wy, wz, view);
+        const depth = -vp.z;
+        if (depth > maxDepth) maxDepth = depth;
+        viewPts.push(vp);
+      }
+    }
+  }
+  if (maxDepth <= 0.05) return null;
+
+  let ndcMinX = Infinity, ndcMaxX = -Infinity;
+  let ndcMinY = Infinity, ndcMaxY = -Infinity;
+  for (const vp of viewPts) {
+    const vz = vp.z > -near ? -near : vp.z;
+    const clip = transformPointMat4(vp.x, vp.y, vz, proj);
+    const invW = Math.abs(clip.w) > 1e-6 ? 1 / clip.w : 1;
+    const nx = clip.x * invW;
+    const ny = clip.y * invW;
+    if (nx < ndcMinX) ndcMinX = nx;
+    if (nx > ndcMaxX) ndcMaxX = nx;
+    if (ny < ndcMinY) ndcMinY = ny;
+    if (ny > ndcMaxY) ndcMaxY = ny;
+  }
+
+  const cMinX = Math.max(-1, ndcMinX);
+  const cMaxX = Math.min(1, ndcMaxX);
+  const cMinY = Math.max(-1, ndcMinY);
+  const cMaxY = Math.min(1, ndcMaxY);
+  if (cMaxX <= cMinX || cMaxY <= cMinY) return null;
+  return {
+    minX: cMinX,
+    maxX: cMaxX,
+    minY: cMinY,
+    maxY: cMaxY,
+    area: (cMaxX - cMinX) * (cMaxY - cMinY),
+  };
+}
+
+export function computeRectOverlapRatio(occluderRect, targetRect) {
+  if (!occluderRect || !targetRect || !(targetRect.area > 0)) return 0;
+  const ix0 = Math.max(occluderRect.minX, targetRect.minX);
+  const ix1 = Math.min(occluderRect.maxX, targetRect.maxX);
+  const iy0 = Math.max(occluderRect.minY, targetRect.minY);
+  const iy1 = Math.min(occluderRect.maxY, targetRect.maxY);
+  if (ix1 <= ix0 || iy1 <= iy0) return 0;
+  return ((ix1 - ix0) * (iy1 - iy0)) / targetRect.area;
+}
+
+export function evaluateCounterVisibilityOcclusion({
+  camera,
+  playerPosition,
+  playerYaw = 0,
+  avatarLocalBounds,
+  targetBoxes,
+  inServiceRange = false,
+  wasFading = false,
+  isBlockedByWall = null,
+  config = COUNTER_VISIBILITY_DEFAULTS,
+} = {}) {
+  const camPos = camera?.position;
+  if (!inServiceRange || !hasXZ(playerPosition) || !hasXZ(camPos) || !Array.isArray(targetBoxes) || targetBoxes.length === 0) {
+    return {
+      shouldFade: false,
+      overlapRatio: 0,
+      boomDistance: Number.isFinite(camPos?.x) && hasXZ(playerPosition)
+        ? Math.hypot(camPos.x - playerPosition.x, camPos.z - playerPosition.z)
+        : 0,
+      betweenTarget: false,
+    };
+  }
+  const py = Number.isFinite(playerPosition.y) ? playerPosition.y : 0;
+  const cy = Number.isFinite(camPos.y) ? camPos.y : 1.5;
+  const boomDistance = Math.hypot(camPos.x - playerPosition.x, camPos.z - playerPosition.z);
+  const avatarRect = projectBoxToNdcRect(avatarLocalBounds, camera, {
+    transform: { x: playerPosition.x, y: py, z: playerPosition.z, yaw: playerYaw },
+  });
+  if (!avatarRect) {
+    return { shouldFade: false, overlapRatio: 0, boomDistance, betweenTarget: false };
+  }
+
+  const playerCenter = { x: playerPosition.x, y: py + 1.25, z: playerPosition.z };
+  let maxOverlap = 0;
+  let anyBetween = false;
+  for (const box of targetBoxes) {
+    const center = {
+      x: (box.minX + box.maxX) * 0.5,
+      y: (box.minY + box.maxY) * 0.5,
+      z: (box.minZ + box.maxZ) * 0.5,
+    };
+    if (typeof isBlockedByWall === 'function') {
+      if (isBlockedByWall(camPos, center) || isBlockedByWall(playerPosition, center)) continue;
+    }
+    const tx = center.x - camPos.x;
+    const ty = center.y - cy;
+    const tz = center.z - camPos.z;
+    const distTarget = Math.hypot(tx, ty, tz);
+    if (!(distTarget > config.minBetweenMarginM * 2)) continue;
+    const px = playerCenter.x - camPos.x;
+    const pyOff = playerCenter.y - cy;
+    const pz = playerCenter.z - camPos.z;
+    const projDepth = (px * tx + pyOff * ty + pz * tz) / distTarget;
+    if (!(projDepth > config.minBetweenMarginM && projDepth < distTarget - config.minBetweenMarginM)) continue;
+    anyBetween = true;
+    const targetRect = projectBoxToNdcRect(box, camera);
+    if (!targetRect) continue;
+    const ratio = computeRectOverlapRatio(avatarRect, targetRect);
+    if (ratio > maxOverlap) maxOverlap = ratio;
+  }
+
+  const enterThreshold = boomDistance < config.closeBoomDistanceM
+    ? config.closeBoomEnterOverlap
+    : config.enterOverlap;
+  const shouldFade = anyBetween && (wasFading ? maxOverlap > config.exitOverlap : maxOverlap >= enterThreshold);
+  return {
+    shouldFade,
+    overlapRatio: maxOverlap,
+    boomDistance,
+    betweenTarget: anyBetween,
+  };
+}
 const palettes = {
   fashion: [0x33364a, 0xe5c3b2, 0xbf456a],
   barber: [0x2d4d49, 0xe0d2b6, 0x9a3531],
@@ -235,6 +401,7 @@ export function createVenueInstance(THREE, {
   let counterShowcase = null;
   let lobbyDirectory = null;
   let hospitalLayout = null;
+  let receptionistPosition = null;
   const materialPool = createSharedMaterialPool(THREE, { quality });
   const polish = createInteriorPolish(THREE, { root, quality, transitionDuration });
   const cube = new THREE.BoxGeometry(1, 1, 1);
@@ -1126,6 +1293,11 @@ export function createVenueInstance(THREE, {
         receptionistMesh.name = isHospitalVenue ? 'hospital-triage-npc' : 'lobby-concierge-npc';
         for (const geom of receptionistMesh.userData?.ownedGeometries ?? []) ownedDisposables.add(geom);
         root.add(receptionistMesh);
+        receptionistPosition = Object.freeze({
+          x: hospitalLayout?.clerk.x ?? cx,
+          y: 0,
+          z: hospitalLayout?.clerk.z ?? clerkZ,
+        });
       }
 
       const signWidth = Math.min(2.6, Math.max(1.6, receptionRoom.bounds.width * 0.58));
@@ -1259,9 +1431,10 @@ export function createVenueInstance(THREE, {
 
   function update(dt, playerPosition, { serving = false } = {}) {
     if (disposed) return;
+    const nextTime = Number.isFinite(dt) ? Math.max(0, Math.min(dt, 0.1)) : 0;
+    if (nextTime > 0) pendingVisibilityDt = Math.min(0.1, pendingVisibilityDt + nextTime);
     polish.update(dt);
     if (!venue.clerk) return;
-    const nextTime = Number.isFinite(dt) ? Math.max(0, Math.min(dt, 0.1)) : 0;
     const near = hasXZ(playerPosition) && distance(actor.position, playerPosition) <= 3.5;
     const station = near && findStation(playerPosition);
     if (!serving) servedRequest = null;
@@ -1304,6 +1477,284 @@ export function createVenueInstance(THREE, {
   playerAvatar.name = 'venue-player-avatar';
   playerAvatar.visible = false;
   let avatarPhase = 0, avatarBody, decorations;
+  let upstreamAvatarVisible = false;
+  let pendingVisibilityDt = 0;
+  let lastVisibilityRenderMs = null;
+  const avatarMeshes = [];
+  const avatarLocalBounds = { minX: -0.36, maxX: 0.36, minY: 0, maxY: 1.92, minZ: -0.38, maxZ: 0.32 };
+  const clerkTargets = [];
+  const activeClones = new Map();
+  let lastActiveStation = null;
+  let visibilityFading = false;
+  let visibilityOpacity = 1;
+  let visibilityOverlapRatio = 0;
+  let visibilityBetweenTarget = false;
+  let visibilityInServiceRange = false;
+  let cloneCreatedCount = 0;
+  let cloneDisposedCount = 0;
+
+  function collectClerkTargets() {
+    clerkTargets.length = 0;
+    const pushUnique = pt => {
+      if (!hasXZ(pt)) return;
+      const y = Number.isFinite(pt.y) ? pt.y : 0;
+      if (clerkTargets.some(existing => distance(existing, pt) < 0.25)) return;
+      clerkTargets.push({ x: pt.x, y, z: pt.z });
+    };
+    if (venue.clerk?.position) pushUnique(actor.position);
+    if (counterShowcase?.clerk) pushUnique(counterShowcase.clerk);
+    if (receptionistPosition) pushUnique(receptionistPosition);
+  }
+
+  function computeAvatarLocalBounds() {
+    avatarMeshes.length = 0;
+    if (!avatarBody?.root) return;
+    if (typeof playerAvatar.updateMatrixWorld === 'function') {
+      playerAvatar.updateMatrixWorld(true);
+    }
+    let minX = -0.34, maxX = 0.34, minY = 0, maxY = 1.85, minZ = -0.32, maxZ = 0.28;
+    const invRoot = typeof THREE.Matrix4 === 'function' && playerAvatar.matrixWorld?.elements
+      ? new THREE.Matrix4().copy(playerAvatar.matrixWorld).invert()
+      : null;
+    avatarBody.root.traverse(node => {
+      if (!node.isMesh) return;
+      avatarMeshes.push({
+        mesh: node,
+        originalMaterial: node.material,
+        originalRenderOrder: Number.isFinite(node.renderOrder) ? node.renderOrder : 0,
+      });
+      if (!node.visible || !node.geometry) return;
+      if (typeof node.geometry.computeBoundingBox === 'function' && !node.geometry.boundingBox) {
+        node.geometry.computeBoundingBox();
+      }
+      const bb = node.geometry.boundingBox;
+      if (!bb?.min || !bb?.max || !node.matrixWorld?.elements || !invRoot?.elements) return;
+      const localMat = new THREE.Matrix4().multiplyMatrices(invRoot, node.matrixWorld);
+      const e = localMat.elements;
+      for (const x of [bb.min.x, bb.max.x]) {
+        for (const y of [bb.min.y, bb.max.y]) {
+          for (const z of [bb.min.z, bb.max.z]) {
+            const p = transformPointMat4(x, y, z, e);
+            if (p.x < minX) minX = p.x;
+            if (p.x > maxX) maxX = p.x;
+            if (p.y < minY) minY = p.y;
+            if (p.y > maxY) maxY = p.y;
+            if (p.z < minZ) minZ = p.z;
+            if (p.z > maxZ) maxZ = p.z;
+          }
+        }
+      }
+    });
+    avatarLocalBounds.minX = minX;
+    avatarLocalBounds.maxX = maxX;
+    avatarLocalBounds.minY = minY;
+    avatarLocalBounds.maxY = maxY;
+    avatarLocalBounds.minZ = minZ;
+    avatarLocalBounds.maxZ = maxZ;
+  }
+
+  function ensureClonedAvatarMaterials() {
+    if (activeClones.size > 0) return;
+    for (const entry of avatarMeshes) {
+      const orig = entry.originalMaterial;
+      if (!orig) continue;
+      if (Array.isArray(orig)) {
+        entry.mesh.material = orig.map(mat => getOrCreateClone(mat));
+      } else {
+        entry.mesh.material = getOrCreateClone(orig);
+      }
+    }
+  }
+
+  function getOrCreateClone(mat) {
+    if (!mat || typeof mat.clone !== 'function') return mat;
+    let rec = activeClones.get(mat);
+    if (!rec) {
+      const cloned = mat.clone();
+      cloned.userData = { ...(mat.userData ?? {}), shared: false, counterVisibilityClone: true };
+      rec = {
+        cloned,
+        baseOpacity: Number.isFinite(mat.opacity) ? mat.opacity : 1,
+        baseTransparent: Boolean(mat.transparent),
+        baseDepthWrite: mat.depthWrite !== false,
+      };
+      activeClones.set(mat, rec);
+      cloneCreatedCount += 1;
+    }
+    return rec.cloned;
+  }
+
+  function releaseClonedAvatarMaterials() {
+    for (const entry of avatarMeshes) {
+      entry.mesh.material = entry.originalMaterial;
+      entry.mesh.renderOrder = entry.originalRenderOrder;
+    }
+    if (activeClones.size === 0) return;
+    for (const rec of activeClones.values()) {
+      rec.cloned?.dispose?.();
+      cloneDisposedCount += 1;
+    }
+    activeClones.clear();
+  }
+
+  function applyAvatarFadeOpacity(opacity) {
+    const clamped = Math.max(0.05, Math.min(1, opacity));
+    if (clamped >= 1 - COUNTER_VISIBILITY_DEFAULTS.fullOpaqueEpsilon) {
+      visibilityOpacity = 1;
+      releaseClonedAvatarMaterials();
+      return;
+    }
+    visibilityOpacity = clamped;
+    ensureClonedAvatarMaterials();
+    for (const rec of activeClones.values()) {
+      rec.cloned.transparent = true;
+      rec.cloned.opacity = rec.baseOpacity * clamped;
+      rec.cloned.depthWrite = false;
+    }
+    for (const entry of avatarMeshes) {
+      entry.mesh.renderOrder = Math.max(entry.originalRenderOrder, 2);
+    }
+  }
+
+  function resolveServiceStationWithHysteresis(pos) {
+    const active = findStation(pos);
+    if (active) {
+      lastActiveStation = active;
+      return active;
+    }
+    if (visibilityFading && lastActiveStation && hasXZ(pos)) {
+      const limit = Math.min(
+        SERVICE_COUNTER_MAX_DIST,
+        Number.isFinite(lastActiveStation.radius) ? lastActiveStation.radius : SERVICE_COUNTER_MAX_DIST,
+      ) + COUNTER_VISIBILITY_DEFAULTS.serviceExitHysteresisM;
+      if (distance(pos, lastActiveStation.position) <= limit && !isBlockedByWall(pos, lastActiveStation.position)) {
+        return lastActiveStation;
+      }
+    }
+    lastActiveStation = null;
+    return null;
+  }
+
+  function buildTargetBoxes(station) {
+    if (!station) return [];
+    let nearestClerk = null;
+    let bestDist = Infinity;
+    for (const clerk of clerkTargets) {
+      const d = distance(clerk, station.position);
+      if (d < bestDist) {
+        bestDist = d;
+        nearestClerk = clerk;
+      }
+    }
+    const boxes = [];
+    if (nearestClerk) {
+      boxes.push({
+        minX: nearestClerk.x - 0.32,
+        maxX: nearestClerk.x + 0.32,
+        minY: nearestClerk.y + 0.92,
+        maxY: nearestClerk.y + 1.82,
+        minZ: nearestClerk.z - 0.26,
+        maxZ: nearestClerk.z + 0.26,
+      });
+      const hx = (nearestClerk.x + station.position.x) * 0.5;
+      const hz = (nearestClerk.z + station.position.z) * 0.5;
+      boxes.push({
+        minX: hx - 0.42,
+        maxX: hx + 0.42,
+        minY: 0.82,
+        maxY: 1.48,
+        minZ: hz - 0.34,
+        maxZ: hz + 0.34,
+      });
+    }
+    return boxes;
+  }
+
+  function syncCounterVisibilityUserData() {
+    playerAvatar.userData.counterVisibility = {
+      fading: visibilityFading,
+      opacity: Number(visibilityOpacity.toFixed(4)),
+      overlapRatio: Number(visibilityOverlapRatio.toFixed(4)),
+      inServiceRange: visibilityInServiceRange,
+      betweenTarget: visibilityBetweenTarget,
+      activeCloneCount: activeClones.size,
+      cloneCreatedCount,
+      cloneDisposedCount,
+    };
+  }
+
+  function updateCounterVisibility(camera, explicitDt = null) {
+    if (disposed) return;
+    const nowMs = typeof performance !== 'undefined' && typeof performance.now === 'function'
+      ? performance.now()
+      : Date.now();
+    let dt = 0;
+    if (Number.isFinite(explicitDt) && explicitDt >= 0) {
+      dt = Math.min(0.1, explicitDt);
+      pendingVisibilityDt = 0;
+      lastVisibilityRenderMs = nowMs;
+    } else if (pendingVisibilityDt > 0) {
+      dt = Math.min(0.1, pendingVisibilityDt);
+      pendingVisibilityDt = 0;
+      lastVisibilityRenderMs = nowMs;
+    } else if (lastVisibilityRenderMs != null) {
+      dt = Math.max(0, Math.min(0.1, (nowMs - lastVisibilityRenderMs) / 1000));
+      lastVisibilityRenderMs = nowMs;
+    } else {
+      dt = 1 / 60;
+      lastVisibilityRenderMs = nowMs;
+    }
+
+    if (!upstreamAvatarVisible || !playerAvatar.visible || !camera) {
+      visibilityFading = false;
+      visibilityOverlapRatio = 0;
+      visibilityBetweenTarget = false;
+      visibilityInServiceRange = false;
+      lastActiveStation = null;
+      applyAvatarFadeOpacity(1);
+      syncCounterVisibilityUserData();
+      return;
+    }
+
+    const pos = playerAvatar.position;
+    const station = resolveServiceStationWithHysteresis(pos);
+    visibilityInServiceRange = Boolean(station);
+    const targetBoxes = buildTargetBoxes(station);
+    const evaluation = evaluateCounterVisibilityOcclusion({
+      camera,
+      playerPosition: pos,
+      playerYaw: playerAvatar.rotation.y,
+      avatarLocalBounds,
+      targetBoxes,
+      inServiceRange: visibilityInServiceRange,
+      wasFading: visibilityFading,
+      isBlockedByWall,
+    });
+    visibilityFading = evaluation.shouldFade;
+    visibilityOverlapRatio = evaluation.overlapRatio;
+    visibilityBetweenTarget = evaluation.betweenTarget;
+
+    const targetOpacity = visibilityFading ? COUNTER_VISIBILITY_DEFAULTS.fadeOpacity : 1;
+    const rate = visibilityFading ? COUNTER_VISIBILITY_DEFAULTS.fadeInRate : COUNTER_VISIBILITY_DEFAULTS.fadeOutRate;
+    const blend = dt > 0 ? 1 - Math.exp(-rate * dt) : 1;
+    const nextOpacity = visibilityOpacity + (targetOpacity - visibilityOpacity) * blend;
+    applyAvatarFadeOpacity(nextOpacity);
+    syncCounterVisibilityUserData();
+  }
+
+  function getCounterVisibilityState() {
+    return Object.freeze({
+      fading: visibilityFading,
+      opacity: visibilityOpacity,
+      overlapRatio: visibilityOverlapRatio,
+      inServiceRange: visibilityInServiceRange,
+      betweenTarget: visibilityBetweenTarget,
+      activeCloneCount: activeClones.size,
+      cloneCreatedCount,
+      cloneDisposedCount,
+    });
+  }
+
   function buildPlayerAvatar() {
     const look = normalizeCharacterIdentityV2(playerAppearance);
     const surfaces = createPixelPalette();
@@ -1313,14 +1764,27 @@ export function createVenueInstance(THREE, {
     playerAvatar.add(avatarBody.root);
     root.add(playerAvatar);
     playerAvatar.userData.indoorPlayerAvatar = true;
+    computeAvatarLocalBounds();
+    syncCounterVisibilityUserData();
   }
 
   function syncPlayerAvatar({ position: at, yaw = 0, moving = false, dt = 0, visible = true } = {}) {
     if (disposed || !hasXZ(at)) return;
     playerAvatar.position.set(at.x, Number.isFinite(at.y) ? at.y : 0, at.z);
     playerAvatar.rotation.y = -(Number.isFinite(yaw) ? yaw : 0);
-    playerAvatar.visible = visible !== false;
+    upstreamAvatarVisible = visible !== false;
+    playerAvatar.visible = upstreamAvatarVisible;
     const stepDt = Number.isFinite(dt) ? Math.max(0, Math.min(dt, 0.1)) : 0;
+    if (stepDt > 0) pendingVisibilityDt = Math.min(0.1, pendingVisibilityDt + stepDt);
+    if (!upstreamAvatarVisible) {
+      visibilityFading = false;
+      visibilityOverlapRatio = 0;
+      visibilityBetweenTarget = false;
+      visibilityInServiceRange = false;
+      lastActiveStation = null;
+      applyAvatarFadeOpacity(1);
+      syncCounterVisibilityUserData();
+    }
     if (moving) avatarPhase += stepDt * 11.5;
     avatarBody.pose({ mode: moving ? 'walk' : 'idle', phase: avatarPhase, speed: moving ? 1 : 0, dt: stepDt });
     playerAvatar.userData.moving = Boolean(moving);
@@ -1329,6 +1793,8 @@ export function createVenueInstance(THREE, {
   function dispose() {
     if (disposed) return;
     disposed = true;
+    scene.onBeforeRender = null;
+    releaseClonedAvatarMaterials();
     decorations?.dispose();
     avatarBody?.root.traverse(node => {
       if (!node.isMesh) return;
@@ -1337,6 +1803,8 @@ export function createVenueInstance(THREE, {
         if (mat && !mat.userData?.shared) ownedDisposables.add(mat);
       }
     });
+    avatarMeshes.length = 0;
+    clerkTargets.length = 0;
     root.removeFromParent();
     root.clear();
     scene.clear();
@@ -1360,7 +1828,11 @@ export function createVenueInstance(THREE, {
       buildFixtures();
     }
     buildClerk();
+    collectClerkTargets();
     buildPlayerAvatar();
+    scene.onBeforeRender = (_renderer, _scene, camera) => {
+      updateCounterVisibility(camera);
+    };
     scene.traverse(node => {
       if (node.isPointLight) throw new Error('A venue cannot contain local point lights');
       node.userData.renderDomain = domain;
@@ -1395,6 +1867,7 @@ export function createVenueInstance(THREE, {
     get disposed() { return disposed; },
     playerAvatar,
     syncPlayerAvatar,
+    getCounterVisibilityState,
     resolveIndoorMove, getStation, findStation, update, dispose,
   });
 }
