@@ -11,6 +11,11 @@ export const STREET_ORDER_MAX_DURATION_SECONDS = 40;
 export const STREET_ORDER_TURNOVER_SECONDS = 84;
 
 const TARGET_HEAT = Object.freeze({min: 0.8, max: 1.12, ideal: 0.95, perfectTolerance: 0.1});
+const TAIPING_HEAT = Object.freeze({
+  regular: TARGET_HEAT,
+  tender: Object.freeze({...TARGET_HEAT, ideal: 0.90, perfectTolerance: 0.08}),
+  crispy: Object.freeze({...TARGET_HEAT, ideal: 1.06, perfectTolerance: 0.06}),
+});
 const ORDER_REWARDS = ACTIVITIES['street-stall-order'].rewards;
 const NOMINAL_COOK_SECONDS = Number((STREET_ORDER_COOK_DURATION_SECONDS * TARGET_HEAT.ideal).toFixed(2));
 const MIN_COOK_SECONDS = Number((STREET_ORDER_COOK_DURATION_SECONDS * TARGET_HEAT.min).toFixed(2));
@@ -282,6 +287,8 @@ export function createStreetOrders({
     ? turnoverCooldownSeconds
     : 0;
   let seq = 0;
+  // Acceptance IDs advance even on cancellation. Only served guests change the next taste.
+  let taipingServed = 0;
   let phase = 'idle';
   let order = null;
   let stall = null;
@@ -403,7 +410,9 @@ export function createStreetOrders({
     if (!withinRadius(spot, player, STREET_ORDER_RADIUS)) return false;
 
     const recipe = FOOD_RECIPES[spot.interactionKind];
-    const defaults = defaultRequirements(spot.interactionKind, seq);
+    const taiping = spot.id === 'taiping-tofu';
+    const taste = !taipingServed ? 'regular' : taipingServed % 2 ? 'tender' : 'crispy';
+    const defaults = defaultRequirements(spot.interactionKind, taiping ? taipingServed : seq);
     const validChoiceIds = new Set(recipe.choices.map(choice => choice.id));
 
     const requiredSelections = Array.isArray(options.requiredSelections)
@@ -440,7 +449,7 @@ export function createStreetOrders({
       stallId: spot.id,
       interactionKind: spot.interactionKind,
       cookDuration: STREET_ORDER_COOK_DURATION_SECONDS,
-      targetHeat: {...TARGET_HEAT},
+      ...(taiping ? {taste, targetHeat: TAIPING_HEAT[taste]} : {targetHeat: TARGET_HEAT}),
       requiredNoodleStyle,
       requiredSelections,
       requiresPhoto: false,
@@ -623,6 +632,7 @@ export function createStreetOrders({
     });
 
     settledIds.add(order.settlementId);
+    if (order.stallId === 'taiping-tofu') taipingServed++;
     lastCompletedAt = completedAt;
     lastCompleted = completedActivity;
     resetActive();

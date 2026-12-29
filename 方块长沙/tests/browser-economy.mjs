@@ -106,15 +106,21 @@ async function advance(page,seconds,command={}) {
   },{seconds,command});
 }
 
-async function earnOrder(page,carry=false) {
+async function earnOrder(page,carry=false,expectedTaste) {
   const before=await wallet(page);
   await action(page,'order-start').click();
   const {order}=await street(page);
   assert.equal(order.phase,'cooking');
+  if(expectedTaste){
+    assert.equal(order.order.taste,expectedTaste);
+    const expected={regular:'普通 85–105%',tender:'外酥里嫩 82–98%',crispy:'焦脆 100–112%'}[expectedTaste];
+    assert.ok((await page.locator('#street-life-line').innerText()).includes(expected));
+  }
   if(order.order.requiredNoodleStyle)await action(page,'order-noodles',order.order.requiredNoodleStyle).click();
   for(const item of order.order.requiredSelections)await action(page,'order-select',item).click();
   await advance(page,order.order.cookDuration*order.order.targetHeat.ideal);
   await action(page,'order-plate').click();
+  if(expectedTaste)assert.match(await page.locator('#street-life-line').innerText(),/正合口味/);
   assert.equal((await street(page)).held?.kind,'order');
   if(carry){
     const beforeWalk=await page.evaluate(()=>window.__game.world.getState());
@@ -321,13 +327,13 @@ try {
   const {page}=host;
   await placeAtStall(page);
   assert.equal(await action(page,'trick-start').count(),0,'trick-start HUD button was removed by design in 8ccfb005');
-  await earnOrder(page,true);
+  await earnOrder(page,true,'regular');
   const orderReward=ACTIVITIES['street-stall-order'].rewards.excellent;
   const maxBaitPrice=Math.max(...paidFishing.filter(([,item])=>item.kind==='fishing-bait').map(([,item])=>item.price));
   const additionalOrders=Math.ceil(Math.max(0,totalCost+maxBaitPrice-await wallet(page))/orderReward);
   await placeAtStall(page);
   for(let index=0;index<additionalOrders;index++){
-    await earnOrder(page);
+    await earnOrder(page,false,index%2?'crispy':'tender');
   }
   console.log('PASS: income earned through street stall orders');
   await purchaseAndPlay(page);

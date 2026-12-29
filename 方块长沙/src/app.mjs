@@ -7650,6 +7650,28 @@ function streetControls(state){
     },...foodButtons,...controls.buttons];
     return {line:t(state.candidate.label),buttons:applyStreetActionPriority(filterExecutableButtons(merged),{holdingConsumable})};
   }
+  function tasteLine(){
+    const {taste,targetHeat:{ideal,perfectTolerance}}=order.order;
+    const ready=order.phase==='ready';
+    const name=localizedText({
+      zh:{regular:'普通',tender:'外酥里嫩',crispy:'焦脆'}[taste],
+      en:{regular:'Classic',tender:'Tender inside',crispy:'Extra crispy'}[taste],
+    });
+    const early=order.heatStage==='almost';
+    const prime=order.heatStage==='prime';
+    const cue=ready?localizedText({
+      zh:prime?'正合口味':early?'过早偏生':order.heatStage==='scorched'?'过火微焦':'过火偏老',
+      en:prime?'Just right':early?'Too early':order.heatStage==='scorched'?'Scorched':'Overdone',
+    }):localizedText({
+      zh:prime?'正合口味':order.heatLabel,
+      en:prime?'Just right':early?'Almost there':order.heatStage==='scorched'?'Scorched':order.heatStage==='well-done'?'Overdone':'Heating',
+    });
+    const range=Math.round((ideal-perfectTolerance)*100)+'–'+Math.round((ideal+perfectTolerance)*100)+'%';
+    const heat=(ready?order.platedHeat:order.heat)*100;
+    // A rounded reading just outside the window must not look like a hit.
+    const percent=prime?Math.round(heat):heat<ideal*100?Math.floor(heat):Math.ceil(heat);
+    return name+' '+range+' · '+cue+' '+percent+'%';
+  }
   if(order?.phase==='cooking'){
     if(!_foodPlayMod){loadGameplayModules();return {line:t('短单准备中…'),buttons:[{action:'order-cancel',label:t('取消接单')}]};}
     const recipe=_foodPlayMod.FOOD_RECIPES[order.interactionKind];
@@ -7660,7 +7682,8 @@ function streetControls(state){
     const style=styles.find(option=>option.id===order.order.requiredNoodleStyle);
     if(style)items.unshift(choiceLabel(style));
     return {
-      line:message`短单 · ${items.join('、')} · 火候 ${Math.round(order.heat*100)}%（目标 ${Math.round(order.order.targetHeat.ideal*100)}%）`,
+      line:order.order.taste?items.join('、')+' · '+tasteLine()
+        :message`短单 · ${items.join('、')} · 火候 ${Math.round(order.heat*100)}%（目标 ${Math.round(order.order.targetHeat.ideal*100)}%）`,
       buttons:[
         ...styles.map(option=>({action:'order-noodles',value:option.id,label:choiceLabel(option),pressed:order.noodleStyle===option.id})),
         ...recipe.choices.map(option=>({action:'order-select',value:option.id,label:choiceLabel(option),pressed:order.selections.includes(option.id)})),
@@ -7670,7 +7693,7 @@ function streetControls(state){
     };
   }
   if(order?.phase==='ready')return {
-    line:t('把这碗送回摊位。'),
+    line:order.order.taste?tasteLine()+' · '+t('把这碗送回摊位。'):t('把这碗送回摊位。'),
     buttons:[{action:'order-deliver',label:t('交付'),key:true},{action:'order-cancel',label:t('取消接单')}],
   };
   if(toys?.blocked)return {buttons:[],line:''};
