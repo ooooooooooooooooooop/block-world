@@ -7109,6 +7109,7 @@ body:has(#r13-keys:not([hidden]):not(:empty)) #street-life-bar {
   bottom: 136px;
 }
 body:has(#r13-keys:not([hidden]):not(:empty)) #toast {
+  --hud-toast-min: 224px;
   bottom: calc(max(224px, var(--hud-action-clearance, 224px)) + env(safe-area-inset-bottom, 0px));
 }
 @media (max-width: 1020px) {
@@ -7119,6 +7120,30 @@ body:has(#r13-keys:not([hidden]):not(:empty)) #toast {
   body:has(#r13-keys:not([hidden]):not(:empty)) #npc-hint,
   body:has(#r13-keys:not([hidden]):not(:empty)) #street-life-bar {
     bottom: 156px;
+  }
+}
+
+/* Anchor to the final wrapped border box, including the shortcut row offset. */
+#street-life-bar { anchor-name: --street-actions; }
+@supports (bottom: anchor(--street-actions top)) {
+  body:has(#street-life-bar:not([hidden])) #toast.show {
+    bottom: max(calc(max(var(--hud-toast-min, 168px), var(--hud-action-clearance, 168px)) + env(safe-area-inset-bottom, 0px)),
+                calc(anchor(--street-actions top, 158px) + 10px));
+  }
+}
+#toast { overflow-wrap: anywhere; }
+/* On short touch screens the bar can reach the wallet. Use the open column
+   between the minimap and the 280px action dock, below the wallet row. */
+@media (orientation: landscape) and (max-height: 500px) {
+  [data-touch]:has(#street-life-bar:not([hidden])) #toast.show {
+    top: calc(max(12px, env(safe-area-inset-top, 0px)) + 46px);
+    bottom: auto;
+    left: max(124px, env(safe-area-inset-left, 0px));
+    right: calc(min(280px, 100vw - 138px) + 22px);
+    margin-inline: auto;
+    width: max-content;
+    max-width: max(132px, calc(100vw - 426px));
+    transform: none;
   }
 }
 

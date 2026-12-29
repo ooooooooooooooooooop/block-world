@@ -229,13 +229,43 @@ function applyButtonProps(doc, button, item) {
   }
 }
 
+// The live street controls and the fishing HUD share this bar. In browsers
+// without CSS anchors, measure only after layout or a change of viewport.
+export function observeActionClearance(doc) {
+  const view = doc?.defaultView;
+  const bar = doc?.getElementById('street-life-bar');
+  if (!bar || !view?.ResizeObserver || view.CSS?.supports('bottom', 'anchor(--street-actions top)')) return;
+  const style = doc.documentElement.style;
+  const update = () => {
+    const rect = bar.getBoundingClientRect();
+    if (!rect.height || bar.hidden) {
+      style.removeProperty('--hud-action-clearance');
+      return;
+    }
+    const clearance = Math.max(168, Math.ceil(view.innerHeight - rect.top) + 10);
+    style.setProperty('--hud-action-clearance', clearance + 'px');
+  };
+  const observer = new view.ResizeObserver(update);
+  observer.observe(bar, { box: 'border-box' });
+  // Shortcut visibility moves the bar without changing its own size.
+  const shortcuts = doc.getElementById('r13-keys');
+  if (shortcuts) observer.observe(shortcuts);
+  view.addEventListener('resize', update);
+  return () => {
+    observer.disconnect();
+    view.removeEventListener('resize', update);
+    style.removeProperty('--hud-action-clearance');
+  };
+}
+
 export function syncFishingHud(doc, state) {
   const bar = doc?.getElementById?.('street-life-bar');
   if (!bar) return null;
   const controls = streetPlayControls(state ?? {});
   const meter = updateFishingMeter(doc, state?.spot?.interactionKind === 'river-fishing' ? state.river : null);
   const hasVisible = Boolean(controls.buttons.length || controls.line || meter?.visible);
-  const barH = hasVisible
+  const legacyLayout = !doc.defaultView?.ResizeObserver;
+  const barH = legacyLayout && hasVisible
     ? Math.max(0, Math.round(bar.getBoundingClientRect?.().height ?? bar.offsetHeight ?? 0))
     : 0;
   bar.hidden = !hasVisible;
@@ -276,7 +306,7 @@ export function syncFishingHud(doc, state) {
     }
   }
   const rootStyle = doc.documentElement?.style;
-  if (typeof rootStyle?.setProperty === 'function') {
+  if (legacyLayout && typeof rootStyle?.setProperty === 'function') {
     if (hasVisible) {
       rootStyle.setProperty('--hud-action-clearance', `${Math.max(168, barH + 108)}px`);
     } else if (typeof rootStyle.removeProperty === 'function') {
@@ -4787,6 +4817,7 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
   let buildingPlateBuildingId=null,buildingPlateFadeTimer=null;
   const selectedChapters=new Map();
   const listeners=new AbortController();
+  const stopClearance=observeActionClearance(document);
   const rideHud=createRideHud({
     getDeliveryState,
     onDeliveryAction,
@@ -5344,6 +5375,7 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
     syncStreetDiscovery:(state,context)=>streetDiscovery.update(state,context),
     resetLocale(){signature=statsSignature=miniFrameKey='';buildingPlateSignature=null;selectedChapters.clear();streetDiscovery.resetLocale();},
     dispose(){
+      stopClearance?.();
       streetDiscovery.dispose();
       phone?.closePhone();
       audioControls?.dispose();
