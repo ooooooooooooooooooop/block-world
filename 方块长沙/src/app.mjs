@@ -857,6 +857,9 @@ function syncModalOverlay(){
   const lightboxOpen=visible('postcard-lightbox');
   const confirmOpen=visible('confirm-dialog');
   const activePanel=session.panel??welcomePanel;
+  if((phoneOpen||Boolean(activePanel))&&expansionPanels?.isOpen?.()){
+    expansionPanels.close();
+  }
   const hasModal=Boolean(activePanel)||lightboxOpen||confirmOpen;
   const modalNow=hasModal||phoneOpen||isCharacterCreatorOpen();
   if(modalNow&&(!wasModalOrShopOpen||toastText)){
@@ -8933,6 +8936,7 @@ function handleAction(action,value){
     if(visible('postcard-lightbox')){closePostcardLightbox();return;}
     if($('smartphone-shell')?.open){overlays?.close?.('smartphone-shell');$('smartphone-shell').close();clearToast();syncModalOverlay();return;}
     if(session.panel){dismissPanel();return;}
+    if(expansionPanels?.isOpen?.()){expansionPanels.close();return;}
     if($('time-easter-egg')&&!$('time-easter-egg').hidden){hideTimeEasterEgg();return;}
     if($('tools-menu')?.open){closeToolsMenu();$('tools-menu-toggle').focus();return;}
     if(currentCompletion){dismissCompletion();return;}
@@ -9319,16 +9323,39 @@ function mountV7Overlays(){
       bodySlot.className='v7-exp-drawer-body';
       let activeKind=null;
       const tabSpecs=[
-        ['transit','公共交通'],
-        ['home','屋里空间'],
-        ['precinct','高校医院'],
+        ['transit',localizedText({zh:'公共交通',en:'Transit'})],
+        ['home',localizedText({zh:'屋里空间',en:'Home'})],
+        ['precinct',localizedText({zh:'高校医院',en:'Campus'})],
       ];
       const tabButtons=new Map();
+      const MAGLEV_STOP_NAMES={
+        'maglev-south':'磁浮高铁站',
+        'maglev-langli':'磁浮㮾梨',
+        'maglev-airport':'磁浮机场站',
+      };
+      let triggerBtn=null;
+      let closingDrawer=false;
+      const syncTriggerExpanded=()=>{
+        if(!triggerBtn)return;
+        const openNow=!drawer.hidden;
+        triggerBtn.setAttribute('aria-expanded',openNow?'true':'false');
+        triggerBtn.dataset.open=openNow?'true':'false';
+      };
       const closeDrawer=()=>{
-        activeKind=null;
-        drawer.hidden=true;
-        bodySlot.replaceChildren?.();
-        while(bodySlot.firstChild)bodySlot.removeChild(bodySlot.firstChild);
+        if(closingDrawer)return;
+        closingDrawer=true;
+        try{
+          activeKind=null;
+          drawer.hidden=true;
+          syncTriggerExpanded();
+          bodySlot.replaceChildren?.();
+          while(bodySlot.firstChild)bodySlot.removeChild(bodySlot.firstChild);
+          if(typeof overlays!=='undefined'&&typeof overlays?.close==='function'){
+            overlays.close('v7-expansion-drawer');
+          }
+        }finally{
+          closingDrawer=false;
+        }
       };
       const renderCard=async(kind)=>{
         const targetKind=kind||activeKind||'transit';
@@ -9350,19 +9377,96 @@ function mountV7Overlays(){
           const intercity=bridges?.intercity;
           const transitSnap=transit?.getSnapshot?.()??null;
           const intercitySnap=intercity?.getSnapshot?.()??null;
-          const maglevActive=intercitySnap?.activeMode==='maglev'&&intercitySnap?.maglev?.status&&intercitySnap.maglev.status!=='idle';
-          const snapshot=transitSnap&&(transitSnap.active||transitSnap.mode!=='none')
-            ?transitSnap
-            :(maglevActive?{active:true,mode:'maglev',lineName:t('长沙磁浮快线'),currentStopName:intercitySnap.maglev.currentStationName,nextStopName:intercitySnap.maglev.nextStationName,fare:{amountYuan:intercitySnap.maglev.fareYuan}}:transitSnap);
+          const maglevSnap=intercitySnap?.maglev??null;
+          const railSnap=intercitySnap?.rail??null;
+          const maglevActive=intercitySnap?.activeMode==='maglev'&&maglevSnap?.status&&maglevSnap.status!=='idle';
+          const railActive=intercitySnap?.activeMode==='rail'&&railSnap?.state&&railSnap.state!=='idle';
+          let snapshot=transitSnap;
+          if(!(transitSnap&&(transitSnap.active||transitSnap.mode!=='none'))){
+            if(maglevActive){
+              const fromName=maglevSnap.currentStationName||MAGLEV_STOP_NAMES[maglevSnap.fromStationId]||t('磁浮高铁站');
+              const toName=maglevSnap.nextStationName||MAGLEV_STOP_NAMES[maglevSnap.toStationId]||t('磁浮机场站');
+              const arrived=maglevSnap.status==='arrived'||maglevSnap.status==='arrivedPortal';
+              snapshot={
+                active:true,
+                mode:'maglev',
+                status:arrived?'alighting':maglevSnap.status,
+                lineName:t('长沙磁浮快线'),
+                direction:toName,
+                currentStopName:arrived?toName:fromName,
+                nextStopName:arrived?'':toName,
+                fare:{amountYuan:maglevSnap.fareYuan},
+              };
+            }else if(railActive){
+              const ticket=railSnap.ticket??null;
+              const arrived=railSnap.state==='arrived'||railSnap.state==='alighted';
+              snapshot={
+                active:true,
+                mode:'rail',
+                status:arrived?'alighting':railSnap.state,
+                lineName:ticket?.lineName||t('长株潭城际铁路'),
+                direction:ticket?.toStationName||'',
+                currentStopName:arrived?(ticket?.toStationName||''):(ticket?.fromStationName||''),
+                nextStopName:arrived?'':(ticket?.toStationName||''),
+                fare:{amountYuan:ticket?.fareYuan??railSnap.receipt?.amountYuan},
+              };
+            }
+          }
           card=buildTransitRideCard(document,{
             snapshot,
             t,
             formatCoins,
-            onBoardBus:()=>{try{const r=transit?.boardBus?.({lineId:'2'});if(r&&!r.ok)toast(t('当前暂无可上车公交线路'));}catch{toast(t('公交乘车暂不可用'));}void renderCard('transit');},
-            onBoardMetro:()=>{try{const r=transit?.boardMetro?.({lineId:'line-2',fromStationId:'station:五一广场',toStationId:'station:光达'});if(r&&!r.ok)toast(t('当前暂无可乘地铁班次'));}catch{toast(t('地铁乘车暂不可用'));}void renderCard('transit');},
-            onStartMaglev:async()=>{try{const r=await intercity?.startMaglevTrip?.({});if(r&&!r.ok)toast(t('磁浮快线暂不可发车'));}catch{toast(t('磁浮快线暂不可用'));}void renderCard('transit');},
-            onSkipStop:()=>{try{transit?.skipToNextStop?.();}catch{}void renderCard('transit');},
-            onAlight:async()=>{try{const r=await transit?.alight?.();if(r&&r.ok===false)toast(t('下车结算未完成，请检查余额'));}catch{}void renderCard('transit');},
+            onBoardBus:()=>{try{const r=transit?.boardBus?.({lineId:'2'});if(r&&!r.ok)toast(r.code==='INSUFFICIENT_FUNDS'||r.code==='FARE_DEBIT_REJECTED'?t('余额不足，无法乘公交'):t('当前暂无可上车公交线路'));}catch{toast(t('公交乘车暂不可用'));}void renderCard('transit');},
+            onBoardMetro:()=>{try{const r=transit?.boardMetro?.({lineId:'line-2',fromStationId:'station:五一广场',toStationId:'station:光达'});if(r&&!r.ok)toast(r.code==='INSUFFICIENT_FUNDS'||r.code==='FARE_DEBIT_REJECTED'?t('余额不足，无法乘地铁'):t('当前暂无可乘地铁班次'));}catch{toast(t('地铁乘车暂不可用'));}void renderCard('transit');},
+            onStartMaglev:async()=>{try{let params={};if(store?.snapshot){const snapRes=await store.snapshot();const bal=snapRes?.snapshot?.balance;if(Number.isSafeInteger(bal))params={balance:bal};}const r=await intercity?.startMaglevTrip?.(params);if(r&&!r.ok)toast(r.code==='INSUFFICIENT_FUNDS'?t('余额不足，无法购票乘磁浮'):t('磁浮快线暂不可发车'));}catch{toast(t('磁浮快线暂不可用'));}void renderCard('transit');},
+            onSkipStop:()=>{
+              try{
+                const curTransit=transit?.getSnapshot?.()??null;
+                const curIntercity=intercity?.getSnapshot?.()??null;
+                if(curTransit&&(curTransit.active||curTransit.mode!=='none')){
+                  transit?.skipToNextStop?.();
+                }else if(curIntercity?.activeMode==='maglev'&&curIntercity?.maglev?.status&&curIntercity.maglev.status!=='idle'){
+                  if(typeof intercity?.step==='function'){
+                    let next=intercity.step(300);
+                    if(next?.maglev?.status==='portalTransition')intercity.step(5);
+                    toast(t('磁浮快线已抵达目的地，可点击下车'));
+                  }else{
+                    toast(t('磁浮快线直达站点，暂不支持跳站'));
+                  }
+                }else if(curIntercity?.activeMode==='rail'&&curIntercity?.rail?.state&&curIntercity.rail.state!=='idle'){
+                  if(typeof intercity?.step==='function'){
+                    intercity.step(300);
+                    toast(t('城际列车已推进行程，可点击下车'));
+                  }else{
+                    toast(t('城际列车直达终点，可直接点击下车'));
+                  }
+                }
+              }catch{toast(t('跳站暂不可用'));}
+              void renderCard('transit');
+            },
+            onAlight:async()=>{
+              try{
+                const curTransit=transit?.getSnapshot?.()??null;
+                const curIntercity=intercity?.getSnapshot?.()??null;
+                if(curTransit&&(curTransit.active||curTransit.mode!=='none')){
+                  const r=await transit?.alight?.();
+                  if(r&&r.ok===false)toast(t('下车结算未完成，请检查余额'));
+                }else if(curIntercity?.activeMode==='maglev'&&curIntercity?.maglev?.status&&curIntercity.maglev.status!=='idle'){
+                  let st=curIntercity.maglev.status;
+                  if(st!=='arrived'&&st!=='arrivedPortal'&&typeof intercity?.step==='function'){
+                    let next=intercity.step(300);
+                    if(next?.maglev?.status==='portalTransition')next=intercity.step(5);
+                    st=next?.maglev?.status;
+                  }
+                  const r=await intercity?.alight?.();
+                  if(r&&r.ok===false)toast(t('磁浮下车未完成，请稍后重试'));
+                }else if(curIntercity?.activeMode==='rail'&&curIntercity?.rail?.state&&curIntercity.rail.state!=='idle'){
+                  const r=await intercity?.alight?.();
+                  if(r&&r.ok===false)toast(t('城际列车下车未完成，请稍后重试'));
+                }
+              }catch{toast(t('下车暂不可用'));}
+              void renderCard('transit');
+            },
           });
         }else if(targetKind==='home'){
           const homeLiving=bridges?.homeLiving;
@@ -9431,7 +9535,17 @@ function mountV7Overlays(){
         bodySlot.replaceChildren?.();
         while(bodySlot.firstChild)bodySlot.removeChild(bodySlot.firstChild);
         if(card)bodySlot.appendChild(card);
+        const wasHidden=drawer.hidden;
         drawer.hidden=false;
+        syncTriggerExpanded();
+        if(wasHidden&&typeof overlays!=='undefined'&&typeof overlays?.open==='function'){
+          overlays.open('v7-expansion-drawer',{
+            layer:'activity',
+            onClose:()=>{if(!drawer.hidden)closeDrawer();},
+            element:drawer,
+            restoreFocusEl:triggerBtn||document.activeElement,
+          });
+        }
         return card;
       };
       for(const [kind,label] of tabSpecs){
@@ -9455,19 +9569,38 @@ function mountV7Overlays(){
       drawer.appendChild(bar);
       drawer.appendChild(bodySlot);
       host.appendChild(drawer);
-      const toolbarHost=document.getElementById?.('toolbar');
-      if(toolbarHost&&!document.getElementById?.('expansion-drawer-button')){
+      if(!document.getElementById?.('expansion-drawer-button')){
         const trigger=document.createElement('button');
         trigger.id='expansion-drawer-button';
         trigger.type='button';
-        trigger.title=t('出行 / 居家');
-        trigger.setAttribute('aria-label',t('出行 / 居家'));
+        const triggerTitle=localizedText({zh:'出行 / 居家 / 校园医院',en:'City Life: Transit, Home & Campus'});
+        trigger.title=triggerTitle;
+        trigger.setAttribute('aria-label',triggerTitle);
         trigger.setAttribute('aria-controls','v7-expansion-drawer');
+        trigger.setAttribute('aria-expanded','false');
         const labelSpan=document.createElement('span');
-        labelSpan.textContent=t('生活');
+        labelSpan.textContent=localizedText({zh:'生活',en:'City Life'});
         trigger.appendChild(labelSpan);
         trigger.onclick=()=>{if(drawer.hidden)void renderCard(activeKind);else closeDrawer();};
-        toolbarHost.appendChild(trigger);
+        host.appendChild(trigger);
+        triggerBtn=trigger;
+      }else{
+        triggerBtn=document.getElementById('expansion-drawer-button');
+      }
+      if(typeof overlays!=='undefined'&&typeof overlays?.registerInputReset==='function'){
+        try{
+          overlays.registerInputReset(reason=>{
+            if(reason==='overlay-open'&&!drawer.hidden)closeDrawer();
+          });
+        }catch{}
+      }
+      const phoneShellEl=document.getElementById?.('smartphone-shell');
+      if(phoneShellEl&&typeof MutationObserver==='function'){
+        try{
+          new MutationObserver(()=>{
+            if(phoneShellEl.open&&!drawer.hidden)closeDrawer();
+          }).observe(phoneShellEl,{attributes:true,attributeFilter:['open']});
+        }catch{}
       }
       expansionDrawer=drawer;
       expansionPanels={

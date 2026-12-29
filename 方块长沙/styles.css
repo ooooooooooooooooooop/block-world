@@ -4822,18 +4822,93 @@ button[data-v7-demoted="secondary"]:focus-visible {
 /* V7:END emote-pis */
 
 /* V7:BEGIN expansion-panels */
+#expansion-drawer-button {
+  display: none;
+  position: fixed;
+  z-index: 6;
+  right: max(12px, env(safe-area-inset-right, 0px));
+  top: calc(max(12px, env(safe-area-inset-top, 0px)) + 84px);
+  min-width: 44px;
+  min-height: 44px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: #fff8e7;
+  background: var(--hud-glass, rgba(15, 22, 31, 0.72));
+  border: var(--hud-edge, 1px solid rgba(255, 255, 255, 0.14));
+  box-shadow: var(--hud-shadow, 0 4px 14px rgba(5, 12, 20, 0.18));
+  -webkit-backdrop-filter: var(--hud-blur, blur(10px));
+  backdrop-filter: var(--hud-blur, blur(10px));
+  cursor: pointer;
+}
+
+body[data-play-mode="explore"][data-panel=""]:not(.photo-mode) #expansion-drawer-button {
+  display: inline-flex;
+}
+
+body:has(#smartphone-shell[open]) #expansion-drawer-button {
+  visibility: hidden;
+}
+
+#expansion-drawer-button[data-open="true"] {
+  border-color: #f2cb73;
+  background: #1c3138f2;
+  color: #fff6dc;
+}
+
+.v7-exp-drawer[hidden] {
+  display: none;
+}
+
 .v7-exp-drawer {
   position: fixed;
-  right: max(16px, env(safe-area-inset-right));
-  bottom: max(92px, calc(env(safe-area-inset-bottom) + 84px));
+  right: max(16px, env(safe-area-inset-right, 0px));
+  top: calc(max(12px, env(safe-area-inset-top, 0px)) + 140px);
+  bottom: auto;
   z-index: 26;
   width: min(400px, calc(100vw - 24px));
-  max-height: min(76vh, 640px);
+  max-height: calc(100dvh - max(12px, env(safe-area-inset-top, 0px)) - 140px - max(104px, calc(env(safe-area-inset-bottom, 0px) + 96px)));
   display: flex;
   flex-direction: column;
   gap: 8px;
   overflow-y: auto;
   overscroll-behavior: contain;
+}
+
+@media (max-width: 700px) {
+  body[data-play-mode="explore"][data-panel=""]:not(.photo-mode) #expansion-drawer-button {
+    top: calc(max(12px, env(safe-area-inset-top, 0px)) + 92px);
+  }
+
+  .v7-exp-drawer {
+    top: calc(max(12px, env(safe-area-inset-top, 0px)) + 148px);
+    left: max(12px, env(safe-area-inset-left, 0px));
+    right: max(12px, env(safe-area-inset-right, 0px));
+    bottom: auto;
+    width: auto;
+    max-height: calc(100dvh - max(12px, env(safe-area-inset-top, 0px)) - 148px - max(188px, calc(env(safe-area-inset-bottom, 0px) + 180px)));
+  }
+}
+
+@media (max-height: 460px) {
+  body[data-play-mode="explore"][data-panel=""]:not(.photo-mode) #expansion-drawer-button {
+    top: calc(max(12px, env(safe-area-inset-top, 0px)) + 82px);
+  }
+
+  .v7-exp-drawer {
+    top: max(12px, env(safe-area-inset-top, 0px));
+    bottom: auto;
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+    width: min(420px, calc(100vw - 340px));
+    max-height: calc(100dvh - 24px);
+  }
 }
 
 .v7-exp-drawer-bar {
