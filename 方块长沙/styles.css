@@ -6515,6 +6515,7 @@ body:has(#smartphone-shell[open]) #expansion-drawer-button {
   border-color: #8fd6a8;
 }
 body[data-phone-open="true"] #route-card,
+body:has(#smartphone-shell[open]) #route-card,
 body:has(#map-panel:not([hidden])) #route-card {
   display: none !important;
 }
@@ -6535,6 +6536,32 @@ body:has(#map-panel:not([hidden])) #route-card {
 [data-touch]:has(#street-life-bar:not([hidden])) #route-card {
   top: calc(var(--safe-top) + 66px);
   bottom: auto;
+}
+[data-touch]:has(#delivery-board:not([hidden]):not([data-delivery-idle])) #route-card:not([hidden]),
+[data-touch]:has(#delivery-action:not([hidden])) #route-card:not([hidden]),
+[data-touch]:has(#delivery-board:not([hidden])) #route-card[data-route-state="arrived"] {
+  top: auto;
+  bottom: calc(var(--r13-phone-bottom, 16px) + var(--r13-phone-size, 56px) + var(--r13-control-gap, 10px) + 178px);
+  left: max(10px, env(safe-area-inset-left, 0px));
+  right: max(10px, env(safe-area-inset-right, 0px));
+  width: min(360px, calc(100vw - max(10px, env(safe-area-inset-left, 0px)) - max(10px, env(safe-area-inset-right, 0px))));
+  max-width: calc(100vw - max(10px, env(safe-area-inset-left, 0px)) - max(10px, env(safe-area-inset-right, 0px)));
+  margin-inline: auto;
+}
+@media (max-height: 700px) {
+  [data-touch]:has(#delivery-board:not([hidden]):not([data-delivery-idle])) #route-card:not([hidden]),
+  [data-touch]:has(#delivery-action:not([hidden])) #route-card:not([hidden]),
+  [data-touch]:has(#delivery-board:not([hidden])) #route-card[data-route-state="arrived"] {
+    top: auto;
+    bottom: calc(var(--safe-bottom, 8px) + 6px);
+    left: calc(var(--safe-left, 8px) + var(--safe-joystick-size, 112px) + 8px);
+    right: calc(var(--safe-right, 8px) + 68px);
+    width: auto;
+    max-width: min(340px, calc(100vw - var(--safe-left, 8px) - var(--safe-right, 8px) - var(--safe-joystick-size, 112px) - 76px));
+    max-height: min(168px, 34dvh);
+    overflow-y: auto;
+    margin-inline: auto;
+  }
 }
 @media (max-width: 1120px) {
   body:has(#route-card:not([hidden])) #walk-hint {
