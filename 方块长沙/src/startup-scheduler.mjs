@@ -52,6 +52,9 @@ export function createAdaptiveStartupBudget({
   maxBudgetMs = 12,
   desktopPhaseCapMs = 10,
   mobilePhaseCapMs = 7,
+  enteringDesktopCapMs = 48,
+  enteringMobileCapMs = 32,
+  enteringMaxFrameMs = 120,
   idlePrefetchCapMs = 2.5,
   mobileIdlePrefetchCapMs = 1.5,
   safetyMarginMs = 2.5,
@@ -103,6 +106,21 @@ export function createAdaptiveStartupBudget({
       }
       return cap;
     }
+    if (phase === 'ENTERING') {
+      if (documentHidden) return minBudgetMs;
+      const conservativeCap = Math.min(maxBudgetMs, isMobile ? mobilePhaseCapMs : desktopPhaseCapMs);
+      if (memoryPressure) {
+        return Math.max(minBudgetMs, conservativeCap);
+      }
+      const enteringCap = Math.max(
+        conservativeCap,
+        isMobile ? enteringMobileCapMs : enteringDesktopCapMs,
+      );
+      if (Number.isFinite(recentFrameMs) && recentFrameMs > enteringMaxFrameMs) {
+        return Math.max(minBudgetMs, Math.min(enteringCap, enteringCap * 0.5));
+      }
+      return Math.max(minBudgetMs, enteringCap);
+    }
     const frameBudget = Number.isFinite(scheduler?.frameBudgetMs) ? scheduler.frameBudgetMs : defaultFrameBudgetMs;
     const renderReserve = Number.isFinite(scheduler?.reserveRenderMs?.()) ? scheduler.reserveRenderMs() : defaultRenderMs;
     let available = frameBudget - renderReserve - safetyMarginMs;
@@ -114,7 +132,7 @@ export function createAdaptiveStartupBudget({
       }
     }
     let effectiveMax = maxBudgetMs;
-    if (phase === 'WELCOME_REVEALING' || phase === 'ENTERING') {
+    if (phase === 'WELCOME_REVEALING') {
       effectiveMax = Math.min(maxBudgetMs, isMobile ? mobilePhaseCapMs : desktopPhaseCapMs);
     }
     return Math.max(minBudgetMs, Math.min(effectiveMax, available));
@@ -132,12 +150,25 @@ export function createAdaptiveStartupBudget({
   };
 }
 
+function detectCompactMobileViewport() {
+  if (typeof globalThis.matchMedia !== 'function') return false;
+  const coarse = Boolean(globalThis.matchMedia('(pointer: coarse)')?.matches);
+  if (!coarse) return false;
+  const shortSide = Math.min(globalThis.innerWidth || 0, globalThis.innerHeight || 0);
+  return shortSide === 0 || shortSide <= 1024;
+}
+
 export async function driveStartupFrames(ready, {
   scheduler,
   requestFrame,
   cancelFrame,
   targetKey = null,
   budgetController = null,
+  phase = null,
+  isMobile = null,
+  documentHidden = null,
+  memoryPressure = null,
+  paintIntervalMs = 120,
   signal = null,
   contextLost = false,
   fallbackDelayMs = 28,
@@ -145,19 +176,38 @@ export async function driveStartupFrames(ready, {
   clearTimer = id => clearTimeout(id),
   now = () => (typeof performance?.now === 'function' ? performance.now() : Date.now()),
 }) {
+  const isSpawnEntry = targetKey === 'spawn' && budgetController == null;
+  const effectivePhase = phase ?? (isSpawnEntry ? 'ENTERING' : null);
+  const effectiveIsMobile = isMobile != null
+    ? Boolean(isMobile)
+    : (isSpawnEntry ? detectCompactMobileViewport() : false);
   const controller = budgetController ?? createAdaptiveStartupBudget();
-  const token = controller.authorize(targetKey);
+  const token = effectivePhase
+    ? controller.authorize(targetKey, { phase: effectivePhase, isMobile: effectiveIsMobile })
+    : controller.authorize(targetKey);
   let frame = null;
   let timer = null;
   let idleFrames = 0;
   let lastTimestamp = null;
   let lastDrainMs = 0;
+  let lastPaintAt = now();
+  let advanceCount = 0;
   let cancelled = false;
   let done = false;
   let rejectScheduleError;
   const scheduleErrorPromise = new Promise((_, reject) => {
     rejectScheduleError = reject;
   });
+  const readHidden = () => {
+    if (typeof documentHidden === 'function') return Boolean(documentHidden());
+    if (documentHidden != null) return Boolean(documentHidden);
+    return typeof document !== 'undefined' && Boolean(document.hidden);
+  };
+  const readMemoryPressure = () => {
+    if (typeof memoryPressure === 'function') return Boolean(memoryPressure());
+    if (memoryPressure != null) return Boolean(memoryPressure);
+    return Boolean(scheduler?.degradation?.memoryPressure);
+  };
   function cancelScheduled() {
     if (frame != null) {
       const id = frame;
@@ -170,19 +220,24 @@ export async function driveStartupFrames(ready, {
       clearTimer(id);
     }
   }
-  function scheduleNext() {
+  function scheduleNext(fastContinue = false) {
     if (cancelled || !controller.isAuthorized(token, targetKey)) return;
     let fired = false;
-    const run = timestamp => {
+    const run = (timestamp, viaFrame = false) => {
       if (fired) return;
       fired = true;
       cancelScheduled();
+      if (viaFrame) lastPaintAt = now();
       advance(Number.isFinite(timestamp) ? timestamp : now());
     };
-    if (Number.isFinite(fallbackDelayMs) && fallbackDelayMs >= 0) {
-      timer = setTimer(() => run(now()), fallbackDelayMs);
+    if (fastContinue) {
+      timer = setTimer(() => run(now(), false), 0);
+      return;
     }
-    frame = requestFrame(run);
+    if (Number.isFinite(fallbackDelayMs) && fallbackDelayMs >= 0) {
+      timer = setTimer(() => run(now(), false), fallbackDelayMs);
+    }
+    frame = requestFrame(ts => run(ts, true));
   }
   const onAbort = () => {
     cancelled = true;
@@ -202,14 +257,34 @@ export async function driveStartupFrames(ready, {
       const intervalMs = lastTimestamp != null && Number.isFinite(timestamp) ? Math.max(0, timestamp - lastTimestamp) : null;
       const recentFrameMs = intervalMs != null || lastDrainMs > 0 ? Math.max(intervalMs ?? 0, lastDrainMs) : null;
       lastTimestamp = timestamp;
+      advanceCount += 1;
       scheduler.beginFrame(timestamp);
-      const budgetMs = controller.computeBudgetMs(scheduler, { recentFrameMs });
+      const hidden = readHidden();
+      const memPressure = readMemoryPressure();
+      const activePhase = effectivePhase ?? controller.phase;
+      const budgetMs = controller.computeBudgetMs(scheduler, {
+        recentFrameMs,
+        phase: activePhase,
+        isMobile: effectiveIsMobile,
+        memoryPressure: memPressure,
+        documentHidden: hidden,
+      });
+      const forceUrgent = activePhase === 'ENTERING' ? (!hidden && !memPressure) : idleFrames >= 1;
       const drainStart = now();
-      const slices = budgetMs === 0 ? 0 : scheduler.drainBudget('chunks', { forceUrgent: idleFrames >= 1, budgetMs });
+      const slices = budgetMs === 0 ? 0 : scheduler.drainBudget('chunks', { forceUrgent, budgetMs });
       lastDrainMs = Math.max(0, now() - drainStart);
       idleFrames = slices > 0 ? 0 : idleFrames + 1;
       if (done || cancelled || !controller.isAuthorized(token, targetKey)) return;
-      scheduleNext();
+      const allowFastContinue = Boolean(
+        activePhase === 'ENTERING'
+        && advanceCount >= 1
+        && slices > 0
+        && !hidden
+        && !memPressure
+        && Number.isFinite(paintIntervalMs)
+        && (now() - lastPaintAt) < paintIntervalMs
+      );
+      scheduleNext(allowFastContinue);
     } catch (error) {
       cancelled = true;
       cancelScheduled();
@@ -218,7 +293,7 @@ export async function driveStartupFrames(ready, {
   }
   try {
     if (!cancelled && controller.isAuthorized(token, targetKey)) {
-      scheduleNext();
+      scheduleNext(false);
     }
     return await Promise.race([ready, scheduleErrorPromise]);
   } finally {
