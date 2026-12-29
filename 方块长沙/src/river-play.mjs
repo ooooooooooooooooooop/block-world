@@ -151,17 +151,21 @@ function surgeWarningTicks(cast, tick) {
   return until <= SURGE_WARNING_TICKS ? until : 0;
 }
 
-function swimV2({candidate, profile}, tick) {
+function burstPhase(profile, tick) {
+  if (!profile?.burstPeriod) return 0;
+  const offset = surgeTick(profile, tick);
+  return offset < 0 || offset >= profile.burstTicks ? 0 : offset / profile.burstTicks;
+}
+
+function swimV2({candidate, profile}, tick, phase) {
   const pattern = candidate.fightPattern;
   const rhythmPull = fishingPull(pattern, tick * STEP_SECONDS, candidate.id);
   const steadyPull = pattern === 'surge'
     ? 0.08 + clamp(rhythmPull - 0.14, -0.04, 0.16) * 0.25
     : rhythmPull;
-  if (!profile.burstPeriod) return steadyPull;
-  const offset = surgeTick(profile, tick);
-  if (offset < 0 || offset >= profile.burstTicks) return steadyPull;
+  if (!phase) return steadyPull;
   const rhythmBias = pattern === 'surge' ? clamp(0.88 + rhythmPull * 0.18, 0.85, 1.15) : 1;
-  return steadyPull + mix(0.95, 1.3, profile.size) * rhythmBias * Math.sin(Math.PI * offset / profile.burstTicks);
+  return steadyPull + mix(0.95, 1.3, profile.size) * rhythmBias * Math.sin(Math.PI * phase);
 }
 
 /** World clock hour in [0, 24). The clock can also wrap across midnight. */
@@ -385,7 +389,8 @@ export function createRiverPlay(options = {}) {
 
   function fightTick() {
     const {candidate, profile, reeling, stamina, surge, lineControl, reelSpeed} = cast;
-    const swim = profile ? swimV2(cast, elapsedTicks - 1) : fishingPull(candidate.fightPattern, elapsedTicks * STEP_SECONDS, candidate.id);
+    const phase = burstPhase(profile, elapsedTicks - 1);
+    const swim = profile ? swimV2(cast, elapsedTicks - 1, phase) : fishingPull(candidate.fightPattern, elapsedTicks * STEP_SECONDS, candidate.id);
     const pull = swim * stamina * surge;
     const tensionFromFish = pull * 0.26 / lineControl;
     // Bound the fish's contribution even with extreme rod multipliers. Holding gains
@@ -409,10 +414,23 @@ export function createRiverPlay(options = {}) {
 
     cast.unsafeTicks = 0;
     const fatigue = profile ? (1 + 0.18 * clamp(swim)) * mix(1.18, 0.76, profile.size) : 1;
-    cast.stamina = clamp(stamina - STEP_SECONDS * (reeling ? 0.086 : 0.036) * fatigue);
-    const lineSpeed = profile
+    let lineSpeed = profile
       ? swim * stamina * (reeling ? 0.35 : 0.48) - (reeling ? 1.24 * reelSpeed : 0)
       : reeling ? pull * 0.40 - 1.06 * reelSpeed : pull * 0.34;
+    let recovery = 0;
+    if (reeling && phase) {
+      // A loaded drag can stall winding, but never pay out extra line.
+      const wave = Math.sin(Math.PI * phase);
+      const load = clamp((cast.tension - 0.45) / (SAFE_MAX - 0.45));
+      lineSpeed += Math.max(0, -lineSpeed) * wave * load;
+      // As the rod straightens, a lightly tensioned line can follow the fish
+      // back. Longer pulses return more line at the same peak speed.
+      const give = clamp((0.48 - cast.tension) / 0.10) * clamp((cast.tension - SAFE_MIN) / 0.05);
+      const fall = Math.max(0, -Math.sin(2 * Math.PI * phase));
+      recovery = give * fall * 6;
+      lineSpeed -= 1.24 * reelSpeed * recovery;
+    }
+    cast.stamina = clamp(stamina - STEP_SECONDS * (reeling ? 0.086 * (1 + recovery) : 0.036) * fatigue);
     cast.lineLengthM = clamp(cast.lineLengthM + lineSpeed * STEP_SECONDS, LANDING_DISTANCE_M, 24);
     if (cast.stamina === 0 && cast.lineLengthM <= LANDING_DISTANCE_M) {
       const grade = classifyFishCatch(candidate.id, candidate.weightG, candidate.lengthCm);
