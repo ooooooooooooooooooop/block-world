@@ -459,9 +459,18 @@ const indexFile=resolve(out,'index.html');
  await writeFile(indexFile,html);
 }
 const {version:releaseVersion}=JSON.parse(await readFile(resolve(root,'package.json'),'utf8'));
+const hasOutFile=async relPath=>{try{return (await stat(resolve(out,relPath))).isFile();}catch{return false;}};
+const dataArtifacts={
+ heightEvidenceIndex:await hasOutFile('data/building-height-evidence-index.json'),
+ heightEvidenceRuntime:await hasOutFile('data/building-height-evidence.runtime.json'),
+ poisRuntime:await hasOutFile('data/pois.runtime.json'),
+ buildingExteriorsIndex:await hasOutFile('data/building-exteriors-index.json'),
+ buildingExteriorsRuntime:await hasOutFile('data/building-exteriors.runtime.json'),
+};
 const buildIdentity={version:releaseVersion,commit:git('rev-parse','HEAD'),
  dirty:Boolean(git('status','--porcelain')),target,onlineEnabled,lanControlEnabled,
  enabledCities,apiBaseUrl,officialCityWss,cityDescriptors,rawSourceVerified:sourceSha256!==null,
+ dataArtifacts,
  ...(bundles?{bundled:true,bundleFingerprint:bundles.fingerprint}:{})};
 const buildInfo={...buildIdentity,builtAt:new Date().toISOString(),schemaVersion:1,sourceSha256,
  chunks:Object.keys(manifest.chunks).length};
