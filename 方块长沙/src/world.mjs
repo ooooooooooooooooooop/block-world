@@ -3580,8 +3580,9 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     shadowDirty=true;
     return true;
   }
+  const JUMP_BUFFER_SECONDS = 0.12;
   const player = { x: NaN, y: NaN, groundY: NaN, z: NaN, yaw: 0, pitch: 0, distanceWalked: 0, safe: null,
-    landingTime: 0, jumpVelocity: 0, jumpOffset: 0, jumpWasDown: false };
+    landingTime: 0, jumpVelocity: 0, jumpOffset: 0, jumpWasDown: false, jumpBufferTimer: 0 };
   const bike=createBikeModel(),scooter=createScooterModel(),sharedRide=classifyRideBand({outdoorPublicArea:true});
   // Photo-informed game bounds for the open Wuyi Road/Huangxing Road corner
   // apron described by the landscape designer. These are not surveyed limits.
@@ -6761,6 +6762,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     clearRideTiming();
   }
   function stopMovement(options){
+    player.jumpBufferTimer = 0;
     stopVehicle(options);
     clearRideTiming();
   }
@@ -9344,7 +9346,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     if(passengerLanding){
       const {x,y,z}=passengerLanding;
       const clearYaw=pickClearLandingYaw(passengerLanding,player.yaw);
-      Object.assign(player,{x,y,z,groundY:y,yaw:clearYaw,safe:{x,y,z},jumpOffset:0,jumpVelocity:0});
+      Object.assign(player,{x,y,z,groundY:y,yaw:clearYaw,safe:{x,y,z},jumpOffset:0,jumpVelocity:0,jumpBufferTimer:0});
       playerMade.root.position.set(x,y,z);
       playerMade.root.rotation.y=-clearYaw;
     }else{
@@ -9380,7 +9382,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     }
     passengerView=view;
     taxiChaseFallback=false;
-    Object.assign(player,{...position,groundY:position.y,yaw:-yaw,pitch:0,jumpOffset:0,jumpVelocity:0});
+    Object.assign(player,{...position,groundY:position.y,yaw:-yaw,pitch:0,jumpOffset:0,jumpVelocity:0,jumpBufferTimer:0});
     if(taxiCabin&&!taxiCabin.visible&&taxiSession?.vehicleRoot){
       for(const mesh of taxiSession.vehicleRoot.children)mesh.visible=mesh===taxiCabin;
     }
@@ -9812,7 +9814,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     Object.assign(mobility,createVehicleMotionState(kind),{
       mode:'ride',vehicleKind:kind,heading,phase:0,groundPitch:Math.atan(slope),
     });
-    Object.assign(player,{y,groundY:y,safe:{x:player.x,y,z:player.z},jumpWasDown:false});
+    Object.assign(player,{y,groundY:y,safe:{x:player.x,y,z:player.z},jumpWasDown:false,jumpBufferTimer:0});
     blocked=null;
     setAutoWalk(false);
     stride.reset();footsteps.length=0;
@@ -9841,7 +9843,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     parkedUniversal=model;
     model.park();
     mobility.parked={...from,heading,vehicleKind};
-    Object.assign(player,{...landing,groundY:landing.y,safe:{...landing},jumpVelocity:0,jumpOffset:0,jumpWasDown:false});
+    Object.assign(player,{...landing,groundY:landing.y,safe:{...landing},jumpVelocity:0,jumpOffset:0,jumpWasDown:false,jumpBufferTimer:0});
     suppressJump=true;
     playerMade.root.position.set(player.x,player.y,player.z);
     playerMade.pose();
@@ -12387,12 +12389,24 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     const wasRiding=riding();
     rideSampleMs=dt*1000;
     if(!wasRiding&&suppressJump){
+      player.jumpBufferTimer = 0;
       if(!command.jump)suppressJump=false;
       command.jump=false;
     }
-    if(!passengerView&&!wasRiding&&!suppressJump)for(const down of input.jumpEdges??[command.jump]){
-      if(down&&!player.jumpWasDown&&player.jumpOffset===0)player.jumpVelocity=7.0;
-      player.jumpWasDown=down;
+    const clampedDt = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.1) : 0;
+    if(passengerView||wasRiding||suppressJump){
+      player.jumpBufferTimer = 0;
+    }else{
+      for(const down of input.jumpEdges??[command.jump]){
+        if(down&&!player.jumpWasDown)player.jumpBufferTimer=JUMP_BUFFER_SECONDS;
+        player.jumpWasDown=down;
+      }
+      if(player.jumpOffset===0&&player.jumpBufferTimer>0){
+        player.jumpVelocity=7.0;
+        player.jumpBufferTimer=0;
+      }else if(player.jumpBufferTimer>0){
+        player.jumpBufferTimer=Math.max(0,player.jumpBufferTimer-clampedDt);
+      }
     }
     player.jumpWasDown = command.jump;
     const aim=photoMode?photoAim:player;
@@ -13940,6 +13954,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     moveVelocity = { x: 0, z: 0 };
     player.jumpOffset = 0;
     player.jumpVelocity = 0;
+    player.jumpBufferTimer = 0;
     player.x = best.x;
     player.z = best.z;
     player.groundY = best.y;
@@ -14499,7 +14514,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
           if(portraitPitch.adjusted)pitch=portraitPitch.pitch;
         }
         resetBike();endInteraction();interactionLatch.clear();moveVelocity={x:0,z:0};stride.reset();footsteps.length=0;
-        Object.assign(player,{x,z,y:floor.y,groundY:floor.y,safe:{x,y:floor.y,z},yaw,pitch,jumpOffset:0,jumpVelocity:0,jumpWasDown:false});
+        Object.assign(player,{x,z,y:floor.y,groundY:floor.y,safe:{x,y:floor.y,z},yaw,pitch,jumpOffset:0,jumpVelocity:0,jumpWasDown:false,jumpBufferTimer:0});
       exitStreetPlay();
       playerMade.root.position.set(x,floor.y,z);playerMade.root.rotation.y=-yaw;
         playerMade.pose();
@@ -14625,7 +14640,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     player.x = x; player.z = z; player.y = y; player.groundY = y;
     player.groundSampledHit = Number.isFinite(y);
     playerMade.root.position.set(x,y,z);
-    player.jumpOffset = 0; player.jumpVelocity = 0; player.jumpWasDown = false;moveVelocity={x:0,z:0};autoBypass=null;autoRetry=0;
+    player.jumpOffset = 0; player.jumpVelocity = 0; player.jumpWasDown = false; player.jumpBufferTimer = 0;moveVelocity={x:0,z:0};autoBypass=null;autoRetry=0;
     player.yaw = finite(state.yaw) ? Number(state.yaw) : 0;
     player.pitch = finite(state.pitch) ? clamp(Number(state.pitch), -0.85, 0.55) : -0.12;
     if (finite(state.pitch)) manualPitchTouched = true;
