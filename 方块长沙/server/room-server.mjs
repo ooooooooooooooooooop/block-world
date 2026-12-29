@@ -20,11 +20,35 @@ const NOODLE_RECEIPT_TTL_MS = 24 * 60 * 60 * 1000;
 const MAX_PENDING_NOODLE_RECEIPTS = 4096;
 
 function frame(opcode, payload) {
-  const header = Buffer.alloc(payload.length < 126 ? 2 : 4);
-  header[0] = 0x80 | opcode;
-  header[1] = header.length === 2 ? payload.length : 126;
-  if (header.length === 4) header.writeUInt16BE(payload.length, 2);
-  return Buffer.concat([header, payload]);
+  const headerLength = payload.length < 126 ? 2 : 4;
+  const framed = Buffer.allocUnsafe(headerLength + payload.length);
+  framed[0] = 0x80 | opcode;
+  framed[1] = headerLength === 2 ? payload.length : 126;
+  if (headerLength === 4) framed.writeUInt16BE(payload.length, 2);
+  payload.copy(framed, headerLength);
+  return framed;
+}
+
+function encodeTextFrame(message) {
+  const payload = Buffer.from(JSON.stringify(message));
+  const payloadLength = payload.length;
+  return {
+    framed: payloadLength > MAX_PAYLOAD_BYTES ? null : frame(1, payload),
+    payloadLength,
+  };
+}
+
+function sendToPeers(peers, message, shouldSend) {
+  let encoded = null;
+  for (const peer of peers) {
+    if (!shouldSend(peer)) continue;
+    if (peer.sendFrame) {
+      encoded ??= encodeTextFrame(message);
+      peer.sendFrame(encoded.framed, encoded.payloadLength);
+    } else {
+      peer.send(message);
+    }
+  }
 }
 
 function attachTransport(socket, onText) {
@@ -35,10 +59,11 @@ function attachTransport(socket, onText) {
   let closeDeadline;
   let awaitingPong = false;
   const arrivals = [];
-  const write = (opcode, payload) => {
+  const writeFramed = framed => {
     if (socket.writableLength > 64 * 1024) socket.destroy();
-    else if (!stopped && socket.writable) socket.write(frame(opcode, payload));
+    else if (!stopped && socket.writable) socket.write(framed);
   };
+  const write = (opcode, payload) => writeFramed(frame(opcode, payload));
   function stop() {
     stopped = true;
     pending = Buffer.alloc(0);
@@ -123,11 +148,14 @@ function attachTransport(socket, onText) {
       onText(text);
     }
   }
+  function sendFrame(framed, payloadLength) {
+    if (payloadLength > MAX_PAYLOAD_BYTES) return close(1009);
+    writeFramed(framed);
+  }
   socket.on('data', consume);
-  return { consume, close, send(message) {
-    const payload = Buffer.from(JSON.stringify(message));
-    if (payload.length > MAX_PAYLOAD_BYTES) return close(1009);
-    write(1, payload);
+  return { consume, close, sendFrame, send(message) {
+    const { framed, payloadLength } = encodeTextFrame(message);
+    sendFrame(framed, payloadLength);
   } };
 }
 
@@ -150,7 +178,12 @@ function createRoomCoop(members, now, receipts) {
       locks: Object.fromEntries(locks), order});
   }
   function publishNoodles() {
-    for (const peer of members.values()) if (peer.member.coop) sendNoodles(peer);
+    sendToPeers(
+      members.values(),
+      {v: PROTOCOL_VERSION, type: 'noodle_state', participants: [...participants],
+        locks: Object.fromEntries(locks), order},
+      peer => peer.member.coop,
+    );
   }
   function leaveShop(id) {
     if (!participants.delete(id)) return;
@@ -195,7 +228,7 @@ function createRoomCoop(members, now, receipts) {
     publishNoodles();
   }
   function publishCarpool(seat) {
-    for (const peer of members.values()) if (peer.member.coop) peer.send(seat);
+    sendToPeers(members.values(), seat, peer => peer.member.coop);
   }
   function alight(id) {
     if (carpools.delete(id)) publishCarpool({v: 1, type: 'carpool_state', peerId: id, driverId: null});
@@ -325,7 +358,7 @@ export function createRoomParty({members, now = () => performance.now(), newId =
   }
 
   function publish(message) {
-    for (const peer of members.values()) if (peer.member?.party) peer.send(message);
+    sendToPeers(members.values(), message, peer => peer.member?.party);
   }
 
   function newEntry(kind, peerId) {
@@ -535,9 +568,23 @@ export function attachRoomServer(server, { allowedOrigins = null, acceptsUpgrade
     const joinDeadline = setTimeout(() => socket.destroy(), 10000);
     let peerId, room, roomCode, member, seats, challenges, coop, party;
     function broadcast(message, {social = false, ride = false, includeSelf = false} = {}) {
+      let defaultEncoded = null;
+      let legacyEncoded = null;
+      const isPeerState = message.type === 'peer_state';
       for (const [id, peer] of room) {
         if ((includeSelf || id !== peerId) && (!social || peer.member.social) && (!ride || peer.supported)) {
-          peer.send(message.type === 'peer_state' ? legacyRoomState(message, peer.member.coop) : message);
+          if (isPeerState && !peer.member.coop) {
+            if (!legacyEncoded) {
+              const wireMessage = legacyRoomState(message, false);
+              legacyEncoded = wireMessage === message
+                ? (defaultEncoded ??= encodeTextFrame(message))
+                : encodeTextFrame(wireMessage);
+            }
+            peer.sendFrame(legacyEncoded.framed, legacyEncoded.payloadLength);
+          } else {
+            defaultEncoded ??= encodeTextFrame(message);
+            peer.sendFrame(defaultEncoded.framed, defaultEncoded.payloadLength);
+          }
         }
       }
     }
@@ -578,8 +625,7 @@ export function attachRoomServer(server, { allowedOrigins = null, acceptsUpgrade
       if (invite.expires <= at) return;
       const reply = {v, type: 'drink_result', peerId: targetId, targetId: peerId, inviteSeq,
         drinkId: invite.drinkId, accepted: message.accepted};
-      own.send(reply);
-      other.send(reply);
+      sendToPeers([own, other], reply, () => true);
     }
     const transport = attachTransport(socket, text => {
       let message;
@@ -600,8 +646,12 @@ export function attachRoomServer(server, { allowedOrigins = null, acceptsUpgrade
             challenges: createRideChallenges({
             routes, now, newId: randomUUID, members,
             publish(event, recipients) {
+              let encoded = null;
               for (const [id, peer] of members) {
-                if (peer.supported && (!recipients || recipients.includes(id))) peer.send(event);
+                if (peer.supported && (!recipients || recipients.includes(id))) {
+                  encoded ??= encodeTextFrame(event);
+                  peer.sendFrame(encoded.framed, encoded.payloadLength);
+                }
               }
             },
           })};
@@ -649,7 +699,8 @@ export function attachRoomServer(server, { allowedOrigins = null, acceptsUpgrade
           }
         }
         if (member.ride) for (const snapshot of challenges.snapshots()) transport.send(snapshot);
-        const peer = {member, supported: Boolean(member.ride), receivesNoodleReceipts, send: transport.send,
+        const peer = {member, supported: Boolean(member.ride), receivesNoodleReceipts,
+          send: transport.send, sendFrame: transport.sendFrame,
           lastInviteSeq: -1, invite: null, hornSeq: -1, hornAt: -Infinity,
           get state() { return member.state; }};
         room.set(peerId, peer);
