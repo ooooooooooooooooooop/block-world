@@ -170,6 +170,7 @@ import {validateBuildingHeightEvidence,createChunkedHeightEvidenceResolver} from
 import {validateBuildingExteriors,createBuildingExteriorResolver,createChunkedBuildingExteriorResolver} from './building-exteriors.mjs';
 import { inWuyi, wuyiStart, wuyiGround, WUYI_FEATURE_IDS, WUYI_DISTRICT_CHUNKS } from './wuyi-bounds.mjs';
 import {GROUND_FLIGHTS} from './wuyi-underground.mjs';
+import {inCentralCourt} from './wuyi-place.mjs';
 import { instanceFacadeRelief } from './facade-relief-instances.mjs';
 import {walkSurface,walkSolid,createWalkSurfaceIndex,createWalkSurfaceIndexSteps,createWalkFootprintQuery,walkSurfaceAt,walkFootprintFits,walkStepContact} from './walk-spaces.mjs';
 import {validateScenicFurniture,validateScenicFurnitureSteps} from './scenic-furniture.mjs';
@@ -1271,9 +1272,27 @@ export function sharedDockKind(spot){
   return kind==='bike-dock'?'shared-bike':kind==='scooter-dock'?'shared-ebike':null;
 }
 
+const DOCK_LEVEL_TOLERANCE=1.2;
+const DOCK_HINT_RADIUS=250;
+
+export function rideDenialNotice(kind,groundY,lookup){
+  const fallback='请前往附近的停放点或车行';
+  const mode=kind==='bike'?'shared-bike':kind==='scooter'?'shared-ebike':null;
+  if(!mode||!Number.isFinite(groundY))return fallback;
+  // The locator can search beyond the requested radius, even for a typed lookup.
+  const dock=lookup(DOCK_HINT_RADIUS,mode);
+  if(dock?.vehicleKind!==mode||!Number.isFinite(dock.y)||
+    Math.abs(dock.y-groundY)>=DOCK_LEVEL_TOLERANCE||!dock.relativeDirection||
+    !Number.isFinite(dock.distance)||dock.distance<=0||dock.distance>DOCK_HINT_RADIUS)return fallback;
+  const meters=Math.max(1,Math.round(dock.distance));
+  return mode==='shared-bike'
+    ?localizedNotice`共享单车停放点 · ${dock.relativeDirection}约 ${meters} 米`
+    :localizedNotice`共享电单车停放点 · ${dock.relativeDirection}约 ${meters} 米`;
+}
+
 export function scanSharedDock(spots,groundY,mode=null,id=null){
   const dock=spots.find(spot=>sharedDockKind(spot)&&(!mode||sharedDockKind(spot)===mode)
-    &&(!id||id===spot.id)&&spot.distance<=3&&Math.abs(spot.y-groundY)<1.2);
+    &&(!id||id===spot.id)&&spot.distance<=3&&Math.abs(spot.y-groundY)<DOCK_LEVEL_TOLERANCE);
   if(!dock)return null;
   return {...dock,dockId:dock.id,interactionKind:dock.interactionKind??dock.kind,
     vehicleKind:sharedDockKind(dock),shared:true,canScan:true,reason:null};
@@ -8966,6 +8985,21 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     const result=preview.requestBikeToggle();
     return result.accepted?{accepted:true}:{accepted:false,reason:result.reason};
   }
+  function nearbyDockForNotice(radius,mode){
+    const dock=getNearestVehicle(radius,mode);
+    if(!dock||dock.distance>radius)return null;
+    const matches=spot=>spot.id===dock.id&&spot.x===dock.x&&spot.z===dock.z&&sharedDockKind(spot)===mode;
+    if(dock.source==='active'){
+      const rack=streetLife.findNearbyStreetLife(player.x,player.z,radius).find(matches);
+      return {...dock,y:rack?.y};
+    }
+    // At spawn the central court can still be streaming. Only its authored public
+    // ground is identifiable before placement. Never infer a floor for other rows.
+    const spot=streetLifeCatalog?.spots?.find(matches);
+    if(spot?.surface!=='wuyi-central-court'||!inCentralCourt(spot.x,spot.z,-.3)||
+      findEntry(spot.x,spot.z)||!inWuyi(player.x,player.z))return null;
+    return {...dock,y:gradeGround(spot.x,spot.z,player.groundY)};
+  }
   function requestVehicleMount(kind,{fromDock=false,shopId}={}){
     if(blocksVehicleOrTravel())
       return {accepted:false,mode:mobility.mode,reason:'activity_busy'};
@@ -8974,7 +9008,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     if(kind==='shared-bike'||kind==='shared-ebike')kind=resolveRidePhysicsKind(kind);
     const reason=vehicleMountRestriction(kind,vehicleLoadout,target?.shared&&target.vehicleKind===kind);
     if(!fromDock&&(!target||target.vehicleKind!==kind)&&(!reason||reason==='vehicle-unavailable')){
-      emitNotice('请前往附近的停放点或车行',{code:'bike-mount-denied'});
+      const message=rideDenialNotice(kind,wuyiBelowGroundSupport(player)?null:player.groundY,nearbyDockForNotice);
+      emitNotice(message,{code:'bike-mount-denied'});
       return {accepted:false,mode:mobility.mode,reason:'vehicle-not-nearby'};
     }
     if(reason)return {accepted:false,mode:mobility.mode,reason};
