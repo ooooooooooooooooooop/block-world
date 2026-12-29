@@ -22,6 +22,7 @@ const SAFE_MAX = 0.72;
 const LANDING_DISTANCE_M = 0.8;
 const SURGE_WARNING_TICKS = 30;
 const FIRST_SURGE_TICK = 70;
+const MAX_SURGE_RECOVERY = 6;
 const WORLD_DAY_SECONDS = 24 * 60;
 const WIND = '江风顺着水面吹来，吹一会儿再走也行。';
 const RELEASE_LINES = Object.freeze({
@@ -145,16 +146,42 @@ function surgeTick(profile, tick) {
 
 function surgeWarningTicks(cast, tick) {
   const {profile} = cast;
-  if (!profile?.burstPeriod) return 0;
+  if (!profile || !Number.isFinite(profile.burstPeriod) || profile.burstPeriod <= 0 || !Number.isFinite(tick)) return 0;
   const offset = surgeTick(profile, tick);
   const until = offset < 0 ? -offset : profile.burstPeriod - offset;
   return until <= SURGE_WARNING_TICKS ? until : 0;
 }
 
-function burstPhase(profile, tick) {
-  if (!profile?.burstPeriod) return 0;
+export function burstPhase(profile, tick) {
+  if (!profile || !Number.isFinite(profile.burstPeriod) || profile.burstPeriod <= 0
+    || !Number.isFinite(profile.burstTicks) || profile.burstTicks <= 0
+    || !Number.isFinite(tick)) return 0;
   const offset = surgeTick(profile, tick);
-  return offset < 0 || offset >= profile.burstTicks ? 0 : offset / profile.burstTicks;
+  return offset < 0 || offset >= profile.burstTicks ? 0 : clamp(offset / profile.burstTicks, 0, 1);
+}
+
+export function computeSurgeRecovery({reeling, phase, tension, reelSpeed, lineSpeed}) {
+  const baseLineSpeed = Number.isFinite(lineSpeed) ? lineSpeed : 0;
+  if (!reeling || !Number.isFinite(phase) || phase <= 0 || phase >= 1) {
+    return {lineSpeed: baseLineSpeed, recovery: 0};
+  }
+  const safeTension = Number.isFinite(tension) ? clamp(tension, SAFE_MIN, SAFE_MAX) : 0.5;
+  const safeReelSpeed = multiplier(reelSpeed);
+  // A loaded drag can stall winding, but never pay out extra line.
+  const wave = clamp(Math.sin(Math.PI * phase), 0, 1);
+  const load = clamp((safeTension - 0.45) / (SAFE_MAX - 0.45), 0, 1);
+  let nextLineSpeed = baseLineSpeed + Math.max(0, -baseLineSpeed) * wave * load;
+  // As the rod straightens, a lightly tensioned line can follow the fish
+  // back. Longer pulses return more line at the same peak speed.
+  const give = clamp((0.48 - safeTension) / 0.10, 0, 1) * clamp((safeTension - SAFE_MIN) / 0.05, 0, 1);
+  const fall = clamp(-Math.sin(2 * Math.PI * phase), 0, 1);
+  const rawRecovery = give * fall * MAX_SURGE_RECOVERY;
+  const recovery = Number.isFinite(rawRecovery) ? clamp(rawRecovery, 0, MAX_SURGE_RECOVERY) : 0;
+  nextLineSpeed -= 1.24 * safeReelSpeed * recovery;
+  return {
+    lineSpeed: Number.isFinite(nextLineSpeed) ? nextLineSpeed : baseLineSpeed,
+    recovery,
+  };
 }
 
 function swimV2({candidate, profile}, tick, phase) {
@@ -334,7 +361,7 @@ export function createRiverPlay(options = {}) {
       profile = Object.freeze({
         size: sizeFraction,
         burstPeriod: bursts ? (fightPattern === 'surge' ? 235 : 350) : 0,
-        burstTicks: Math.round(mix(22, fightPattern === 'sustained' ? 70 : 47, sizeFraction)),
+        burstTicks: Math.max(1, Math.round(mix(22, fightPattern === 'sustained' ? 70 : 47, sizeFraction))),
       });
     }
     cast = {
@@ -397,7 +424,8 @@ export function createRiverPlay(options = {}) {
     // at least 0.09/s and releasing sheds at least 0.09/s before saturation.
     const tensionRate = (reeling ? 0.33 : -0.36)
       + (profile ? clamp(tensionFromFish, -0.24, 0.27) : tensionFromFish);
-    cast.tension = clamp(cast.tension + tensionRate * STEP_SECONDS);
+    const nextTension = cast.tension + tensionRate * STEP_SECONDS;
+    cast.tension = Number.isFinite(nextTension) ? clamp(nextTension) : 0.5;
     const tight = cast.tension > SAFE_MAX;
     const slack = cast.tension < SAFE_MIN;
     if (profile) {
@@ -414,24 +442,22 @@ export function createRiverPlay(options = {}) {
 
     cast.unsafeTicks = 0;
     const fatigue = profile ? (1 + 0.18 * clamp(swim)) * mix(1.18, 0.76, profile.size) : 1;
-    let lineSpeed = profile
+    const baseLineSpeed = profile
       ? swim * stamina * (reeling ? 0.35 : 0.48) - (reeling ? 1.24 * reelSpeed : 0)
       : reeling ? pull * 0.40 - 1.06 * reelSpeed : pull * 0.34;
-    let recovery = 0;
-    if (reeling && phase) {
-      // A loaded drag can stall winding, but never pay out extra line.
-      const wave = Math.sin(Math.PI * phase);
-      const load = clamp((cast.tension - 0.45) / (SAFE_MAX - 0.45));
-      lineSpeed += Math.max(0, -lineSpeed) * wave * load;
-      // As the rod straightens, a lightly tensioned line can follow the fish
-      // back. Longer pulses return more line at the same peak speed.
-      const give = clamp((0.48 - cast.tension) / 0.10) * clamp((cast.tension - SAFE_MIN) / 0.05);
-      const fall = Math.max(0, -Math.sin(2 * Math.PI * phase));
-      recovery = give * fall * 6;
-      lineSpeed -= 1.24 * reelSpeed * recovery;
-    }
-    cast.stamina = clamp(stamina - STEP_SECONDS * (reeling ? 0.086 * (1 + recovery) : 0.036) * fatigue);
-    cast.lineLengthM = clamp(cast.lineLengthM + lineSpeed * STEP_SECONDS, LANDING_DISTANCE_M, 24);
+    const {lineSpeed, recovery} = computeSurgeRecovery({
+      reeling,
+      phase,
+      tension: cast.tension,
+      reelSpeed,
+      lineSpeed: baseLineSpeed,
+    });
+    const nextStamina = stamina - STEP_SECONDS * (reeling ? 0.086 * (1 + recovery) : 0.036) * fatigue;
+    cast.stamina = Number.isFinite(nextStamina) ? clamp(nextStamina, 0, 1) : clamp(stamina, 0, 1);
+    const nextLineLengthM = cast.lineLengthM + lineSpeed * STEP_SECONDS;
+    cast.lineLengthM = Number.isFinite(nextLineLengthM)
+      ? clamp(nextLineLengthM, LANDING_DISTANCE_M, 24)
+      : clamp(cast.lineLengthM, LANDING_DISTANCE_M, 24);
     if (cast.stamina === 0 && cast.lineLengthM <= LANDING_DISTANCE_M) {
       const grade = classifyFishCatch(candidate.id, candidate.weightG, candidate.lengthCm);
       caught = grade
