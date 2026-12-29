@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import * as THREE from 'three';
 import {PHOTO_LOOKOUTS,completedLookout} from '../src/city-experience.mjs';
 import {createJourney,guideSubjects} from '../src/journey.mjs';
-import {openPhotoAlbum,readPhotoStamps,storeAlbumPhoto} from '../src/photo-album.mjs';
+import {openPhotoAlbum,readAlbumSnapshot,readPhotoStamps,storeAlbumPhoto} from '../src/photo-album.mjs';
 import {visibleObjectSubjects} from '../src/scene-subjects.mjs';
 
 test('guide collapses legacy canopy pieces and typed aliases, preserving distinct same-name places',()=>{
@@ -214,4 +214,123 @@ test('photo previewMeta.place prefers visibleSubjects[0].name over nearestPoi wh
     ),
     '长沙街头',
   );
+});
+
+test('readAlbumSnapshot reads photos and photoStamps in one readonly tx and rejects on abort or error',async()=>{
+  const fixture=albumFixture(),db=await openPhotoAlbum(fixture.indexedDB);
+  const goal=PHOTO_LOOKOUTS[0];
+  const photo={id:'snap-1',blob,visibleSubjects:subjects(goal)};
+  await storeAlbumPhoto(db,photo);
+  const txCalls=[];
+  const trackedDb={
+    transaction(names,mode){
+      txCalls.push({names:Array.isArray(names)?[...names]:names,mode});
+      return db.transaction(names,mode);
+    },
+  };
+  const snapshot=await readAlbumSnapshot(trackedDb);
+  assert.deepEqual(txCalls,[{names:['photos','photoStamps'],mode:'readonly'}]);
+  assert.equal(snapshot.photos.length,1);
+  assert.equal(snapshot.photos[0].id,'snap-1');
+  assert.deepEqual(snapshot.photoStamps,[{id:goal.id,photoId:'snap-1'}]);
+  assert.deepEqual(await readPhotoStamps(db),[{id:goal.id,photoId:'snap-1'}]);
+
+  // tx.onabort with null error -> fallback message, never hangs
+  await assert.rejects(readAlbumSnapshot({
+    transaction(){
+      const tx={
+        error:null,
+        objectStore:()=>({getAll:()=>({})}),
+      };
+      setImmediate(()=>tx.onabort?.());
+      return tx;
+    },
+  }),/存储事务未完成/);
+
+  // tx.onerror with explicit error -> rejects with tx.error
+  const txErr=new Error('tx read failed');
+  await assert.rejects(readAlbumSnapshot({
+    transaction(){
+      const tx={
+        error:txErr,
+        objectStore:()=>({getAll:()=>({})}),
+      };
+      setImmediate(()=>tx.onerror?.());
+      return tx;
+    },
+  }),txErr);
+
+  // request.onerror on photoStamps -> rejects with request error even if tx events never fire
+  const reqErr=new Error('stamps cursor failed');
+  await assert.rejects(readAlbumSnapshot({
+    transaction(){
+      const reqs={};
+      const tx={
+        objectStore(name){
+          return {getAll:()=>(reqs[name]={})};
+        },
+      };
+      setImmediate(()=>{
+        reqs.photoStamps.error=reqErr;
+        reqs.photoStamps.onerror?.({target:reqs.photoStamps});
+      });
+      return tx;
+    },
+  }),reqErr);
+});
+
+test('storeAlbumPhoto reuses previousStamps without redundant stampStore.get calls when includePreviousStamps is true',async()=>{
+  const fixture=albumFixture(),db=await openPhotoAlbum(fixture.indexedDB);
+  const first=PHOTO_LOOKOUTS[0],second=PHOTO_LOOKOUTS[1];
+  let stampGets=0;
+  const trackedDb={
+    transaction(names,mode){
+      const tx=db.transaction(names,mode);
+      return {
+        ...tx,
+        set oncomplete(fn){tx.oncomplete=fn;},
+        get oncomplete(){return tx.oncomplete;},
+        set onabort(fn){tx.onabort=fn;},
+        get onabort(){return tx.onabort;},
+        set onerror(fn){tx.onerror=fn;},
+        get onerror(){return tx.onerror;},
+        get error(){return tx.error;},
+        abort(){tx.abort();},
+        objectStore(name){
+          const store=tx.objectStore(name);
+          if (name!=='photoStamps') return store;
+          return {
+            ...store,
+            get(key){
+              stampGets++;
+              return store.get(key);
+            },
+          };
+        },
+      };
+    },
+  };
+
+  // includePreviousStamps=true: first save adds stamp with 0 stampStore.get() calls
+  const saved1=await storeAlbumPhoto(trackedDb,{id:'reuse-1',blob,visibleSubjects:subjects(first)},{includePreviousStamps:true});
+  assert.equal(saved1.inserted,true);
+  assert.deepEqual(saved1.previousStamps,[]);
+  assert.deepEqual(saved1.stamps,[{id:first.id,photoId:'reuse-1'}]);
+  assert.equal(stampGets,0);
+
+  // includePreviousStamps=true: second photo with existing + new stamp skips existing & adds new with 0 stampStore.get() calls
+  const saved2=await storeAlbumPhoto(trackedDb,{
+    id:'reuse-2',blob,visibleSubjects:[...subjects(first),...subjects(second)],
+  },{includePreviousStamps:true});
+  assert.equal(saved2.inserted,true);
+  assert.deepEqual(saved2.previousStamps,[{id:first.id,photoId:'reuse-1'}]);
+  assert.deepEqual(saved2.stamps,[{id:second.id,photoId:'reuse-2'}]);
+  assert.equal(stampGets,0);
+
+  // includePreviousStamps=false: falls back to stampStore.get() and avoids duplicating existing stamps
+  const saved3=await storeAlbumPhoto(trackedDb,{id:'fallback-3',blob,visibleSubjects:subjects(first)});
+  assert.equal(saved3.inserted,true);
+  assert.equal('previousStamps' in saved3,false);
+  assert.deepEqual(saved3.stamps,[]);
+  assert.equal(stampGets,1);
 });

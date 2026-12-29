@@ -1,4 +1,4 @@
-import {openPhotoAlbum,readPhotoStamps,storeAlbumPhoto,getAlbumFacets,ALBUM_TIMES,ALBUM_WEATHERS,filterAlbumPhotos} from './photo-album.mjs';
+import {openPhotoAlbum,readAlbumSnapshot,storeAlbumPhoto,getAlbumFacets,ALBUM_TIMES,ALBUM_WEATHERS,filterAlbumPhotos} from './photo-album.mjs';
 import {evaluatePhotoShot,evaluatePhotoUnlocks,PHOTO_CHALLENGES} from './photo-scoring.mjs';
 import {message,t,getLocale,localizedText,html} from './i18n.mjs';
 import {pickAlbumCaption} from './city-stories.mjs';
@@ -33,9 +33,10 @@ async function restoreAlbumProgress(restorePhotos=false){
   if(!targetJourney)return;
   try{
     if(!ui.db)ui.db=await initDb();
-    targetJourney.recordPhotoStamps(await readPhotoStamps(ui.db),{restoring:true});
-    const items=await ui.dbAction('readonly',s=>s.getAll());
     if(ui.journey!==targetJourney)return;
+    const {photos:items,photoStamps}=await readAlbumSnapshot(ui.db);
+    if(ui.journey!==targetJourney)return;
+    targetJourney.recordPhotoStamps(photoStamps,{restoring:true});
     for(const item of items){
       if(restorePhotos)targetJourney.savedPhoto(item);
       ui.photoScores.set(item.id,evaluatePhotoShot(item));
