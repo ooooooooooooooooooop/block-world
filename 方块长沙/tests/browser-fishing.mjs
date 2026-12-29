@@ -4,7 +4,7 @@ import {once} from 'node:events';
 import {createRequire} from 'node:module';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {ACTIVITIES, PRODUCTS} from '../src/economy-catalog.mjs';
+import {ACTIVITIES, PRODUCTS, quoteProduct} from '../src/economy-catalog.mjs';
 import {quoteFishSale} from '../src/fish-market.mjs';
 import streetLife from '../data/street-life.json' with {type: 'json'};
 import {resolveChromiumPath, resolvePlaywrightPath} from '../scripts/run-browser-tests.mjs';
@@ -72,6 +72,10 @@ export async function reachFishingBank(page, offset = 0) {
 }
 
 export const riverState = page => page.evaluate(() => window.__game.world.getStreetPlayState().river);
+const pricing = page => page.evaluate(() => {
+  const {hour, weather} = window.__game.world.getClockState({roaming: true});
+  return {hour, weather};
+});
 export const fishingPhase = (page, phase) => page.waitForFunction(
   phase => window.__game.world.getStreetPlayState().river?.phase === phase, phase);
 export const streetButton = (page, action) => page.locator(
@@ -304,7 +308,8 @@ async function runFishingSuite(browser, baseUrl) {
   } finally {
     await page.keyboard.up('e');
   }
-  await page.locator('#toast.show').filter({hasText: '备好鱼竿和鱼饵'}).waitFor({timeout: 10_000});
+  await page.locator('#shop-panel #fishing-gear-section').waitFor({timeout: 10_000});
+  await page.locator('#shop-panel [data-close]').click();
   assert.notEqual((await riverState(page)).phase, 'casting');
   assert.equal((await ledger(page)).balance, 0);
 
@@ -317,21 +322,29 @@ async function runFishingSuite(browser, baseUrl) {
   await placeAtTaipingStall(page);
   await page.evaluate(() => window.__game.setManualSimulation(true));
   for (let i = 0; i < ordersNeeded; i++) await earnStallOrder(page);
-  await page.evaluate(() => window.__game.setManualSimulation(false));
-  await reachStreetShop(page, 'wuyi-tea');
-  await page.evaluate(() => window.__game.setManualSimulation(true));
-  await openStreetShop(page, 'milk-tea');
-  for (const [sku, action] of [[starterRod, 'select-rod'], [starterBait, 'select-bait']]) {
+  await page.locator('#phone-toggle').click();
+  await page.locator('#smartphone-shell [data-phone-app="garage"]').click();
+  for (const sku of [starterRod, starterBait]) {
     await economyButton(page, 'shop-panel', 'purchase', sku).click();
-    const select = economyButton(page, 'shop-panel', action, sku);
-    await select.click();
-    await page.waitForFunction(({sku, action}) => document.querySelector(
-      '#shop-panel [data-economy-action="' + action + '"][data-sku="' + sku + '"]')
-      ?.closest('article').classList.contains('is-equipped'), {sku, action});
+    await page.locator('#shop-panel [data-economy-action^="select-"][data-sku="' + sku + '"]').waitFor();
+  }
+  const purchased = await ledger(page);
+  const starterPricing = await pricing(page);
+  assert.equal(purchased.balance, ordersNeeded * orderReward
+    - quoteProduct(starterRod, starterPricing) - quoteProduct(starterBait, starterPricing));
+  const chooseRod = economyButton(page, 'shop-panel', 'select-rod', starterRod);
+  await chooseRod.click();
+  await chooseRod.filter({hasText: '待配饵'}).waitFor();
+  assert.deepEqual(await ledger(page), purchased);
+  await economyButton(page, 'shop-panel', 'select-bait', starterBait).click();
+  for (const sku of [starterRod, starterBait]) {
+    await page.locator('#shop-panel article.is-equipped[data-sku="' + sku + '"]').waitFor();
   }
   await page.locator('#shop-panel [data-close]').click();
-  const starterBalance = ordersNeeded * orderReward - starterCost;
+  const starterBalance = purchased.balance;
   const equipped = await ledger(page);
+  assert.deepEqual(equipped.inventory, purchased.inventory);
+  assert.equal(Object.keys(equipped.operations).length, Object.keys(purchased.operations).length + 1);
   assert.equal(equipped.balance, starterBalance);
   assert.deepEqual(equipped.fishingLoadout, {rodSku: starterRod, baitSku: starterBait});
   assert.equal(equipped.inventory[starterRod], 1);
@@ -378,14 +391,15 @@ async function runFishingSuite(browser, baseUrl) {
   console.log('PASS: zero-gear block prompt, paid starter rod/bait purchase, short and charged casts, all three escapes, landing and basket reload/release');
 
   const rod = 'elastic-rod', bait = 'quick-bait';
-  const cost = PRODUCTS[rod].price + PRODUCTS[bait].price;
+  const context = await pricing(page);
+  const cost = quoteProduct(rod, context) + quoteProduct(bait, context);
   for (let attempt = 0; (await ledger(page)).balance < cost && attempt < 30; attempt++) {
     const fish = await basketFish(page, {fishOnly: true});
     const before = await ledger(page);
     await resolveBasketFish(page, fish, 'sell-catch');
     const after = await ledger(page);
     assert.equal(after.balance - before.balance,
-      quoteFishSale(fish.saved, {}, {ruleVersion: after.fishReceipts[fish.id].ruleVersion}));
+      quoteFishSale(fish.saved, await pricing(page), {ruleVersion: after.fishReceipts[fish.id].ruleVersion}));
     assert.equal(after.fishReceipts[fish.id].status, 'sold');
     await rejectResolvedActions(page, fish.id, ['duplicate_settlement', 'catch_already_resolved']);
   }
@@ -393,7 +407,8 @@ async function runFishingSuite(browser, baseUrl) {
   assert.ok(earned >= cost, 'fish sales did not cover the rod and bait');
   await page.evaluate(() => window.__game.setManualSimulation(false));
   await reachStreetShop(page, 'wuyi-tea');
-  await openStreetShop(page, 'milk-tea');
+  await page.locator('#phone-toggle').click();
+  await page.locator('#smartphone-shell [data-phone-app="garage"]').click();
   for (const [sku, action] of [[rod, 'select-rod'], [bait, 'select-bait']]) {
     await economyButton(page, 'shop-panel', 'purchase', sku).click();
     const select = economyButton(page, 'shop-panel', action, sku);
