@@ -17,6 +17,140 @@ import { quoteVehicleTradeIn, VEHICLE_CATALOG, VEHICLE_CATEGORIES } from '../src
 
 const atStorefront = () => ({ atDealer: true, atShop: true, atFishMarket: true });
 
+function gearFixture(inventory, fishingLoadout, commit) {
+  const doc = makeMockDoc();
+  const calls = [];
+  let avatar = { nickname: '江边' };
+  const ui = createEconomyUi({
+    doc, getLocationContext: atStorefront, getAppearance: () => avatar,
+    onSelectFishingGear: request => {
+      calls.push(request);
+      return commit ? commit(request) : selectFishingGear(ui.getState().snapshot, {
+        ...request, requirePaidGear: true, operationId: 'gear-' + calls.length,
+      });
+    },
+  });
+  const state = { ...createEconomyState(), inventory, ...(fishingLoadout && { fishingLoadout }) };
+  ui.render(state);
+  ui.open('shop');
+  return { ui, state, calls, html: () => doc.getElementById('shop-panel').innerHTML,
+    changePlayer() { avatar = { nickname: '新角色' }; ui.render({ ...state }); } };
+}
+
+for (const rodSku of ['rod-rental', 'bamboo-rod']) {
+  for (const baitFirst of [false, true]) {
+    test(`paid gear pairs once: ${rodSku}, bait first ${baitFirst}`, async () => {
+      const baitSku = 'plain-bait-pack';
+      const { ui, state, calls, html } = gearFixture({ [rodSku]: 1, [baitSku]: 20 });
+      const actions = [['select-rod', rodSku], ['select-bait', baitSku]];
+      if (baitFirst) actions.reverse();
+      const before = structuredClone(state);
+      assert.equal((await ui.handleAction(...actions[0])).draft, true);
+      ui.render(structuredClone(state));
+      assert.match(html(), baitFirst ? /待配竿/ : /待配饵/);
+      assert.doesNotMatch(html(), /is-equipped" data-sku="(?:rod-rental|bamboo-rod|plain-bait-pack)"/);
+      assert.deepEqual(ui.getState().snapshot, before);
+      assert.deepEqual(calls, []);
+      assert.equal((await ui.handleAction(...actions[1])).ok, true);
+      assert.deepEqual(calls, [{ rodSku, baitSku }]);
+      const equipped = ui.getState().snapshot;
+      assert.deepEqual(equipped.fishingLoadout, { rodSku, baitSku });
+      assert.deepEqual(equipped.inventory, before.inventory);
+      assert.equal(equipped.balance, before.balance);
+      assert.doesNotMatch(html(), /待配[竿饵]/);
+      const cast = beginFishingCast(equipped, { castId: 'first', requirePaidGear: true, ruleVersion: 2 });
+      assert.equal(cast.ok, true);
+      assert.equal(cast.snapshot.inventory[baitSku], 19);
+      assert.equal(cast.snapshot.inventory[rodSku] ?? 0, rodSku === 'rod-rental' ? 0 : 1);
+    });
+  }
+}
+
+test('one piece, expired stock and default gear never commit a partial pair', async () => {
+  const rodSku = 'rod-rental', baitSku = 'quick-bait';
+  for (const rodOnly of [true, false]) {
+    const { ui, calls, html } = gearFixture({ [rodOnly ? rodSku : baitSku]: 1 }, { rodSku, baitSku });
+    await ui.handleAction(rodOnly ? 'select-rod' : 'select-bait', rodOnly ? rodSku : baitSku);
+    assert.match(html(), rodOnly ? /待配饵/ : /待配竿/);
+    assert.equal((await ui.handleAction(rodOnly ? 'select-bait' : 'select-rod', rodOnly ? baitSku : rodSku)).code,
+      ECONOMY_CODES.INSUFFICIENT_STOCK);
+    assert.equal((await ui.handleAction('select-rod', 'basic-rod')).code, ECONOMY_CODES.UNKNOWN_SKU);
+    assert.equal((await ui.handleAction('select-bait', 'plain-bait')).code, ECONOMY_CODES.UNKNOWN_SKU);
+    assert.deepEqual(calls, []);
+  }
+});
+
+test('draft follows explicit choices, expires on panel close, player change or stock loss', async () => {
+  const { ui, state, calls, html, changePlayer } = gearFixture({
+    'bamboo-rod': 1, 'carbon-rod': 1, 'quick-bait': 1, 'plain-bait-pack': 20,
+  });
+  for (let n = 0; n < 3; n++) {
+    await ui.handleAction('select-bait', 'quick-bait');
+    ui.close();
+    ui.open('shop');
+    assert.doesNotMatch(html(), /待配竿/);
+  }
+  await ui.handleAction('select-rod', 'carbon-rod');
+  changePlayer();
+  await ui.handleAction('select-bait', 'quick-bait');
+  ui.render({ ...state, inventory: { ...state.inventory, 'quick-bait': 0 } });
+  await ui.handleAction('select-rod', 'bamboo-rod');
+  await ui.handleAction('select-rod', 'carbon-rod');
+  assert.deepEqual(calls, []);
+  await ui.handleAction('select-bait', 'plain-bait-pack');
+  await ui.handleAction('select-rod', 'bamboo-rod');
+  ui.render({ ...ui.getState().snapshot, inventory: state.inventory });
+  await ui.handleAction('select-bait', 'quick-bait');
+  assert.deepEqual(calls, [
+    { rodSku: 'carbon-rod', baitSku: 'plain-bait-pack' },
+    { rodSku: 'bamboo-rod', baitSku: 'plain-bait-pack' },
+    { rodSku: 'bamboo-rod', baitSku: 'quick-bait' },
+  ]);
+});
+
+test('pending selection rejects repeats and failure restores latest stock without replacing gear', async () => {
+  const { promise, resolve } = Promise.withResolvers();
+  const pair = { rodSku: 'bamboo-rod', baitSku: 'plain-bait-pack' };
+  const { ui, calls, state, html } = gearFixture({
+    'bamboo-rod': 1, 'plain-bait-pack': 20, 'quick-bait': 1,
+  }, pair, () => promise);
+  const selecting = ui.handleAction('select-bait', 'quick-bait');
+  assert.equal((await ui.handleAction('select-bait', 'quick-bait')).code, ECONOMY_CODES.DUPLICATE_OPERATION);
+  const latest = { ...state, inventory: { ...state.inventory, 'quick-bait': 0 } };
+  resolve({ ok: false, code: ECONOMY_CODES.INSUFFICIENT_STOCK, snapshot: latest });
+  assert.equal((await selecting).ok, false);
+  assert.deepEqual(ui.getState().snapshot, latest);
+  assert.deepEqual(ui.getState().snapshot.fishingLoadout, pair);
+  assert.doesNotMatch(html(), /data-economy-action="select-bait" data-sku="quick-bait"/);
+  assert.equal(calls.length, 1);
+});
+
+test('old character response cannot equip a new character or erase their inventory', async () => {
+  const { promise, resolve } = Promise.withResolvers();
+  const { ui, state, changePlayer } = gearFixture({ 'bamboo-rod': 1, 'plain-bait-pack': 20 }, null, () => promise);
+  await ui.handleAction('select-rod', 'bamboo-rod');
+  const pending = ui.handleAction('select-bait', 'plain-bait-pack');
+  changePlayer();
+  const next = createEconomyState();
+  ui.render(next);
+  resolve(selectFishingGear(state, { requirePaidGear: true, rodSku: 'bamboo-rod',
+    baitSku: 'plain-bait-pack', operationId: 'previous' }));
+  await pending;
+  assert.deepEqual(ui.getState().snapshot, next);
+});
+
+test('aborted first pair remains retryable with no automatic fallback to scarce bait', async () => {
+  const { ui, calls, html, state } = gearFixture({
+    'rod-rental': 1, 'plain-bait-pack': 20, 'large-fish-bait': 1,
+  }, null, () => { throw Error('aborted'); });
+  await ui.handleAction('select-rod', 'rod-rental');
+  assert.equal((await ui.handleAction('select-bait', 'plain-bait-pack')).code, ECONOMY_CODES.TRANSACTION_ABORTED);
+  assert.match(html(), /待配饵/);
+  await ui.handleAction('select-bait', 'plain-bait-pack');
+  assert.deepEqual(calls, Array(2).fill({ rodSku: 'rod-rental', baitSku: 'plain-bait-pack' }));
+  assert.deepEqual(ui.getState().snapshot, state);
+});
+
 function makeMockElement(id) {
   const listeners = new Map();
   const attributes = new Map();
@@ -675,7 +809,7 @@ test('economy-ui offers only paid fishing gear and preserves the fish basket and
       return res;
     },
     onSelectFishingGear: async ({ rodSku, baitSku }) => {
-      const res = selectFishingGear(state, { operationId: nextOp(), rodSku, baitSku });
+      const res = selectFishingGear(state, { operationId: nextOp(), rodSku, baitSku, requirePaidGear: true });
       if (res.ok) state = res.snapshot;
       return res;
     },
@@ -794,7 +928,7 @@ test('rod-rental allows repeat rentals while permanent rods stay owned, and dufu
       return res;
     },
     onSelectFishingGear: async ({ rodSku, baitSku }) => {
-      const res = selectFishingGear(state, { operationId: nextOp(), rodSku, baitSku });
+      const res = selectFishingGear(state, { operationId: nextOp(), rodSku, baitSku, requirePaidGear: true });
       if (res.ok) state = res.snapshot;
       return res;
     },

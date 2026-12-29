@@ -418,6 +418,11 @@ function resolveLoadout(snapshot) {
   };
 }
 
+function hasPaidGear(inventory, sku, kind) {
+  return Object.hasOwn(PRODUCTS, sku) && PRODUCTS[sku].kind === kind && PRODUCTS[sku].price > 0
+    && Number.isSafeInteger(inventory?.[sku]) && inventory[sku] > 0;
+}
+
 function formatFishWeight(weightG) {
   const grams = Number.isFinite(weightG) ? Math.round(weightG) : 0;
   const jin = (grams / 500).toFixed(2);
@@ -483,6 +488,33 @@ export function createEconomyUi({
   let statusTone = 'info';
   let errorCode = null;
   let pending = false;
+  let fishingDraft = null;
+  let fishingOwner = null;
+  let fishingSession = 0;
+
+  function syncFishingDraft() {
+    const owner = snapshot?.profileId ?? getAppearance();
+    if (owner !== fishingOwner) fishingSession++;
+    if (owner !== fishingOwner || !available || (fishingDraft &&
+        !hasPaidGear(snapshot?.inventory, fishingDraft, PRODUCTS[fishingDraft].kind))) {
+      fishingDraft = null;
+    }
+    fishingOwner = owner;
+  }
+
+  function fishingSummary(inventory, loadout) {
+    const { rodSku, baitSku } = loadout;
+    const rod = hasPaidGear(inventory, rodSku, 'fishing-rod') ? t(PRODUCTS[rodSku].name) : '—';
+    const bait = hasPaidGear(inventory, baitSku, 'fishing-bait') ? t(PRODUCTS[baitSku].name) : '—';
+    const current = localizedText({ zh: `当前搭配：${rod} + ${bait}`, en: `Current gear: ${rod} + ${bait}` });
+    const draft = fishingDraft ? ` · ${t(PRODUCTS[fishingDraft].name)} · ${waitingLabel(fishingDraft)}` : '';
+    return `<p class="economy-note" role="status">${escape(current + draft)}</p>`;
+  }
+
+  function waitingLabel(sku) {
+    return localizedText(PRODUCTS[sku].kind === 'fishing-rod'
+      ? { zh: '待配饵', en: 'Choose bait' } : { zh: '待配竿', en: 'Choose rod' });
+  }
   let preferredVehicle = 'bike';
   let pricingContext;
   let serviceShopId = null;
@@ -921,8 +953,9 @@ export function createEconomyUi({
     const isRod = item.kind === 'fishing-rod';
     const isRental = sku === FISHING_ROD_RENTAL_SKU || item.isRental === true;
     const stock = inventory[sku] ?? 0;
-    const owned = stock > 0;
+    const owned = hasPaidGear(inventory, sku, item.kind);
     const active = owned && (isRod ? loadout.rodSku === sku : loadout.baitSku === sku);
+    const waiting = fishingDraft === sku ? waitingLabel(sku) : '';
     const kindLabel = t(ECONOMY_KIND_LABELS[item.kind] ?? item.kind);
     const price = quoteProduct(sku, pricingContext);
     const priceText = formatCoins(price);
@@ -951,9 +984,10 @@ export function createEconomyUi({
 
     if (owned) {
       const selectAction = isRod ? 'select-rod' : 'select-bait';
-      const selectDisabled = (!usable || active || pending) ? ' disabled' : '';
-      const selectLabel = active ? t('使用中') : t('选用');
-      actions.push(`<button type="button" class="${active ? 'secondary' : 'primary'}" data-economy-action="${selectAction}" data-sku="${escape(sku)}" aria-label="${escape(message`选中${item.name}`)}"${selectDisabled}>${escape(selectLabel)}</button>`);
+      const selectDisabled = (!usable || active || waiting || pending) ? ' disabled' : '';
+      const selectLabel = waiting || (active ? t('使用中') : t('选用'));
+      const label = waiting ? `${t(item.name)} · ${waiting}` : message`选中${item.name}`;
+      actions.push(`<button type="button" class="${active || waiting ? 'secondary' : 'primary'}" data-economy-action="${selectAction}" data-sku="${escape(sku)}" aria-label="${escape(label)}"${selectDisabled}>${escape(selectLabel)}</button>`);
     }
 
     return `<article class="economy-card${active ? ' is-equipped' : ''}" data-sku="${escape(sku)}">
@@ -1323,6 +1357,7 @@ export function createEconomyUi({
       </section>
       <section id="fishing-gear-section" class="economy-section" aria-label="${escape(t('钓具与饵料'))}">
         <h3 class="economy-section-title">${escape(t('钓具与饵料'))}</h3>
+        ${fishingSummary(inventory, loadout)}
         <p class="economy-note">${escape(localizedText({
           zh: `租竿一次 + 普通饵一包首付 ${initialCost}。普通饵每份折合 ${portionCost} 元，成功开竿耗一份，不重复收费。`,
           en: `One rental + one bait pack: ${initialCost}. One portion per successful cast, no extra charge.`,
@@ -1455,6 +1490,7 @@ export function createEconomyUi({
       ${housingMarkup}
       ${fishingLoadoutCards ? `<section class="economy-section" aria-label="${escape(t('钓具搭配'))}">
         <h3 class="economy-section-title">${escape(t('钓具搭配'))}</h3>
+        ${fishingSummary(inventory, loadout)}
         <div class="economy-grid">${fishingLoadoutCards}</div>
       </section>` : ''}
       ${basketEntries.length ? `<section id="fish-basket" class="economy-section" aria-label="${escape(t('我的鱼篓'))}">
@@ -1471,6 +1507,7 @@ export function createEconomyUi({
   function render(nextSnapshot = snapshot, options = {}) {
     if (options.available !== undefined) available = Boolean(options.available);
     if (nextSnapshot !== undefined) snapshot = nextSnapshot;
+    syncFishingDraft();
     if (options.errorCode !== undefined) {
       if (options.errorCode) setStatus(formatEconomyError(options.errorCode), 'error', options.errorCode);
       else setStatus('', 'info', null);
@@ -1478,11 +1515,18 @@ export function createEconomyUi({
     const panel = panelElement(openPanel);
     const active = doc?.activeElement;
     const focusedAction = panel?.contains?.(active) ? active.dataset : null;
+    // Replacing the panel body otherwise jumps back to the first shop section between choices.
+    const gearScroll = fishingDraft || isFishingSku(focusedAction?.sku)
+      ? panel?.querySelector?.('.economy-body')?.scrollTop : undefined;
     pricingContext = getPricingContext();
     updateWallet();
     // Direct switches can leave a food tab active. Its render updates tea choices and stall quotes.
     if (!deferHiddenPanels || openPanel === 'shop' || foodTab) renderShop();
     if (!deferHiddenPanels || openPanel === 'inventory') renderInventory();
+    if (gearScroll !== undefined) {
+      const body = panel.querySelector('.economy-body');
+      if (body) body.scrollTop = gearScroll;
+    }
     if (focusedAction?.foodField) {
       focusableElements(panel).find(control => control.dataset?.foodField === focusedAction.foodField &&
         control.value === active.value)?.focus?.({ preventScroll: true });
@@ -1824,10 +1868,26 @@ export function createEconomyUi({
       setError(C.UNKNOWN_SKU);
       return { ok: false, code: C.UNKNOWN_SKU };
     }
-    if ((action === 'select-rod' || action === 'select-bait') && !(snapshot.inventory?.[sku] > 0)) {
-      setStatus(formatEconomyError(C.INSUFFICIENT_STOCK), 'error', C.INSUFFICIENT_STOCK);
-      render();
-      return { ok: false, code: C.INSUFFICIENT_STOCK };
+    let selection;
+    if (action === 'select-rod' || action === 'select-bait') {
+      syncFishingDraft();
+      const rod = action === 'select-rod';
+      const kind = rod ? 'fishing-rod' : 'fishing-bait';
+      const otherKind = rod ? 'fishing-bait' : 'fishing-rod';
+      if (!hasPaidGear(snapshot.inventory, sku, kind)) {
+        const code = item.kind === kind ? C.INSUFFICIENT_STOCK : C.UNKNOWN_SKU;
+        setError(code);
+        return { ok: false, code };
+      }
+      const loadout = resolveLoadout(snapshot);
+      const other = hasPaidGear(snapshot.inventory, fishingDraft, otherKind)
+        ? fishingDraft : rod ? loadout.baitSku : loadout.rodSku;
+      if (!hasPaidGear(snapshot.inventory, other, otherKind)) {
+        fishingDraft = sku;
+        clearError();
+        return { ok: true, code: C.OK, draft: true };
+      }
+      selection = rod ? { rodSku: sku, baitSku: other } : { rodSku: other, baitSku: sku };
     }
 
     let giftTarget = null;
@@ -1841,7 +1901,7 @@ export function createEconomyUi({
       }
     }
 
-    const loadout = resolveLoadout(snapshot);
+    const session = fishingSession;
     pending = true;
     let result;
     try {
@@ -1850,8 +1910,7 @@ export function createEconomyUi({
       else if (action === 'equip') result = await onEquip({ sku });
       else if (action === 'equip-vehicle-part') result = await onEquipVehiclePart({ sku });
       else if (action === 'gift') result = await onGift({ sku, target: giftTarget });
-      else if (action === 'select-rod') result = await onSelectFishingGear({ rodSku: sku, baitSku: loadout.baitSku });
-      else if (action === 'select-bait') result = await onSelectFishingGear({ rodSku: loadout.rodSku, baitSku: sku });
+      else if (selection) result = await onSelectFishingGear(selection);
       else result = { ok: false, code: C.INVALID_ID };
     } catch {
       result = { ok: false, code: C.TRANSACTION_ABORTED };
@@ -1859,6 +1918,11 @@ export function createEconomyUi({
       pending = false;
     }
 
+    if (selection && session !== fishingSession) {
+      render();
+      return result;
+    }
+    if (selection && result?.ok) fishingDraft = null;
     if (result?.snapshot) snapshot = result.snapshot;
     if (result?.ok) {
       const feedback = action === 'purchase'
@@ -1933,6 +1997,7 @@ export function createEconomyUi({
 
   function open(name, trigger = null) {
     if (name !== 'shop' && name !== 'inventory') return false;
+    if (openPanel !== name) fishingDraft = null;
     if (name === 'shop') {
       teaShopMode = false;
       teaAnchorId = null;
@@ -1950,6 +2015,7 @@ export function createEconomyUi({
   }
 
   function openTeaMenu(anchorId = 'wuyi-tea', trigger = null) {
+    fishingDraft = null;
     serviceShopId = null;
     teaShopMode = true;
     teaAnchorId = anchorId || 'wuyi-tea';
@@ -1970,6 +2036,7 @@ export function createEconomyUi({
 
   function close(name = null) {
     if (name && openPanel !== name) return false;
+    fishingDraft = null;
     const closed = openPanel;
     openPanel = null;
     if (shopPanel) shopPanel.hidden = true;
