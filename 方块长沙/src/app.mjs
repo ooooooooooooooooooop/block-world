@@ -9649,7 +9649,7 @@ function mountV7Overlays(){
           });
         }else if(targetKind==='home'){
           const homeLiving=bridges?.homeLiving;
-          const homeState=homeLiving?.getHomeState?.()??null;
+          let homeState=homeLiving?.getHomeState?.()??null;
           const toysState=homeLiving?.getToysState?.()??null;
           const homeId=homeState?.homeId||'wuyi-studio';
           let placements=[];
@@ -9660,22 +9660,64 @@ function mountV7Overlays(){
                 store.getHomePlacements?.(homeId),
                 store.snapshot?.(),
               ]);
+              if(placedRes?.ok===false||snapRes?.ok===false){
+                toast(t('离线账本暂不可用，当前以访客模式体验屋里空间'));
+              }
               if(Array.isArray(placedRes?.list))placements=placedRes.list;
-              const inv=snapRes?.snapshot?.inventory;
+              const inv=snapRes?.snapshot?.furnitureOwned||snapRes?.snapshot?.inventory;
               if(inv&&typeof inv==='object'){
                 inventory=Object.entries(inv)
                   .filter(([,qty])=>Number.isFinite(qty)&&qty>0)
                   .map(([furnitureId,quantity])=>({furnitureId,quantity}));
               }
-            }catch{}
+            }catch(err){
+              console.warn('[home-living] load placements failed:',err);
+              toast(t('离线账本读取失败，当前仅展示屋里空间'));
+            }
+          }else{
+            toast(t('离线账本暂不可用，当前以访客模式体验屋里空间'));
           }
-          const runFurnitureOp=async(fn)=>{
-            if(!store)return;
+          if(homeLiving&&!homeState?.mounted&&typeof homeLiving.setHome==='function'){
+            const specAnchor=housingSpec(homeId)?.anchor;
+            const anchor=specAnchor&&Number.isFinite(specAnchor.x)&&Number.isFinite(specAnchor.z)
+              ?{x:specAnchor.x,y:0,z:specAnchor.z}
+              :(homeState?.anchor??{x:0,y:0,z:0});
             try{
-              await fn(store);
-              const refreshed=await store.getHomePlacements?.(homeId);
-              if(Array.isArray(refreshed?.list))homeLiving?.syncPlacements?.(refreshed.list);
-            }catch{}
+              const mountRes=homeLiving.setHome({homeId,anchor,placements,skipInvalid:true});
+              homeState=homeLiving.getHomeState?.()??mountRes??homeState;
+              if(mountRes?.skippedCount>0){
+                console.warn('[home-living] skipped invalid placements:',mountRes.skipped);
+                toast(t(`已跳过 ${mountRes.skippedCount} 条异常家具存档，其余正常加载`));
+              }
+            }catch(err){
+              console.warn('[home-living] setHome failed:',err);
+              toast(t('屋里空间挂载失败，请稍后重试'));
+            }
+          }
+          const runFurnitureOp=async(fn,okMsg)=>{
+            if(!store){
+              toast(t('离线账本暂不可用，家具变更未保存'));
+              return;
+            }
+            if(!homeLiving?.getHomeState?.()?.mounted){
+              toast(t('屋里空间尚未挂载，请重新打开后再试'));
+              return;
+            }
+            try{
+              const opRes=await fn(store);
+              if(opRes&&opRes.ok===false){
+                toast(t(`家具操作未生效：${opRes.code||opRes.error||'请检查房源或库存'}`));
+              }else{
+                const refreshed=await store.getHomePlacements?.(homeId);
+                if(Array.isArray(refreshed?.list)){
+                  homeLiving?.syncPlacements?.(refreshed.list,{skipInvalid:true});
+                }
+                if(okMsg)toast(t(okMsg));
+              }
+            }catch(err){
+              console.warn('[home-living] furniture op failed:',err);
+              toast(t('家具操作失败，请稍后重试'));
+            }
             void renderCard('home');
           };
           card=buildHomeLivingCard(document,{
@@ -9685,9 +9727,9 @@ function mountV7Overlays(){
             placements,
             t,
             formatCoins,
-            onPlace:(furnitureId)=>void runFurnitureOp(s=>s.placeFurniture?.({homeId,furnitureId,x:0,z:0,rotation:0,operationId:newEconomyOperationId('furn-place')})),
-            onMove:(instanceId)=>void runFurnitureOp(s=>s.moveFurniture?.({homeId,instanceId,x:1,z:1,rotation:0,operationId:newEconomyOperationId('furn-move')})),
-            onRemove:(instanceId)=>void runFurnitureOp(s=>s.removeFurniture?.({homeId,instanceId,operationId:newEconomyOperationId('furn-remove')})),
+            onPlace:(furnitureId)=>void runFurnitureOp(s=>s.placeFurniture?.({homeId,slotId:'1',instanceId:newEconomyOperationId('furn-inst'),furnitureId,x:0,z:0,yaw:0,operationId:newEconomyOperationId('furn-place')}),'家具已摆放'),
+            onMove:(instanceId)=>void runFurnitureOp(s=>s.moveFurniture?.({homeId,instanceId,x:0.5,z:0.5,yaw:0,operationId:newEconomyOperationId('furn-move')}),'家具已移动'),
+            onRemove:(instanceId)=>void runFurnitureOp(s=>s.removeFurniture?.({homeId,instanceId,operationId:newEconomyOperationId('furn-remove')}),'家具已收起'),
             onToggleInteract:(instanceId)=>{
               try{homeLiving?.toggleFurnitureInteraction?.(instanceId);}catch{}
               void runFurnitureOp(s=>s.interactWithFurniture?.({homeId,instanceId,operationId:newEconomyOperationId('furn-act')}));

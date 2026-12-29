@@ -65,6 +65,7 @@ export function createHomeLivingBridge({
   homeId = null,
   anchor = { x: 0, y: 0, z: 0 },
   placements = [],
+  skipInvalid = false,
   snackSlices = SNACK_WHEEL_SLICES,
 } = {}) {
   let disposed = false;
@@ -72,6 +73,7 @@ export function createHomeLivingBridge({
   let currentHomeId = null;
   let currentAnchor = normalizeAnchor(anchor);
   let placementFurnitureIds = new Map();
+  let lastSkippedPlacements = Object.freeze([]);
 
   let dialectDrawCount = 0;
   let lastDialectSlip = null;
@@ -95,6 +97,7 @@ export function createHomeLivingBridge({
     homeId: nextHomeId = null,
     anchor: nextAnchor = currentAnchor,
     placements: nextPlacements = [],
+    skipInvalid: nextSkipInvalid = false,
   } = {}) {
     assertAlive();
     const resolvedAnchor = normalizeAnchor(nextAnchor);
@@ -107,7 +110,14 @@ export function createHomeLivingBridge({
       currentHomeId = null;
       currentAnchor = resolvedAnchor;
       placementFurnitureIds.clear();
-      return { mounted: false, homeId: null, anchor: { ...currentAnchor } };
+      lastSkippedPlacements = Object.freeze([]);
+      return {
+        mounted: false,
+        homeId: null,
+        anchor: { ...currentAnchor },
+        skippedCount: 0,
+        skipped: lastSkippedPlacements,
+      };
     }
 
     if (!THREE) {
@@ -117,6 +127,7 @@ export function createHomeLivingBridge({
     const nextRuntime = createHomeFurnitureRuntime(THREE, {
       homeId: nextHomeId,
       placements: nextPlacements,
+      skipInvalid: Boolean(nextSkipInvalid),
     });
 
     if (runtime) {
@@ -127,7 +138,13 @@ export function createHomeLivingBridge({
     runtime = nextRuntime;
     currentHomeId = nextHomeId;
     currentAnchor = resolvedAnchor;
-    placementFurnitureIds = indexPlacementMetadata(nextPlacements);
+    const skipped = typeof runtime.getSkippedPlacements === 'function'
+      ? runtime.getSkippedPlacements()
+      : Object.freeze([]);
+    lastSkippedPlacements = skipped;
+    placementFurnitureIds = typeof runtime.getActiveFurnitureMap === 'function'
+      ? runtime.getActiveFurnitureMap()
+      : indexPlacementMetadata(nextPlacements);
     applyAnchor(runtime.root, currentAnchor);
 
     if (parent && typeof parent.add === 'function') {
@@ -138,18 +155,26 @@ export function createHomeLivingBridge({
       mounted: true,
       homeId: currentHomeId,
       anchor: { ...currentAnchor },
+      skippedCount: skipped.length,
+      skipped,
     };
   }
 
-  function syncPlacements(nextPlacements = []) {
+  function syncPlacements(nextPlacements = [], options = {}) {
     assertAlive();
     if (!runtime) {
       if (Array.isArray(nextPlacements) && nextPlacements.length === 0) return [];
       if (isPlainObject(nextPlacements) && Object.keys(nextPlacements).length === 0) return [];
       throw new Error('No active home mounted');
     }
-    const ids = runtime.syncPlacements(nextPlacements);
-    placementFurnitureIds = indexPlacementMetadata(nextPlacements);
+    const ids = runtime.syncPlacements(nextPlacements, options);
+    const skipped = typeof runtime.getSkippedPlacements === 'function'
+      ? runtime.getSkippedPlacements()
+      : Object.freeze([]);
+    lastSkippedPlacements = skipped;
+    const activeIds = new Set(ids);
+    const indexed = indexPlacementMetadata(nextPlacements);
+    placementFurnitureIds = new Map([...indexed].filter(([id]) => activeIds.has(id)));
     return ids;
   }
 
@@ -347,6 +372,7 @@ export function createHomeLivingBridge({
       homeId: currentHomeId,
       anchor: { ...currentAnchor },
       root: runtime?.root ?? null,
+      skippedCount: lastSkippedPlacements.length,
     });
   }
 
@@ -359,6 +385,7 @@ export function createHomeLivingBridge({
     }
     currentHomeId = null;
     placementFurnitureIds.clear();
+    lastSkippedPlacements = Object.freeze([]);
     lastDialectSlip = null;
     chimeState = createWindChimeState({ cooldownMs: 0 });
     spinnerState = createSpinnerState(
@@ -367,7 +394,7 @@ export function createHomeLivingBridge({
   }
 
   if (homeId !== null && homeId !== undefined && homeId !== '') {
-    setHome({ homeId, anchor: currentAnchor, placements });
+    setHome({ homeId, anchor: currentAnchor, placements, skipInvalid });
   }
 
   return Object.freeze({
