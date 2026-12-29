@@ -208,7 +208,7 @@ export function createWorldBike({
     mobility.stopReason=reason;
   }
 
-  function bikeLanding(from={x:player.x,y:player.groundY,z:player.z},heading=mobility.heading,kind=mobility.vehicleKind){
+  function bikeLanding(from={x:player.x,y:player.groundY,z:player.z},heading=mobility.heading,kind=mobility.vehicleKind,{maxVertical=.12,maxStepDelta=.12}={}){
     const actors=refreshActorBodies().filter(a=>a.id!=='parked-bike');
     const body=bikeBodyPoints(from,heading,kind);
     const clearance=vehicleProfile(kind).collision.radius+ACTOR_BODY.radius+ACTOR_BODY.gap;
@@ -217,11 +217,11 @@ export function createWorldBike({
       const target={x:from.x+Math.cos(heading)*offset,z:from.z+Math.sin(heading)*offset};
       const trace=traceWalk(from,target,{probeStep:(a,b)=>{
         const step=walkStep(a,b);
-        return step.blocked||Math.abs(step.y-from.y)>.12||!standingSupport({...b,y:step.y},{resolvedY:step.y})?
+        return step.blocked||Math.abs(step.y-from.y)>maxStepDelta||!standingSupport({...b,y:step.y},{resolvedY:step.y})?
           {...step,blocked:true}:step;
       }});
       if(!trace.allowed||body.some(p=>Math.hypot(trace.last.x-p.x,trace.last.z-p.z)<clearance)||
-         Math.abs(trace.last.y-from.y)>.12||!standingSupport(trace.last,{maxVertical:.12})||
+         Math.abs(trace.last.y-from.y)>maxStepDelta||!standingSupport(trace.last,{maxVertical})||
          actors.some(a=>a.id!=='player'&&Math.abs(a.y-trace.last.y)<ACTOR_HEIGHT&&
            Math.hypot(a.x-trace.last.x,a.z-trace.last.z)<ACTOR_BODY.radius*2+ACTOR_BODY.gap)||
          sweepActors(from,trace.last,actors,'player'))continue;
@@ -240,11 +240,12 @@ export function createWorldBike({
     bikeState.moveVelocity={x:0,z:0};
   }
 
-  function mountBike(heading=player.yaw){
+  function mountBike(heading=player.yaw,landingOptions=null){
     if(bikeState.photoMode||bikeState.activeConversation||player.jumpOffset||player.jumpVelocity||Math.hypot(bikeState.moveVelocity.x,bikeState.moveVelocity.z)>.35)return false;
     const point={x:player.x,y:player.groundY,z:player.z},actors=refreshActorBodies().filter(a=>a.id!=='parked-bike');
     const profile=vehicleProfile(mobility.vehicleKind);
-    if(!standingSupport(point,{maxVertical:.16}))return false;
+    const supportMaxVertical=landingOptions?.standingMaxVertical??.16;
+    if(!standingSupport(point,{maxVertical:supportMaxVertical}))return false;
     const site=bikeSite(point,heading);
     if(site.reason)return false;
     point.y=site.y;
@@ -254,7 +255,7 @@ export function createWorldBike({
     const occupied=bikeBodyPoints(point,heading,profile.kind).some(p=>actors.some(a=>a.id!=='player'&&
       p.y<a.y+(a.height??ACTOR_HEIGHT)&&p.y+p.height>a.y&&
       Math.hypot(p.x-a.x,p.z-a.z)<p.radius+(a.radius??ACTOR_BODY.radius)+ACTOR_BODY.gap));
-    if(occupied||bikeProbe(point,point,heading,heading,actors,profile).reason||!bikeLanding(point)){
+    if(occupied||bikeProbe(point,point,heading,heading,actors,profile).reason||!bikeLanding(point,heading,profile.kind,landingOptions??undefined)){
       mobility.heading=original;return false;
     }
     Object.assign(player,{y:point.y,groundY:point.y,safe:{...point}});
