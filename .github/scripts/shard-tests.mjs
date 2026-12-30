@@ -9,8 +9,15 @@ const PROJECT_ROOT = resolve(SCRIPT_DIR, '../../方块长沙');
 const TIMING_SCRIPT = resolve(PROJECT_ROOT, 'scripts/test-timing.mjs');
 const DUAL_MODE_ITINERARY = 'tests/itineraries-yanghu-houhu-ride.test.mjs';
 
+function normalizeTestPath(raw) {
+  const cleaned = String(raw ?? '').trim().replace(/\\/g, '/').replace(/^\.\//, '');
+  if (!cleaned) return '';
+  if (cleaned.startsWith('tests/')) return cleaned;
+  return cleaned.endsWith('.test.mjs') ? `tests/${cleaned}` : `tests/${cleaned}.test.mjs`;
+}
+
 function parseArgs(argv) {
-  const opts = { tier: 'slow', shard: '1/1', concurrency: null, dryRun: false };
+  const opts = { tier: 'slow', shard: '1/1', concurrency: null, dryRun: false, excludes: [] };
   const passthrough = [];
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -23,6 +30,12 @@ function parseArgs(argv) {
       opts.shard = arg.slice('--shard='.length);
     } else if (arg.startsWith('--concurrency=')) {
       opts.concurrency = Number.parseInt(arg.slice('--concurrency='.length), 10);
+    } else if (arg.startsWith('--exclude=')) {
+      const value = arg.slice('--exclude='.length);
+      for (const part of value.split(',')) {
+        const normalized = normalizeTestPath(part);
+        if (normalized) opts.excludes.push(normalized);
+      }
     } else if (arg === '--dry-run') {
       opts.dryRun = true;
     } else {
@@ -32,18 +45,26 @@ function parseArgs(argv) {
   return { opts, passthrough };
 }
 
-function loadSlowFiles() {
-  const source = readFileSync(TIMING_SCRIPT, 'utf8');
-  const match = source.match(/const\s+slowFiles\s*=\s*(?:new\s+Set\(\s*)?\[([\s\S]*?)\]\s*\.map/);
+function parseTestNameList(source, constName, required = true) {
+  const pattern = new RegExp(`const\\s+${constName}\\s*=\\s*(?:new\\s+Set\\(\\s*)?\\[([\\s\\S]*?)\\]\\s*\\.map`);
+  const match = source.match(pattern);
   if (!match) {
-    throw new Error(`Unable to parse slowFiles definition from ${TIMING_SCRIPT}`);
+    if (required) throw new Error(`Unable to parse ${constName} definition from ${TIMING_SCRIPT}`);
+    return { list: [], set: new Set(), rank: new Map() };
   }
   const names = [...match[1].matchAll(/['"]([^'"]+)['"]/g)].map(m => m[1]);
-  if (names.length === 0) {
-    throw new Error(`Parsed empty slowFiles list from ${TIMING_SCRIPT}`);
+  if (required && names.length === 0) {
+    throw new Error(`Parsed empty ${constName} list from ${TIMING_SCRIPT}`);
   }
   const list = names.map(name => `tests/${name}.test.mjs`);
   return { list, set: new Set(list), rank: new Map(list.map((f, i) => [f, i])) };
+}
+
+function loadSlowFiles() {
+  const source = readFileSync(TIMING_SCRIPT, 'utf8');
+  const slow = parseTestNameList(source, 'slowFiles', true);
+  const medium = parseTestNameList(source, 'mediumFiles', false);
+  return { ...slow, mediumRank: medium.rank };
 }
 
 function runNodeTestBuffered(label, args) {
@@ -84,23 +105,34 @@ if (totalShards < 1 || shardIndex < 1 || shardIndex > totalShards) {
   throw new Error(`Out-of-range --shard=${opts.shard}`);
 }
 
-const { set: slowFiles, rank: slowRank } = loadSlowFiles();
+const { set: slowFiles, rank: slowRank, mediumRank } = loadSlowFiles();
 const isSlow = file => file.startsWith('tests/itineraries-') || slowFiles.has(file);
+const excludeSet = new Set(opts.excludes);
 
 const allFiles = globSync('*.test.mjs', { cwd: resolve(PROJECT_ROOT, 'tests') })
   .map(name => `tests/${name}`)
   .sort();
 
+const excludedCount = allFiles.filter(file => excludeSet.has(file)).length;
+const activeFiles = excludeSet.size > 0 ? allFiles.filter(file => !excludeSet.has(file)) : allFiles;
+
 const tierFiles =
   opts.tier === 'all'
-    ? allFiles
-    : allFiles.filter(file => isSlow(file) === (opts.tier === 'slow'));
+    ? activeFiles
+    : activeFiles.filter(file => isSlow(file) === (opts.tier === 'slow'));
 
 if (opts.tier === 'slow') {
   // Keep LPT slow-first order from test-timing.mjs so round-robin balances heaviest files across shards.
   tierFiles.sort((a, b) => {
     const ra = slowRank.has(a) ? slowRank.get(a) : Number.MAX_SAFE_INTEGER;
     const rb = slowRank.has(b) ? slowRank.get(b) : Number.MAX_SAFE_INTEGER;
+    return ra - rb || a.localeCompare(b);
+  });
+} else if (opts.tier === 'fast' && mediumRank.size > 0) {
+  // Place medium-duration fast tests first so round-robin balances them across fast shards.
+  tierFiles.sort((a, b) => {
+    const ra = mediumRank.has(a) ? mediumRank.get(a) : Number.MAX_SAFE_INTEGER;
+    const rb = mediumRank.has(b) ? mediumRank.get(b) : Number.MAX_SAFE_INTEGER;
     return ra - rb || a.localeCompare(b);
   });
 }
@@ -127,8 +159,9 @@ const concurrency =
 
 console.log(
   `[shard-tests] tier=${opts.tier} shard=${shardIndex}/${totalShards} ` +
-    `files=${selected.length}/${tierFiles.length} ` +
-    `concurrency=${concurrency} (cpus=${cpus}, totalMem=${totalGiB.toFixed(1)}GiB, freeMem=${freeGiB.toFixed(1)}GiB, memSlots=${memorySlots})`
+    `files=${selected.length}/${tierFiles.length}` +
+    (excludedCount > 0 ? ` excluded=${excludedCount}` : '') +
+    ` concurrency=${concurrency} (cpus=${cpus}, totalMem=${totalGiB.toFixed(1)}GiB, freeMem=${freeGiB.toFixed(1)}GiB, memSlots=${memorySlots})`
 );
 if (opts.tier === 'slow' || opts.dryRun) {
   for (const file of selected) {
