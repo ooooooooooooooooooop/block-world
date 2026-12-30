@@ -9720,19 +9720,50 @@ function mountV7Overlays(){
             }
             void renderCard('home');
           };
+          const displayPlacements=placements.map(item=>{
+            if(!item||typeof item!=='object'||item.state!==undefined)return item;
+            const vals=item.interactions&&typeof item.interactions==='object'?Object.values(item.interactions):[];
+            return vals.length>0?{...item,state:vals[0]}:item;
+          });
           card=buildHomeLivingCard(document,{
             homeState,
             toysState,
             inventory,
-            placements,
+            placements:displayPlacements,
             t,
             formatCoins,
             onPlace:(furnitureId)=>void runFurnitureOp(s=>s.placeFurniture?.({homeId,slotId:'1',instanceId:newEconomyOperationId('furn-inst'),furnitureId,x:0,z:0,yaw:0,operationId:newEconomyOperationId('furn-place')}),'家具已摆放'),
             onMove:(instanceId)=>void runFurnitureOp(s=>s.moveFurniture?.({homeId,instanceId,x:0.5,z:0.5,yaw:0,operationId:newEconomyOperationId('furn-move')}),'家具已移动'),
             onRemove:(instanceId)=>void runFurnitureOp(s=>s.removeFurniture?.({homeId,instanceId,operationId:newEconomyOperationId('furn-remove')}),'家具已收起'),
-            onToggleInteract:(instanceId)=>{
-              try{homeLiving?.toggleFurnitureInteraction?.(instanceId);}catch{}
-              void runFurnitureOp(s=>s.interactWithFurniture?.({homeId,instanceId,operationId:newEconomyOperationId('furn-act')}));
+            onToggleInteract:(instanceId,placement)=>{
+              let toggleRes=null;
+              try{toggleRes=homeLiving?.toggleFurnitureInteraction?.(instanceId)??null;}catch(err){console.warn('[home-living] toggle interaction failed:',err);}
+              const placementRecord=(placement&&typeof placement==='object')
+                ?placement
+                :(placements.find(item=>(item?.instanceId||item?.id)===instanceId)??null);
+              const interactionType=(typeof toggleRes?.type==='string'&&toggleRes.type)
+                ||(placementRecord?.interactions&&typeof placementRecord.interactions==='object'
+                  ?Object.keys(placementRecord.interactions)[0]
+                  :null);
+              const nextValue=typeof toggleRes?.value==='string'?toggleRes.value:undefined;
+              if(!interactionType){
+                toast(t('该家具暂不支持互动'));
+                void renderCard('home');
+                return;
+              }
+              const fId=placementRecord?.furnitureId||placementRecord?.id||'';
+              const okMsg=fId==='floor-lamp'
+                ?(nextValue==='on'?'已开灯':'已关灯')
+                :fId==='oscillating-fan'
+                  ?(nextValue==='on'?'已开启摇头风扇':'已关闭摇头风扇')
+                  :(nextValue?`家具互动已切换（${nextValue}）`:'家具互动已更新');
+              void runFurnitureOp(s=>s.interactWithFurniture?.({
+                homeId,
+                instanceId,
+                type:interactionType,
+                ...(nextValue!==undefined?{value:nextValue}:{}),
+                operationId:newEconomyOperationId('furn-act'),
+              }),okMsg);
             },
             onDrawDialect:()=>{try{homeLiving?.drawDialectSlip?.();}catch{}void renderCard('home');},
             onPluckChime:(idx)=>{try{homeLiving?.pluckChime?.(idx);}catch{}void renderCard('home');},
