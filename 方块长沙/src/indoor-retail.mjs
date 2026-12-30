@@ -122,7 +122,7 @@ export function addIndoorSignBatches(signs,doc=globalThis.document,{pool=null}={
  }
 }
 
-export function renderIndoorRetail(fronts,entry,{materials:m,box:buildBox,sign,visibility,pool=null}){
+export function renderIndoorRetail(fronts,entry,{materials:m,box:buildBox,sign,visibility,instanceTrim=Boolean(visibility),pool=null}){
  const root=new THREE.Group();root.name='source-indoor-retail';entry.indoorRetail??=[];entry.furniture??=[];
  const levels=new Map(),signs=[],instances=new Map();
  const transform=new THREE.Object3D();
@@ -142,7 +142,7 @@ export function renderIndoorRetail(fronts,entry,{materials:m,box:buildBox,sign,v
   const box=(group,material,x,y,z,sx,sy,sz)=>{
    // The named finished floor and display pedestals keep their ownership
    // metadata. Repeating untextured trim and display parts share unit boxes.
-   if(!visibility||material.map||material===m.floor||material===m.stone)return buildBox(group,material,x,y,z,sx,sy,sz);
+   if(!instanceTrim||material.map||material===m.floor||material===m.stone)return buildBox(group,material,x,y,z,sx,sy,sz);
    if(!instances.has(level))instances.set(level,new Map());
    const materials=instances.get(level);
    if(!materials.has(material))materials.set(material,[]);
@@ -181,7 +181,7 @@ export function renderIndoorRetail(fronts,entry,{materials:m,box:buildBox,sign,v
     }
    }
   }else{
-   const glass=new THREE.Mesh(new THREE.PlaneGeometry(w-.12,h-.70),m.glass);glass.position.set(0,(h-.70)/2+.025,.045);group.add(glass);
+   const glass=new THREE.Mesh(new THREE.PlaneGeometry(w-.12,h-.70),m.glass);glass.position.set(0,(h-.70)/2+.025,.045);if(instanceTrim)glass.userData.batchOnlyRetailPane=true;group.add(glass);
   }
   // One wordmark per source unit prevents its name repeating on every edge.
   if(f.sign){

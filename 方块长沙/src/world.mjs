@@ -3039,8 +3039,10 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   function handleWuyiInteriorHydrated(entry,info){
     if(disposed||!entry||entries.get(entry.key)!==entry)return;
     const roots=info?.roots??[];
+    const ownedGeometries=info?.rebuildWalk&&entry._preMergeWalkSurfaces?new Set():null;
     for(const root of roots){
       root?.traverse?.(node=>{
+        if(ownedGeometries&&node.geometry)ownedGeometries.add(node.geometry);
         const surface=node.userData?.walkSurface;
         if(!surface)return;
         if(surface.spaceId==='wuyi-public-ground')surface.rideBand=sharedRide;
@@ -3102,7 +3104,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         });
       }
       if(preserved){
-        for(const mesh of scanRoot.children)if(mesh.geometry&&!roots.some(r=>{let owned=false;r?.traverse?.(o=>{if(o.geometry===mesh.geometry)owned=true;});return owned;}))mesh.geometry.dispose();
+        for(const mesh of scanRoot.children)if(mesh.geometry&&!ownedGeometries.has(mesh.geometry))mesh.geometry.dispose();
         preserved.clear();
         entry._preMergeWalkSurfaces=null;
       }
@@ -5446,7 +5448,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         entry.cameraOccluders=occluderStep.value;
       }
       environment.attachWoodPasses();
-      if(!isWelcomeLite&&!wuyiKit.isInteriorLoaded()&&wuyiGroup)capturePreMergeWalkSurfaces(entry);
+      if(!isWelcomeLite&&entry.pendingWuyiWalkHydration)capturePreMergeWalkSurfaces(entry);
       if(entry.instanceWuyiRelief)instanceFacadeRelief(entry.group,()=>reliefUnitBox??=new THREE.BoxGeometry(1,1,1));
       if(sliced)yield;
       yield* mergeChunkStaticMeshes(entry.group,{volumeTriangles:16384,sliced,fastStaticBatching:visualDetails.fastStaticBatching,
