@@ -229,13 +229,43 @@ function applyButtonProps(doc, button, item) {
   }
 }
 
+// The live street controls and the fishing HUD share this bar. In browsers
+// without CSS anchors, measure only after layout or a change of viewport.
+export function observeActionClearance(doc) {
+  const view = doc?.defaultView;
+  const bar = doc?.getElementById('street-life-bar');
+  if (!bar || !view?.ResizeObserver || view.CSS?.supports('bottom', 'anchor(--street-actions top)')) return;
+  const style = doc.documentElement.style;
+  const update = () => {
+    const rect = bar.getBoundingClientRect();
+    if (!rect.height || bar.hidden) {
+      style.removeProperty('--hud-action-clearance');
+      return;
+    }
+    const clearance = Math.max(168, Math.ceil(view.innerHeight - rect.top) + 10);
+    style.setProperty('--hud-action-clearance', clearance + 'px');
+  };
+  const observer = new view.ResizeObserver(update);
+  observer.observe(bar, { box: 'border-box' });
+  // Shortcut visibility moves the bar without changing its own size.
+  const shortcuts = doc.getElementById('r13-keys');
+  if (shortcuts) observer.observe(shortcuts);
+  view.addEventListener('resize', update);
+  return () => {
+    observer.disconnect();
+    view.removeEventListener('resize', update);
+    style.removeProperty('--hud-action-clearance');
+  };
+}
+
 export function syncFishingHud(doc, state) {
   const bar = doc?.getElementById?.('street-life-bar');
   if (!bar) return null;
   const controls = streetPlayControls(state ?? {});
   const meter = updateFishingMeter(doc, state?.spot?.interactionKind === 'river-fishing' ? state.river : null);
   const hasVisible = Boolean(controls.buttons.length || controls.line || meter?.visible);
-  const barH = hasVisible
+  const legacyLayout = !doc.defaultView?.ResizeObserver;
+  const barH = legacyLayout && hasVisible
     ? Math.max(0, Math.round(bar.getBoundingClientRect?.().height ?? bar.offsetHeight ?? 0))
     : 0;
   bar.hidden = !hasVisible;
@@ -276,7 +306,7 @@ export function syncFishingHud(doc, state) {
     }
   }
   const rootStyle = doc.documentElement?.style;
-  if (typeof rootStyle?.setProperty === 'function') {
+  if (legacyLayout && typeof rootStyle?.setProperty === 'function') {
     if (hasVisible) {
       rootStyle.setProperty('--hud-action-clearance', `${Math.max(168, barH + 108)}px`);
     } else if (typeof rootStyle.removeProperty === 'function') {
@@ -4781,12 +4811,15 @@ export function createStreetDiscoveryHud({
 }
 
 export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,onPostcard=()=>{},narratives=null,narrativesEn=null,audioGuides=null,audioGuidesV2=null,audioGuidesEn=null,pack6Art:initialPack6Art=null,onGuide=()=>{},onVoiceClip=()=>{},getGuideState=()=>({status:'idle'}),getRoute=()=>null,getTrail=()=>null,getTravelState,getDeliveryState,onDeliveryAction,getRideChallenge,onRideChallengeAction,getNavigationFocus=null,audio=null,audioStorage=undefined,getStreetSnapshot=null,openStreetDetail=null,getStreetMiniPlaces=null,isNewCharacter=null,streetDiscoveryOptions=null}) {
-  let signature='',statsSignature='',poiVisuals=null,pack6Art=initialPack6Art,lastTime='day';
+  let taskListSig=null,taskSummarySig=null,stampsSig=null,encountersSig=null,subjectsSig=null,postcardsSig=null,placesSig=null;
+  let statsSignature='',poiVisuals=null,pack6Art=initialPack6Art,lastTime='day';
+  let poiVisualsVersion=0,pack6ArtVersion=0,guideContentVersion=0;
   let outdoorMinimapDisplay=null;
   let buildingPlateSignature=null,buildingPlateMounted=false,buildingPlateNode=null;
   let buildingPlateBuildingId=null,buildingPlateFadeTimer=null;
   const selectedChapters=new Map();
   const listeners=new AbortController();
+  const stopClearance=observeActionClearance(document);
   const rideHud=createRideHud({
     getDeliveryState,
     onDeliveryAction,
@@ -4874,7 +4907,7 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
         const cur=getGuideState();
         if(!(cur?.id===active.entry.id&&['loading','playing'].includes(cur?.status)))void onGuide(active.entry);
       }
-      signature='';if(world&&getJourney())update(world.getState());
+      placesSig=null;if(world&&getJourney())update(world.getState());
       return;
     }
     const button=e.target.closest('[data-guide-poi],[data-guide-id]');
@@ -5052,24 +5085,31 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
     const timeMode=state.time||'day';
     if(timeMode!==lastTime){lastTime=timeMode;selectedChapters.clear();}
     const guideState=getGuideState();
+    const locale=getLocale();
+    const discoveriesSig=keysSig(data.discoveries);
+    const photoStampsSig=data.photoStamps?.join('\x1f')??'';
+    const poiVisualsSig=`${poiVisualsVersion}\x1f${poiVisuals?.stamps?.length??0}\x1f${poiVisuals?.silhouettes?.length??0}\x1f${poiVisuals?.postcards?.length??0}\x1f${keysSig(poiVisuals?.aliases)}`;
+    const stats=html`<div><strong>${formatDistance(data.distance)}</strong><span>步行里程</span></div><div><strong>${formatDistance(data.distanceRidden??0)}</strong><span>骑行里程</span></div><div><strong>${message`${Object.keys(data.photos).length} 张`}</strong><span>留下的照片</span></div><div><strong>${message`${Object.keys(data.discoveries).length} 处`}</strong><span>到访地点</span></div><div><strong>${message`${Object.keys(data.encounters).length} 位`}</strong><span>街角相遇</span></div>`;
+    if(stats!==statsSignature){statsSignature=stats;$('journey-stats').innerHTML=stats;}
     let nearbySig='';
     for(let i=0;i<nearby.length;i++){
       const g=nearby[i];
-      nearbySig+=`${g.id}\x1f${g.done?1:0}\x1f${Math.round(g.distance/10)}\x1f${g.label??''}\x1e`;
+      const enDetail=locale==='en'&&g.type==='visit'?(narrativesEn?.byId?.[g.poiId]?.detail??''):'';
+      nearbySig+=`${g.id}\x1f${g.done?1:0}\x1f${Math.round(g.distance||0)}\x1f${g.label??''}\x1f${g.type??''}\x1f${g.title??''}\x1f${g.short??''}\x1f${g.detail??''}\x1f${enDetail}\x1e`;
     }
-    let chaptersSig='';
-    for(const [k,v] of selectedChapters)chaptersSig+=`${k}\x1f${v}\x1e`;
-    const trackedWorld = trackedRow?.world;
-    const trackedSig = trackedRow
-      ? `${trackedRow.id}\x1f${Math.round(trackedRow.distance ?? 0)}\x1f${Math.round(trackedWorld?.x ?? 0)}\x1f${Math.round(trackedWorld?.z ?? 0)}`
-      : '';
-    const playerPosSig = `${Math.round(state.x ?? 0)}\x1f${Math.round(state.z ?? 0)}`;
-    const next=`${nearbySig}\x1d${data.trackedTarget??''}\x1d${trackedSig}\x1d${playerPosSig}\x1d${keysSig(data.photos)}\x1d${data.photoStamps?.join('\x1f')??''}\x1d${keysSig(data.discoveries)}\x1d${keysSig(data.encounters)}\x1d${timeMode}\x1d${guideState?.id??''}\x1d${guideState?.status??''}\x1d${chaptersSig}\x1d${poiVisuals?.postcards?.length??0}`;
-    const stats=html`<div><strong>${formatDistance(data.distance)}</strong><span>步行里程</span></div><div><strong>${formatDistance(data.distanceRidden??0)}</strong><span>骑行里程</span></div><div><strong>${message`${Object.keys(data.photos).length} 张`}</strong><span>留下的照片</span></div><div><strong>${message`${Object.keys(data.discoveries).length} 处`}</strong><span>到访地点</span></div><div><strong>${message`${Object.keys(data.encounters).length} 位`}</strong><span>街角相遇</span></div>`;
-    if(stats!==statsSignature){statsSignature=stats;$('journey-stats').innerHTML=stats;}
-    if(next!==signature){signature=next;
+    const nextTaskListSig=`${locale}\x1d${nearbySig}\x1d${trackedRow?.id??''}\x1d${guideContentVersion}\x1d${narrativesEn?1:0}`;
+    if(nextTaskListSig!==taskListSig){
+      taskListSig=nextTaskListSig;
       $('task-list').innerHTML=nearby.map(g=>row(g,g.id===trackedRow?.id)).join('')||html`<li>附近暂无可选地点，可在城市地图上选择目的地。</li>`;
+    }
+    const nextTaskSummarySig=`${locale}\x1d${trackedRow?`${trackedRow.id}\x1f${trackedRow.type??''}\x1f${trackedRow.short??''}\x1f${trackedRow.title??''}`:''}`;
+    if(nextTaskSummarySig!==taskSummarySig){
+      taskSummarySig=nextTaskSummarySig;
       $('task-summary').textContent=trackedRow?message`正在关注：${goalTitle(trackedRow)} · 随时可以更换`:t('可选择目的地，也可以沿街随意走走。');
+    }
+    const nextStampsSig=`${locale}\x1d${discoveriesSig}\x1d${photoStampsSig}\x1d${poiVisualsSig}\x1d${guideContentVersion}`;
+    if(nextStampsSig!==stampsSig){
+      stampsSig=nextStampsSig;
       const achieved=Object.values(data.discoveries).map(p=>{const n=narrativeById?.[p.id];return {stamp:n?.stamp||message`${p.name}足迹`,stampNote:n?.stampNote??''};});
       const stampWall=buildStampWallEntries(poiVisuals,Object.keys(data.discoveries)).filter(stamp=>!PHOTO_LOOKOUTS.some(goal=>goal.id===stamp.id));
       const travelStampsEl=$('travel-stamps');
@@ -5104,13 +5144,25 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
           },{once:true});
         }
       }
+    }
+    const nextEncountersSig=`${locale}\x1d${keysSig(data.encounters)}\x1d${pack6ArtVersion}\x1d${pack6Art?1:0}`;
+    if(nextEncountersSig!==encountersSig){
+      encountersSig=nextEncountersSig;
       $('encounter-list').innerHTML=Object.values(data.encounters).map(e=>{
         const portrait=e.portraitPath?{path:e.portraitPath,name:e.name}:resolveNpcPortrait(pack6Art,e.roleKey||e.role||e.name,e.npcSeed??e.id);
         return `<article class="field-card encounter-card">${portrait?html`<div class="npc-portrait-frame"><img src="/${escape(portrait.path)}" alt="${escape(message`${portrait.name||e.name}立绘`)}" width="58" height="58" loading="lazy" decoding="async"></div>`:''}<div class="encounter-body"><small>${escape(t(e.place))}</small><h3>${escape(t(e.name))}</h3><p>${escape(e.message)}</p>${e.greetingAudioPath?html`<button type="button" class="secondary encounter-voice-button" data-voice-path="${escape(e.greetingAudioPath)}">重听市民语音</button>`:''}</div></article>`;
       }).join('')||html`<p class="empty-note">路上遇见人时，可以聊聊、问方向，或邀请合影。</p>`;
-      const subjects=guideSubjects(data),discoveries=Object.values(data.discoveries);
-      $('guide-summary').textContent=message`${subjects.length} 个入镜建筑 · ${discoveries.length} 处足迹`;
+    }
+    const nextSubjectsSig=`${locale}\x1d${keysSig(data.subjects)}\x1d${keysSig(data.photos)}\x1d${discoveriesSig}`;
+    if(nextSubjectsSig!==subjectsSig){
+      subjectsSig=nextSubjectsSig;
+      const subjects=guideSubjects(data),discoveryCount=Object.keys(data.discoveries??{}).length;
+      $('guide-summary').textContent=message`${subjects.length} 个入镜建筑 · ${discoveryCount} 处足迹`;
       $('guide-subjects').innerHTML=subjects.map(s=>html`<article class="field-card"><small>镜头里的长沙</small><h3>${escape(t(subjectName(s)))}</h3><button class="secondary" data-photo-id="${escape(s.firstPhotoId)}">回看这张照片</button></article>`).join('')||html`<p class="empty-note">画面中清晰可见的建筑，会随保存的照片记在这里。人物与沿途风景也可以自由拍摄。</p>`;
+    }
+    const nextPostcardsSig=`${locale}\x1d${discoveriesSig}\x1d${photoStampsSig}\x1d${poiVisualsSig}`;
+    if(nextPostcardsSig!==postcardsSig){
+      postcardsSig=nextPostcardsSig;
       const postcardWall=$('guide-postcards');
       if(postcardWall){
         const allPostcards=Array.isArray(poiVisuals?.postcards)?poiVisuals.postcards:[];
@@ -5138,6 +5190,13 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
           postcardWall.innerHTML=renderSeries('pixel','像素手账邮票','以街区印章为原型的等轴像素插画',pixelCards)+renderSeries('watercolor','长沙风貌手绘','水彩笔触收录的城景与街巷风物',watercolorCards);
         }
       }
+    }
+    let chaptersSig='';
+    for(const [k,v] of selectedChapters)chaptersSig+=`${k}\x1f${v}\x1e`;
+    const nextPlacesSig=`${locale}\x1d${discoveriesSig}\x1d${timeMode}\x1d${guideState?.id??''}\x1d${guideState?.status??''}\x1d${chaptersSig}\x1d${poiVisualsSig}\x1d${guideContentVersion}`;
+    if(nextPlacesSig!==placesSig){
+      placesSig=nextPlacesSig;
+      const discoveries=Object.values(data.discoveries);
       $('guide-places').innerHTML=discoveries.map(p=>{
         const n=narrativeById?.[p.id],photo=n?.photoGuide,timeLabel={day:t('晴日'),sunset:t('黄昏'),night:t('夜色')}[photo?.suggestedTime];
         const {chapters,active}=resolveHudGuide(p.id,timeMode,guideState),guide=active?.entry??null;
@@ -5323,8 +5382,8 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
     if(marker)drawNextStop(c,marker);
     paintPhoneMap($('phone-live-map'), canvas);
   }
-  function setPoiVisuals(value){poiVisuals=value;signature='';if(world&&getJourney())update(world.getState());}
-  function setPack6Art(value){pack6Art=value;signature='';if(world&&getJourney())update(world.getState());}
+  function setPoiVisuals(value){poiVisuals=value;poiVisualsVersion++;stampsSig=postcardsSig=placesSig=null;if(world&&getJourney())update(world.getState());}
+  function setPack6Art(value){pack6Art=value;pack6ArtVersion++;encountersSig=null;if(world&&getJourney())update(world.getState());}
   function setArrivalBanner(event){
     const banner=$('arrival-banner');
     const message=event?`${event.kind==='discovery'?t('到访'):t('进入')} · ${t(event.name)}`:'';
@@ -5333,7 +5392,9 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
   }
   function setGuideContent(content){
     ({narratives,narrativesEn,audioGuidesV2,audioGuidesEn,poiVisuals}=content);
-    signature='';
+    guideContentVersion++;
+    poiVisualsVersion++;
+    taskListSig=stampsSig=postcardsSig=placesSig=null;
   }
   return {update,updateBuildingPlate,syncRideHud:rideHud.update,setPoiVisuals,setPack6Art,setArrivalBanner,setGuideContent,
     closePhone:phone?.closePhone,
@@ -5342,8 +5403,9 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
     syncAudioControls:()=>audioControls?.sync(),
     syncLifeToolbar:lifeState=>syncLifeToolbar(globalThis.document,lifeState),
     syncStreetDiscovery:(state,context)=>streetDiscovery.update(state,context),
-    resetLocale(){signature=statsSignature=miniFrameKey='';buildingPlateSignature=null;selectedChapters.clear();streetDiscovery.resetLocale();},
+    resetLocale(){taskListSig=taskSummarySig=stampsSig=encountersSig=subjectsSig=postcardsSig=placesSig=null;statsSignature=miniFrameKey='';buildingPlateSignature=null;selectedChapters.clear();streetDiscovery.resetLocale();},
     dispose(){
+      stopClearance?.();
       streetDiscovery.dispose();
       phone?.closePhone();
       audioControls?.dispose();

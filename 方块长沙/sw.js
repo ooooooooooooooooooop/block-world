@@ -112,6 +112,19 @@ function classify(url, navigation = false) {
 const cacheable = response => response.status === 200 && !response.redirected &&
   !response.headers.has('Content-Range');
 
+const openCaches = new Map();
+function openCache(name) {
+  let promise = openCaches.get(name);
+  if (!promise) {
+    promise = caches.open(name).catch(error => {
+      if (openCaches.get(name) === promise) openCaches.delete(name);
+      throw error;
+    });
+    openCaches.set(name, promise);
+  }
+  return promise;
+}
+
 self.addEventListener('install', event => {
   event.waitUntil((async () => {
     const responses = await Promise.all([...installUrls].map(async url => {
@@ -119,8 +132,13 @@ self.addEventListener('install', event => {
       if (!cacheable(response)) throw new Error('Incomplete offline shell');
       return [url, response];
     }));
-    const cache = await caches.open(SHELL);
-    await Promise.all(responses.map(([url, response]) => cache.put(url, response)));
+    const cache = await openCache(SHELL);
+    try {
+      await Promise.all(responses.map(([url, response]) => cache.put(url, response)));
+    } catch (error) {
+      openCaches.delete(SHELL);
+      throw error;
+    }
     await self.skipWaiting();
   })());
 });
@@ -131,6 +149,8 @@ self.addEventListener('activate', event => {
       name.startsWith(prefix) && /^(shell|runtime|media|data)-/.test(name.slice(prefix.length)) &&
       ![SHELL,DATA,MEDIA].includes(name));
     await Promise.all(obsolete.map(name => caches.delete(name)));
+    openCaches.clear();
+    if (batchDepth === 0 && queuedTotal === 0) clearCachedQuota();
     await self.clients.claim();
   })());
 });
@@ -138,50 +158,192 @@ self.addEventListener('activate', event => {
 // Map insertion order records access order. Persist it across worker restarts
 // separately from response bodies, preserving response URLs and headers.
 const indexes = new Map();
+const dirty = new Set();
+const queued = new Map();
+let queuedTotal = 0;
+let batchDepth = 0;
+let cachedQuota;
+let hasCachedQuota = false;
 let pending = Promise.resolve();
-function record(cache,target,response){
-  if(target.name===SHELL)return response ? cache.put(target.key,response) : Promise.resolve();
-  const {name,key}=target;
-  const job=pending.then(async()=>{
-    const metadata=await caches.open(SHELL);
-    const id=new URL('__lru/'+name,scope).href;
-    let index=indexes.get(name);
-    if(!index){
-      const saved=await metadata.match(id);
-      index=new Map(saved ? await saved.json() : []);
-      const keys=new Set((await cache.keys()).map(request=>request.url??request));
-      for(const url of index.keys())if(!keys.has(url))index.delete(url);
-      for(const url of keys)if(!index.has(url)){
-        const item=await cache.match(url);
-        if(item)index.set(url,(await item.arrayBuffer()).byteLength);
+
+function clearCachedQuota() {
+  cachedQuota = undefined;
+  hasCachedQuota = false;
+}
+
+async function readBudget(name, forceFresh = false) {
+  const cap = name === DATA ? DATA_BYTES : MEDIA_BYTES;
+  const scale = name === DATA ? .5 : .25;
+  const storage = self.navigator?.storage;
+  if (typeof storage?.estimate !== 'function') {
+    clearCachedQuota();
+    return {budget: cap, fromCache: false};
+  }
+  let quota;
+  let fromCache = false;
+  if (!forceFresh && hasCachedQuota && (batchDepth > 0 || queuedTotal > 0)) {
+    quota = cachedQuota;
+    fromCache = true;
+  } else {
+    try {
+      quota = (await storage.estimate())?.quota;
+      if (batchDepth > 0 || queuedTotal > 0) {
+        cachedQuota = quota;
+        hasCachedQuota = true;
+      } else {
+        clearCachedQuota();
       }
-      indexes.set(name,index);
+    } catch {
+      clearCachedQuota();
+      return {budget: cap, fromCache: false};
     }
-    let budget=name===DATA ? DATA_BYTES : MEDIA_BYTES;
-    try{
-      const quota=(await self.navigator?.storage?.estimate())?.quota;
-      if(Number.isFinite(quota))budget=Math.min(budget,Math.floor(quota*(name===DATA ? .5 : .25)));
-    }catch{ /* Storage estimates are optional. */ }
-    const size=response ? (await response.clone().arrayBuffer()).byteLength : index.get(key);
-    if(size===undefined)return;
-    index.delete(key);
-    if(size>budget){
-      await cache.delete(key);
-    }else{
-      let bytes=size;
-      for(const n of index.values())bytes+=n;
-      for(const [url,n] of index){
-        if(bytes<=budget)break;
-        await cache.delete(url);
-        index.delete(url);
-        bytes-=n;
-      }
-      if(response)await cache.put(key,response);
-      index.set(key,size);
+  }
+  const budget = Number.isFinite(quota) ? Math.min(cap, Math.floor(quota * scale)) : cap;
+  return {budget, fromCache};
+}
+
+async function flushIndex(name) {
+  if (!dirty.has(name)) return;
+  const index = indexes.get(name);
+  if (!index) {
+    dirty.delete(name);
+    return;
+  }
+  const metadata = await openCache(SHELL);
+  const id = new URL('__lru/' + name, scope).href;
+  try {
+    await metadata.put(id, new Response(JSON.stringify([...index])));
+  } catch (error) {
+    openCaches.delete(SHELL);
+    throw error;
+  }
+  dirty.delete(name);
+}
+
+function flushDirtyQueued() {
+  const job = pending.then(async () => {
+    if (batchDepth > 0) return;
+    if (queuedTotal === 0) clearCachedQuota();
+    for (const name of [...dirty]) {
+      if (batchDepth > 0) break;
+      await flushIndex(name);
     }
-    await metadata.put(id,new Response(JSON.stringify([...index])));
   });
-  pending=job.catch(()=>indexes.delete(name));
+  pending = job.catch(() => {});
+  return job;
+}
+
+function record(cache, target, response) {
+  if (target.name === SHELL) {
+    if (!response) return Promise.resolve();
+    return openCache(SHELL).then(activeCache => activeCache.put(target.key, response)).catch(error => {
+      openCaches.delete(SHELL);
+      throw error;
+    });
+  }
+  const {name, key} = target;
+  queued.set(name, (queued.get(name) || 0) + 1);
+  queuedTotal++;
+  const job = pending.then(async () => {
+    let failed = false;
+    let jobError;
+    try {
+      const activeCache = await openCache(name);
+      const metadata = await openCache(SHELL);
+      const id = new URL('__lru/' + name, scope).href;
+      let index = indexes.get(name);
+      if (!index) {
+        const saved = await metadata.match(id);
+        index = new Map(saved ? await saved.json() : []);
+        const keys = new Set((await activeCache.keys()).map(request => request.url ?? request));
+        let repaired = false;
+        for (const url of index.keys()) {
+          if (!keys.has(url)) {
+            index.delete(url);
+            repaired = true;
+          }
+        }
+        for (const url of keys) {
+          if (!index.has(url)) {
+            const item = await activeCache.match(url);
+            if (item) {
+              index.set(url, (await item.arrayBuffer()).byteLength);
+              repaired = true;
+            }
+          }
+        }
+        indexes.set(name, index);
+        if (repaired) dirty.add(name);
+      }
+      let {budget, fromCache} = await readBudget(name, false);
+      const size = response ? (await response.clone().arrayBuffer()).byteLength : index.get(key);
+      if (size === undefined) return;
+      let sum = 0;
+      let tailKey;
+      for (const [url, n] of index) {
+        sum += n;
+        tailKey = url;
+      }
+      const existingSize = index.get(key);
+      let bytes = sum - (existingSize ?? 0) + size;
+      if (fromCache && (size > budget || bytes > budget)) {
+        ({budget} = await readBudget(name, true));
+      }
+      if (size > budget) {
+        await activeCache.delete(key);
+        index.delete(key);
+        dirty.add(name);
+      } else if (bytes > budget) {
+        for (const [url, n] of index) {
+          if (bytes <= budget) break;
+          if (url === key) continue;
+          await activeCache.delete(url);
+          index.delete(url);
+          dirty.add(name);
+          bytes -= n;
+        }
+        if (response) await activeCache.put(key, response);
+        index.delete(key);
+        index.set(key, size);
+        dirty.add(name);
+      } else if (response) {
+        await activeCache.put(key, response);
+        if (tailKey !== key || existingSize !== size) {
+          index.delete(key);
+          index.set(key, size);
+          dirty.add(name);
+        }
+      } else if (tailKey !== key) {
+        index.delete(key);
+        index.set(key, size);
+        dirty.add(name);
+      }
+    } catch (error) {
+      failed = true;
+      jobError = error;
+      clearCachedQuota();
+      openCaches.delete(name);
+      openCaches.delete(SHELL);
+    } finally {
+      const remaining = (queued.get(name) || 1) - 1;
+      if (remaining <= 0) queued.delete(name);
+      else queued.set(name, remaining);
+      queuedTotal = Math.max(0, queuedTotal - 1);
+      if (batchDepth === 0 && queuedTotal === 0) clearCachedQuota();
+      let flushError;
+      if (((remaining <= 0 && batchDepth === 0) || failed) && dirty.has(name)) {
+        try {
+          await flushIndex(name);
+        } catch (error) {
+          flushError = error;
+        }
+      }
+      if (failed) indexes.delete(name);
+      if (failed) throw jobError;
+      if (flushError) throw flushError;
+    }
+  });
+  pending = job.catch(() => {});
   return job;
 }
 
@@ -192,11 +354,15 @@ self.addEventListener('fetch', event => {
   if (!target) return;
   let writing;
   const response = (async () => {
-    const openCache = caches.open(target.name).catch(() => null);
+    let cachePromise = openCache(target.name).catch(() => null);
     const cached = async () => {
-      const cache=await openCache;
-      const hit=await cache?.match(target.key).catch(()=>undefined);
-      if(hit)writing=record(cache,target).catch(()=>{});
+      const cache = await cachePromise;
+      const hit = await cache?.match(target.key).catch(() => {
+        openCaches.delete(target.name);
+        cachePromise = null;
+        return undefined;
+      });
+      if (hit) writing = record(cache, target).catch(() => {});
       return hit;
     };
     try {
@@ -208,7 +374,8 @@ self.addEventListener('fetch', event => {
       const fresh = target.navigation ? await fetch(request, {cache: 'no-cache'}) : await fetch(request);
       if (cacheable(fresh)) {
         const copy = fresh.clone();
-        writing = openCache.then(cache => cache && record(cache, target, copy)).catch(() => {});
+        writing = (cachePromise ??= openCache(target.name).catch(() => null))
+          .then(cache => cache && record(cache, target, copy)).catch(() => {});
       }
       if (fresh.status >= 500) return await cached() ?? fresh;
       return fresh;
@@ -223,22 +390,40 @@ self.addEventListener('fetch', event => {
 self.addEventListener('message', event => {
   if (event.data?.type !== 'seed-offline' || !Array.isArray(event.data.urls)) return;
   event.waitUntil((async () => {
-    const urls = [...new Set(event.data.urls)].slice(0, 4096).values();
-    // The first page loaded before control. Recover its completed requests
-    // through the browser's HTTP cache, with limited network concurrency.
-    await Promise.all(Array.from({length: 4}, async () => {
-      for (const value of urls) {
-        try {
-          const target = classify(new URL(value));
-          if(!target)continue;
-          const cache=await caches.open(target.name);
-          if(await cache.match(target.key))continue;
-          const response = await fetch(target.key);
-          if (cacheable(response)) await record(cache, target, response);
-        } catch {
-          // A disappearing optional resource must not prevent the other writes.
+    batchDepth++;
+    let flush;
+    try {
+      const urls = [...new Set(event.data.urls)].slice(0, 4096).values();
+      // The first page loaded before control. Recover its completed requests
+      // through the browser's HTTP cache, with limited network concurrency.
+      await Promise.all(Array.from({length: 4}, async () => {
+        for (const value of urls) {
+          try {
+            const target = classify(new URL(value));
+            if (!target) continue;
+            const cache = await openCache(target.name);
+            let hit;
+            try {
+              hit = await cache.match(target.key);
+            } catch (error) {
+              openCaches.delete(target.name);
+              throw error;
+            }
+            if (hit) continue;
+            const response = await fetch(target.key);
+            if (cacheable(response)) await record(cache, target, response);
+          } catch {
+            // A disappearing optional resource must not prevent the other writes.
+          }
         }
+      }));
+    } finally {
+      batchDepth--;
+      if (batchDepth === 0) {
+        if (queuedTotal === 0) clearCachedQuota();
+        if (dirty.size > 0) flush = flushDirtyQueued();
       }
-    }));
+    }
+    if (flush) await flush;
   })().catch(() => {}));
 });

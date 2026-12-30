@@ -17,7 +17,9 @@ const allowed = {
     'requestAnimationFrame(tick)':3,'requestAnimationFrame(run)':1,
     'requestAnimationFrame(finish)':1,
     'requestAnimationFrame(()=>setTimeout(runNext,0))':2,
-    'requestAnimationFrame(()=>setTimeout(()=>{':3,'requestAnimationFrame(()=>{':1}
+    'requestAnimationFrame(()=>setTimeout(()=>{':3,
+    'requestAnimationFrame(()=>{if(expired)return;':1,
+    'requestAnimationFrame(()=>{':1}
 };
 
 const REGEX_PREFIX_KEYWORDS = new Set([

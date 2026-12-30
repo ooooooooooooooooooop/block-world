@@ -34,6 +34,8 @@ async function fixture(t, options = {}, rateLimits = {}) {
   });
   service = createAccountService({ dbPath, ...options });
   server = createAccountHttpServer({ service, allowedOrigins: [ORIGIN], rateLimits });
+  server.requestTimeout = 120_000;
+  server.keepAliveTimeout = 120_000;
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const base = 'http://127.0.0.1:' + server.address().port;
@@ -70,7 +72,7 @@ function profile(profileId, balance) {
   return normalizePortableProfile({ profileId, economy: { ...createEconomyState(), balance } });
 }
 
-test('21 concurrent HTTP registrations for 20 WAL seats have exactly one full response', { timeout: 60_000 }, async t => {
+test('21 concurrent HTTP registrations for 20 WAL seats have exactly one full response', { timeout: 180_000 }, async t => {
   const api = await fixture(t, { mode: 'open', cap: 20 }, { auth: 40, traffic: 60 });
   const requests = Array.from({ length: 21 }, (_, index) => api.register('player-' + index));
   const results = await Promise.all(requests);

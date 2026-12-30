@@ -6,8 +6,10 @@ import {createServer, request} from 'node:http';
 import {extname, resolve, sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {setTimeout as delay} from 'node:timers/promises';
+import {createDeflate, createGzip} from 'node:zlib';
 import {listenCity, readCityDirectory} from '../../server/city/start-city.mjs';
 import {lanAddresses} from '../lan-info.mjs';
+import {createCompressionCache} from '../static-compression.mjs';
 
 const loopback = '127.0.0.1';
 const site = 'https://play.wurank.top';
@@ -46,11 +48,30 @@ async function withPort(port, listen, log) {
 }
 
 const mime = {html:'text/html', mjs:'text/javascript', js:'text/javascript', css:'text/css', json:'application/json',
-  geojson:'application/geo+json', webmanifest:'application/manifest+json', wasm:'application/wasm', svg:'image/svg+xml',
+  geojson:'application/geo+json', csv:'text/csv', webmanifest:'application/manifest+json', wasm:'application/wasm', svg:'image/svg+xml',
   png:'image/png', webp:'image/webp', jpg:'image/jpeg', webm:'video/webm', mp4:'video/mp4', woff2:'font/woff2',
   mp3:'audio/mpeg', wav:'audio/wav', ogg:'audio/ogg', glb:'model/gltf-binary'};
+const compressible = new Set(['.html', '.mjs', '.js', '.css', '.json', '.geojson', '.svg', '.csv', '.webmanifest']);
 
-async function staticFile(root, req, res) {
+function resourceUnavailable(res) {
+  if (res.destroyed || res.writableEnded) return;
+  if (res.headersSent) { res.destroy(); return; }
+  res.removeHeader('Content-Encoding');
+  res.removeHeader('Content-Length');
+  res.removeHeader('ETag');
+  res.writeHead(500, {'Content-Type':'text/plain; charset=utf-8', 'Cache-Control':'no-store'}).end('Resource unavailable');
+}
+
+function matchesIfNoneMatch(header, etag) {
+  if (!header) return false;
+  if (header === etag) return true;
+  return header.split(',').some(tag => {
+    const trimmed = tag.trim();
+    return trimmed === etag || trimmed === '*';
+  });
+}
+
+async function staticFile(root, compressionCache, req, res) {
   const pathname = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
   const path = pathname === '/' ? '/index.html' : pathname;
   if (!root || !['GET','HEAD'].includes(req.method) || /[\\:\0]|\/\.|\/raw(?:\/|$)/i.test(path) ||
@@ -58,23 +79,72 @@ async function staticFile(root, req, res) {
     return res.writeHead(404).end();
   }
   const file = await realpath(resolve(root, '.' + path));
-  if (!file.startsWith(root + sep) || !(await stat(file)).isFile()) return res.writeHead(404).end();
-  res.setHeader('Content-Type', mime[extname(file).slice(1)] ?? 'application/octet-stream');
+  if (!file.startsWith(root + sep)) return res.writeHead(404).end();
+  const st = await stat(file);
+  if (!st.isFile()) return res.writeHead(404).end();
+  const ext = extname(file).toLowerCase();
+  const etag = `W/"${st.size.toString(16)}-${Math.floor(st.mtimeMs).toString(16)}"`;
+  const canCompress = compressible.has(ext) && st.size > 256;
+  res.setHeader('Content-Type', mime[ext.slice(1)] ?? 'application/octet-stream');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('ETag', etag);
+  if (canCompress) res.setHeader('Vary', 'Accept-Encoding');
+  if (matchesIfNoneMatch(req.headers['if-none-match'], etag)) return res.writeHead(304).end();
+  const accept = (req.headers['accept-encoding'] ?? '').toLowerCase();
+  let encoding = null;
+  if (canCompress && !req.headers.range) {
+    if (accept.includes('gzip')) encoding = 'gzip';
+    else if (accept.includes('deflate')) encoding = 'deflate';
+  }
+  if (encoding) res.setHeader('Content-Encoding', encoding);
+  else res.setHeader('Content-Length', st.size);
   if (req.method === 'HEAD') return res.end();
+  const graphPath = resolve(root, 'data/graph.json');
+  if (encoding && file === graphPath) {
+    try { await compressionCache.serveGraph(file, st, encoding, res); }
+    catch { resourceUnavailable(res); }
+    return;
+  }
+  if (encoding) {
+    try {
+      const buffer = await compressionCache.get(file, st, encoding);
+      if (buffer) {
+        if (res.destroyed || res.writableEnded) return;
+        res.setHeader('Content-Length', buffer.length);
+        res.end(buffer);
+        return;
+      }
+    } catch {
+      resourceUnavailable(res);
+      return;
+    }
+  }
+  const compressor = encoding === 'gzip' ? createGzip({level:6}) : encoding === 'deflate' ? createDeflate({level:6}) : null;
   const stream = createReadStream(file);
-  stream.on('error', () => res.destroy());
-  res.once('close', () => stream.destroy());
-  stream.pipe(res);
+  res.once('close', () => { stream.destroy(); compressor?.destroy(); });
+  if (compressor) {
+    stream.on('error', () => { compressor.destroy(); resourceUnavailable(res); });
+    compressor.on('error', () => { stream.destroy(); resourceUnavailable(res); });
+    stream.pipe(compressor).pipe(res);
+  } else {
+    stream.on('error', () => resourceUnavailable(res));
+    stream.pipe(res);
+  }
 }
 
 // Bind the page first so the gateway can allow the exact same-origin LAN clients.
 async function openLan(port, addresses, log) {
   let gatewayPort, root;
+  const compressionCache = createCompressionCache();
   const sockets = new Set();
   const server = createServer((req, res) => {
     if (!gatewayPort || !validHost(req)) return res.writeHead(503).end();
     if (!/^\/(?:health$|city$|api\/rooms(?:[/?]|$))/.test(req.url)) {
-      staticFile(root, req, res).catch(() => res.writeHead(404).end());
+      staticFile(root, compressionCache, req, res).catch(() => {
+        if (res.destroyed || res.writableEnded) return;
+        if (res.headersSent) return res.destroy();
+        res.writeHead(404).end();
+      });
       return;
     }
     const upstream = request({host:loopback, port:gatewayPort, path:req.url, method:req.method, headers:req.headers}, reply => {

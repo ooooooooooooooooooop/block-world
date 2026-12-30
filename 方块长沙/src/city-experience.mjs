@@ -88,8 +88,27 @@ export function createCityExperience(pois=[],narratives=null) {
     registerPlace,
     get:id=>byId.get(id)||null,
     nearby(state,saved) {
-      const annotated=visits.map(g=>{const goal=resolved(g,state);return {...goal,...bearingTo(state,goal.world),done:completedLookout(goal,saved)};});
-      return annotated.filter(g=>(state.visitTargets?.[g.poiId]||state.arrivals?.some(a=>a.poiId===g.poiId))&&g.distance<5000).sort((a,b)=>a.distance-b.distance).slice(0,4);
+      const visitTargets=state?.visitTargets;
+      const arrivals=state?.arrivals;
+      let arrivalIds=null;
+      if(arrivals?.length){
+        arrivalIds=new Set();
+        for(let i=0;i<arrivals.length;i++)arrivalIds.add(arrivals[i].poiId);
+      }
+      let hasVisitTargets=false;
+      if(visitTargets){for(const _ in visitTargets){hasVisitTargets=true;break;}}
+      if(!hasVisitTargets&&!arrivalIds)return [];
+      const annotated=[];
+      for(let i=0;i<visits.length;i++){
+        const g=visits[i];
+        if(!(visitTargets?.[g.poiId]||arrivalIds?.has(g.poiId)))continue;
+        const goal=resolved(g,state);
+        if(goal.poiId!==g.poiId&&!(visitTargets?.[goal.poiId]||arrivalIds?.has(goal.poiId)))continue;
+        const bearing=bearingTo(state,goal.world);
+        if(!(bearing.distance<5000))continue;
+        annotated.push({...goal,...bearing,done:completedLookout(goal,saved)});
+      }
+      return annotated.sort((a,b)=>a.distance-b.distance).slice(0,4);
     },
     tracked(saved,state=null) { let original=byId.get(saved.trackedTarget);
       if(original?.type==='photo')return null;

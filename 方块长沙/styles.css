@@ -4822,18 +4822,93 @@ button[data-v7-demoted="secondary"]:focus-visible {
 /* V7:END emote-pis */
 
 /* V7:BEGIN expansion-panels */
+#expansion-drawer-button {
+  display: none;
+  position: fixed;
+  z-index: 6;
+  right: max(12px, env(safe-area-inset-right, 0px));
+  top: calc(max(12px, env(safe-area-inset-top, 0px)) + 84px);
+  min-width: 44px;
+  min-height: 44px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: #fff8e7;
+  background: var(--hud-glass, rgba(15, 22, 31, 0.72));
+  border: var(--hud-edge, 1px solid rgba(255, 255, 255, 0.14));
+  box-shadow: var(--hud-shadow, 0 4px 14px rgba(5, 12, 20, 0.18));
+  -webkit-backdrop-filter: var(--hud-blur, blur(10px));
+  backdrop-filter: var(--hud-blur, blur(10px));
+  cursor: pointer;
+}
+
+body[data-play-mode="explore"][data-panel=""]:not(.photo-mode) #expansion-drawer-button {
+  display: inline-flex;
+}
+
+body:has(#smartphone-shell[open]) #expansion-drawer-button {
+  visibility: hidden;
+}
+
+#expansion-drawer-button[data-open="true"] {
+  border-color: #f2cb73;
+  background: #1c3138f2;
+  color: #fff6dc;
+}
+
+.v7-exp-drawer[hidden] {
+  display: none;
+}
+
 .v7-exp-drawer {
   position: fixed;
-  right: max(16px, env(safe-area-inset-right));
-  bottom: max(92px, calc(env(safe-area-inset-bottom) + 84px));
+  right: max(16px, env(safe-area-inset-right, 0px));
+  top: calc(max(12px, env(safe-area-inset-top, 0px)) + 140px);
+  bottom: auto;
   z-index: 26;
   width: min(400px, calc(100vw - 24px));
-  max-height: min(76vh, 640px);
+  max-height: calc(100dvh - max(12px, env(safe-area-inset-top, 0px)) - 140px - max(104px, calc(env(safe-area-inset-bottom, 0px) + 96px)));
   display: flex;
   flex-direction: column;
   gap: 8px;
   overflow-y: auto;
   overscroll-behavior: contain;
+}
+
+@media (max-width: 700px) {
+  body[data-play-mode="explore"][data-panel=""]:not(.photo-mode) #expansion-drawer-button {
+    top: calc(max(12px, env(safe-area-inset-top, 0px)) + 92px);
+  }
+
+  .v7-exp-drawer {
+    top: calc(max(12px, env(safe-area-inset-top, 0px)) + 148px);
+    left: max(12px, env(safe-area-inset-left, 0px));
+    right: max(12px, env(safe-area-inset-right, 0px));
+    bottom: auto;
+    width: auto;
+    max-height: calc(100dvh - max(12px, env(safe-area-inset-top, 0px)) - 148px - max(188px, calc(env(safe-area-inset-bottom, 0px) + 180px)));
+  }
+}
+
+@media (max-height: 460px) {
+  body[data-play-mode="explore"][data-panel=""]:not(.photo-mode) #expansion-drawer-button {
+    top: calc(max(12px, env(safe-area-inset-top, 0px)) + 82px);
+  }
+
+  .v7-exp-drawer {
+    top: max(12px, env(safe-area-inset-top, 0px));
+    bottom: auto;
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+    width: min(420px, calc(100vw - 340px));
+    max-height: calc(100dvh - 24px);
+  }
 }
 
 .v7-exp-drawer-bar {
@@ -6440,6 +6515,7 @@ button[data-v7-demoted="secondary"]:focus-visible {
   border-color: #8fd6a8;
 }
 body[data-phone-open="true"] #route-card,
+body:has(#smartphone-shell[open]) #route-card,
 body:has(#map-panel:not([hidden])) #route-card {
   display: none !important;
 }
@@ -6460,6 +6536,32 @@ body:has(#map-panel:not([hidden])) #route-card {
 [data-touch]:has(#street-life-bar:not([hidden])) #route-card {
   top: calc(var(--safe-top) + 66px);
   bottom: auto;
+}
+[data-touch]:has(#delivery-board:not([hidden]):not([data-delivery-idle])) #route-card:not([hidden]),
+[data-touch]:has(#delivery-action:not([hidden])) #route-card:not([hidden]),
+[data-touch]:has(#delivery-board:not([hidden])) #route-card[data-route-state="arrived"] {
+  top: auto;
+  bottom: calc(var(--r13-phone-bottom, 16px) + var(--r13-phone-size, 56px) + var(--r13-control-gap, 10px) + 178px);
+  left: max(10px, env(safe-area-inset-left, 0px));
+  right: max(10px, env(safe-area-inset-right, 0px));
+  width: min(360px, calc(100vw - max(10px, env(safe-area-inset-left, 0px)) - max(10px, env(safe-area-inset-right, 0px))));
+  max-width: calc(100vw - max(10px, env(safe-area-inset-left, 0px)) - max(10px, env(safe-area-inset-right, 0px)));
+  margin-inline: auto;
+}
+@media (max-height: 700px) {
+  [data-touch]:has(#delivery-board:not([hidden]):not([data-delivery-idle])) #route-card:not([hidden]),
+  [data-touch]:has(#delivery-action:not([hidden])) #route-card:not([hidden]),
+  [data-touch]:has(#delivery-board:not([hidden])) #route-card[data-route-state="arrived"] {
+    top: auto;
+    bottom: calc(var(--safe-bottom, 8px) + 6px);
+    left: calc(var(--safe-left, 8px) + var(--safe-joystick-size, 112px) + 8px);
+    right: calc(var(--safe-right, 8px) + 68px);
+    width: auto;
+    max-width: min(340px, calc(100vw - var(--safe-left, 8px) - var(--safe-right, 8px) - var(--safe-joystick-size, 112px) - 76px));
+    max-height: min(168px, 34dvh);
+    overflow-y: auto;
+    margin-inline: auto;
+  }
 }
 @media (max-width: 1120px) {
   body:has(#route-card:not([hidden])) #walk-hint {
@@ -7109,6 +7211,7 @@ body:has(#r13-keys:not([hidden]):not(:empty)) #street-life-bar {
   bottom: 136px;
 }
 body:has(#r13-keys:not([hidden]):not(:empty)) #toast {
+  --hud-toast-min: 224px;
   bottom: calc(max(224px, var(--hud-action-clearance, 224px)) + env(safe-area-inset-bottom, 0px));
 }
 @media (max-width: 1020px) {
@@ -7119,6 +7222,30 @@ body:has(#r13-keys:not([hidden]):not(:empty)) #toast {
   body:has(#r13-keys:not([hidden]):not(:empty)) #npc-hint,
   body:has(#r13-keys:not([hidden]):not(:empty)) #street-life-bar {
     bottom: 156px;
+  }
+}
+
+/* Anchor to the final wrapped border box, including the shortcut row offset. */
+#street-life-bar { anchor-name: --street-actions; }
+@supports (bottom: anchor(--street-actions top)) {
+  body:has(#street-life-bar:not([hidden])) #toast.show {
+    bottom: max(calc(max(var(--hud-toast-min, 168px), var(--hud-action-clearance, 168px)) + env(safe-area-inset-bottom, 0px)),
+                calc(anchor(--street-actions top, 158px) + 10px));
+  }
+}
+#toast { overflow-wrap: anywhere; }
+/* On short touch screens the bar can reach the wallet. Use the open column
+   between the minimap and the 280px action dock, below the wallet row. */
+@media (orientation: landscape) and (max-height: 500px) {
+  [data-touch]:has(#street-life-bar:not([hidden])) #toast.show {
+    top: calc(max(12px, env(safe-area-inset-top, 0px)) + 46px);
+    bottom: auto;
+    left: max(124px, env(safe-area-inset-left, 0px));
+    right: calc(min(280px, 100vw - 138px) + 22px);
+    margin-inline: auto;
+    width: max-content;
+    max-width: max(132px, calc(100vw - 426px));
+    transform: none;
   }
 }
 

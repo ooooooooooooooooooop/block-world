@@ -11,6 +11,11 @@ export const STREET_ORDER_MAX_DURATION_SECONDS = 40;
 export const STREET_ORDER_TURNOVER_SECONDS = 84;
 
 const TARGET_HEAT = Object.freeze({min: 0.8, max: 1.12, ideal: 0.95, perfectTolerance: 0.1});
+const TAIPING_HEAT = Object.freeze({
+  regular: TARGET_HEAT,
+  tender: Object.freeze({...TARGET_HEAT, ideal: 0.90, perfectTolerance: 0.08}),
+  crispy: Object.freeze({...TARGET_HEAT, ideal: 1.06, perfectTolerance: 0.06}),
+});
 const ORDER_REWARDS = ACTIVITIES['street-stall-order'].rewards;
 const NOMINAL_COOK_SECONDS = Number((STREET_ORDER_COOK_DURATION_SECONDS * TARGET_HEAT.ideal).toFixed(2));
 const MIN_COOK_SECONDS = Number((STREET_ORDER_COOK_DURATION_SECONDS * TARGET_HEAT.min).toFixed(2));
@@ -203,10 +208,12 @@ export function describeOrderHeat(heat, targetHeat = TARGET_HEAT, {
   readySeconds = 0,
 } = {}) {
   if (phase === 'idle' || !Number.isFinite(heat)) return null;
-  const min = targetHeat?.min ?? TARGET_HEAT.min;
-  const max = targetHeat?.max ?? TARGET_HEAT.max;
-  const ideal = targetHeat?.ideal ?? TARGET_HEAT.ideal;
-  const perfectTolerance = targetHeat?.perfectTolerance ?? TARGET_HEAT.perfectTolerance;
+  const min = Number.isFinite(targetHeat?.min) ? targetHeat.min : TARGET_HEAT.min;
+  const max = Number.isFinite(targetHeat?.max) ? targetHeat.max : TARGET_HEAT.max;
+  const ideal = Number.isFinite(targetHeat?.ideal) ? targetHeat.ideal : TARGET_HEAT.ideal;
+  const perfectTolerance = Number.isFinite(targetHeat?.perfectTolerance) && targetHeat.perfectTolerance >= 0
+    ? targetHeat.perfectTolerance
+    : TARGET_HEAT.perfectTolerance;
   let stage;
   if (heat > max + HEAT_EPSILON) {
     stage = 'scorched';
@@ -241,7 +248,7 @@ export function describeOrderHeat(heat, targetHeat = TARGET_HEAT, {
 }
 
 function evaluateHeatQuality(heat, targetHeat) {
-  if (heat > targetHeat.max + HEAT_EPSILON) {
+  if (!Number.isFinite(heat) || heat < 0 || heat > targetHeat.max + HEAT_EPSILON) {
     return {
       quality: 'ok',
       outcome: 'standard',
@@ -249,7 +256,7 @@ function evaluateHeatQuality(heat, targetHeat) {
       suggestedReward: STREET_ORDER_REWARD_PROFILE.minReward,
     };
   }
-  if (Math.abs(heat - targetHeat.ideal) <= targetHeat.perfectTolerance + HEAT_EPSILON) {
+  if (heat + HEAT_EPSILON >= targetHeat.min && Math.abs(heat - targetHeat.ideal) <= targetHeat.perfectTolerance + HEAT_EPSILON) {
     return {
       quality: 'perfect',
       outcome: 'excellent',
@@ -282,6 +289,8 @@ export function createStreetOrders({
     ? turnoverCooldownSeconds
     : 0;
   let seq = 0;
+  // Acceptance IDs advance even on cancellation. Only served guests change the next taste.
+  let taipingServed = 0;
   let phase = 'idle';
   let order = null;
   let stall = null;
@@ -403,7 +412,9 @@ export function createStreetOrders({
     if (!withinRadius(spot, player, STREET_ORDER_RADIUS)) return false;
 
     const recipe = FOOD_RECIPES[spot.interactionKind];
-    const defaults = defaultRequirements(spot.interactionKind, seq);
+    const taiping = spot.id === 'taiping-tofu' && spot.interactionKind === 'food-stinky-tofu';
+    const taste = !taipingServed ? 'regular' : taipingServed % 2 ? 'tender' : 'crispy';
+    const defaults = defaultRequirements(spot.interactionKind, taiping ? taipingServed : seq);
     const validChoiceIds = new Set(recipe.choices.map(choice => choice.id));
 
     const requiredSelections = Array.isArray(options.requiredSelections)
@@ -440,7 +451,7 @@ export function createStreetOrders({
       stallId: spot.id,
       interactionKind: spot.interactionKind,
       cookDuration: STREET_ORDER_COOK_DURATION_SECONDS,
-      targetHeat: {...TARGET_HEAT},
+      ...(taiping ? {taste, targetHeat: TAIPING_HEAT[taste]} : {targetHeat: TARGET_HEAT}),
       requiredNoodleStyle,
       requiredSelections,
       requiresPhoto: false,
@@ -536,7 +547,7 @@ export function createStreetOrders({
       expire(expireReason);
       return {ok: false, reason: 'expired', expireReason};
     }
-    if (heat + HEAT_EPSILON < order.targetHeat.min) {
+    if (!Number.isFinite(heat) || heat + HEAT_EPSILON < order.targetHeat.min) {
       return {ok: false, reason: 'undercooked', heat, minHeat: order.targetHeat.min};
     }
     platedHeat = heat;
@@ -623,6 +634,7 @@ export function createStreetOrders({
     });
 
     settledIds.add(order.settlementId);
+    if (order.stallId === 'taiping-tofu' && order.interactionKind === 'food-stinky-tofu') taipingServed++;
     lastCompletedAt = completedAt;
     lastCompleted = completedActivity;
     resetActive();

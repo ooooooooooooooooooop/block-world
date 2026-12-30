@@ -12,7 +12,8 @@ const files = globSync('*.test.mjs', { cwd: 'tests' })
 // Keep the partition reproducible on clean clones without a local report.
 const slowFiles = [
   'v093-traffic-poi-route-and-panels', 'r20-verify-patches', 'repo-guard',
-  'r20-street-g', 'city-water', 'account-register-login-flow', 'canopy-foliage',
+  'r20-street-g', 'city-water', 'account-api', 'account-email-oauth',
+  'account-register-login-flow', 'canopy-foliage',
   'venue-natural-door-and-camera', 'v097-venue-portal', 'street-life',
   'spawn-world-arrival', 'story-gameplay-integration', 'art-redlines',
   'light-pool-decals', 'circulation-navigation', 'graph-compression',

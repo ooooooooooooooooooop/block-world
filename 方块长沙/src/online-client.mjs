@@ -5,6 +5,8 @@ import {createRoomClient, isInviteId} from './room-invitation.mjs';
 import { exportPortableProfile, importPortableProfile, normalizePortableProfile, resolveProfileSyncDecision } from './profile-portable.mjs';
 
 const loopback = new Set(['localhost', '127.0.0.1', '[::1]']);
+const CITY_POSITION_INTERVAL_MS = 115;
+const CITY_POSITION_KEEPALIVE_MS = 15_000;
 
 function endpoint(value, secure, local) {
   if (typeof value !== 'string' || !value.trim() || /[\s?#\\]/.test(value.trim())) throw new TypeError('INVALID_ENDPOINT');
@@ -340,15 +342,18 @@ export function connectCity({endpoint: address, confirmedHost, confirmation, ent
   const url = new URL(sameOrigin ? address : cityServerUrl(address));
   if (confirmedHost !== url.host) throw failure('CONFIRM_CITY_HOST');
   const socket = new WebSocket(url);
-  let admitted = false, lastPosition = -Infinity;
+  let admitted = false, lastPosition = -Infinity, lastSent = null;
   const timer = setTimeout(() => {
     onMessage({v: 2, type: 'error', code: 'CONNECT_TIMEOUT'});
     close();
   }, 8000);
-  socket.onopen = () => socket.send(JSON.stringify({
-    v: 2, type: 'hello', cityId: city.id, packVersion: city.packVersion, networkHash: city.networkHash,
-    ...(ticket && { ticket }), ...(roomCode && { roomCode }), ...(admission && {admission}), ...(appearance && { appearance }),
-  }));
+  socket.onopen = () => {
+    lastSent = null;
+    socket.send(JSON.stringify({
+      v: 2, type: 'hello', cityId: city.id, packVersion: city.packVersion, networkHash: city.networkHash,
+      ...(ticket && { ticket }), ...(roomCode && { roomCode }), ...(admission && {admission}), ...(appearance && { appearance }),
+    }));
+  };
   socket.onmessage = ({ data }) => {
     if (typeof data !== 'string' || data.length > 8192) return;
     let message;
@@ -362,6 +367,8 @@ export function connectCity({endpoint: address, confirmedHost, confirmation, ent
         return;
       }
       admitted = true;
+      lastSent = null;
+      lastPosition = -Infinity;
       clearTimeout(timer);
     }
     if (admitted || message.type === 'error') onMessage(message);
@@ -369,12 +376,16 @@ export function connectCity({endpoint: address, confirmedHost, confirmation, ent
   function close() {
     clearTimeout(timer);
     signal?.removeEventListener('abort', close);
+    lastSent = null;
     socket.close(1000);
   }
   signal?.addEventListener('abort', close, {once: true});
   socket.onclose = () => {
     clearTimeout(timer);
     signal?.removeEventListener('abort', close);
+    admitted = false;
+    lastSent = null;
+    lastPosition = -Infinity;
     onClose();
   };
   return {
@@ -383,9 +394,21 @@ export function connectCity({endpoint: address, confirmedHost, confirmation, ent
       if (admitted && socket.readyState === 1) socket.send(JSON.stringify({ v: 2, type: 'aoi_resync' }));
     },
     position(at, { x, y, z, ride }) {
-      if (!admitted || socket.readyState !== 1 || socket.bufferedAmount > 4096 || at - lastPosition < 115) return;
+      if (!admitted || socket.readyState !== 1 || socket.bufferedAmount > 4096 ||
+          at - lastPosition < CITY_POSITION_INTERVAL_MS) return;
+      const vehicleId = ride?.kind ?? null;
+      const unchanged = lastSent !== null &&
+        lastSent.x === x && lastSent.y === y && lastSent.z === z && lastSent.vehicleId === vehicleId;
+      if (unchanged && at - lastPosition < CITY_POSITION_KEEPALIVE_MS) return;
+      socket.send(JSON.stringify({ v: 2, type: 'position', x, y, z, vehicleId }));
       lastPosition = at;
-      socket.send(JSON.stringify({ v: 2, type: 'position', x, y, z, vehicleId: ride?.kind ?? null }));
+      if (lastSent === null) lastSent = { x, y, z, vehicleId };
+      else {
+        lastSent.x = x;
+        lastSent.y = y;
+        lastSent.z = z;
+        lastSent.vehicleId = vehicleId;
+      }
     },
   };
 }
