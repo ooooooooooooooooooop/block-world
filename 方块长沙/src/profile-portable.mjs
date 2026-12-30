@@ -2,7 +2,7 @@ import {
   normalizeCharacterExtensions,
   normalizeCharacterIdentityV2,
 } from './core/character-profile-contract.mjs';
-import { photoId, sha256Bytes } from './browser-crypto.mjs';
+import { createSha256, feedUtf8Chunks, photoId } from './browser-crypto.mjs';
 import { CURRENCY, DEFAULT_FISHING_LOADOUT } from './economy-catalog.mjs';
 import { normalizeDeliveryRun } from './delivery-contract.mjs';
 import { DEFAULT_VEHICLE_LOADOUT } from './scooter-contract.mjs';
@@ -40,6 +40,9 @@ function createDefaultEconomyState() {
 export const PORTABLE_PROFILE_SCHEMA_VERSION = 3;
 const FORMAT = 'block-world-portable-profile';
 const encoder = new TextEncoder();
+const propEnum = Object.prototype.propertyIsEnumerable;
+const normalizedObjects = new WeakSet();
+const excludedKeyCache = new Map();
 const economyFields = [
   'schemaVersion', 'balance', 'inventory', 'equipment', 'orders', 'settlements', 'operations',
   'ledger', 'fishBasket', 'fishReceipts', 'fishingLoadout', 'vehicleLoadout', 'vehiclePurchaseIds',
@@ -55,24 +58,69 @@ const excluded = new Set([
   'photo', 'photos', 'chat', 'chats', 'chatlog', 'chatmessages', 'qualitysettings',
 ]);
 const own = (object, key) => Object.hasOwn(object, key) ? object[key] : undefined;
-const isRecord = value => value !== null && typeof value === 'object' &&
-  [Object.prototype, null].includes(Object.getPrototypeOf(value));
+function isRecord(value) {
+  if (value === null || typeof value !== 'object') return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
 const nonnegative = value => Number.isSafeInteger(value) && value >= 0;
 
 function requireProfile(condition, message) {
   if (!condition) throw new TypeError(message);
 }
 
+function isExcludedKey(key) {
+  const len = key.length;
+  let cleanLen = 0;
+  let needsNorm = false;
+  for (let i = 0; i < len; i++) {
+    const c = key.charCodeAt(i);
+    if ((c >= 97 && c <= 122) || c === 95) {
+      cleanLen++;
+    } else if (c >= 65 && c <= 90) {
+      cleanLen++;
+      needsNorm = true;
+    } else if (c === 45 || c === 32) {
+      needsNorm = true;
+    } else if (c >= 128) {
+      return excluded.has(key.toLowerCase().replace(/[- ]/g, ''));
+    } else {
+      return false;
+    }
+  }
+  if (cleanLen < 4 || cleanLen > 16) return false;
+  if (!needsNorm) return excluded.has(key);
+  let cached = excludedKeyCache.get(key);
+  if (cached !== undefined) return cached;
+  cached = excluded.has(key.toLowerCase().replace(/[- ]/g, ''));
+  if (excludedKeyCache.size < 4096) excludedKeyCache.set(key, cached);
+  return cached;
+}
+
 function copyData(value, depth = 0) {
   requireProfile(depth <= 64, 'Profile data is nested too deeply');
-  if (value === null || typeof value === 'string' || typeof value === 'boolean' || Number.isFinite(value)) {
+  if (value === null) return null;
+  const type = typeof value;
+  if (type === 'string' || type === 'boolean') return value;
+  if (type === 'number') {
+    requireProfile(Number.isFinite(value), 'Profile data must be JSON');
     return value;
   }
-  if (Array.isArray(value)) return value.map(item => copyData(item, depth + 1));
+  if (Array.isArray(value)) {
+    const len = value.length;
+    const out = new Array(len);
+    for (let i = 0; i < len; i++) out[i] = copyData(value[i], depth + 1);
+    return out;
+  }
   requireProfile(isRecord(value), 'Profile data must be JSON');
-  return Object.fromEntries(Object.entries(value)
-    .filter(([key, item]) => item !== undefined && !excluded.has(key.toLowerCase().replace(/[- ]/g, '')))
-    .map(([key, item]) => [key, copyData(item, depth + 1)]));
+  const out = {};
+  for (const key in value) {
+    if (!Object.hasOwn(value, key)) continue;
+    const item = value[key];
+    if (item === undefined || isExcludedKey(key)) continue;
+    out[key] = copyData(item, depth + 1);
+  }
+  return out;
 }
 
 function normalizeEconomy(raw) {
@@ -104,6 +152,7 @@ function normalizeEconomy(raw) {
       economy.vehicleLocations[id] = { ...stored, state: 'stored' };
     }
   }
+  normalizedObjects.add(economy);
   return economy;
 }
 
@@ -126,16 +175,28 @@ export function normalizePortableProfile(raw, { profileId } = {}) {
   requireProfile(nonnegative(updatedAt), 'Invalid updatedAt');
   requireProfile(isRecord(cityState), 'Invalid cityState');
   requireProfile(isRecord(avatar) || (legacy && typeof avatar === 'string'), 'Invalid avatarV2');
-  const extensions=normalizeCharacterExtensions(avatar);
-  return {
+  const extensions = normalizeCharacterExtensions(avatar);
+  const copiedAvatar = copyData(avatar);
+  if (copiedAvatar && typeof copiedAvatar === 'object') {
+    delete copiedAvatar.bodyMorph;
+    delete copiedAvatar.customColors;
+    delete copiedAvatar.pixelDecal;
+  }
+  const avatarV2 = { ...normalizeCharacterIdentityV2(copiedAvatar), ...extensions };
+  const normalizedCityState = copyData(cityState);
+  normalizedObjects.add(avatarV2);
+  normalizedObjects.add(normalizedCityState);
+  const result = {
     schemaVersion: PORTABLE_PROFILE_SCHEMA_VERSION,
     profileId: id,
-    avatarV2: {...normalizeCharacterIdentityV2(copyData(avatar)),...extensions},
+    avatarV2,
     economy: normalizeEconomy(economy),
-    cityState: copyData(cityState),
+    cityState: normalizedCityState,
     catalogVersion,
     updatedAt,
   };
+  normalizedObjects.add(result);
+  return result;
 }
 
 function manifest(profile) {
@@ -153,8 +214,168 @@ function sortedData(value) {
   return Object.fromEntries(Object.keys(value).sort().map(key => [key, sortedData(value[key])]));
 }
 
+const CANONICAL_BUF = new Uint8Array(65536);
+function keysAreSorted(keys) {
+  for (let i = 1; i < keys.length; i++) {
+    if (keys[i - 1] > keys[i]) return false;
+  }
+  return true;
+}
+
+function unwrapToJson(v) {
+  if (v === null || typeof v !== 'object') return v;
+  const proto = Object.getPrototypeOf(v);
+  if ((proto !== Object.prototype && proto !== null && typeof v.toJSON === 'function') ||
+      (Object.hasOwn(v, 'toJSON') && typeof v.toJSON === 'function')) {
+    return v.toJSON();
+  }
+  return v;
+}
+
+export function streamCanonicalJson(value, onBytes, { captureTargets = null, replayCache = null } = {}) {
+  const out = CANONICAL_BUF;
+  const LIMIT = out.length - 256;
+  let pos = 0;
+  let sink = onBytes;
+
+  function flush() {
+    if (pos > 0) {
+      sink(out, 0, pos);
+      pos = 0;
+    }
+  }
+  function writeAscii(s) {
+    const len = s.length;
+    if (pos + len > LIMIT) flush();
+    if (len > LIMIT) {
+      feedUtf8Chunks(s, sink);
+      return;
+    }
+    for (let i = 0; i < len; i++) out[pos++] = s.charCodeAt(i);
+  }
+  function writeJsonStr(s) {
+    const len = s.length;
+    if (pos + len * 2 + 4 > LIMIT) flush();
+    if (len * 2 + 4 > LIMIT) {
+      feedUtf8Chunks(JSON.stringify(s), sink);
+      return;
+    }
+    const startPos = pos;
+    out[pos++] = 34;
+    for (let i = 0; i < len; i++) {
+      const c = s.charCodeAt(i);
+      if (c >= 32 && c < 128) {
+        if (c === 34 || c === 92) out[pos++] = 92;
+        out[pos++] = c;
+      } else {
+        pos = startPos;
+        const escaped = JSON.stringify(s);
+        if (pos + escaped.length * 3 > out.length) {
+          flush();
+          feedUtf8Chunks(escaped, sink);
+          return;
+        }
+        const { written } = encoder.encodeInto(escaped, out.subarray(pos));
+        pos += written;
+        return;
+      }
+    }
+    out[pos++] = 34;
+  }
+  function writeUnwrapped(v) {
+    if (v === null) { writeAscii('null'); return; }
+    const type = typeof v;
+    if (type === 'string') { writeJsonStr(v); return; }
+    if (type === 'number') { writeAscii(Number.isFinite(v) ? '' + v : 'null'); return; }
+    if (type === 'boolean') { writeAscii(v ? 'true' : 'false'); return; }
+    if (type !== 'object') {
+      const serialized = JSON.stringify(v);
+      if (serialized !== undefined) writeAscii(serialized);
+      return;
+    }
+    if (v instanceof String || v instanceof Number || v instanceof Boolean) {
+      const serialized = JSON.stringify(v);
+      if (serialized !== undefined) {
+        flush();
+        feedUtf8Chunks(serialized, sink);
+      }
+      return;
+    }
+    if (replayCache && replayCache.has(v)) {
+      flush();
+      const chunks = replayCache.get(v);
+      for (let i = 0; i < chunks.length; i++) {
+        const chunk = chunks[i];
+        sink(chunk, 0, chunk.length);
+      }
+      return;
+    }
+    if (captureTargets && captureTargets.has(v)) {
+      flush();
+      captureTargets.delete(v);
+      const chunks = [];
+      const prevSink = sink;
+      sink = (bytes, start, end) => {
+        chunks.push(bytes.slice(start, end));
+        prevSink(bytes, start, end);
+      };
+      writeUnwrapped(v);
+      flush();
+      sink = prevSink;
+      if (replayCache) replayCache.set(v, chunks);
+      return;
+    }
+    if (Array.isArray(v)) {
+      if (pos >= LIMIT) flush();
+      out[pos++] = 91;
+      for (let i = 0; i < v.length; i++) {
+        if (i > 0) { if (pos >= LIMIT) flush(); out[pos++] = 44; }
+        const item = unwrapToJson(v[i]);
+        const it = typeof item;
+        if (item === undefined || it === 'function' || it === 'symbol') writeAscii('null');
+        else writeUnwrapped(item);
+      }
+      if (pos >= LIMIT) flush();
+      out[pos++] = 93;
+      return;
+    }
+    const keys = Object.keys(v);
+    const klen = keys.length;
+    if (klen > 1 && !keysAreSorted(keys)) keys.sort();
+    if (pos >= LIMIT) flush();
+    out[pos++] = 123;
+    let first = true;
+    for (let i = 0; i < klen; i++) {
+      const k = keys[i];
+      const item = unwrapToJson(v[k]);
+      const it = typeof item;
+      if (item === undefined || it === 'function' || it === 'symbol') continue;
+      if (!first) { if (pos >= LIMIT) flush(); out[pos++] = 44; }
+      first = false;
+      writeJsonStr(k);
+      if (pos >= LIMIT) flush();
+      out[pos++] = 58;
+      writeUnwrapped(item);
+    }
+    if (pos >= LIMIT) flush();
+    out[pos++] = 125;
+  }
+  const root = unwrapToJson(value);
+  const rt = typeof root;
+  if (root !== undefined && rt !== 'function' && rt !== 'symbol') {
+    writeUnwrapped(root);
+  }
+  flush();
+}
+
+export function canonicalSha256(value) {
+  const hasher = createSha256();
+  streamCanonicalJson(value, hasher.updateBytes);
+  return hasher.digest();
+}
+
 function digest(profile) {
-  return sha256Bytes(encoder.encode(JSON.stringify(sortedData(profile))));
+  return canonicalSha256(profile);
 }
 
 export function exportPortableProfile(profile) {
@@ -167,7 +388,8 @@ export function exportPortableProfile(profile) {
 
 export function importPortableProfile(rawJson, currentProfile, { confirmEdited = false } = {}) {
   const maxBytes=8*1024*1024;
-  requireProfile(typeof rawJson==='string'&&rawJson.length<=maxBytes&&encoder.encode(rawJson).length<=maxBytes,
+  requireProfile(typeof rawJson==='string'&&rawJson.length<=maxBytes&&
+    (rawJson.length*3<=maxBytes||encoder.encode(rawJson).length<=maxBytes),
     'Portable profile exceeds 8 MiB');
   const exported = JSON.parse(rawJson);
   requireProfile(isRecord(exported), 'Invalid profile document');
@@ -196,51 +418,136 @@ export function importPortableProfile(rawJson, currentProfile, { confirmEdited =
 // Check both trees before short-circuiting. A later BigInt, cycle or getter
 // must still have the original sortedData / JSON.stringify behaviour.
 function plainProgress(value, depth = 0) {
-  if (value === null || typeof value === 'string' || typeof value === 'boolean') return true;
-  if (typeof value === 'number') return Number.isFinite(value);
-  if (typeof value !== 'object' || depth > 64) return false;
+  if (value === null) return true;
+  const type = typeof value;
+  if (type === 'string' || type === 'boolean') return true;
+  if (type === 'number') return Number.isFinite(value);
+  if (type !== 'object' || depth > 64) return false;
+  if (normalizedObjects.has(value)) return true;
   if (Array.isArray(value)) {
     if (Object.getPrototypeOf(value) !== Array.prototype ||
         Object.hasOwn(value, 'map') || Object.hasOwn(value, 'constructor')) return false;
     for (let i = 0; i < value.length; i++) {
-      if (!plainProgress(Object.getOwnPropertyDescriptor(value, i)?.value, depth + 1)) return false;
+      const desc = Object.getOwnPropertyDescriptor(value, i);
+      if (!desc || !Object.hasOwn(desc, 'value') || !plainProgress(desc.value, depth + 1)) return false;
     }
     return true;
   }
   if (!isRecord(value)) return false;
-  for (const key of Object.keys(value)) {
-    if (!plainProgress(Object.getOwnPropertyDescriptor(value, key)?.value, depth + 1)) return false;
+  for (const key in value) {
+    if (!Object.hasOwn(value, key)) continue;
+    const desc = Object.getOwnPropertyDescriptor(value, key);
+    if (!desc || !Object.hasOwn(desc, 'value') || !plainProgress(desc.value, depth + 1)) return false;
   }
   return true;
 }
 
-function equalProgressData(a, b) {
+function plainProgressRoot(value) {
+  if (!isRecord(value)) return false;
+  for (const key in value) {
+    if (!Object.hasOwn(value, key) || key === 'updatedAt') continue;
+    const desc = Object.getOwnPropertyDescriptor(value, key);
+    if (!desc || !Object.hasOwn(desc, 'value') || !plainProgress(desc.value, 1)) return false;
+  }
+  return true;
+}
+
+function equalProgressData(a, b, trustedB = false) {
   if (a === b) return true;
   if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false;
-  if (Array.isArray(a) !== Array.isArray(b)) return false;
   if (Array.isArray(a)) {
-    if (a.length !== b.length) return false;
+    if (!Array.isArray(b) || a.length !== b.length) return false;
     for (let i = 0; i < a.length; i++) {
-      if (!equalProgressData(a[i], b[i])) return false;
+      if (!equalProgressData(a[i], b[i], trustedB)) return false;
     }
     return true;
   }
-  const keys = Object.keys(a);
-  if (keys.length !== Object.keys(b).length) return false;
-  for (const key of keys) {
-    if (!Object.prototype.propertyIsEnumerable.call(b, key) || !equalProgressData(a[key], b[key])) return false;
+  if (Array.isArray(b)) return false;
+  const keysA = Object.keys(a);
+  if (keysA.length !== Object.keys(b).length) return false;
+  if (trustedB) {
+    for (let i = 0; i < keysA.length; i++) {
+      const key = keysA[i];
+      if (!Object.hasOwn(b, key) || !equalProgressData(a[key], b[key], true)) return false;
+    }
+  } else {
+    for (let i = 0; i < keysA.length; i++) {
+      const key = keysA[i];
+      if (!propEnum.call(b, key) || !equalProgressData(a[key], b[key], false)) return false;
+    }
+  }
+  return true;
+}
+
+function isPureNormalizedProfile(value) {
+  if (!normalizedObjects.has(value)) return false;
+  let count = 0;
+  for (const key in value) {
+    if (!Object.hasOwn(value, key)) continue;
+    count++;
+    if (count > 7) return false;
+  }
+  return count === 7 &&
+    normalizedObjects.has(value.cityState) &&
+    normalizedObjects.has(value.avatarV2) &&
+    normalizedObjects.has(value.economy) &&
+    typeof value.schemaVersion === 'number' && Number.isFinite(value.schemaVersion) &&
+    typeof value.profileId === 'string' &&
+    (typeof value.catalogVersion === 'string' ||
+      (typeof value.catalogVersion === 'number' && Number.isFinite(value.catalogVersion)));
+}
+
+function equalProgressRoot(local, cloud) {
+  const hasLocalCity = propEnum.call(local, 'cityState');
+  const hasCloudCity = propEnum.call(cloud, 'cityState');
+  if (hasLocalCity !== hasCloudCity) return false;
+  if (hasLocalCity && !equalProgressData(local.cityState, cloud.cityState, normalizedObjects.has(cloud.cityState))) {
+    return false;
+  }
+
+  let localCount = 0;
+  for (const key in local) {
+    if (!Object.hasOwn(local, key) || key === 'updatedAt') continue;
+    localCount++;
+  }
+  let cloudCount = 0;
+  for (const key in cloud) {
+    if (!Object.hasOwn(cloud, key) || key === 'updatedAt') continue;
+    cloudCount++;
+  }
+  if (localCount !== cloudCount) return false;
+
+  let checkEconomy = false;
+  for (const key in local) {
+    if (!Object.hasOwn(local, key) || key === 'updatedAt' || key === 'cityState') continue;
+    if (key === 'economy') {
+      checkEconomy = true;
+      continue;
+    }
+    if (!propEnum.call(cloud, key) ||
+        !equalProgressData(local[key], cloud[key], normalizedObjects.has(cloud[key]))) return false;
+  }
+  if (checkEconomy) {
+    if (!propEnum.call(cloud, 'economy') ||
+        !equalProgressData(local.economy, cloud.economy, normalizedObjects.has(cloud.economy))) return false;
   }
   return true;
 }
 
 function sameProgress(local, cloud) {
+  if (isPureNormalizedProfile(local) && isPureNormalizedProfile(cloud)) {
+    return equalProgressData(local.cityState, cloud.cityState, true) &&
+      local.schemaVersion === cloud.schemaVersion &&
+      local.profileId === cloud.profileId &&
+      local.catalogVersion === cloud.catalogVersion &&
+      equalProgressData(local.avatarV2, cloud.avatarV2, true) &&
+      equalProgressData(local.economy, cloud.economy, true);
+  }
+  if (plainProgressRoot(local) && plainProgressRoot(cloud)) {
+    return equalProgressRoot(local, cloud);
+  }
   const { updatedAt: localTime, ...localProgress } = local;
   const { updatedAt: cloudTime, ...cloudProgress } = cloud;
-  if (plainProgress(localProgress) && plainProgress(cloudProgress)) {
-    const { cityState: localCity, ...localRest } = localProgress;
-    const { cityState: cloudCity, ...cloudRest } = cloudProgress;
-    return equalProgressData(localCity, cloudCity) && equalProgressData(localRest, cloudRest);
-  }
   return JSON.stringify(sortedData(localProgress)) === JSON.stringify(sortedData(cloudProgress));
 }
 

@@ -69,9 +69,74 @@ export function createJourney({ pois = [], saved, legacyVisited = [], distance =
     const poi = pois.find((p) => p.id === id);
     if (poi && !state.discoveries[id]) state.discoveries[id] = { id, name: poi.name, kind: 'place', restored: true };
   }
+  let contentRevision = 0;
+  let distanceRevision = 0;
+  let photoStampsRevision = 0;
+  let cachedPhotoStamps = [...photoStamps];
+  let cachedPhotoStampsRev = 0;
+  let cachedReadonly = null;
+  let cachedContentRev = -1;
+  let cachedDistanceRev = -1;
+  let cachedExplorationRev = -1;
+  let sharedDiscoveries = false;
+  let sharedPhotos = false;
+  let sharedSubjects = false;
+  let sharedEncounters = false;
+  let sharedStreetFinds = false;
+  function getPhotoStampsArray() {
+    if (cachedPhotoStampsRev !== photoStampsRevision) {
+      cachedPhotoStamps = [...photoStamps];
+      cachedPhotoStampsRev = photoStampsRevision;
+    }
+    return cachedPhotoStamps;
+  }
+  function readonlySnapshot() {
+    const expRev = exploration.revision;
+    if (
+      cachedReadonly &&
+      cachedContentRev === contentRevision &&
+      cachedDistanceRev === distanceRevision &&
+      cachedExplorationRev === expRev
+    ) {
+      return cachedReadonly;
+    }
+    if (
+      cachedReadonly &&
+      cachedContentRev === contentRevision &&
+      cachedExplorationRev === expRev
+    ) {
+      cachedReadonly = {
+        ...cachedReadonly,
+        distance: state.distance,
+        distanceRidden: state.distanceRidden,
+      };
+      cachedDistanceRev = distanceRevision;
+      return cachedReadonly;
+    }
+    sharedDiscoveries = true;
+    sharedPhotos = true;
+    sharedSubjects = true;
+    sharedEncounters = true;
+    sharedStreetFinds = true;
+    cachedReadonly = {
+      ...state,
+      photoStamps: getPhotoStampsArray(),
+      photoCollection,
+      explorationV1: exploration.readonlySnapshot(),
+    };
+    cachedContentRev = contentRevision;
+    cachedDistanceRev = distanceRevision;
+    cachedExplorationRev = expRev;
+    return cachedReadonly;
+  }
   function discover(poi, at = new Date().toISOString(), arrival = null) {
     if (!poi?.id || state.discoveries[poi.id]) return false;
+    if (sharedDiscoveries) {
+      state.discoveries = { ...state.discoveries };
+      sharedDiscoveries = false;
+    }
     state.discoveries[poi.id] = { id: poi.id, name: poi.name, kind: 'place', at, ...(arrival?{arrival:structuredClone(arrival)}:{}) };
+    contentRevision++;
     return true;
   }
   function savedPhoto(meta) {
@@ -85,24 +150,50 @@ export function createJourney({ pois = [], saved, legacyVisited = [], distance =
       if (weather && !Object.hasOwn(ALBUM_WEATHERS,previous.weather)) hydration.weather=weather;
       if (meta.manualTimeOrWeatherSwitch === true && !previous.manualTimeOrWeatherSwitch) hydration.manualTimeOrWeatherSwitch=true;
       if (!Object.keys(hydration).length) return false;
+      if (sharedPhotos) {
+        state.photos = { ...state.photos };
+        sharedPhotos = false;
+      }
       state.photos[meta.id] = {...previous,...hydration};
+      contentRevision++;
       return true;
     }
     // A location caption never unlocks a building. Retain the ray-tested result.
     const capturedAt = meta.createdAt || new Date().toISOString();
     const subjects = Array.isArray(meta.visibleSubjects) ? meta.visibleSubjects.filter((s) => (s.objectId||s.osmId) && s.name && s.visibleSamples > 0) : [];
+    const subjectKeys = subjects.map(subjectIdentity);
     const timeOfDay = Number.isFinite(meta.timeOfDay?.hour) ? {hour:meta.timeOfDay.hour} : null;
+    if (sharedPhotos) {
+      state.photos = { ...state.photos };
+      sharedPhotos = false;
+    }
     state.photos[meta.id] = { id: meta.id, place: meta.place || '长沙街头', at: capturedAt,placeBinding:structuredClone(meta.placeBinding??null),...(time?{time}:{}),...(timeOfDay?{timeOfDay}:{}),...(weather?{weather}:{}),
       ...(meta.manualTimeOrWeatherSwitch === true ? {manualTimeOrWeatherSwitch:true} : {}),
-      subjects:structuredClone(subjects),subjectKeys:subjects.map(subjectIdentity), people: (meta.visiblePeople || []).filter(p => p.id && p.visibleSamples >= 2).map(p => ({id:p.id,name:p.name})) };
-    for (const subject of subjects) {
-      const key=subjectIdentity(subject);for(const alias of subject.legacySubjectKeys??[]){if(alias!==key&&state.subjects[alias]){state.subjects[key]??={...state.subjects[alias],key,objectId:key};delete state.subjects[alias];}}
-      if (!state.subjects[key]) state.subjects[key] = {key,objectId:subject.objectId??null,name:subject.name,poiIds:structuredClone(subject.poiIds??[]),sourceRefs:structuredClone(subject.sourceRefs??[]),firstPhotoId:meta.id,at:capturedAt,method:'visible-ray-samples'};
+      subjects:structuredClone(subjects),subjectKeys, people: (meta.visiblePeople || []).filter(p => p.id && p.visibleSamples >= 2).map(p => ({id:p.id,name:p.name})) };
+    for (let i = 0; i < subjects.length; i++) {
+      const subject = subjects[i];
+      const key=subjectKeys[i];
+      for(const alias of subject.legacySubjectKeys??[]){
+        if(alias!==key&&state.subjects[alias]){
+          if (sharedSubjects) { state.subjects = { ...state.subjects }; sharedSubjects = false; }
+          state.subjects[key]??={...state.subjects[alias],key,objectId:key};
+          delete state.subjects[alias];
+        }
+      }
+      if (!state.subjects[key]) {
+        if (sharedSubjects) { state.subjects = { ...state.subjects }; sharedSubjects = false; }
+        state.subjects[key] = {key,objectId:subject.objectId??null,name:subject.name,poiIds:structuredClone(subject.poiIds??[]),sourceRefs:structuredClone(subject.sourceRefs??[]),firstPhotoId:meta.id,at:capturedAt,method:'visible-ray-samples'};
+      }
     }
+    contentRevision++;
     return true;
   }
   function talk(result, at = new Date().toISOString()) {
     if (!result?.found || !result.npcId || state.encounters[result.npcId]) return false;
+    if (sharedEncounters) {
+      state.encounters = { ...state.encounters };
+      sharedEncounters = false;
+    }
     state.encounters[result.npcId] = {
       id: result.npcId,
       name: result.name,
@@ -115,11 +206,17 @@ export function createJourney({ pois = [], saved, legacyVisited = [], distance =
       ...(result.portraitPath ? { portraitPath: result.portraitPath } : {}),
       ...(result.greetingAudioPath ? { greetingAudioPath: result.greetingAudioPath } : {}),
     };
+    contentRevision++;
     return true;
   }
   function observeDistance(walked, ridden) {
-    state.distance = Math.max(state.distance, finiteDistance(walked));
-    state.distanceRidden = Math.max(state.distanceRidden, finiteDistance(ridden));
+    const nextDistance = Math.max(state.distance, finiteDistance(walked));
+    const nextRidden = Math.max(state.distanceRidden, finiteDistance(ridden));
+    if (nextDistance !== state.distance || nextRidden !== state.distanceRidden) {
+      state.distance = nextDistance;
+      state.distanceRidden = nextRidden;
+      distanceRevision++;
+    }
   }
   function goals() {
     const photoCount = Object.keys(state.photos).length, chatCount = Object.keys(state.encounters).length;
@@ -130,16 +227,27 @@ export function createJourney({ pois = [], saved, legacyVisited = [], distance =
     ];
   }
   function recordPhotoStamps(receipts,{restoring=false,at=new Date().toISOString()}={}) {
+    let changed = false;
     for (const receipt of Array.isArray(receipts)?receipts:[]) {
-      if (lookoutIds.includes(receipt?.id)) photoStamps.add(receipt.id);
+      if (lookoutIds.includes(receipt?.id) && !photoStamps.has(receipt.id)) {
+        photoStamps.add(receipt.id);
+        changed = true;
+      }
     }
+    let completedCollection = false;
     if (!photoCollection && photoStamps.size===lookoutIds.length) {
       photoCollection = {at:!restoring&&validDate(at)?at:null};
-      if (!restoring) onComplete?.({kind:'photo',...photoCollection});
+      changed = true;
+      completedCollection = !restoring;
     }
+    if (changed) {
+      photoStampsRevision++;
+      contentRevision++;
+    }
+    if (completedCollection) onComplete?.({kind:'photo',...photoCollection});
   }
   function milestones(ledger, distanceRidden=state.distanceRidden) {
-    const photos = Object.values(state.photos), progress = exploration.snapshot();
+    const photos = Object.values(state.photos), progress = exploration.readonlySnapshot();
     const goal = (id,title,detail,count,target=1) => ({
       id,title,detail,done:count>=target,progress:Math.min(target,count),target,
     });
@@ -159,7 +267,12 @@ export function createJourney({ pois = [], saved, legacyVisited = [], distance =
       const finds=state.streetFinds[kind];
       const count=Object.hasOwn(finds,id)?finds[id]:0;
       if(count===Number.MAX_SAFE_INTEGER)return false;
-      finds[id]=count+1;
+      if (sharedStreetFinds) {
+        state.streetFinds = { food: { ...state.streetFinds.food }, catch: { ...state.streetFinds.catch } };
+        sharedStreetFinds = false;
+      }
+      state.streetFinds[kind][id]=count+1;
+      contentRevision++;
       return true;
     },
     getSavedPhotoIds: () => Object.keys(state.photos),
@@ -170,17 +283,31 @@ export function createJourney({ pois = [], saved, legacyVisited = [], distance =
     mergeQuest(id, patch) {
       const previous=Object.hasOwn(state.quests,id)?records(state.quests[id]):{};
       state.quests={...state.quests,[id]:{...previous,...structuredClone(records(patch))}};
+      contentRevision++;
     },
     mergeNpcMemory(id, patch) {
       const previous=Object.hasOwn(state.npcMemory,id)?records(state.npcMemory[id]):{};
       state.npcMemory={...state.npcMemory,[id]:{...previous,...structuredClone(records(patch))}};
+      contentRevision++;
     },
     grantUnlock(id, value=true) {
       if(Object.hasOwn(state.unlocks,id))return false;
       state.unlocks={...state.unlocks,[id]:structuredClone(value)};
+      contentRevision++;
       return true;
     },
-    track(id) {state.trackedTarget = typeof id === 'string' ? id : null;},
-    snapshot: () => structuredClone({...state,photoStamps:[...photoStamps],photoCollection,explorationV1:exploration.snapshot()}),
+    track(id) {
+      const next = typeof id === 'string' ? id : null;
+      if (state.trackedTarget !== next) {
+        state.trackedTarget = next;
+        contentRevision++;
+      }
+    },
+    get revision() { return contentRevision + distanceRevision + exploration.revision; },
+    get contentRevision() { return contentRevision + exploration.revision; },
+    get distanceRevision() { return distanceRevision; },
+    readonlySnapshot,
+    peek: readonlySnapshot,
+    snapshot: () => structuredClone({...state,photoStamps:getPhotoStampsArray(),photoCollection,explorationV1:exploration.readonlySnapshot()}),
   };
 }

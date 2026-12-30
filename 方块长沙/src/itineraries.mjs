@@ -122,12 +122,23 @@ export function createItineraryProgress(saved, onComplete) {
       }
     }
   }
+  let revision = 0;
+  let cachedReadonly = null;
+  let cachedRevision = -1;
+  function readonlySnapshot() {
+    if (cachedRevision !== revision) {
+      cachedReadonly = structuredClone({active,completed,crossings});
+      cachedRevision = revision;
+    }
+    return cachedReadonly;
+  }
   function current() {
     return byId.get(active?.id)?.stops.find(stop => stop.key === active.order[active.index]) ?? null;
   }
   function start(id) {
     if (active || !byId.has(id)) return false;
     active = {id,order:byId.get(id).stops.map(stop => stop.key),index:0,receipts:{},paused:true};
+    revision++;
     return true;
   }
   function arrive(arrival, at = new Date().toISOString()) {
@@ -137,10 +148,13 @@ export function createItineraryProgress(saved, onComplete) {
     const receipt = {stopKey:stop.key,at,anchorId,role,sourceVersion};
     if (!validReceipt(receipt,stop)) return false;
     active.receipts[stop.key] = receipt;
+    let completedTrip = false;
     if (!completed[active.id] && active.order.every(key => active.receipts[key])) {
       completed[active.id] = {at,receipts:structuredClone(active.receipts)};
-      onComplete?.({kind:'itinerary',id:active.id,at});
+      completedTrip = true;
     }
+    revision++;
+    if (completedTrip) onComplete?.({kind:'itinerary',id:active.id,at});
     return true;
   }
   function moveRemaining(key,delta) {
@@ -148,24 +162,27 @@ export function createItineraryProgress(saved, onComplete) {
     const i = active.order.indexOf(key), j = i + delta;
     if (Math.min(i,j) <= active.index || Math.max(i,j) >= active.order.length) return false;
     [active.order[i],active.order[j]] = [active.order[j],active.order[i]];
+    revision++;
     return true;
   }
   return {current,start,arrive,moveRemaining,
-    go(){if (!current() || active.receipts[current().key]) return null;active.paused=false;return current();},
-    pause(){if(active)active.paused=true;},
-    next(){if(current()){active.index++;active.paused=true;}},
+    go(){if (!current() || active.receipts[current().key]) return null;if(active.paused){active.paused=false;revision++;}return current();},
+    pause(){if(active&&!active.paused){active.paused=true;revision++;}},
+    next(){if(current()){active.index++;active.paused=true;revision++;}},
     retrySkipped(){
       if (!active || current()) return false;
       const arrived = active.order.filter(key => active.receipts[key]);
       if (arrived.length === active.order.length) return false;
       active.order = [...arrived,...active.order.filter(key => !active.receipts[key])];
-      active.index = arrived.length;active.paused = true;return true;
+      active.index = arrived.length;active.paused = true;revision++;return true;
     },
-    end(){active=null;},
+    end(){if(active!==null){active=null;revision++;}},
     cross(name,at = new Date().toISOString()){
       if (!DISTRICTS.includes(name) || crossings[name]) return false;
-      crossings[name]=at;return true;
+      crossings[name]=at;revision++;return true;
     },
+    get revision(){return revision;},
+    readonlySnapshot,
     snapshot:()=>structuredClone({active,completed,crossings}),
   };
 }
