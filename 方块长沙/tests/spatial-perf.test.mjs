@@ -472,7 +472,8 @@ test('production actor grid follows NPCs across cells and clears retired and dis
   }
   assert.ok(crossed, 'fixture must exercise an authoritative cell crossing');
   world.render();
-  const position = scene.getObjectByName('block-person-npc').position;
+  const npcRigPool = world.debug.getRoomTestContext().npcRigPool ?? scene;
+  const position = npcRigPool.getObjectByName('block-person-npc').position;
   const original = position.clone();
   const [movedId] = idsIn(bounds(original.x, original.z));
   assert.ok(movedId);
@@ -527,7 +528,8 @@ test('production visual staggering preserves smooth movement and forces a camera
   world.update(1 / 60);
   world.render();
   const actors = [];
-  scene.traverse(root => {
+  const npcRigPool = world.debug.getRoomTestContext().npcRigPool ?? scene;
+  npcRigPool.traverse(root => {
     if (root.name !== 'block-person-npc') return;
     const distance = Math.hypot(root.position.x - 44, root.position.z - 60);
     actors.push({ root, distance, pose: t.mock.method(root.children[0].rotation, 'set').mock });

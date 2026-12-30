@@ -135,7 +135,7 @@ export function createWorldDebug(context){
 export function exposeWorldDebug(controls,context){
   const debug=createWorldDebug(context);
   Object.defineProperty(debug,'getRoomTestContext',{
-    value:()=>({Vector3:context.THREE.Vector3,Box3:context.THREE.Box3,scene:context.scene}),
+    value:()=>({Vector3:context.THREE.Vector3,Box3:context.THREE.Box3,scene:context.scene,npcRigPool:context.npcRigPool}),
   });
   Object.defineProperty(controls,'debug',{value:debug});
   Object.defineProperty(controls,'getRenderStats',{

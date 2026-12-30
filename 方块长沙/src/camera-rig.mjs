@@ -3,6 +3,10 @@ import {SCENIC_QUERY_LAYER} from './scenic-static-batches.mjs';
 import {CHARACTER_BODY} from './character.mjs';
 import {findFirstOpaqueHit, clearCameraRayIndexCache, isPointNearMeshAabb} from './camera-ray-index.mjs';
 const cameraSnapshots=new WeakMap();
+const occluderGrids=new WeakMap();
+const OCCLUDER_GRID_MIN_RECORDS=128;
+const OCCLUDER_GRID_CELL_SIZE=16;
+const OCCLUDER_GRID_MAX_CELLS=16384;
 const opaqueQueryData=Object.freeze({});
 const decorativeQueryData=Object.freeze({decorativeVisual:true});
 const DEFAULT_NEAR=.10, PASSAGE_NEAR=.06, MIN_NEAR=.015;
@@ -250,6 +254,70 @@ export function portraitFraming({width,height,depth=0,fov,aspect,targetHeight=1.
   return {orbitMeters,lookAhead:0,targetHeight,eyeHeight:targetHeight+.9+Math.sin(.12)*orbitMeters};
 }
 
+function buildOccluderGrid(records, cellSize = OCCLUDER_GRID_CELL_SIZE) {
+  const len = records.length;
+  if (len < OCCLUDER_GRID_MIN_RECORDS) return null;
+  let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity;
+  for (let i = 0; i < len; i++) {
+    const rec = records[i], b = rec.block, o = rec.offset;
+    const x0 = b[o], z0 = b[o + 2], x1 = b[o + 3], z1 = b[o + 5];
+    if (!Number.isFinite(x0) || !Number.isFinite(z0) || !Number.isFinite(x1) || !Number.isFinite(z1) || x0 > x1 || z0 > z1) {
+      return null;
+    }
+    if (x0 < minX) minX = x0;
+    if (z0 < minZ) minZ = z0;
+    if (x1 > maxX) maxX = x1;
+    if (z1 > maxZ) maxZ = z1;
+  }
+  const spanX = Math.max(0, maxX - minX);
+  const spanZ = Math.max(0, maxZ - minZ);
+  let effectiveCell = cellSize;
+  let cols = Math.max(1, Math.floor(spanX / effectiveCell) + 1);
+  let rows = Math.max(1, Math.floor(spanZ / effectiveCell) + 1);
+  if (cols * rows > OCCLUDER_GRID_MAX_CELLS) {
+    effectiveCell = Math.max(cellSize, Math.ceil(Math.sqrt((Math.max(1, spanX) * Math.max(1, spanZ)) / 4096)));
+    cols = Math.max(1, Math.floor(spanX / effectiveCell) + 1);
+    rows = Math.max(1, Math.floor(spanZ / effectiveCell) + 1);
+    if (cols * rows > OCCLUDER_GRID_MAX_CELLS) return null;
+  }
+  const inv = 1 / effectiveCell;
+  const numCells = cols * rows;
+  const counts = new Int32Array(numCells);
+  const maxEntries = Math.max(65536, len * 32);
+  let totalEntries = 0;
+  for (let i = 0; i < len; i++) {
+    const rec = records[i], b = rec.block, o = rec.offset;
+    const cx0 = Math.max(0, Math.min(cols - 1, Math.floor((b[o] - minX) * inv)));
+    const cx1 = Math.max(0, Math.min(cols - 1, Math.floor((b[o + 3] - minX) * inv)));
+    const cz0 = Math.max(0, Math.min(rows - 1, Math.floor((b[o + 2] - minZ) * inv)));
+    const cz1 = Math.max(0, Math.min(rows - 1, Math.floor((b[o + 5] - minZ) * inv)));
+    totalEntries += (cx1 - cx0 + 1) * (cz1 - cz0 + 1);
+    if (totalEntries > maxEntries) return null;
+    for (let cz = cz0; cz <= cz1; cz++) {
+      const rowOff = cz * cols;
+      for (let cx = cx0; cx <= cx1; cx++) counts[rowOff + cx]++;
+    }
+  }
+  const offsets = new Int32Array(numCells + 1);
+  for (let c = 0; c < numCells; c++) offsets[c + 1] = offsets[c] + counts[c];
+  const indices = new Int32Array(totalEntries);
+  const cursor = new Int32Array(offsets.subarray(0, numCells));
+  for (let i = 0; i < len; i++) {
+    const rec = records[i], b = rec.block, o = rec.offset;
+    const cx0 = Math.max(0, Math.min(cols - 1, Math.floor((b[o] - minX) * inv)));
+    const cx1 = Math.max(0, Math.min(cols - 1, Math.floor((b[o + 3] - minX) * inv)));
+    const cz0 = Math.max(0, Math.min(rows - 1, Math.floor((b[o + 2] - minZ) * inv)));
+    const cz1 = Math.max(0, Math.min(rows - 1, Math.floor((b[o + 5] - minZ) * inv)));
+    for (let cz = cz0; cz <= cz1; cz++) {
+      const rowOff = cz * cols;
+      for (let cx = cx0; cx <= cx1; cx++) {
+        indices[cursor[rowOff + cx]++] = i;
+      }
+    }
+  }
+  return { length: len, minX, minZ, inv, cols, rows, offsets, indices, seen: new Uint32Array(len), stamp: 0 };
+}
+
 // Preserve CPU query shapes before render batching removes their tight bounds.
 // The geometry is the same source used by batching; these meshes are not drawn.
 export function* snapshotCameraOccludersSteps(root, batchSize = 64) {
@@ -281,6 +349,9 @@ export function* snapshotCameraOccludersSteps(root, batchSize = 64) {
     }
     visited++;
     if (visited % stepBatch === 0 && stack.length > 0) yield records.length;
+  }
+  if (records.length >= OCCLUDER_GRID_MIN_RECORDS) {
+    occluderGrids.set(records, buildOccluderGrid(records));
   }
   return records;
 }
@@ -318,9 +389,58 @@ export function compactDetachedCameraOccluders(records) {
 
 const _nearOccluderMatrix = new THREE.Matrix4();
 export function nearCameraOccluders(records, rootMatrix, point, radius) {
-  const found = [], radiusSquared = radius * radius;
+  const found = [], len = records.length;
+  if (!len) return found;
+  const radiusSquared = radius * radius;
   const px = point.x, py = point.y, pz = point.z;
-  for (let i = 0, len = records.length; i < len; i++) {
+  if (len >= OCCLUDER_GRID_MIN_RECORDS && Number.isFinite(radius) && radius >= 0 && Number.isFinite(px) && Number.isFinite(pz)) {
+    let grid = occluderGrids.get(records);
+    if (grid === undefined) {
+      grid = buildOccluderGrid(records);
+      occluderGrids.set(records, grid);
+    }
+    if (grid !== null && grid.length === len) {
+      const { minX, minZ, inv, cols, rows, offsets, indices, seen } = grid;
+      const pad = radius + 1e-6;
+      const cx0 = Math.max(0, Math.floor((px - pad - minX) * inv));
+      const cx1 = Math.min(cols - 1, Math.floor((px + pad - minX) * inv));
+      const cz0 = Math.max(0, Math.floor((pz - pad - minZ) * inv));
+      const cz1 = Math.min(rows - 1, Math.floor((pz + pad - minZ) * inv));
+      if (cx0 > cx1 || cz0 > cz1) return found;
+      if ((cx1 - cx0 + 1) * (cz1 - cz0 + 1) * 4 < cols * rows * 3) {
+        let stamp = (grid.stamp + 1) >>> 0;
+        if (stamp === 0) {
+          seen.fill(0);
+          stamp = 1;
+        }
+        grid.stamp = stamp;
+        for (let cz = cz0; cz <= cz1; cz++) {
+          const rowOff = cz * cols;
+          for (let cx = cx0; cx <= cx1; cx++) {
+            const cell = rowOff + cx;
+            const start = offsets[cell], end = offsets[cell + 1];
+            for (let k = start; k < end; k++) {
+              const idx = indices[k];
+              if (seen[idx] === stamp) continue;
+              seen[idx] = stamp;
+              const rec = records[idx], block = rec.block, o = rec.offset;
+              const dx = px < block[o] ? block[o] - px : (px > block[o + 3] ? px - block[o + 3] : 0);
+              if (dx * dx > radiusSquared) continue;
+              const dz = pz < block[o + 2] ? block[o + 2] - pz : (pz > block[o + 5] ? pz - block[o + 5] : 0);
+              const d2 = dx * dx + dz * dz;
+              if (d2 > radiusSquared) continue;
+              const dy = py < block[o + 1] ? block[o + 1] - py : (py > block[o + 4] ? py - block[o + 4] : 0);
+              if (d2 + dy * dy > radiusSquared) continue;
+              rec.mesh.matrixWorld.multiplyMatrices(rootMatrix, _nearOccluderMatrix.fromArray(block, o + 6));
+              found.push(rec.mesh);
+            }
+          }
+        }
+        return found;
+      }
+    }
+  }
+  for (let i = 0; i < len; i++) {
     const rec = records[i], block = rec.block, o = rec.offset;
     const dx = px < block[o] ? block[o] - px : (px > block[o + 3] ? px - block[o + 3] : 0);
     if (dx * dx > radiusSquared) continue;

@@ -81,7 +81,7 @@ export function createWorldNpc({
       if(npc.namedNpc||citizenActivity(npc.citizen).held||Math.abs(p.y-origin.y)>.65||
         distance>radius||dx*fx+dz*fz<=.45*distance)continue;
       npc.bellReaction={origin,remaining:.85,lane:npc.currentLane??npc.laneOffset??0};
-      if(interruptNpcVenueActivity(npc,'bell',6))npcState.peopleDirty=true;
+      if(interruptNpcVenueActivity(npc,'bell',6)){npc._matrixDirty=true;npcState.peopleDirty=true;}
     }
   }
   bellListeners.set(mobility,reactToBell);
@@ -169,6 +169,7 @@ export function createWorldNpc({
       npc.pose({mode,umbrellaOpen,handGlow,lantern,polish,phase,
         speed:Math.hypot(npc.velocity?.x??0,npc.velocity?.z??0),dt,quality,reducedMotion:reduced});
       npc.poseState={mode,umbrellaOpen,handGlow,lantern,quality,reduced,venueSignature};
+      npc._matrixDirty=true;
       npcState.peopleDirty=true;
     }
     npc.behavior=venuePose?venuePose.kind:behavior;
@@ -226,7 +227,7 @@ export function createWorldNpc({
     const sameFrame=frame!==undefined&&frame===lastNpcFrame;
     if(dt>0){lastNpcFrame=frame;npcSimFrame++;}
     if(lastSpatialRevision!==npcState.spatialRevision){
-      if(pruneUnloadedVenueActivities(npcs,entries)>0)npcState.peopleDirty=true;
+      if(pruneUnloadedVenueActivities(npcs,entries)>0){for(const n of npcs)n._matrixDirty=true;npcState.peopleDirty=true;}
       lastSpatialRevision=npcState.spatialRevision;
     }
     const activeVenueCounts=buildVenueOccupancyMap(npcs);
@@ -408,7 +409,7 @@ export function createWorldNpc({
   function queueNpcPose(npc,dt,context,previousYaw){
     const activity=citizenActivity(npc.citizen);
     npc.behavior=!activity.held&&isVenueActivityActive(npc.venueActivity)?npc.venueActivity.kind:citizenBehavior(activity,context);
-    if(npc.root.rotation.y!==previousYaw)npcState.peopleDirty=true;
+    if(npc.root.rotation.y!==previousYaw){npc._matrixDirty=true;npcState.peopleDirty=true;}
     npc.visualContext=context;
     npc.visualDt=dt;
     if(dt===0)refreshNpcPose(npc,context);

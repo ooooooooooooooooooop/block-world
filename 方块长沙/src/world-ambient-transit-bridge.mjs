@@ -284,6 +284,8 @@ export function createWorldAmbientTransitBridge({
 
   const group = new THREE.Group();
   group.name = 'world-ambient-transit-bridge';
+  group.matrixAutoUpdate = false;
+  group.updateMatrix();
   group.userData = {
     renderDomain: 'ambient-transit',
     pointLights: 0,
@@ -298,12 +300,22 @@ export function createWorldAmbientTransitBridge({
     : DEFAULT_OSM_RUNWAYS;
   const airScheduler = createAirTrafficScheduler({ runways, seed });
 
+  const baseAmbientUpdateMatrixWorld = THREE.Object3D.prototype.updateMatrixWorld;
+  const freezeStaticChildren = (root, skipPredicate = null) => {
+    root.traverse((obj) => {
+      if (obj === root) return;
+      if (skipPredicate && skipPredicate(obj)) return;
+      obj.updateMatrix();
+      obj.matrixAutoUpdate = false;
+    });
+  };
   const aircraftPool = [];
   for (let i = 0; i < safeMaxAircraft; i++) {
     const voxel = createAircraftVoxel({
       name: `ambient-aircraft-${i}`,
       liveryColor: AIRCRAFT_LIVERIES[i % AIRCRAFT_LIVERIES.length],
     });
+    freezeStaticChildren(voxel.root, (obj) => /contrail/i.test(obj.name));
     voxel.root.visible = false;
     group.add(voxel.root);
     aircraftPool.push({
@@ -332,6 +344,7 @@ export function createWorldAmbientTransitBridge({
   for (let i = 0; i < safeMaxTrains; i++) {
     const service = trainServices[i % trainServices.length];
     const voxel = createVoxelRailTrain({ service, carCount: 4 });
+    freezeStaticChildren(voxel.root);
     voxel.root.visible = false;
     group.add(voxel.root);
     trainPool.push({
@@ -347,6 +360,14 @@ export function createWorldAmbientTransitBridge({
       segments: railNetwork.viaductSegments,
       sampleGroundY: typeof sampleGroundY === 'function' ? sampleGroundY : null,
     });
+    viaductKit.root.traverse((obj) => {
+      obj.updateMatrix();
+      obj.matrixAutoUpdate = false;
+    });
+    viaductKit.root.updateMatrixWorld = function (force) {
+      if (!force && !this.matrixWorldNeedsUpdate) return;
+      baseAmbientUpdateMatrixWorld.call(this, true);
+    };
     group.add(viaductKit.root);
   }
 
@@ -359,6 +380,7 @@ export function createWorldAmbientTransitBridge({
     ? createMaglevVoxel({ name: 'ambient-maglev-express', cars: 3 })
     : null;
   if (maglevVoxel) {
+    freezeStaticChildren(maglevVoxel.root);
     maglevVoxel.root.visible = false;
     group.add(maglevVoxel.root);
   }
@@ -452,7 +474,12 @@ export function createWorldAmbientTransitBridge({
     // Shift static instanced viaduct kit by floating render origin (zero matrix rebuilds)
     if (viaductKit) {
       viaductKit.root.visible = caps.viaduct;
-      viaductKit.root.position.set(-originX, 0, -originZ);
+      const targetX = -originX;
+      const targetZ = -originZ;
+      if (viaductKit.root.position.x !== targetX || viaductKit.root.position.z !== targetZ) {
+        viaductKit.root.position.set(targetX, 0, targetZ);
+        viaductKit.root.updateMatrix();
+      }
     }
 
     // 1. Update pooled airliners

@@ -2027,6 +2027,9 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   renderer.shadowMap.autoUpdate = false;
   renderer.shadowMap.needsUpdate = true;
   const scene = new THREE.Scene();
+  scene.matrixAutoUpdate = false;
+  scene.updateMatrix();
+  scene.updateMatrixWorld(false);
   scene.background = new THREE.Color(0x88badb);
   scene.fog = new THREE.Fog(0x88badb, QUALITY_PRESETS[qualityMode].fogNear, QUALITY_PRESETS[qualityMode].fogFar);
   const canopyFoliage = visualDetails.canopyFoliage === false ? null : createCanopyFoliage({
@@ -2039,6 +2042,14 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   let stepSequence=0,stepClock=0;
   const footsteps=[];
   const worldRoot = new THREE.Group();
+  worldRoot.matrixAutoUpdate = false;
+  worldRoot.updateMatrix();
+  worldRoot.updateMatrixWorld(false);
+  const npcRigPool = new THREE.Group();
+  npcRigPool.name = 'npc-rig-pool';
+  npcRigPool.matrixAutoUpdate = false;
+  npcRigPool.updateMatrix();
+  npcRigPool.updateMatrixWorld(false);
   let deliveryPickupMarker = null;
   let deliveryPickupMarkerTarget = null;
   const dealerships = new Map();
@@ -3636,6 +3647,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       if(npc._matrixDirty!==false){
         npc.root.updateMatrixWorld(true);
         npc._matrixDirty=false;
+        npc._batchDirty=true;
       }
     }
     if(peopleBatch.update(npcs,lightFrustum) && lightFrustum)npcShadowDirty=true;
@@ -5944,7 +5956,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     const supportsFloatRender=Boolean(renderer.extensions?.has?.('EXT_color_buffer_float')||renderer.extensions?.has?.('EXT_color_buffer_half_float'));
     const reflections=!hdrReflectionsUnavailable&&!options.interior&&supportsFloatRender&&((reflectionTier(options.quality)&&!options.weak)||mobileWelcomeReflection);
     const river=reflections?riverVisibility(camera,entries.values(),renderOriginX,renderOriginZ):{coverage:0,waterY:0};
-    riverReflection.prepare({...river,quality:reflections?options.quality:'low',mobileWelcome:mobileWelcomeReflection,originX:renderOriginX,originZ:renderOriginZ});
+    riverReflection.prepare({...river,quality:reflections?options.quality:'low',mobileWelcome:mobileWelcomeReflection,originX:renderOriginX,originZ:renderOriginZ,sceneRevision:spatialRevision});
     const directPlanarReflection=Boolean(mobileWelcomeReflection&&reflections&&river.coverage>0&&(options.quality==='low'||options.weak||!renderer.extensions?.has?.('EXT_color_buffer_float')));
     if (reflections && river.coverage>0 && !directPlanarReflection) removePlanarPass??=selectiveBloom.addPass('afterScene',riverReflection.pass,'planarReflection');
     else if (removePlanarPass) {removePlanarPass();removePlanarPass=undefined;if(!directPlanarReflection)riverReflection.release();}
@@ -6442,7 +6454,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       person.root.traverse(o=>{if(o.isMesh){parts.push(o);o.visible=false;}});
       person.root.position.set(x,support.y,z);
       freezeNpcRootMatrix(person.root);
-      worldRoot.add(person.root);citizens.set(id,citizen);
+      npcRigPool.add(person.root);citizens.set(id,citizen);
       registerNpc({...person,parts,citizen,namedNpc:npc,entryKey:entry.key,roadId:source,road:{},path:[],
         pathDistance:0,direction:1,speed:0,locomotion:'idle',name:npc.name.zh});
     }
@@ -6567,7 +6579,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         person.root.position.set(spawnPoint.x,spawnPoint.y,spawnPoint.z);
         person.root.rotation.y=cached?.heading??0;
         freezeNpcRootMatrix(person.root);
-        worldRoot.add(person.root);
+        npcRigPool.add(person.root);
         citizens.set(id,citizen);
         if(paired)companion.companionId=id;
         const companionId=paired?npcId(companion):cached?.companionId??null;
@@ -6585,7 +6597,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     releaseCitizenActivity(npc.citizen,'conversation');releaseCitizenActivity(npc.citizen,'photo');
     if(activeConversation===id)activeConversation=null;
     if(photoOptions.companionId===id)photoOptions.companionId=null;
-    worldRoot.remove(npc.root);disposeTree(npc.root);npcs.splice(index,1);peopleDirty=true;
+    npcRigPool.remove(npc.root);disposeTree(npc.root);npcs.splice(index,1);peopleDirty=true;
   }
   function citizenSnapshot(id){
     const citizen=citizens.get(id);if(!citizen)return null;
@@ -8811,11 +8823,15 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     renderOriginZ = Math.floor(player.z / size) * size;
     rebaseCameraPosition(camera,oldX,oldZ,renderOriginX,renderOriginZ);
     worldRoot.position.set(-renderOriginX, 0, -renderOriginZ);
+    worldRoot.updateMatrix();
+    npcRigPool.position.copy(worldRoot.position);
+    npcRigPool.updateMatrix();
     renderPages.setOriginOffset(renderOriginX,renderOriginZ);
     renderPages.root.__staticMatrixDirty = true;
     cityWeather.roadWetness.setOrigin(renderOriginX,renderOriginZ);
     cityBuildingKit.setOrigin(renderOriginX,renderOriginZ);
     worldRoot.updateMatrixWorld(true);
+    npcRigPool.updateMatrixWorld(true);
     shadowDirty = true;
   }
 
@@ -13628,7 +13644,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     const supportsFloatRender=Boolean(renderer.extensions?.has?.('EXT_color_buffer_float')||renderer.extensions?.has?.('EXT_color_buffer_half_float'));
     const reflections=!hdrReflectionsUnavailable&&!options.interior&&supportsFloatRender&&((reflectionTier(options.quality)&&!options.weak)||mobileWelcomeReflection);
     const river=reflections?riverVisibility(camera,entries.values(),renderOriginX,renderOriginZ):{coverage:0,waterY:0};
-    riverReflection.prepare({...river,quality:reflections?options.quality:'low',mobileWelcome:mobileWelcomeReflection,originX:renderOriginX,originZ:renderOriginZ});
+    riverReflection.prepare({...river,quality:reflections?options.quality:'low',mobileWelcome:mobileWelcomeReflection,originX:renderOriginX,originZ:renderOriginZ,sceneRevision:spatialRevision});
     const directPlanarReflection=Boolean(mobileWelcomeReflection&&reflections&&river.coverage>0&&(options.quality==='low'||options.weak||!renderer.extensions?.has?.('EXT_color_buffer_float')));
     // The hook is installed only while a river surface is in the frustum.
     if (reflections && river.coverage>0 && !directPlanarReflection) removePlanarPass??=selectiveBloom.addPass('afterScene',riverReflection.pass,'planarReflection');
@@ -15053,7 +15069,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     gradingModels.clear();
     contactShadows.dispose();
     ambientLife.dispose();
-    for (const npc of npcs) { unindexNpc(npc); worldRoot.remove(npc.root); disposeTree(npc.root); }
+    for (const npc of npcs) { unindexNpc(npc); npcRigPool.remove(npc.root); disposeTree(npc.root); }
     npcs.length = 0;citizens.clear();npcWidthTasks.clear();corridors.clear();
     bodies.length=0;localNpcBodies.length=0;frameContext.beginFrame();
     if (routeLine) { worldRoot.remove(routeLine); disposeTree(routeLine); routeLine = null; }
@@ -15282,7 +15298,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     archRibEvidence,ecologyEnabled,get routeLine(){return routeLine;},ACTOR_BODY,wuyiKit,peopleBatch,
     environmentKit,surfaces,cityBuildingKit,materials,cityColourEvidence:colourEvidence,renderer,
     lighting,cityWeather,scene,get playerUnderBridge(){return playerUnderBridge;},streetLighting,get renderOriginX(){return renderOriginX;},
-    get renderOriginZ(){return renderOriginZ;},get cameraFeetY(){return cameraFeetY;},cameraRig,worldRoot,THREE,SCENIC_QUERY_LAYER,
+    get renderOriginZ(){return renderOriginZ;},get cameraFeetY(){return cameraFeetY;},cameraRig,worldRoot,npcRigPool,THREE,SCENIC_QUERY_LAYER,
     isDecorativeVisual,vehicleRoots:[bike.root,scooter.root],nearestFootSurface,updateCamera,photoSubjects,get qualityMode(){return qualityMode;},
     getLastCapture
   });

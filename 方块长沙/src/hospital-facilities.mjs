@@ -536,6 +536,40 @@ export function createHospitalFacilityKit() {
       addCrossBadge(root, sx, sy, sz, 1.5, 0);
     }
 
+    // Freeze static hospital precinct subgroup matrices; recompute only if root
+    // transform changes (e.g. groundY placement) or parent forces a rebase.
+    root.traverse((obj) => {
+      if (obj !== root) {
+        obj.updateMatrix();
+        obj.matrixAutoUpdate = false;
+      }
+    });
+    root.updateMatrix();
+    root.matrixAutoUpdate = false;
+    let lastPx = root.position.x, lastPy = root.position.y, lastPz = root.position.z;
+    let lastRx = root.rotation.x, lastRy = root.rotation.y, lastRz = root.rotation.z;
+    let lastSx = root.scale.x, lastSy = root.scale.y, lastSz = root.scale.z;
+    let worldInitialized = false;
+    const baseUpdateMatrixWorld = THREE.Object3D.prototype.updateMatrixWorld;
+    root.updateMatrixWorld = function (force) {
+      const pos = this.position, rot = this.rotation, scl = this.scale;
+      if (
+        !worldInitialized ||
+        pos.x !== lastPx || pos.y !== lastPy || pos.z !== lastPz ||
+        rot.x !== lastRx || rot.y !== lastRy || rot.z !== lastRz ||
+        scl.x !== lastSx || scl.y !== lastSy || scl.z !== lastSz
+      ) {
+        lastPx = pos.x; lastPy = pos.y; lastPz = pos.z;
+        lastRx = rot.x; lastRy = rot.y; lastRz = rot.z;
+        lastSx = scl.x; lastSy = scl.y; lastSz = scl.z;
+        this.updateMatrix();
+        this.matrixWorldNeedsUpdate = true;
+        worldInitialized = true;
+      }
+      if (!force && !this.matrixWorldNeedsUpdate) return;
+      baseUpdateMatrixWorld.call(this, true);
+    };
+
     instances.add(root);
     return root;
   }
