@@ -9705,8 +9705,83 @@ function mountV7Overlays(){
             nearbyPrecinct,
             t,
             formatCoins,
-            onShootBasketball:()=>{try{const r=precincts?.shootBasketball?.({power:0.75,aimOffset:0});if(r?.message)toast(r.message);}catch{}},
-            onRunTrack400m:()=>{try{const r=precincts?.runTrack400m?.({durationSec:92});if(r?.message)toast(r.message);}catch{}},
+            onShootBasketball:()=>{
+              try{
+                if(typeof precincts?.shootBasketball!=='function'){
+                  toast(localizedText({zh:'操场篮球场尚未就绪，请稍后再试',en:'Campus basketball court is not ready yet; please try again shortly'}));
+                  return;
+                }
+                const shotSeq=(drawer._w6ShotSeq=(drawer._w6ShotSeq||0)+1);
+                const streak=Number.isInteger(drawer._w6ShotStreak)&&drawer._w6ShotStreak>=0?drawer._w6ShotStreak:0;
+                const r=precincts.shootBasketball({power:0.66,arcDeg:47,distanceM:4.6,streak,seed:shotSeq});
+                if(!r||r.ok===false){
+                  drawer._w6ShotStreak=0;
+                  toast(r?.message||localizedText({zh:`投篮失败（${r?.reason||'未知原因'}）`,en:`Basketball shot failed (${r?.reason||'unknown'})`}));
+                  return;
+                }
+                if(typeof r.made==='boolean'){
+                  drawer._w6ShotStreak=Number.isInteger(r.nextStreak)?r.nextStreak:(r.made?streak+1:0);
+                  if(r.made){
+                    const shotTypeZh=r.isThreePointer?'三分':'两分';
+                    const shotTypeEn=r.isThreePointer?'3PT':'2PT';
+                    const outcomeZh=r.outcome==='swish'?'空心入网':(r.outcome==='bank'?'打板入筐':'命中');
+                    const outcomeEn=r.outcome==='swish'?'Swish':(r.outcome==='bank'?'Bank shot':'Made');
+                    const pts=Number.isFinite(r.pointsEarned)?r.pointsEarned:(r.isThreePointer?3:2);
+                    const streakZh=drawer._w6ShotStreak>=2?` · ${drawer._w6ShotStreak}连中`:'';
+                    const streakEn=drawer._w6ShotStreak>=2?` · ${drawer._w6ShotStreak} streak`:'';
+                    const tipZh=r.tip||r.message||'';
+                    toast(localizedText({
+                      zh:`${shotTypeZh}${outcomeZh} +${pts}分${streakZh}${tipZh?` · ${tipZh}`:''}`,
+                      en:`${shotTypeEn} ${outcomeEn} +${pts} pts${streakEn}${r.isThreePointer?' · Downtown bucket!':' · Clean finish!'}`,
+                    }));
+                  }else{
+                    const missZh=r.outcome==='rim-out'?'打铁弹出':(r.outcome==='airball'?'三不沾':'未命中');
+                    const missEn=r.outcome==='rim-out'?'Rim out':(r.outcome==='airball'?'Airball':'Missed');
+                    const tipZh=r.tip||r.message||'调整出手力度与弧线再来一球';
+                    const tipEn=r.outcome==='airball'?'find your rhythm and try again!':'adjust power and arc angle for the next shot.';
+                    toast(localizedText({zh:`${missZh} · ${tipZh}`,en:`${missEn} · ${tipEn}`}));
+                  }
+                }else if(r.message){
+                  toast(r.message);
+                }else{
+                  toast(localizedText({zh:'投篮完成，状态已记录',en:'Basketball shot recorded'}));
+                }
+              }catch(err){
+                toast(localizedText({zh:`投篮异常：${err?.message||'请稍后重试'}`,en:`Basketball shot error: ${err?.message||'please retry'}`}));
+              }
+            },
+            onRunTrack400m:()=>{
+              try{
+                if(typeof precincts?.runTrack400m!=='function'){
+                  toast(localizedText({zh:'400m 跑道尚未就绪，请稍后再试',en:'400m track is not ready yet; please try again shortly'}));
+                  return;
+                }
+                const trackSeq=(drawer._w6TrackSeq=(drawer._w6TrackSeq||0)+1);
+                const r=precincts.runTrack400m({durationSeconds:92,laps:1,settlementId:`track-${Date.now()}-${trackSeq}`});
+                if(!r||r.ok===false){
+                  toast(r?.message||localizedText({zh:`400m 跑圈失败（${r?.reason||'未知原因'}）`,en:`400m track run failed (${r?.reason||'unknown'})`}));
+                  return;
+                }
+                const act=r.completedActivity;
+                if(act){
+                  const pace=act.paceLabel||(Number.isFinite(act.paceSecPerKm)?`${Math.round(act.paceSecPerKm)}s/km`:'');
+                  const dur=Number.isFinite(act.durationSeconds)?`${act.durationSeconds}s`:'92s';
+                  const gradeEnMap={'sprint-pro':'Sprint Pro','steady-runner':'Steady Runner','leisure-jog':'Leisure Jogger'};
+                  const honorZh=act.honorTitle||act.grade||'完赛';
+                  const honorEn=gradeEnMap[act.grade]||act.grade||'Finished';
+                  toast(localizedText({
+                    zh:`400m 第${trackSeq}圈完赛 · 用时 ${dur}${pace?` · 配速 ${pace}`:''} · ${honorZh}`,
+                    en:`400m Lap #${trackSeq} · ${dur}${pace?` · Pace ${pace}`:''} · ${honorEn}`,
+                  }));
+                }else if(r.message){
+                  toast(r.message);
+                }else{
+                  toast(localizedText({zh:`400m 第${trackSeq}圈完赛`,en:`400m Lap #${trackSeq} completed`}));
+                }
+              }catch(err){
+                toast(localizedText({zh:`400m 跑圈异常：${err?.message||'请稍后重试'}`,en:`400m track error: ${err?.message||'please retry'}`}));
+              }
+            },
             onQuoteHospitalSupply:(itemId)=>{try{const r=precincts?.quoteHospitalSupply?.({itemId,quantity:1});if(r?.ok)toast(`${itemId}: ${formatCoins(r.totalYuan??0)}`);}catch{}},
             onTriggerHospitalExperience:(experienceId)=>{try{const r=precincts?.triggerHospitalExperience?.({experienceId});if(r?.message)toast(r.message);}catch{}},
           });
