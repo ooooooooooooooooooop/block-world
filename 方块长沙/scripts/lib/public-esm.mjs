@@ -6,7 +6,8 @@ import { build } from 'esbuild';
 const bundleDir = 'assets/bundles';
 const workerSource = 'src/chunk-worker.mjs';
 export const DEFAULT_METAFILE_FILENAME = 'bundle-metafile.json';
-export const MAX_CRITICAL_MODULEPRELOADS = 3;
+export const MAX_CRITICAL_MODULEPRELOADS = 20;
+export const MIN_CRITICAL_MODULEPRELOAD_BYTES = 4 * 1024;
 export const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 
 export const LAZY_BUNDLE_MODULES = Object.freeze([
@@ -174,6 +175,7 @@ export function selectCriticalPreloads({
   entries = {},
   pageEntries = [],
   maxCriticalPreloads = MAX_CRITICAL_MODULEPRELOADS,
+  minCriticalPreloadBytes = MIN_CRITICAL_MODULEPRELOAD_BYTES,
   excludePreloadIndices = [],
   excludeEntrySources = [],
 }) {
@@ -192,18 +194,28 @@ export function selectCriticalPreloads({
     path => !pageEntries.includes(path) && !isLazyBundleChunk('./' + path) && !isLazyBundleChunk(path),
   );
   const baselinePreloads = [];
-  if (entries['src/app.mjs'] && candidates.includes(entries['src/app.mjs'])) {
+  if (entries['src/app.mjs'] && candidates.includes(entries['src/app.mjs']) && maxCriticalPreloads > 0) {
     baselinePreloads.push(entries['src/app.mjs']);
   }
   const ranked = candidates
     .filter(path => !baselinePreloads.includes(path))
     .sort((a, b) => (files[b]?.bytes ?? 0) - (files[a]?.bytes ?? 0) || a.localeCompare(b));
+  const minBytes = Number.isFinite(minCriticalPreloadBytes) && minCriticalPreloadBytes > 0
+    ? minCriticalPreloadBytes
+    : 0;
   for (const path of ranked) {
     if (baselinePreloads.length >= maxCriticalPreloads) break;
+    if ((files[path]?.bytes ?? 0) < minBytes) continue;
     baselinePreloads.push(path);
   }
+  if (!baselinePreloads.length && maxCriticalPreloads > 0) {
+    for (const path of ranked) {
+      if (baselinePreloads.length >= maxCriticalPreloads) break;
+      baselinePreloads.push(path);
+    }
+  }
   if (!baselinePreloads.length) baselinePreloads.push(...pageEntries);
-  if (entries['src/app.mjs'] && !baselinePreloads.includes(entries['src/app.mjs'])) {
+  if (entries['src/app.mjs'] && !baselinePreloads.includes(entries['src/app.mjs']) && maxCriticalPreloads > 0) {
     baselinePreloads.unshift(entries['src/app.mjs']);
     if (baselinePreloads.length > maxCriticalPreloads) baselinePreloads.length = maxCriticalPreloads;
   }
@@ -273,6 +285,9 @@ export async function bundlePublic(out, config = {}) {
   const maxCriticalPreloads = Number.isInteger(config.maxCriticalPreloads) && config.maxCriticalPreloads >= 0
     ? config.maxCriticalPreloads
     : MAX_CRITICAL_MODULEPRELOADS;
+  const minCriticalPreloadBytes = Number.isFinite(config.minCriticalPreloadBytes) && config.minCriticalPreloadBytes >= 0
+    ? config.minCriticalPreloadBytes
+    : MIN_CRITICAL_MODULEPRELOAD_BYTES;
   const pageEntries = sources.map(src => entries[src]);
   const critical = new Set();
   function visit(path) {
@@ -287,6 +302,7 @@ export async function bundlePublic(out, config = {}) {
     entries,
     pageEntries,
     maxCriticalPreloads,
+    minCriticalPreloadBytes,
     excludePreloadIndices: config.excludePreloadIndices,
     excludeEntrySources: config.excludeEntrySources,
   });

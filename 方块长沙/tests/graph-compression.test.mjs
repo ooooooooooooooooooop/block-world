@@ -70,7 +70,7 @@ test('graph removed after stat returns a readable 500 and releases the fill',asy
  }
 });
 
-test('paused graph fill does not block other HTTP clients, abort releases its budget', {timeout:45000},async t=>{
+test('paused graph fill does not block other HTTP clients, single-flight deduplicates, and sole abort releases its budget', {timeout:45000},async t=>{
  const raw=randomBytes(13*1024*1024);
  const {root}=await fixture(t,raw);
  const server=spawn(process.execPath,['scripts/serve.mjs',root],{
@@ -80,6 +80,20 @@ test('paused graph fill does not block other HTTP clients, abort releases its bu
   const base=JSON.parse((await once(server.stdout,'data'))[0]).local;
   const url=base+'/data/graph.json',gzip={'accept-encoding':'gzip'};
   const info=async()=>JSON.parse(await body(await request(base+'/__game_health'))).compressionCache;
+
+  // 1) Sole paused client aborting before completion releases pending and budget without polluting cache.
+  const soleAborted=await request(url,gzip);
+  soleAborted.pause();
+  soleAborted.destroy();
+  let clean=await info();
+  for(let i=0;i<100&&(clean.pending||clean.bytes);i++){await delay(20);clean=await info();}
+  t.diagnostic(JSON.stringify({clean}));
+  assert.equal(clean.pending,0);
+  assert.equal(clean.bytes,0);
+  assert.equal(clean.entries,0);
+  const jobsBeforeDedup=clean.compressionJobs;
+
+  // 2) Concurrent paused + abandoned + normal clients share ONE single-flight fill; paused client never blocks normal.
   const slow=await request(url,gzip);
   slow.pause();
   assert.equal(slow.headers['content-length'],undefined);
@@ -87,38 +101,34 @@ test('paused graph fill does not block other HTTP clients, abort releases its bu
   abandoned.destroy();
   const start=performance.now();
   const normal=await request(url,gzip);
-  assert.deepEqual(gunzipSync(await body(normal)),raw);
+  const compressed=await body(normal);
+  assert.deepEqual(gunzipSync(compressed),raw);
   const during=await info();
   t.diagnostic(JSON.stringify({normalMs:performance.now()-start,during}));
   assert.equal(slow.complete,false);
-  assert.equal(during.pending,1);
-  assert.equal(during.entries,0);
-  assert.equal(during.compressionJobs,3);
-  assert.ok(during.bytes>0&&during.bytes<raw.length);
+  assert.equal(during.pending,0);
+  assert.equal(during.entries,1);
+  assert.equal(during.compressionJobs-jobsBeforeDedup,1);
+  assert.equal(during.bytes,compressed.length);
   slow.destroy();
-  let clean=await info();
-  for(let i=0;i<100&&clean.pending;i++){await delay(20);clean=await info();}
-  t.diagnostic(JSON.stringify({clean}));
-  assert.equal(clean.pending,0);
-  assert.equal(clean.bytes,0);
+  await delay(20);
 
-  const cold=await request(url,gzip),compressed=await body(cold);
-  assert.deepEqual(gunzipSync(compressed),raw);
-  for(let i=0;i<100&&(await info()).entries<1;i++)await delay(20);
+  // 3) Subsequent request is a cache hit with Content-Length and 0 extra compression jobs.
+  const hitsBeforeHot=(await info()).hits;
   const hot=await request(url,gzip);
   assert.equal(Number(hot.headers['content-length']),compressed.length);
   assert.deepEqual(await body(hot),compressed);
-  assert.equal((await info()).hits,1);
+  assert.equal((await info()).hits,hitsBeforeHot+1);
   const head=await request(url,gzip,'HEAD');
   assert.equal(head.headers['content-encoding'],'gzip');
   assert.equal((await body(head)).length,0);
-  const conditional=await request(url,{...gzip,'if-none-match':cold.headers.etag});
+  const conditional=await request(url,{...gzip,'if-none-match':normal.headers.etag});
   assert.equal(conditional.statusCode,304);
   assert.equal((await body(conditional)).length,0);
   const identity=await request(url);
   assert.equal(identity.headers['content-encoding'],undefined);
   assert.deepEqual(await body(identity),raw);
-  assert.equal((await info()).compressionJobs,4);
+  assert.equal((await info()).compressionJobs-jobsBeforeDedup,1);
  }finally{
   if(server.exitCode===null&&server.signalCode===null){const exit=once(server,'exit');server.kill();await exit;}
  }
