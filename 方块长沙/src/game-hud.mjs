@@ -22,7 +22,7 @@ import {getFoodConsumeAction,NOODLE_STYLES} from './food-play.mjs';
 import {canKeepCatch,RIVER_CATCH_POOL} from './river-play.mjs';
 import {quoteCatch,quoteFishMarketV2} from './fish-market.mjs';
 import {CURRENCY,FISHING_RODS,FISHING_BAITS,FISHING_ROD_RENTAL_SKU} from './economy-catalog.mjs';
-import {explainDeliveryPricing,getDeliveryRoute,quoteDeliveryRoute,resolveDeliveryRouteForRun} from './delivery-routes.mjs';
+import {DELIVERY_INTERACTION_ROUTES,explainDeliveryPricing,getDeliveryRoute,quoteDeliveryRoute,resolveDeliveryRouteForRun} from './delivery-routes.mjs';
 import {NEAR_DIRECTION_DEADZONE_M} from './nearby-interaction.mjs';
 import {formatEconomyError} from './economy-ui.mjs';
 import {applyFishingFx,fishingFxState} from './fishing-meter-fx.mjs';
@@ -3169,7 +3169,9 @@ export function createRideHud({
     const showDetails = stowed ? showAlert : insidePhone || expanded || handoffPanelVisible;
     visible(el('delivery-details'), showDetails);
     attribute(toggle, 'aria-expanded', String(showDetails));
-    const playerLocation = locatedRoute && !active && state ? getPlayerLocation(state) : null;
+    const emptyPhone = !active && insidePhone && !availableOffers.length;
+    const canGuide = emptyPhone && Number.isFinite(state?.x) && Number.isFinite(state?.z);
+    const playerLocation = (locatedRoute || canGuide) && !active && state ? getPlayerLocation(state) : null;
     const travel = getTravelState(state);
     const stageSnapshot = delivery?.stageSnapshot ?? delivery?.targetSnapshot ?? null;
     const activeTarget = active ? deliveryHudTarget(state, run, route, { travel, stageSnapshot }) : null;
@@ -3273,6 +3275,31 @@ export function createRideHud({
     const clearLocateMarkup = !active && locatedRoute
       ? `<button type="button" data-delivery-action="clear-locate">${escape(t('取消定位'))}</button>`
       : '';
+    let emptyMarkup = emptyPhone ? html`<p>附近暂无可接配送单</p>` : '';
+    if (canGuide && playerLocation && !pendingDeliveryRoute) {
+      // Rank current interaction points by straight distance, independent of any active route plan.
+      let nearest = null;
+      let best = Infinity;
+      for (const candidate of DELIVERY_INTERACTION_ROUTES) {
+        const distance = Math.hypot(candidate.pickup?.x - state.x, candidate.pickup?.z - state.z);
+        if (distance < best) {
+          nearest = candidate;
+          best = distance;
+        }
+      }
+      const info = nearest && deliveryPickupTarget(state, nearest, { location: playerLocation, travel });
+      if (Number.isFinite(info?.distance) && Number.isFinite(info.straightDistance)) {
+        if (locatedRoute === nearest) {
+          emptyMarkup += `<span>${escape(t('已定位最近取货点'))}</span>`;
+        } else {
+          const bearing = info.relativeDirection
+            ? pickupLocaleText(info.relativeDirection, RELATIVE_DIRECTION_EN[info.relativeDirection])
+            : t(info.label);
+          const summary = [t(nearest.name), bearing, message`直线 ${formatDistance(info.straightDistance)}`].join(' · ');
+          emptyMarkup += `<span>${escape(summary)}</span><button type="button" data-delivery-route="${escape(nearest.routeId)}" data-delivery-pickup="far">${escape(t('定位最近取货点'))}</button>`;
+        }
+      }
+    }
     const offerMarkup = !active ? resumeNavMarkup + clearLocateMarkup + (availableOffers.map(offer => {
       const isPending = pendingDeliveryRoute === offer.routeId;
       const isLoading = Boolean(delivery?.loading || offer.pickupState === 'loading');
@@ -3300,7 +3327,7 @@ export function createRideHud({
         + `<span class="delivery-offer-head"><span class="delivery-offer-title">${escape(t(offer.name))}</span><span class="delivery-offer-reward">¥${escape(displayReward)}</span></span>`
         + `<span class="delivery-offer-meta"><span class="delivery-offer-action">${escape(actionLabel)}</span><span class="delivery-offer-length">${escape(routeLengthLabel)}</span>${distBadge}${pricingBadge}</span>`
         + `</button>`;
-    }).join('') || (insidePhone ? html`<p>附近暂无可接配送单</p>` : '')) : resumeNavMarkup;
+    }).join('') || emptyMarkup) : resumeNavMarkup;
     if (offers && offerMarkup !== lastOffers) {
       offers.innerHTML = offerMarkup;
       lastOffers = offerMarkup;
