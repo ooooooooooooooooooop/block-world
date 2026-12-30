@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import {canUseFastIndex,findFirstOpaqueHit,isOpaqueMaterial,segmentIntersectsAabb} from './camera-ray-index.mjs';
 import {reliefSamples} from './facade-relief-instances.mjs';
 import {SCENIC_QUERY_LAYER} from './scenic-static-batches.mjs';
 import {subjectIdentity} from './place-bindings.mjs';
@@ -48,13 +49,45 @@ export function isDecorativeVisual(object){
  for(let p=object;p;p=p.parent)if(p.userData?.decorativeVisual)return true;
  return false;
 }
-function isOpaqueHit(hit,camera,root){
- const {object,face}=hit;
- const material=Array.isArray(object.material)?object.material[face?.materialIndex]:object.material;
- const layers=object.userData.scenicStaticSource?sourceRenderLayers:object.layers;
- if(!object.isMesh||!material||material.visible===false||material.transparent||!camera.layers.test(layers))return false;
- for(let p=object;p;p=p.parent){if(!p.visible)return false;if(p===root)break;}
- return true;
+// A photograph freezes transforms for all its probes. The subject test ignores
+// invisible/transparent faces, while the people test includes glass and uses
+// the preselected camera obstacles even when their render parents are hidden.
+export function createPhotoRayQuery(meshes,{camera=null,includeDecorativeOccluders=false}={}){
+ const indexed=[],fallback=[],order=new Map(),candidates=[];
+ const accepts=material=>!camera||Boolean(material&&material.visible!==false&&!material.transparent);
+ for(const mesh of meshes){
+  if(!includeDecorativeOccluders&&isDecorativeVisual(mesh))continue;
+  if(camera&&!camera.layers.test(mesh.userData.scenicStaticSource?sourceRenderLayers:mesh.layers))continue;
+  const materials=Array.isArray(mesh.material)?mesh.material:[mesh.material];
+  if(!materials.some(accepts))continue;
+  order.set(mesh,order.size);
+  // In particular, opacity=0 without transparent=true is still a photo
+  // occluder. Preserve Three's face filtering for mixed material arrays.
+  if(!canUseFastIndex(mesh)||materials.some(m=>accepts(m)!==isOpaqueMaterial(m))){
+   fallback.push(mesh);
+   continue;
+  }
+  const shape=mesh.isInstancedMesh?mesh:mesh.geometry;
+  // Updating instanceMatrix does not invalidate Three's cached box. Refit
+  // once per shutter so moving actors cannot be culled by an earlier photo.
+  if(mesh.isInstancedMesh||!shape.boundingBox)shape.computeBoundingBox();
+  const box=shape.boundingBox.clone().applyMatrix4(mesh.matrixWorld);
+  indexed.push({mesh,box});
+ }
+ return ray=>{
+  candidates.length=0;
+  const {origin:o,direction:d}=ray.ray;
+  for(const {mesh,box:{min,max}} of indexed){
+   if(segmentIntersectsAabb(o.x,o.y,o.z,d.x,d.y,d.z,ray.near,ray.far,min.x,min.y,min.z,max.x,max.y,max.z))candidates.push(mesh);
+  }
+  const hit=findFirstOpaqueHit(ray,candidates,{frameBuildBudgetMs:Infinity});
+  if(!fallback.length)return hit;
+  const other=ray.intersectObjects(fallback,false).find(({object,face})=>
+   accepts(Array.isArray(object.material)?object.material[face?.materialIndex]:object.material));
+  if(!other)return hit;
+  return !hit||other.distance<hit.distance||
+   (other.distance===hit.distance&&order.get(other.object)<order.get(hit.object))?other:hit;
+ };
 }
 // A compound object's box can contain a courtyard or a gap between wings.
 // Fall back to bounded samples ON its rendered geometry, not more empty box
@@ -87,11 +120,16 @@ export function visibleObjectSubjects(objects,camera,root,{maxDistance=Infinity,
  root.updateMatrixWorld(true);camera.updateMatrixWorld(true);
  const projection=new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse),frustum=new THREE.Frustum().setFromProjectionMatrix(projection),ray=new THREE.Raycaster(),origin=camera.getWorldPosition(new THREE.Vector3()),subjects=[];
  ray.layers.enable(SCENIC_QUERY_LAYER);
+ const meshes=[];
+ root.traverseVisible(node=>{if(node.isMesh&&node.layers.test(ray.layers))meshes.push(node);});
+ const firstHit=createPhotoRayQuery(meshes,{camera,includeDecorativeOccluders});
  for(const object of objects){const roots=new Set(object.roots instanceof Map?object.roots.keys():object.roots);let visibleSamples=0,score=0,visibleArea=0,visibleCentrality=0;
   for(const obj of roots){const bounds=new THREE.Box3().setFromObject(obj);if(bounds.isEmpty()||bounds.distanceToPoint(origin)>=maxDistance||!frustum.intersectsBox(bounds))continue;const center=bounds.getCenter(new THREE.Vector3());let visible=0;
    const area=projectedArea(bounds,camera);if(area<.00015)continue;
    const check=point=>{const projected=point.clone().project(camera);if(Math.abs(projected.x)>.98||Math.abs(projected.y)>.98||projected.z>1||projected.z< -1||origin.distanceTo(point)>=maxDistance)return false;
-    ray.far=Math.min(maxDistance,origin.distanceTo(point)+.02);ray.set(origin,point.clone().sub(origin).normalize());const hit=ray.intersectObject(root,true).find(h=>h.distance<maxDistance&&isOpaqueHit(h,camera,root)&&(includeDecorativeOccluders||!isDecorativeVisual(h.object)));let parent=hit?.object;while(parent&&!roots.has(parent))parent=parent.parent;
+    ray.far=Math.min(maxDistance,origin.distanceTo(point)+.02);ray.set(origin,point.clone().sub(origin).normalize());const hit=firstHit(ray);
+    if(!hit||hit.distance>=maxDistance)return false;
+    let parent=hit.object;while(parent&&!roots.has(parent))parent=parent.parent;
     if(!parent)return false;
     const hitNdc=hit.point.clone().project(camera);
     const centrality=Math.max(Math.abs(hitNdc.x),Math.abs(hitNdc.y));
