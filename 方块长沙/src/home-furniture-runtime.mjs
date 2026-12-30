@@ -705,7 +705,7 @@ const BUILDERS = Object.freeze({
 // Visual feedback is material/visibility/transform based only; no dynamic light
 // objects are created, and dispose() returns geometry, material and draw-call
 // counts to zero.
-export function createHomeFurnitureRuntime(THREE, { homeId, placements = [] } = {}) {
+export function createHomeFurnitureRuntime(THREE, { homeId, placements = [], skipInvalid = false } = {}) {
   const home = housingSpec(homeId);
   if (!home) throw new RangeError('Unknown home');
   const root = new THREE.Group();
@@ -720,6 +720,7 @@ export function createHomeFurnitureRuntime(THREE, { homeId, placements = [] } = 
   const entries = new Map();
   let disposed = false;
   let elapsed = 0;
+  let lastSkipped = Object.freeze([]);
 
   function geometryFor(shape) {
     if (disposed) throw new Error('Furniture runtime is disposed');
@@ -810,33 +811,65 @@ export function createHomeFurnitureRuntime(THREE, { homeId, placements = [] } = 
     };
   }
 
-  function normalizePlacementsInput(input) {
-    const list = [];
-    if (input === undefined || input === null) return list;
+  function normalizePlacementsInput(input, { skipInvalid = false } = {}) {
+    const valid = [];
+    const skipped = [];
+    if (input === undefined || input === null) return { valid, skipped };
+    const rawEntries = [];
     if (Array.isArray(input)) {
-      for (const entry of input) list.push(normalizePlacement(entry, undefined));
+      for (const entry of input) rawEntries.push([undefined, entry]);
     } else if (isPlainObject(input)) {
       for (const [instanceId, entry] of Object.entries(input)) {
-        if (!isPlainObject(entry)) throw new RangeError('Invalid furniture placement');
-        list.push(normalizePlacement({ ...entry, instanceId }, instanceId));
+        rawEntries.push([instanceId, entry]);
       }
     } else {
+      if (skipInvalid) {
+        skipped.push({ instanceId: null, furnitureId: null, reason: 'Invalid furniture placements' });
+        return { valid, skipped };
+      }
       throw new RangeError('Invalid furniture placements');
     }
-    for (const [index, placement] of list.entries()) {
-      for (let earlier = 0; earlier < index; earlier++) {
-        if (list[earlier].instanceId === placement.instanceId) {
-          throw new RangeError(`Duplicate furniture instance: ${placement.instanceId}`);
-        }
+    for (const [fallbackId, entry] of rawEntries) {
+      let placement;
+      try {
+        if (!isPlainObject(entry)) throw new RangeError('Invalid furniture placement');
+        const candidate = fallbackId === undefined ? entry : { ...entry, instanceId: fallbackId };
+        placement = normalizePlacement(candidate, fallbackId);
+      } catch (error) {
+        if (!skipInvalid) throw error;
+        skipped.push({
+          instanceId: (isPlainObject(entry) ? entry.instanceId : undefined) ?? fallbackId ?? null,
+          furnitureId: isPlainObject(entry) ? (entry.furnitureId ?? null) : null,
+          reason: error?.message ?? 'Invalid furniture placement',
+        });
+        continue;
+      }
+      if (valid.some(earlier => earlier.instanceId === placement.instanceId)) {
+        if (!skipInvalid) throw new RangeError(`Duplicate furniture instance: ${placement.instanceId}`);
+        skipped.push({
+          instanceId: placement.instanceId,
+          furnitureId: placement.furnitureId,
+          reason: `Duplicate furniture instance: ${placement.instanceId}`,
+        });
+        continue;
       }
       const check = validateFurniturePlacement({
         homeId, slotId: placement.slotId, furnitureId: placement.furnitureId,
         x: placement.x, z: placement.z, yaw: placement.yaw,
-        placements: list.slice(0, index),
+        placements: valid,
       });
-      if (!check.ok) throw new RangeError(`Invalid furniture placement: ${check.code}`);
+      if (!check.ok) {
+        if (!skipInvalid) throw new RangeError(`Invalid furniture placement: ${check.code}`);
+        skipped.push({
+          instanceId: placement.instanceId,
+          furnitureId: placement.furnitureId,
+          reason: check.code,
+        });
+        continue;
+      }
+      valid.push(placement);
     }
-    return list;
+    return { valid, skipped };
   }
 
   function buildEntry(placement) {
@@ -900,9 +933,9 @@ export function createHomeFurnitureRuntime(THREE, { homeId, placements = [] } = 
     return removeEntry(instanceId);
   }
 
-  function syncPlacements(input) {
+  function syncPlacements(input, options = {}) {
     if (disposed) throw new Error('Furniture runtime is disposed');
-    const desired = normalizePlacementsInput(input);
+    const { valid: desired, skipped } = normalizePlacementsInput(input, options);
     const desiredById = new Map(desired.map(placement => [placement.instanceId, placement]));
     const additions = [];
     try {
@@ -935,6 +968,7 @@ export function createHomeFurnitureRuntime(THREE, { homeId, placements = [] } = 
       entry.slot = slot;
       entry.view.apply(placement.interactions);
     }
+    lastSkipped = Object.freeze(skipped.map(item => Object.freeze({ ...item })));
     return [...entries.keys()];
   }
 
@@ -1004,11 +1038,12 @@ export function createHomeFurnitureRuntime(THREE, { homeId, placements = [] } = 
     geometries.clear();
     for (const material of materials.values()) material.dispose();
     materials.clear();
+    lastSkipped = Object.freeze([]);
   }
 
   try {
     for (const shape of ['box', 'cylinder', 'cone', 'sphere']) geometryFor(shape);
-    syncPlacements(placements);
+    syncPlacements(placements, { skipInvalid });
   } catch (error) {
     dispose();
     throw error;
@@ -1016,6 +1051,9 @@ export function createHomeFurnitureRuntime(THREE, { homeId, placements = [] } = 
 
   return Object.freeze({
     root, addFurniture, removeFurniture, syncPlacements,
-    setInteraction, getInteraction, update, getStats, dispose,
+    setInteraction, getInteraction, update, getStats,
+    getSkippedPlacements: () => lastSkipped,
+    getActiveFurnitureMap: () => new Map([...entries.entries()].map(([id, entry]) => [id, entry.placement.furnitureId])),
+    dispose,
   });
 }
