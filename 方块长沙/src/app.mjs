@@ -9171,18 +9171,22 @@ function handleAction(action,value){
     if(taxiPassenger)return taxiAction('taxi-exit');
     if((world.getTravelState?.()?.mobility?.mode??world.getState().mobility.mode)!=='walk')return toggleRide();
     const primary=verifyInteraction(lastUnifiedInteractionFrame?.primary);
-    if(!primary)return;
-    if(primary.kind==='delivery')return tryPrimaryDeliveryInteract();
-    if(primary.action.startsWith('venue-')){
-      const portalId=typeof primary.value==='string'&&primary.value?primary.value:(typeof primary.portalId==='string'&&primary.portalId?primary.portalId:null);
-      return streetAction('interact',portalId);
+    if(!primary){
+      const reason=lastInteractionResolution?.reason;
+      if(isModalOrShopOpen()||(reason&&reason!=='no-primary'&&reason!=='missing-frame'))return;
+    }else{
+      if(primary.kind==='delivery')return tryPrimaryDeliveryInteract();
+      if(primary.action.startsWith('venue-')){
+        const portalId=typeof primary.value==='string'&&primary.value?primary.value:(typeof primary.portalId==='string'&&primary.portalId?primary.portalId:null);
+        return streetAction('interact',portalId);
+      }
+      if(primary.action==='taxi-board'){
+        if(activityAllowed('board',false)&&taxiAction('taxi-board'))dismissDeliveryCompletedBanner();
+        return;
+      }
+      if(primary.action==='vehicle-scan')return toggleRide();
+      if(primary.action==='street-interact'||primary.action.startsWith('fishing-'))return streetAction('interact',undefined,true,primary?.spotId??null);
     }
-    if(primary.action==='taxi-board'){
-      if(activityAllowed('board',false)&&taxiAction('taxi-board'))dismissDeliveryCompletedBanner();
-      return;
-    }
-    if(primary.action==='vehicle-scan')return toggleRide();
-    if(primary.action==='street-interact'||primary.action.startsWith('fishing-'))return streetAction('interact',undefined,true,primary?.spotId??null);
   }
   if(taxiPassenger)return;
   if(action==='delivery-begin'){
@@ -9242,9 +9246,14 @@ function handleAction(action,value){
           npcs:world.getNpcStates?.()??[],
           places:pois,
           touch:isMobileDevice,
+          locale:getLocale(),
+          translate:t,
         })
         : '');
-    toast(rawMsg||t('附近暂无可互动对象。'),{durationMs:2600});
+    const localizedMsg=rawMsg&&typeof describeNearestInteractableHint?.localize==='function'
+      ? describeNearestInteractableHint.localize(rawMsg,{locale:getLocale(),translate:t})
+      : rawMsg;
+    toast(localizedMsg||t('附近暂无可互动对象。'),{durationMs:2600});
   }
 }
 function syncBikeControls(mobility){

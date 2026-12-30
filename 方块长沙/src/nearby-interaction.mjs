@@ -298,6 +298,128 @@ function describeFishingTargetHint(fishingTarget, player, touch, yaw) {
   return `${direction ? `${direction}约 ` : '约 '}${meters} 米为${label}，走近江岸圈内即可抛竿。`;
 }
 
+const NAMED_NPC_FALLBACK_NAMES = Object.freeze({
+  zhou: Object.freeze({ zh: '周姨', en: 'Auntie Zhou' }),
+  'chen-die': Object.freeze({ zh: '陈爹', en: 'Uncle Chen' }),
+  chen: Object.freeze({ zh: '陈爹', en: 'Uncle Chen' }),
+  aman: Object.freeze({ zh: '阿满', en: 'Aman' }),
+});
+
+const DIRECTION_EN_FALLBACK = Object.freeze({
+  正前方: 'straight ahead',
+  右前方: 'ahead right',
+  左前方: 'ahead left',
+  右侧: 'to your right',
+  左侧: 'to your left',
+  身后: 'behind you',
+});
+
+const HINT_EN_FALLBACK = Object.freeze({
+  '走近一位路人，再按 E 打个招呼。': 'Approach a local, then press E to say hello.',
+  '走近一位路人，点击互动打个招呼。': 'Approach a local, then tap Interact to say hello.',
+  '附近暂无可互动对象。': 'No interactable targets nearby.',
+  '身后就有位路人，转身即可互动。': 'A local is right behind you. Turn around to interact.',
+  '身后就有街头摊位，转身即可互动。': 'A street stall is right behind you. Turn around to interact.',
+  '身后就是{}，转身即可聊聊。': '{0} is right behind you. Turn around to chat.',
+  '{}约 {} 米是{}，走近即可按 E 聊聊。': '{2} is about {1} m {0}. Walk closer and press E to chat.',
+  '{}约 {} 米是{}，走近即可聊聊。': '{2} is about {1} m {0}. Walk closer to chat.',
+  '{}约 {} 米有位路人，走近即可按 E 打招呼。': 'A local is about {1} m {0}. Walk closer and press E to say hello.',
+  '{}约 {} 米有位路人，走近即可打招呼。': 'A local is about {1} m {0}. Walk closer to say hello.',
+  '身后就是「{}」柜台，转身即可查看商品并点单。': 'The “{0}” counter is right behind you. Turn around to browse and order.',
+  '{}约 {} 米有「{}」柜台，走近即可按 E 查看商品并点单。': 'The “{2}” counter is about {1} m {0}. Walk closer and press E to browse and order.',
+  '{}约 {} 米有「{}」柜台，走近即可查看商品并点单。': 'The “{2}” counter is about {1} m {0}. Walk closer to browse and order.',
+  '{}约 {} 米有街头摊位，走近即可按 E 互动。': 'A street stall is about {1} m {0}. Walk closer and press E to interact.',
+  '{}约 {} 米有街头摊位，走近即可互动。': 'A street stall is about {1} m {0}. Walk closer to interact.',
+});
+
+const DYNAMIC_HINT_PATTERNS = Object.freeze([
+  { re: /^身后就是「(.+?)」柜台，转身即可查看商品并点单。$/, key: '身后就是「{}」柜台，转身即可查看商品并点单。', kind: 'behind-shop' },
+  { re: /^身后就是(.+?)，转身即可聊聊。$/, key: '身后就是{}，转身即可聊聊。', kind: 'behind-named' },
+  { re: /^(正前方|右前方|左前方|右侧|左侧|身后)约 (\d+) 米是(.+?)，走近即可按 E 聊聊。$/, key: '{}约 {} 米是{}，走近即可按 E 聊聊。', kind: 'named' },
+  { re: /^(正前方|右前方|左前方|右侧|左侧|身后)约 (\d+) 米是(.+?)，走近即可聊聊。$/, key: '{}约 {} 米是{}，走近即可聊聊。', kind: 'named' },
+  { re: /^(正前方|右前方|左前方|右侧|左侧|身后)约 (\d+) 米有位路人，走近即可按 E 打招呼。$/, key: '{}约 {} 米有位路人，走近即可按 E 打招呼。', kind: 'npc' },
+  { re: /^(正前方|右前方|左前方|右侧|左侧|身后)约 (\d+) 米有位路人，走近即可打招呼。$/, key: '{}约 {} 米有位路人，走近即可打招呼。', kind: 'npc' },
+  { re: /^(正前方|右前方|左前方|右侧|左侧|身后)约 (\d+) 米有「(.+?)」柜台，走近即可按 E 查看商品并点单。$/, key: '{}约 {} 米有「{}」柜台，走近即可按 E 查看商品并点单。', kind: 'shop' },
+  { re: /^(正前方|右前方|左前方|右侧|左侧|身后)约 (\d+) 米有「(.+?)」柜台，走近即可查看商品并点单。$/, key: '{}约 {} 米有「{}」柜台，走近即可查看商品并点单。', kind: 'shop' },
+  { re: /^(正前方|右前方|左前方|右侧|左侧|身后)约 (\d+) 米有街头摊位，走近即可按 E 互动。$/, key: '{}约 {} 米有街头摊位，走近即可按 E 互动。', kind: 'spot' },
+  { re: /^(正前方|右前方|左前方|右侧|左侧|身后)约 (\d+) 米有街头摊位，走近即可互动。$/, key: '{}约 {} 米有街头摊位，走近即可互动。', kind: 'spot' },
+]);
+
+function isNamedNpc(npc) {
+  return Boolean(npc && (npc.namedNpc || npc.namedNpcId));
+}
+
+function readNamedNpcName(npc) {
+  if (!isNamedNpc(npc)) return '';
+  const direct = typeof npc.namedNpc?.name?.zh === 'string' && npc.namedNpc.name.zh.trim()
+    ? npc.namedNpc.name.zh.trim()
+    : (typeof npc.namedNpcName === 'string' && npc.namedNpcName.trim()
+      ? npc.namedNpcName.trim()
+      : (typeof npc.name === 'string' && npc.name.trim() ? npc.name.trim() : ''));
+  if (direct) return direct;
+  const id = String(npc.namedNpc?.id ?? npc.namedNpcId ?? '').trim();
+  return NAMED_NPC_FALLBACK_NAMES[id]?.zh ?? '';
+}
+
+function translateDirectionEn(direction, translate) {
+  const raw = typeof translate === 'function' ? translate(direction) : '';
+  if (raw && raw !== direction) {
+    const lower = raw.toLowerCase();
+    if (lower === 'right') return 'to your right';
+    if (lower === 'left') return 'to your left';
+    return lower;
+  }
+  return DIRECTION_EN_FALLBACK[direction] ?? direction;
+}
+
+function translateNamedEn(name, translate) {
+  const raw = typeof translate === 'function' ? translate(name) : '';
+  if (raw && raw !== name) return raw;
+  for (const entry of Object.values(NAMED_NPC_FALLBACK_NAMES)) {
+    if (entry.zh === name) return entry.en;
+  }
+  return name;
+}
+
+function resolveEnTemplate(key, translate) {
+  const raw = typeof translate === 'function' ? translate(key) : '';
+  if (raw && raw !== key) return raw;
+  return HINT_EN_FALLBACK[key] ?? key;
+}
+
+export function localizeInteractableHint(text, { locale = 'zh-CN', translate = null } = {}) {
+  if (typeof text !== 'string' || !text) return text;
+  if (!String(locale).startsWith('en')) return text;
+  const trimmed = text.trim();
+  const exact = typeof translate === 'function' ? translate(trimmed) : '';
+  if (exact && exact !== trimmed) return exact;
+  if (Object.hasOwn(HINT_EN_FALLBACK, trimmed)) return HINT_EN_FALLBACK[trimmed];
+  for (const { re, key, kind } of DYNAMIC_HINT_PATTERNS) {
+    const m = trimmed.match(re);
+    if (!m) continue;
+    const tpl = resolveEnTemplate(key, translate);
+    if (kind === 'behind-named') {
+      return tpl.replace(/\{0\}/g, translateNamedEn(m[1], translate));
+    }
+    if (kind === 'behind-shop') {
+      const shopEn = typeof translate === 'function' ? translate(m[1]) : m[1];
+      return tpl.replace(/\{0\}/g, shopEn || m[1]);
+    }
+    const dirEn = translateDirectionEn(m[1], translate);
+    const meters = m[2];
+    if (kind === 'named') {
+      const nameEn = translateNamedEn(m[3], translate);
+      return tpl.replace(/\{0\}/g, dirEn).replace(/\{1\}/g, meters).replace(/\{2\}/g, nameEn);
+    }
+    if (kind === 'shop') {
+      const shopEn = typeof translate === 'function' ? translate(m[3]) : m[3];
+      return tpl.replace(/\{0\}/g, dirEn).replace(/\{1\}/g, meters).replace(/\{2\}/g, shopEn || m[3]);
+    }
+    return tpl.replace(/\{0\}/g, dirEn).replace(/\{1\}/g, meters);
+  }
+  return text;
+}
+
 export function describeNearestInteractableHint({
   player,
   npcs = [],
@@ -306,30 +428,40 @@ export function describeNearestInteractableHint({
   fishingTarget = null,
   canReachNpc = null,
   touch = false,
+  locale = 'zh-CN',
+  translate = null,
   maxDistance = DEFAULT_MAX_DISTANCE,
   maxLevelDifference = DEFAULT_MAX_LEVEL_DIFF,
 } = {}) {
+  const formatOut = raw => localizeInteractableHint(raw, { locale, translate });
   const fallback = formatInteractionPrompt(DEFAULT_FALLBACK_MESSAGE, {touch});
   if (!player || !Number.isFinite(player.x) || !Number.isFinite(player.y) || !Number.isFinite(player.z)) {
-    return fallback;
+    return formatOut(fallback);
   }
   const yaw = Number.isFinite(player.yaw) ? player.yaw : 0;
   if (delivery) {
     const deliveryHint = describeDeliveryTargetHint(delivery, player, touch, yaw);
-    if (deliveryHint) return deliveryHint;
+    if (deliveryHint) return formatOut(deliveryHint);
   }
   if (fishingTarget) {
     const fishingHint = describeFishingTargetHint(fishingTarget, player, touch, yaw);
-    if (fishingHint) return fishingHint;
+    if (fishingHint) return formatOut(fishingHint);
   }
   let nearest = null;
+  let nearestNamed = null;
 
-  const consider = (kind, pos, spot = null) => {
+  const consider = (kind, pos, spot = null, namedName = '') => {
     if (Math.abs(pos.y - player.y) > maxLevelDifference) return;
     const dx = pos.x - player.x;
     const dz = pos.z - player.z;
     const distance = Math.hypot(dx, dz);
     if (!Number.isFinite(distance) || distance > maxDistance) return;
+    if (kind === 'named-npc') {
+      if (!nearestNamed || distance < nearestNamed.distance) {
+        nearestNamed = {kind, dx, dz, distance, spot: null, namedName};
+      }
+      return;
+    }
     if (!nearest || distance < nearest.distance) {
       nearest = {kind, dx, dz, distance, spot};
     }
@@ -339,41 +471,55 @@ export function describeNearestInteractableHint({
     if (!isMountedNpc(npc)) continue;
     const pos = readPosition(npc);
     if (typeof canReachNpc === 'function' && !canReachNpc(npc, pos)) continue;
-    consider('npc', pos);
+    const namedName = readNamedNpcName(npc);
+    if (namedName) {
+      consider('named-npc', pos, null, namedName);
+    } else {
+      consider('npc', pos);
+    }
   }
   for (const spot of streetSpots) {
     if (!isInteractableSpot(spot)) continue;
     consider('spot', readPosition(spot), spot);
   }
 
-  if (!nearest) return fallback;
+  const target = nearestNamed ?? nearest;
+  if (!target) return formatOut(fallback);
 
-  const spotName = typeof nearest.spot?.counterLabel === 'string' && nearest.spot.counterLabel.trim()
-    ? nearest.spot.counterLabel.trim()
-    : (typeof nearest.spot?.name === 'string' && nearest.spot.name.trim() ? nearest.spot.name.trim() : '');
+  const spotName = typeof target.spot?.counterLabel === 'string' && target.spot.counterLabel.trim()
+    ? target.spot.counterLabel.trim()
+    : (typeof target.spot?.name === 'string' && target.spot.name.trim() ? target.spot.name.trim() : '');
   const isShopCounter = Boolean(
-    spotName && (nearest.spot?.kind === 'tea' || nearest.spot?.kind === 'food' || nearest.spot?.kind === 'shop' || nearest.spot?.counterLabel)
+    spotName && (target.spot?.kind === 'tea' || target.spot?.kind === 'food' || target.spot?.kind === 'shop' || target.spot?.counterLabel)
   );
-  const direction = classifyRelativeDirection(nearest.dx, nearest.dz, yaw);
-  if (nearest.distance <= CLOSE_BEHIND_DISTANCE && direction === '身后') {
-    if (nearest.kind === 'npc') return '身后就有位路人，转身即可互动。';
-    return isShopCounter
+  const direction = classifyRelativeDirection(target.dx, target.dz, yaw);
+  if (target.distance <= CLOSE_BEHIND_DISTANCE && direction === '身后') {
+    if (target.kind === 'named-npc') return formatOut(`身后就是${target.namedName}，转身即可聊聊。`);
+    if (target.kind === 'npc') return formatOut('身后就有位路人，转身即可互动。');
+    return formatOut(isShopCounter
       ? `身后就是「${spotName}」柜台，转身即可查看商品并点单。`
-      : '身后就有街头摊位，转身即可互动。';
+      : '身后就有街头摊位，转身即可互动。');
   }
 
-  const meters = Math.max(1, Math.round(nearest.distance));
-  if (nearest.kind === 'npc') {
-    return touch
+  const meters = Math.max(1, Math.round(target.distance));
+  if (target.kind === 'named-npc') {
+    return formatOut(touch
+      ? `${direction}约 ${meters} 米是${target.namedName}，走近即可聊聊。`
+      : `${direction}约 ${meters} 米是${target.namedName}，走近即可按 E 聊聊。`);
+  }
+  if (target.kind === 'npc') {
+    return formatOut(touch
       ? `${direction}约 ${meters} 米有位路人，走近即可打招呼。`
-      : `${direction}约 ${meters} 米有位路人，走近即可按 E 打招呼。`;
+      : `${direction}约 ${meters} 米有位路人，走近即可按 E 打招呼。`);
   }
   if (isShopCounter) {
-    return touch
+    return formatOut(touch
       ? `${direction}约 ${meters} 米有「${spotName}」柜台，走近即可查看商品并点单。`
-      : `${direction}约 ${meters} 米有「${spotName}」柜台，走近即可按 E 查看商品并点单。`;
+      : `${direction}约 ${meters} 米有「${spotName}」柜台，走近即可按 E 查看商品并点单。`);
   }
-  return touch
+  return formatOut(touch
     ? `${direction}约 ${meters} 米有街头摊位，走近即可互动。`
-    : `${direction}约 ${meters} 米有街头摊位，走近即可按 E 互动。`;
+    : `${direction}约 ${meters} 米有街头摊位，走近即可按 E 互动。`);
 }
+
+describeNearestInteractableHint.localize = localizeInteractableHint;
