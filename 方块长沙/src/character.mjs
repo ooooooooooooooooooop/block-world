@@ -1109,7 +1109,7 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
     const headToy=toyMounts.head?.children[0];
     const duck=headToy?.name==='street-toy-bouncing-duck-hat';
     if(duck)headToy.position.y=toy?.kind==='nod'?.15*Math.sin(toy.progress*Math.PI):walking?.062*Math.abs(Math.sin(phase)):0;
-    for(const cap of capParts)cap.visible=!duck;
+    for(const cap of capParts){if(isNpc)cap.userData.renderEnabled=!duck;else cap.visible=!duck;}
     umbrellaAllowed=!photo&&!swimming&&(mode==='walk'||mode==='idle'||mode==='stand');
     const open=isNpc&&umbrellaOpen&&(mode==='walk'||mode==='idle')&&!trick;
     const lit=isNpc&&appearance?.nightGlow&&handGlow&&!photographing&&mode!=='stand'&&mode!=='wave';
@@ -1257,7 +1257,7 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
     if(streetHand)streetHand.rotation.set(foodIkRight||cycling?0:-arms[1].rotation.x-elbows[1].rotation.x,0,0);
     if(foodOffHand)foodOffHand.rotation.set(foodIkLeft||cycling?0:-arms[0].rotation.x-elbows[0].rotation.x,0,0);
     if(toyMounts.hand)toyMounts.hand.rotation.x=streetHand.rotation.x;
-    cameraProp.visible=photographing;
+    if(!isNpc)cameraProp.visible=photographing;
     cameraProp.rotation.x=cycling?0:-arms[0].rotation.x-elbows[0].rotation.x;
     for(const part of cameraParts)part.userData.renderEnabled=photographing;
     if(isNpc){

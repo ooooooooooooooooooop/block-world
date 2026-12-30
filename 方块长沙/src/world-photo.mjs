@@ -18,6 +18,7 @@ export function createWorldPhoto({
     if(!photoState.photoMode||photoState.photoOptions.view!=='selfie'){if(photoState.photoAim)delete photoState.photoAim.framing;return;}
     worldRoot.updateMatrixWorld(true);
     const companion=npcs.find(n=>npcId(n)===photoState.photoOptions.companionId),actors=[playerMade.root,...(companion?[companion.root]:[])],box=new THREE.Box3();
+    if(companion)companion.root.updateMatrixWorld(true);
     for(const actor of actors)box.union(new THREE.Box3().setFromObject(actor));
     const extent=box.getSize(new THREE.Vector3()),centre=box.getCenter(new THREE.Vector3()),yaw=photoState.photoAim.yaw;
     const rightX=Math.cos(yaw),rightZ=Math.sin(yaw),baseY=companion?(player.y+companion.root.position.y)/2:player.y;
@@ -69,6 +70,7 @@ export function createWorldPhoto({
 
   function photoPeople(framing=camera) {
     worldRoot.updateMatrixWorld(true);framing.updateMatrixWorld(true);
+    for(const n of npcs)if(n.root.visible)n.root.updateMatrixWorld(true);
     const ray=new THREE.Raycaster(),origin=framing.getWorldPosition(new THREE.Vector3()),obstacles=[];
     ray.layers.enable(SCENIC_QUERY_LAYER);
     for(const entry of entries.values()){
