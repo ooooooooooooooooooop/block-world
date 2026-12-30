@@ -247,8 +247,10 @@ if(farSkylineFp&&prevCacheEntry?.subtrees?.['data/far-skyline']?.fp===farSkyline
   reusedFarSkyline=false;
  }
 }
+let skylineAssetKeys=null;
 if(!reusedFarSkyline){
- const skyRes=await (await import('./build-far-skyline.mjs')).buildFarSkyline(root,resolve(out,'data/far-skyline.json'));
+ const skyRes=await (await import('./build-far-skyline.mjs')).buildFarSkyline(root,resolve(out,'data/far-skyline.json'),{collectChunkAssetKeys:true});
+ skylineAssetKeys=skyRes;
  if(farSkylineFp){
   const skyLog=skyRes&&typeof skyRes.boxes==='number'?`Far skyline: ${skyRes.boxes} boxes, 1 draw call, ${skyRes.triangles} triangles, ${skyRes.bytes} bytes / ${skyRes.gzipBytes} gzip bytes`:null;
   currentSubtrees['data/far-skyline']={fp:farSkylineFp,log:skyLog};
@@ -511,15 +513,19 @@ if(
  }
 }
 if(!reusedDerivedBuildingChunks){
- const chunkAssetKeys=new Set();
- const chunkAssetKeysByChunk=new Map();
- await runPool(chunkEntries,32,async([key,path])=>{
-  const text=await readFile(resolve(root,path),'utf8');
-  const re=/"key"\s*:\s*"((?:way|relation)\/\d+)"/g;
-  const perChunk=new Set();
-  for(let m;(m=re.exec(text))!==null;){chunkAssetKeys.add(m[1]);perChunk.add(m[1]);}
-  chunkAssetKeysByChunk.set(key,perChunk);
- });
+ let chunkAssetKeys=skylineAssetKeys?.chunkAssetKeys??null;
+ let chunkAssetKeysByChunk=skylineAssetKeys?.chunkAssetKeysByChunk??null;
+ if(!chunkAssetKeys||!chunkAssetKeysByChunk){
+  chunkAssetKeys=new Set();
+  chunkAssetKeysByChunk=new Map();
+  await runPool(chunkEntries,32,async([key,path])=>{
+   const text=await readFile(resolve(root,path),'utf8');
+   const re=/"key"\s*:\s*"((?:way|relation)\/\d+)"/g;
+   const perChunk=new Set();
+   for(let m;(m=re.exec(text))!==null;){chunkAssetKeys.add(m[1]);perChunk.add(m[1]);}
+   chunkAssetKeysByChunk.set(key,perChunk);
+  });
+ }
  const runtimeEntries={};
  for(const [key,entry] of Object.entries(evidenceData.entries)){
   if(chunkAssetKeys.size>0&&!chunkAssetKeys.has(key))continue;

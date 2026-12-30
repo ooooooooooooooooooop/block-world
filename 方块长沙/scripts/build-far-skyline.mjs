@@ -44,31 +44,54 @@ export function footprintBox(polygon) {
   return bestArea > 0 ? best : null;
 }
 
-export async function deriveFarSkyline(root) {
-  const files = {};
-  async function readSource(path) {
-    const bytes = await readFile(resolve(root, path));
-    files[path] = sha256(bytes);
-    return JSON.parse(bytes);
+async function runPool(items, concurrency, fn) {
+  let next = 0;
+  const limit = Math.max(1, Math.min(concurrency, items.length));
+  async function worker() {
+    while (next < items.length) {
+      const index = next++;
+      await fn(items[index], index);
+    }
   }
-  const manifest = await readSource('data/world-manifest.json');
-  const heightEvidence = validateBuildingHeightEvidence(await readSource('data/building-height-evidence.json'));
-  const assets = await readSource('data/building-assets.json');
-  if (heightEvidence.sourceSha256 !== assets.sourceSha256) throw new Error('Skyline source snapshot mismatch');
-  for (const path of ['src/building-dimensions.mjs', 'src/wuyi-heights.mjs']) {
-    files[path] = sha256(await readFile(resolve(root, path)));
-  }
+  await Promise.all(Array.from({ length: limit }, worker));
+}
 
-  const rawRecords = [];
-  let minBaseY = Infinity;
-  const chunkHashes = createHash('sha256');
-  for (const [key, path] of Object.entries(manifest.chunks).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) {
+export async function deriveFarSkyline(root, { collectChunkAssetKeys = false, concurrency = 32 } = {}) {
+  const [manifestBytes, heightEvidenceBytes, assetsBytes, dimBytes, heightModBytes] = await Promise.all([
+    readFile(resolve(root, 'data/world-manifest.json')),
+    readFile(resolve(root, 'data/building-height-evidence.json')),
+    readFile(resolve(root, 'data/building-assets.json')),
+    readFile(resolve(root, 'src/building-dimensions.mjs')),
+    readFile(resolve(root, 'src/wuyi-heights.mjs')),
+  ]);
+  const files = {
+    'data/world-manifest.json': sha256(manifestBytes),
+    'data/building-height-evidence.json': sha256(heightEvidenceBytes),
+    'data/building-assets.json': sha256(assetsBytes),
+    'src/building-dimensions.mjs': sha256(dimBytes),
+    'src/wuyi-heights.mjs': sha256(heightModBytes),
+  };
+  const manifest = JSON.parse(manifestBytes);
+  const heightEvidence = validateBuildingHeightEvidence(JSON.parse(heightEvidenceBytes));
+  const assets = JSON.parse(assetsBytes);
+  if (heightEvidence.sourceSha256 !== assets.sourceSha256) throw new Error('Skyline source snapshot mismatch');
+
+  const sortedChunks = Object.entries(manifest.chunks).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
+  for (const [key, path] of sortedChunks) {
     if (!/^-?\d+_-?\d+$/.test(key) || path !== `data/chunks/${key}.json`) {
       throw new Error('Invalid skyline source chunk ' + path);
     }
+  }
+
+  const perChunk = new Array(sortedChunks.length);
+  const terrainGradingDatum = manifest.terrain?.grading?.datum;
+  await runPool(sortedChunks, concurrency, async ([key, path], index) => {
     const bytes = await readFile(resolve(root, path));
-    chunkHashes.update(key + ':' + sha256(bytes) + '\n');
-    const chunk = JSON.parse(bytes);
+    const chunkSha = sha256(bytes);
+    const text = bytes.toString('utf8');
+    const chunk = JSON.parse(text);
+    const records = [];
+    let chunkMinBaseY = Infinity;
     for (const building of chunk.buildings) {
       const dimensions = resolveWuyiHeight(building, heightEvidence);
       const top = dimensions.geometryTopMeters ?? dimensions.heightMeters;
@@ -79,13 +102,36 @@ export async function deriveFarSkyline(root) {
       const datum = building.baseDatum;
       const base = datum?.elevation + (datum?.terrainGrading?.correction ?? 0);
       if (!sourceKey || !box || !Number.isFinite(base)) throw new Error('Incomplete skyline evidence for ' + building.id);
-      if (datum.terrainGrading && datum.terrainGrading.datum !== manifest.terrain?.grading?.datum) {
+      if (datum.terrainGrading && datum.terrainGrading.datum !== terrainGradingDatum) {
         throw new Error('Skyline terrain datum mismatch for ' + sourceKey);
       }
       const baseY = base + dimensions.minHeightMeters;
       const roofY = base + top;
-      if (baseY < minBaseY) minBaseY = baseY;
-      rawRecords.push({ sourceKey, x: box.x, z: box.z, baseY, roofY, width: box.width, depth: box.depth, angle: box.angle });
+      if (baseY < chunkMinBaseY) chunkMinBaseY = baseY;
+      records.push({ sourceKey, x: box.x, z: box.z, baseY, roofY, width: box.width, depth: box.depth, angle: box.angle });
+    }
+    let assetKeys = null;
+    if (collectChunkAssetKeys) {
+      assetKeys = new Set();
+      const re = /"key"\s*:\s*"((?:way|relation)\/\d+)"/g;
+      for (let m; (m = re.exec(text)) !== null;) assetKeys.add(m[1]);
+    }
+    perChunk[index] = { key, chunkSha, records, chunkMinBaseY, assetKeys };
+  });
+
+  const rawRecords = [];
+  let minBaseY = Infinity;
+  const chunkHashes = createHash('sha256');
+  const chunkAssetKeys = collectChunkAssetKeys ? new Set() : null;
+  const chunkAssetKeysByChunk = collectChunkAssetKeys ? new Map() : null;
+  for (let i = 0; i < perChunk.length; i++) {
+    const item = perChunk[i];
+    chunkHashes.update(item.key + ':' + item.chunkSha + '\n');
+    if (item.chunkMinBaseY < minBaseY) minBaseY = item.chunkMinBaseY;
+    for (let j = 0; j < item.records.length; j++) rawRecords.push(item.records[j]);
+    if (collectChunkAssetKeys) {
+      chunkAssetKeysByChunk.set(item.key, item.assetKeys);
+      for (const k of item.assetKeys) chunkAssetKeys.add(k);
     }
   }
   // Extend foundation skirts uniformly down to -250m (well below river/horizon
@@ -102,7 +148,7 @@ export async function deriveFarSkyline(root) {
   }
   const chunksSha256 = chunkHashes.digest('hex');
   if (chunksSha256 !== manifest.buildingExteriors?.chunksSha256) throw new Error('Skyline chunks differ from the exterior evidence snapshot');
-  return {
+  const result = {
     schemaVersion: 1,
     scope: manifest.productionScope.id,
     chunkSize: manifest.chunkSize,
@@ -111,21 +157,35 @@ export async function deriveFarSkyline(root) {
     derivedFrom: {
       sourceSha256: assets.sourceSha256,
       chunksSha256,
-      chunkCount: Object.keys(manifest.chunks).length,
+      chunkCount: sortedChunks.length,
       files,
     },
     buildings: [...buildings.values()],
   };
+  if (collectChunkAssetKeys) {
+    return { data: result, chunkAssetKeys, chunkAssetKeysByChunk };
+  }
+  return result;
 }
 
-export async function buildFarSkyline(root, output) {
-  const data = await deriveFarSkyline(root);
+export async function buildFarSkyline(root, output, options = {}) {
+  const derived = await deriveFarSkyline(root, options);
+  const data = options.collectChunkAssetKeys ? derived.data : derived;
   const bytes = Buffer.from(JSON.stringify(data) + '\n');
-  const gzipBytes = gzipSync(bytes, {level:9}).length;
+  const gzipBytes = gzipSync(bytes, { level: 9 }).length;
   const triangles = data.buildings.length * 12;
   if (triangles > 400000 || gzipBytes > 4_000_000) throw new Error('Far skyline exceeds geometry or gzip budget');
   await writeFile(output, bytes);
   console.log(`Far skyline: ${data.buildings.length} boxes, 1 draw call, ${triangles} triangles, ${bytes.length} bytes / ${gzipBytes} gzip bytes`);
+  return {
+    boxes: data.buildings.length,
+    triangles,
+    bytes: bytes.length,
+    gzipBytes,
+    ...(options.collectChunkAssetKeys
+      ? { chunkAssetKeys: derived.chunkAssetKeys, chunkAssetKeysByChunk: derived.chunkAssetKeysByChunk }
+      : {}),
+  };
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
