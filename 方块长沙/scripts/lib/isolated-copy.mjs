@@ -21,18 +21,20 @@ async function runPool(items, concurrency, fn) {
  * @param {string} src
  * @param {string} dest
  */
-export async function copyFileIsolated(src, dest) {
+export async function copyFileIsolated(src, dest, { freshDest = false } = {}) {
   const absSrc = resolve(src);
   const absDest = resolve(dest);
   if (absSrc === absDest) {
     throw new Error(`Refusing isolated copy onto the same path: ${absSrc}`);
   }
-  await mkdir(dirname(absDest), { recursive: true });
-  // Remove any pre-existing target entry so a stale hard link at `dest` can never be overwritten in-place.
-  try {
-    await unlink(absDest);
-  } catch (error) {
-    if (error.code !== 'ENOENT') throw error;
+  if (!freshDest) {
+    await mkdir(dirname(absDest), { recursive: true });
+    // Remove any pre-existing target entry so a stale hard link at `dest` can never be overwritten in-place.
+    try {
+      await unlink(absDest);
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
   }
   await copyFile(absSrc, absDest, constants.COPYFILE_FICLONE);
 }
@@ -42,9 +44,9 @@ export async function copyFileIsolated(src, dest) {
  *
  * @param {string} srcDir
  * @param {string} destDir
- * @param {{ filter?: ((srcPath: string, relPath: string) => boolean) | null, concurrency?: number }} [options]
+ * @param {{ filter?: ((srcPath: string, relPath: string) => boolean) | null, concurrency?: number, freshDest?: boolean }} [options]
  */
-export async function copyDirIsolated(srcDir, destDir, { filter = null, concurrency = 32 } = {}) {
+export async function copyDirIsolated(srcDir, destDir, { filter = null, concurrency = 32, freshDest = false } = {}) {
   const absSrcDir = resolve(srcDir);
   const absDestDir = resolve(destDir);
   const dirs = [''];
@@ -72,7 +74,7 @@ export async function copyDirIsolated(srcDir, destDir, { filter = null, concurre
     mkdir(relDir ? resolve(absDestDir, relDir) : absDestDir, { recursive: true }),
   );
   await runPool(fileTasks, concurrency, ({ srcPath, destPath, regular }) =>
-    regular ? copyFileIsolated(srcPath, destPath) : cp(srcPath, destPath),
+    regular ? copyFileIsolated(srcPath, destPath, { freshDest }) : cp(srcPath, destPath),
   );
 }
 

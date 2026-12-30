@@ -1,20 +1,98 @@
-import {SCENIC_DATA} from '../src/scenic-data.mjs';
-import {SCENIC_COMPOUNDS} from '../src/scenic-compounds-data.mjs';
-import {readFileSync,mkdirSync,writeFileSync} from 'node:fs';
+import {readFileSync,mkdirSync,writeFileSync,statSync} from 'node:fs';
 import {createHash} from 'node:crypto';
-import {resolveBuildingAsset} from '../src/building-assets.mjs';
-import {resolveWuyiHeight} from '../src/wuyi-heights.mjs';
-import {validateBuildingHeightEvidence} from '../src/building-dimensions.mjs';
-import {createBuildingGeometry,createBuildingKit} from '../src/building-facade.mjs';
-import {validateBuildingExteriors} from '../src/building-exteriors.mjs';
-import {createPixelPalette} from '../src/pixel-surfaces.mjs';
 import {resolve} from 'node:path';
-import {IFS_MASSING} from '../src/wuyi-massing.mjs';
-import {IFS_CIRCULATION} from '../src/wuyi-circulation-plan.mjs';
-import {IFS_INDOOR_RETAIL} from '../src/wuyi-indoor-retail.mjs';
+
 const dataArgument=process.argv.indexOf('--data-dir'),dataDir=dataArgument>=0?process.argv[dataArgument+1]:'data';
 if(!dataDir||!resolve(dataDir).startsWith(resolve('.')+'/')&&!resolve(dataDir).startsWith(resolve('.')+'\\'))throw new Error('Asset data must be within the project workspace');
 const sha=value=>createHash('sha256').update(value).digest('hex');
+
+const ASSET_CHECK_CACHE_VERSION=1;
+const ASSET_CHECK_CACHE_PATH=resolve('build/.asset-check-cache.json');
+const useAssetCheckCache=!process.argv.includes('--output')&&!process.argv.includes('--no-cache')&&process.env.BLOCK_CHANGSHA_NO_BUILD_CACHE!=='1'&&dataDir==='data';
+const CORE_INPUT_PATHS=[
+  'scripts/check-building-assets.mjs',
+  'scripts/compile_scenic_architecture.py',
+  'scripts/source_registration.py',
+  'src/scenic-data.mjs',
+  'src/scenic-compounds-data.mjs',
+  'src/building-assets.mjs',
+  'src/wuyi-heights.mjs',
+  'src/building-dimensions.mjs',
+  'src/building-facade.mjs',
+  'src/building-exteriors.mjs',
+  'src/pixel-surfaces.mjs',
+  'src/wuyi-massing.mjs',
+  'src/wuyi-circulation-plan.mjs',
+  'src/wuyi-indoor-retail.mjs',
+  'data/graph.json',
+  'data/ifs-source-registration.json',
+  'data/world-manifest.json',
+  'data/building-height-evidence.json',
+  'data/building-exteriors.json',
+  'data/building-assets.json',
+  'data/building-assemblies.json',
+  'data/raw/changsha-world.osm.json',
+];
+
+function computeAssetCheckFingerprint(manifestChunks,extraPaths=[]){
+  const hash=createHash('sha256').update(`v${ASSET_CHECK_CACHE_VERSION}\n`);
+  const allPaths=new Set(CORE_INPUT_PATHS);
+  for(const key of Object.keys(manifestChunks).sort())allPaths.add(manifestChunks[key]);
+  for(const p of extraPaths)allPaths.add(p);
+  for(const rel of [...allPaths].sort()){
+    try{
+      const st=statSync(rel);
+      hash.update(`${rel}:${st.size}:${st.mtimeMs}\n`);
+    }catch(error){
+      if(error.code==='ENOENT')hash.update(`${rel}:ENOENT\n`);
+      else return null;
+    }
+  }
+  return hash.digest('hex');
+}
+
+const activeManifest=JSON.parse(readFileSync(`${dataDir}/world-manifest.json`));
+if(useAssetCheckCache){
+  try{
+    const cached=JSON.parse(readFileSync(ASSET_CHECK_CACHE_PATH,'utf8'));
+    if(cached?.version===ASSET_CHECK_CACHE_VERSION&&cached.passed===true&&typeof cached.stdout==='string'&&Array.isArray(cached.extraInputs)){
+      const fp=computeAssetCheckFingerprint(activeManifest.chunks??{},cached.extraInputs);
+      if(fp&&fp===cached.fingerprint){
+        if(cached.warnMissingOsm)console.warn('Missing data/raw/changsha-world.osm.json: original OSM identity and source tags cannot be verified.');
+        console.log(cached.stdout);
+        process.exit(0);
+      }
+    }
+  }catch{
+    // Cache miss or corrupt cache: fall through to full validation.
+  }
+}
+
+const [
+  {SCENIC_DATA},
+  {SCENIC_COMPOUNDS},
+  {resolveBuildingAsset},
+  {resolveWuyiHeight},
+  {validateBuildingHeightEvidence},
+  {createBuildingGeometry,createBuildingKit},
+  {validateBuildingExteriors},
+  {createPixelPalette},
+  {IFS_MASSING},
+  {IFS_CIRCULATION},
+  {IFS_INDOOR_RETAIL},
+]=await Promise.all([
+  import('../src/scenic-data.mjs'),
+  import('../src/scenic-compounds-data.mjs'),
+  import('../src/building-assets.mjs'),
+  import('../src/wuyi-heights.mjs'),
+  import('../src/building-dimensions.mjs'),
+  import('../src/building-facade.mjs'),
+  import('../src/building-exteriors.mjs'),
+  import('../src/pixel-surfaces.mjs'),
+  import('../src/wuyi-massing.mjs'),
+  import('../src/wuyi-circulation-plan.mjs'),
+  import('../src/wuyi-indoor-retail.mjs'),
+]);
 if(SCENIC_DATA.graphSha256!==sha(readFileSync(`${dataDir}/graph.json`)))throw new Error('Scenic route source changed: recompile native scenic routes before building');
 for(const [path,hash]of Object.entries(SCENIC_COMPOUNDS.inputChunks))if(hash!==sha(readFileSync(path)))throw new Error('Scenic architecture source changed: run scripts/compile_scenic_architecture.py');
 if(SCENIC_COMPOUNDS.compilerSha256!==sha(readFileSync('scripts/compile_scenic_architecture.py')))throw new Error('Scenic architecture compiler changed: recompile its source data');
@@ -52,7 +130,6 @@ function candidateRoad(chunk,target){
   return choices.sort((a,b)=>Math.abs(a.distance-45)-Math.abs(b.distance-45)).slice(0,8);
 }
 const volumeKeys=new Set(),volumeFrames=new Map();
-const activeManifest=JSON.parse(readFileSync(`${dataDir}/world-manifest.json`));
 const terrainGrading=activeManifest.terrain?.grading,gradePadding=activeManifest.chunkSize/((activeManifest.terrain?.sourceResolution??17)-1);
 const exteriorBytes=readFileSync(`${dataDir}/building-exteriors.json`),exteriorCatalog=validateBuildingExteriors(JSON.parse(exteriorBytes),heightEvidence.sourceSha256),chunkIdentities=[];
 if(sha(exteriorBytes)!==activeManifest.buildingExteriors?.catalogSha256)throw new Error('Building exterior catalog differs from manifest; regenerate source surface plans');
@@ -134,5 +211,25 @@ if(process.argv.includes('--output')){
   writeFileSync(`${folder}/asset-audit.json`,JSON.stringify(report,null,2));
   writeFileSync(`${folder}/real-asset-cases.json`,JSON.stringify(report.realCases,null,2));
 }
-console.log(JSON.stringify({...report,realCases:report.realCases.map(c=>({family:c.family,key:c.key,chunk:c.chunk})),crossChunkSample:report.crossChunkSample?.key}));
+const stdoutLine=JSON.stringify({...report,realCases:report.realCases.map(c=>({family:c.family,key:c.key,chunk:c.chunk})),crossChunkSample:report.crossChunkSample?.key});
+console.log(stdoutLine);
+if(useAssetCheckCache&&report.passed){
+  try{
+    const extraInputs=Object.keys(SCENIC_COMPOUNDS.inputChunks??{}).sort();
+    const fp=computeAssetCheckFingerprint(activeManifest.chunks??{},extraInputs);
+    if(fp){
+      mkdirSync(resolve('build'),{recursive:true});
+      writeFileSync(ASSET_CHECK_CACHE_PATH,JSON.stringify({
+        version:ASSET_CHECK_CACHE_VERSION,
+        fingerprint:fp,
+        extraInputs,
+        passed:true,
+        warnMissingOsm:!rawSourceVerified,
+        stdout:stdoutLine,
+      }));
+    }
+  }catch{
+    // Non-fatal cache write error.
+  }
+}
 if(!report.passed)process.exitCode=1;

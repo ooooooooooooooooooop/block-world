@@ -82,6 +82,23 @@ test('copyFileIsolated breaks pre-existing hard link at destination instead of m
   });
 });
 
+test('copyDirIsolated with freshDest=true maintains full bidirectional isolation', async () => {
+  await withTempFixture(async (root) => {
+    const srcDir = join(root, 'fresh-src');
+    const destDir = join(root, 'fresh-dest');
+    await mkdir(join(srcDir, 'nested'), { recursive: true });
+    const fileA = join(srcDir, 'nested', 'a.json');
+    await writeFile(fileA, '{"fresh":1}', 'utf8');
+
+    await copyDirIsolated(srcDir, destDir, { freshDest: true });
+    const destA = join(destDir, 'nested', 'a.json');
+    assert.equal(await areFilesIsolated(fileA, destA), true);
+    const hashBefore = await sha256File(fileA);
+    await writeFile(destA, '{"fresh":2}', 'utf8');
+    assert.equal(await sha256File(fileA), hashBefore);
+  });
+});
+
 test('copyFileIsolated rejects copying a file onto itself', async () => {
   await withTempFixture(async (root) => {
     const file = join(root, 'same.txt');
