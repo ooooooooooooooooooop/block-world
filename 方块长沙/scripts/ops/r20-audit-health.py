@@ -75,9 +75,10 @@ _REGEX_PREV_CHARS = set("(=,:;[!&|?+-*%^~{")
 
 def _build_line_starts(text: str) -> list[int]:
     starts = [0]
-    for idx, ch in enumerate(text):
-        if ch == "\n":
-            starts.append(idx + 1)
+    pos = text.find("\n")
+    while pos != -1:
+        starts.append(pos + 1)
+        pos = text.find("\n", pos + 1)
     return starts
 
 
@@ -98,8 +99,32 @@ _FAST_COMMENT_OR_STR_RE = re.compile(
 )
 
 
+def _iter_files_by_suffix(root_dir: Path, suffixes: frozenset[str] | None = None) -> list[Path]:
+    out: list[Path] = []
+    stack = [str(root_dir)]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    if entry.is_dir(follow_symlinks=False):
+                        stack.append(entry.path)
+                    elif entry.is_file(follow_symlinks=True):
+                        if suffixes is None:
+                            out.append(Path(entry.path))
+                        else:
+                            _, ext = os.path.splitext(entry.name)
+                            if ext in suffixes:
+                                out.append(Path(entry.path))
+        except OSError:
+            continue
+    return out
+
+
 def _strip_comments_fast(text: str) -> str:
     """Strip // and /* */ comments while preserving string literals (C-speed regex)."""
+    if "//" not in text and "/*" not in text:
+        return text
     def _repl(m: re.Match[str]) -> str:
         if m.group(1) is not None:
             return m.group(1)
@@ -107,136 +132,138 @@ def _strip_comments_fast(text: str) -> str:
     return _FAST_COMMENT_OR_STR_RE.sub(_repl, text)
 
 
+_MASK_CODE_SPECIAL_RE = re.compile(r'["\'`/{}]')
+_MASK_TPL_SPECIAL_RE = re.compile(r"[`\\]|\$\{")
+_MASK_NON_NL_RE = re.compile(r"[^\n]+")
+
+
+def _blank_preserve_nl(span: str) -> str:
+    if "\n" not in span:
+        return " " * len(span)
+    return _MASK_NON_NL_RE.sub(lambda m: " " * (m.end() - m.start()), span)
+
+
+def _regex_allowed_before(text: str, pos: int) -> bool:
+    j = pos - 1
+    while j >= 0 and text[j].isspace():
+        j -= 1
+    if j < 0:
+        return True
+    ch = text[j]
+    if ch in _REGEX_PREV_CHARS:
+        return True
+    if ch.isalnum() or ch in ("_", "$"):
+        k = j
+        while k >= 0 and (text[k].isalnum() or text[k] in ("_", "$")):
+            k -= 1
+        return text[k + 1 : j + 1] in _REGEX_PREV_WORDS
+    return False
+
+
 def _mask_js_clean(text: str) -> tuple[str, list[tuple[int, int, int, str, str]]]:
-    """Exact-length JS masker preserving newlines and character offsets."""
+    """Exact-length JS masker preserving newlines and character offsets (regex-jump fast path)."""
     n = len(text)
-    out = list(text)
-    strings: list[tuple[int, int, int, str, str]] = []
-    line_starts = _build_line_starts(text)
+    parts: list[str] = []
+    seg_start = 0
     i = 0
-    prev_non_space = ""
-    prev_word = ""
     template_brace_stack: list[int] = []
 
-    def mask_span(s: int, e: int) -> None:
-        for k in range(s, e):
-            if out[k] != "\n":
-                out[k] = " "
+    def emit_blank(s: int, e: int) -> None:
+        nonlocal seg_start
+        if s > seg_start:
+            parts.append(text[seg_start:s])
+        parts.append(_blank_preserve_nl(text[s:e]))
+        seg_start = e
 
-    def read_template(seg_start: int) -> int:
-        j = seg_start
-        start_line = _offset_to_line(line_starts, seg_start)
-        buf: list[str] = []
-        while j < n:
-            ch = text[j]
-            if ch == "\\":
-                if j + 1 < n:
-                    buf.append(text[j : j + 2])
-                    j += 2
-                else:
-                    j += 1
+    def consume_template(start_pos: int) -> int:
+        pos = start_pos
+        while pos < n:
+            m = _MASK_TPL_SPECIAL_RE.search(text, pos)
+            if m is None:
+                emit_blank(start_pos, n)
+                return n
+            tok = m.group(0)
+            if tok == "\\":
+                pos = m.start() + 2
                 continue
-            if ch == "`":
-                strings.append((seg_start, j + 1, start_line, "`", "".join(buf)))
-                mask_span(seg_start, j + 1)
-                return j + 1
-            if ch == "$" and j + 1 < n and text[j + 1] == "{":
-                strings.append((seg_start, j + 2, start_line, "`", "".join(buf)))
-                mask_span(seg_start, j + 2)
-                template_brace_stack.append(1)
-                return j + 2
-            buf.append(ch)
-            j += 1
-        strings.append((seg_start, n, start_line, "`", "".join(buf)))
-        mask_span(seg_start, n)
+            if tok == "`":
+                emit_blank(start_pos, m.end())
+                return m.end()
+            emit_blank(start_pos, m.end())
+            template_brace_stack.append(1)
+            return m.end()
+        emit_blank(start_pos, n)
         return n
 
     while i < n:
-        ch = text[i]
+        m = _MASK_CODE_SPECIAL_RE.search(text, i)
+        if m is None:
+            break
+        pos = m.start()
+        ch = text[pos]
 
-        if ch == "/" and i + 1 < n and text[i + 1] == "/":
-            j = text.find("\n", i + 2)
-            if j == -1:
-                j = n
-            mask_span(i, j)
-            i = j
-            continue
-
-        if ch == "/" and i + 1 < n and text[i + 1] == "*":
-            j = text.find("*/", i + 2)
-            j = n if j == -1 else j + 2
-            mask_span(i, j)
-            i = j
-            continue
-
-        if ch == "/" and (
-            not prev_non_space
-            or prev_non_space in _REGEX_PREV_CHARS
-            or prev_word in _REGEX_PREV_WORDS
-        ):
-            j = i + 1
-            in_class = False
-            closed = False
-            while j < n:
-                rc = text[j]
-                if rc == "\\":
-                    j += 2
-                    continue
-                if rc == "[" and not in_class:
-                    in_class = True
-                elif rc == "]" and in_class:
-                    in_class = False
-                elif rc == "/" and not in_class:
-                    j += 1
-                    while j < n and text[j].isalpha():
-                        j += 1
-                    closed = True
-                    break
-                elif rc == "\n":
-                    break
-                j += 1
-            if closed:
-                mask_span(i, j)
-                prev_non_space = "/"
-                prev_word = ""
+        if ch == "/":
+            nxt = text[pos + 1] if pos + 1 < n else ""
+            if nxt == "/":
+                j = text.find("\n", pos + 2)
+                j = n if j == -1 else j
+                emit_blank(pos, j)
                 i = j
                 continue
+            if nxt == "*":
+                j = text.find("*/", pos + 2)
+                j = n if j == -1 else j + 2
+                emit_blank(pos, j)
+                i = j
+                continue
+            if _regex_allowed_before(text, pos):
+                j = pos + 1
+                in_class = False
+                closed = False
+                while j < n:
+                    rc = text[j]
+                    if rc == "\\":
+                        j += 2
+                        continue
+                    if rc == "[" and not in_class:
+                        in_class = True
+                    elif rc == "]" and in_class:
+                        in_class = False
+                    elif rc == "/" and not in_class:
+                        j += 1
+                        while j < n and text[j].isalpha():
+                            j += 1
+                        closed = True
+                        break
+                    elif rc == "\n":
+                        break
+                    j += 1
+                if closed:
+                    emit_blank(pos, j)
+                    i = j
+                    continue
+            i = pos + 1
+            continue
 
         if ch in ("'", '"'):
             quote = ch
-            start = i
-            start_line = _offset_to_line(line_starts, start)
-            j = i + 1
-            buf = []
+            j = pos + 1
             while j < n:
                 sc = text[j]
                 if sc == "\\":
-                    if j + 1 < n:
-                        buf.append(text[j : j + 2])
-                        j += 2
-                    else:
-                        j += 1
+                    j += 2
                     continue
-                if sc == quote:
+                if sc == quote or sc == "\n":
                     j += 1
                     break
-                if sc == "\n":
-                    j += 1
-                    break
-                buf.append(sc)
                 j += 1
-            mask_span(start, j)
-            strings.append((start, j, start_line, quote, "".join(buf)))
-            prev_non_space = quote
-            prev_word = ""
+            emit_blank(pos, j)
             i = j
             continue
 
         if ch == "`":
-            mask_span(i, i + 1)
-            i = read_template(i + 1)
-            prev_non_space = "`"
-            prev_word = ""
+            emit_blank(pos, pos + 1)
+            i = consume_template(pos + 1)
             continue
 
         if template_brace_stack:
@@ -246,25 +273,16 @@ def _mask_js_clean(text: str) -> tuple[str, list[tuple[int, int, int, str, str]]
                 template_brace_stack[-1] -= 1
                 if template_brace_stack[-1] == 0:
                     template_brace_stack.pop()
-                    mask_span(i, i + 1)
-                    i = read_template(i + 1)
-                    prev_non_space = "`"
-                    prev_word = ""
+                    emit_blank(pos, pos + 1)
+                    i = consume_template(pos + 1)
                     continue
+        i = pos + 1
 
-        if ch.isalnum() or ch in ("_", "$"):
-            if i > 0 and (text[i - 1].isalnum() or text[i - 1] in ("_", "$")):
-                prev_word += ch
-            else:
-                prev_word = ch
-            prev_non_space = ch
-        elif not ch.isspace():
-            prev_non_space = ch
-            prev_word = ""
-
-        i += 1
-
-    return "".join(out), strings
+    if seg_start == 0:
+        return text, []
+    if seg_start < n:
+        parts.append(text[seg_start:])
+    return "".join(parts), []
 
 
 def check_dead_modules(project_dir: Path, parsed_src: dict[Path, tuple[str, str, list[tuple[int, int, int, str, str]]]]) -> dict[str, Any]:
@@ -286,13 +304,12 @@ def check_dead_modules(project_dir: Path, parsed_src: dict[Path, tuple[str, str,
             record_ref(prod_refs, [_strip_comments_fast(raw)], fpath)
 
     # 2. References from scripts/, server/, index.html, sw.js, manifest.webmanifest, package.json
+    sub_suffixes = frozenset({".mjs", ".js", ".json", ".html"})
     for sub in ("scripts", "server"):
         sub_dir = project_dir / sub
         if not sub_dir.is_dir():
             continue
-        for fpath in sub_dir.rglob("*"):
-            if not fpath.is_file() or fpath.suffix not in {".mjs", ".js", ".json", ".html"}:
-                continue
+        for fpath in _iter_files_by_suffix(sub_dir, sub_suffixes):
             txt = fpath.read_text(encoding="utf-8-sig", errors="ignore")
             if ".mjs" not in txt:
                 continue
@@ -315,14 +332,17 @@ def check_dead_modules(project_dir: Path, parsed_src: dict[Path, tuple[str, str,
             cleaned = HTML_COMMENT_RE.sub(" ", txt) if fpath.suffix == ".html" else txt
             record_ref(prod_refs, [cleaned], fpath)
 
-    # 3. References from tests/ (informational tag only)
+    # 3. References from tests/ (informational tag only) — only needed for candidates without prod refs!
+    unreferenced_in_prod = {
+        sf.name for sf in top_mjs
+        if sf.name not in ENTRY_MODULES and not (prod_refs.get(sf.name, set()) - {sf})
+    }
     tests_dir = project_dir / "tests"
-    if tests_dir.is_dir():
-        for fpath in tests_dir.rglob("*"):
-            if not fpath.is_file() or fpath.suffix not in {".mjs", ".js"}:
-                continue
+    if unreferenced_in_prod and tests_dir.is_dir():
+        test_suffixes = frozenset({".mjs", ".js"})
+        for fpath in _iter_files_by_suffix(tests_dir, test_suffixes):
             txt = fpath.read_text(encoding="utf-8-sig", errors="ignore")
-            if ".mjs" not in txt:
+            if ".mjs" not in txt or not any(name in txt for name in unreferenced_in_prod):
                 continue
             record_ref(test_refs, [_strip_comments_fast(txt)], fpath)
 
@@ -360,6 +380,8 @@ def check_unregistered_raf(
     registered_count = 0
 
     for fpath, (raw, masked, _strings) in parsed_src.items():
+        if not masked or "requestAnimationFrame" not in raw:
+            continue
         rel_in_src = fpath.relative_to(src_dir).as_posix()
         raw_lines = raw.splitlines()
         masked_lines = masked.splitlines()
@@ -477,6 +499,8 @@ def check_bare_set_pointer_capture(
     total_calls = 0
 
     for fpath, (raw, masked, _strings) in parsed_src.items():
+        if not masked or "setPointerCapture" not in raw:
+            continue
         rel_in_src = fpath.relative_to(src_dir).as_posix()
         matches = list(SET_POINTER_CAPTURE_RE.finditer(masked))
         if not matches:
@@ -556,6 +580,8 @@ def check_redline_baseline(
     pl_hits: list[dict[str, Any]] = []
 
     for fpath, (raw, masked, _strings) in parsed_src.items():
+        if not masked or "PointLight" not in raw:
+            continue
         rel_in_src = fpath.relative_to(src_dir).as_posix()
         line_starts = _build_line_starts(raw)
         raw_lines = raw.splitlines()

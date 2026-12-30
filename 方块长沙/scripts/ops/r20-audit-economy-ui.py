@@ -483,12 +483,18 @@ def check_hardcoded_price_drift(
             continue
         scanned += 1
         rel = cache.rel(path)
-        _, no_comments = cache.analyze(path)
-        raw_lines, _ = cache.lines_starts(path)
-        no_comment_lines = no_comments.splitlines()
         is_ui = bool(UI_MODULE_RE.search(path.stem))
         if is_ui:
             ui_modules.append(rel)
+        raw_text = cache.text(path)
+        has_yen = "\u00a5" in raw_text or "\uffe5" in raw_text
+        has_legacy_hint = "1.5" in raw_text and (has_yen or "\u5143" in raw_text)
+        has_yen_hint = is_ui and has_yen
+        if not has_legacy_hint and not has_yen_hint:
+            continue
+        _, no_comments = cache.analyze(path)
+        raw_lines, _ = cache.lines_starts(path)
+        no_comment_lines = no_comments.splitlines()
 
         for line_no, line in enumerate(no_comment_lines, 1):
             if not line.strip():
@@ -607,6 +613,9 @@ def check_unprotected_pointer_capture(
 
     for path in all_mjs:
         files_scanned += 1
+        raw_text = cache.text(path)
+        if "PointerCapture" not in raw_text:
+            continue
         masked, _ = cache.analyze(path)
         intervals = protected_try_intervals(masked)
         rel = cache.rel(path)

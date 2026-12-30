@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import bisect
+from functools import cached_property
 import json
 import re
 import sys
@@ -262,8 +263,14 @@ class SourceFile:
         self.path = path
         self.rel = rel
         self.source = source
-        self.masked = mask_js(source)
-        self.lines = LineIndex(source)
+
+    @cached_property
+    def masked(self) -> str:
+        return mask_js(self.source)
+
+    @cached_property
+    def lines(self) -> LineIndex:
+        return LineIndex(self.source)
 
 
 def read_source(path: Path, rel: str) -> SourceFile:
@@ -300,6 +307,8 @@ def scan_frustum(files: list[SourceFile], budget: int) -> dict:
     total_sites = 0
     per_file = []
     for sf in files:
+        if "frustumCulled" not in sf.source:
+            continue
         matches = list(FRUSTUM_RE.finditer(sf.masked))
         if not matches:
             continue
@@ -325,6 +334,8 @@ def scan_frustum(files: list[SourceFile], budget: int) -> dict:
 def scan_innerhtml_concat(files: list[SourceFile], strict: bool) -> dict:
     hotspots = []
     for sf in files:
+        if "innerHTML" not in sf.source:
+            continue
         for m in INNERHTML_CONCAT_RE.finditer(sf.masked):
             hotspots.append({
                 "file": sf.rel,
@@ -398,6 +409,8 @@ def scan_hud_json(files: list[SourceFile], strict: bool) -> dict:
     excluded_sinks = 0
     for sf in files:
         if not sf.path.name.endswith(".mjs") or "hud" not in sf.path.name:
+            continue
+        if "stringify" not in sf.source:
             continue
         masked = sf.masked
         for m in JSON_STRINGIFY_RE.finditer(masked):
@@ -521,6 +534,8 @@ def scan_dom_write_then_rect(files: list[SourceFile], strict: bool) -> dict:
     for sf in files:
         name = sf.path.name
         if name != "app.mjs" and not (name.endswith(".mjs") and "hud" in name):
+            continue
+        if "getBoundingClientRect" not in sf.source:
             continue
         masked = sf.masked
         for read in GET_RECT_RE.finditer(masked):
