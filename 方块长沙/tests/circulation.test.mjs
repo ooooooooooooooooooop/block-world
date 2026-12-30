@@ -99,3 +99,36 @@ test('source tenant ownership controls public navigation while retaining all phy
  }
  group.traverse(o=>o.geometry?.dispose());material.dispose();
 });
+
+test('IFS trim instances preserve each box transform, support mesh and furniture boundary',()=>{
+ const c=createCirculation(plan,{levels:IFS_LEVELS,baseElevation:62.5});
+ const materials=Object.fromEntries(['floor','metal','glass','light'].map(k=>[k,new THREE.MeshBasicMaterial()]));
+ const build=instanceTrim=>{
+  const entry={originX:-3072,originZ:0,furniture:[]};
+  const group=renderCirculation(c,entry,{...materials,instanceTrim});
+  group.updateMatrixWorld(true);
+  return {entry,group};
+ };
+ const raw=build(false),batched=build(true);
+ assert.deepEqual(batched.entry.furniture,raw.entry.furniture);
+ const supports=group=>group.children.filter(m=>m.userData.walkSurface||m.userData.walkSolid)
+  .map(m=>[m.name,m.matrixWorld.elements,m.userData]);
+ assert.deepEqual(supports(batched.group),supports(raw.group));
+ const instances=batched.group.children.filter(m=>m.isInstancedMesh);
+ assert.ok(instances.length>0&&instances.length<=6);
+ const boxes=raw.group.children.filter(m=>!m.userData.walkSurface&&m.geometry.type==='BoxGeometry');
+ assert.equal(instances.reduce((n,m)=>n+m.count,0),boxes.length);
+ for(const batch of instances){
+  const source=boxes.filter(m=>m.material===batch.material&&m.castShadow===batch.castShadow&&m.receiveShadow===batch.receiveShadow);
+  assert.equal(batch.count,source.length);
+  const matrix=new THREE.Matrix4();
+  source.forEach((mesh,i)=>{
+   const {width,height,depth}=mesh.geometry.parameters;
+   const expected=mesh.matrix.clone().scale(new THREE.Vector3(width,height,depth));
+   batch.getMatrixAt(i,matrix);
+   expected.elements.forEach((value,j)=>near(matrix.elements[j],value,1e-4));
+  });
+ }
+ for(const {group} of [raw,batched])group.traverse(o=>{if(o.isInstancedMesh)o.dispose();o.geometry?.dispose();});
+ for(const mat of Object.values(materials))mat.dispose();
+});

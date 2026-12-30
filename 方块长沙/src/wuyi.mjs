@@ -70,6 +70,7 @@ export function loadWuyiInteriorData(){
 function disposeOwnedSubtree(root){
  root.traverse(o=>{
   if(o.isInstancedMesh&&o.name==='facade-relief-instances'){o.dispose?.();return;}
+  if(o.isInstancedMesh)o.dispose();
   if(o.geometry)o.geometry.dispose();
   const materials=Array.isArray(o.material)?o.material:o.material?[o.material]:[];
   for(const m of materials){
@@ -183,6 +184,13 @@ export function batchWuyiStaticSubtree(root,{transparentMaterials=null,skipSubtr
   batch.userData.scenicStaticBatch=true;
   root.add(batch);
   for(const {mesh} of entries){
+   // Plain shop panes own no query surface. The combined glass and the
+   // storefront furniture records retain the visual and collision boundaries.
+   if(mesh.userData.batchOnlyRetailPane){
+    mesh.removeFromParent();
+    mesh.geometry.dispose();
+    continue;
+   }
    mesh.userData.scenicStaticSource=true;
    mesh.layers.set(SCENIC_QUERY_LAYER);
   }
@@ -1009,12 +1017,12 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
     const volumes=indoorRetailVolumes(circulationVolumes(baseVolumes,IFS_CIRCULATION,levels),IFS_INDOOR_RETAIL,levels,floorBindings);
     const clad=addCladVolumes(volumes,false,wuyiFacadeRegions({id,polygon:ps,entry,heightMeters:height,baseElevation:y,frontages:shell.frontages,lowerTop,volumes,levels}));
     entry.furniture??=[];
-    const circGroup=renderCirculation(circulation,entry,{floor:indoorFloor,metal:facadeMetal,glass:clearGlass,light:facadeLight});
+    const circGroup=renderCirculation(circulation,entry,{floor:indoorFloor,metal:facadeMetal,glass:clearGlass,light:facadeLight,instanceTrim:true});
     circGroup.userData.visibilityBoundary=true;
     group.add(circGroup);
     const approaches=bindPublicApproaches(circulation,entry,{heightAt:sampleGround});
     const retailGroup=renderIndoorRetail(resolveIndoorRetail(IFS_INDOOR_RETAIL,{levels,...floorBindings}),entry,{
-     materials:indoorMaterials,box,sign:kitSign,pool:renderPool,visibility:streamingRenderDetails?front=>({
+     materials:indoorMaterials,box,sign:kitSign,pool:renderPool,instanceTrim:true,visibility:streamingRenderDetails?front=>({
       volume:{polygon:ps,holes:building.holes},minY:front.floorY-.25,
       maxY:y+levelElevation(levels,front.nextLevel)+.25,
       portals:approaches.filter(path=>path.supportDomain.level===front.level)
@@ -1069,6 +1077,8 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
     let currentClad=addCladVolumes(baseVolumes,false,wuyiFacadeRegions({id,polygon:ps,entry,heightMeters:height,baseElevation:y,frontages:shell.frontages,lowerTop,volumes:baseVolumes,levels}));
     let currentCirc=null,currentRetail=null,currentDetachEntryRecords=null;
     group.userData.interiorLoaded=false;
+    // Only the deferred podium adds walking surfaces. Tower / adjacent tiles never do.
+    entry.pendingWuyiWalkHydration=true;
     const podiumPortals=shell.frontages.length
      ?shell.frontages.map(f=>({x:(f.start[0]+f.end[0])/2,z:(f.start[1]+f.end[1])/2}))
      :[{x:entry.originX+cx,z:entry.originZ+cz}];
@@ -1090,6 +1100,7 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
       const {clad,circGroup,retailGroup,detachEntryRecords}=mountPodiumInterior(data);
       currentClad=clad;currentCirc=circGroup;currentRetail=retailGroup;currentDetachEntryRecords=detachEntryRecords;
       refreshEntrySpatial(entry,id,group.userData.collisionFootprints,{rebuildWalk:!onInteriorHydrated});
+      entry.pendingWuyiWalkHydration=false;
       onInteriorHydrated?.(entry,{id,group,roots:[clad,circGroup,retailGroup],rebuildWalk:true});
       optimizeAsyncSubtrees([clad,circGroup,retailGroup],entry,sharedUnitBox);
       return {id,roots:[clad,circGroup,retailGroup]};

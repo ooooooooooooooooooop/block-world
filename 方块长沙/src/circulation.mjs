@@ -143,18 +143,46 @@ export function stairFootprint(s,{margin=0}={}){
  if(![s.from.x,s.from.z,s.tx,s.tz,s.nx,s.nz,w,a,b].every(Number.isFinite)||w<=0||b<=a)throw new RangeError('Invalid resolved stair footprint');
  return{polygon:[[a,-w],[b,-w],[b,w],[a,w]].map(([t,l])=>[s.from.x+s.tx*t+s.nx*l,s.from.z+s.tz*t+s.nz*l]),holes:[]};
 }
-function guardBeam(group,entry,a,b,width,material){
- const av=new THREE.Vector3(a.x-entry.originX,a.y,a.z-entry.originZ),bv=new THREE.Vector3(b.x-entry.originX,b.y,b.z-entry.originZ),d=bv.clone().sub(av),o=new THREE.Mesh(new THREE.BoxGeometry(width,d.length(),width),material);o.position.copy(av.add(bv).multiplyScalar(.5));o.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),d.normalize());o.castShadow=o.receiveShadow=true;group.add(o);
+// Only decorative boxes share matrices. Treads and floor meshes keep their
+// individual source geometry for support, ownership and spatial queries.
+function trimBoxes(group){
+ const buckets=new Map(),matrix=new THREE.Matrix4(),scale=new THREE.Vector3();
+ return {
+  add(material,position,rotation,x,y,z,shadows=false){
+   const key=material.id+':'+shadows;
+   if(!buckets.has(key))buckets.set(key,{material,shadows,parts:[]});
+   const {parts}=buckets.get(key);
+   matrix.compose(position,rotation,scale.set(x,y,z)).toArray(parts,parts.length);
+  },
+  flush(){
+   for(const {material,shadows,parts} of buckets.values()){
+    const mesh=new THREE.InstancedMesh(new THREE.BoxGeometry(),material,parts.length/16);
+    mesh.instanceMatrix.array.set(parts);
+    mesh.castShadow=mesh.receiveShadow=shadows;
+    mesh.computeBoundingBox();
+    mesh.computeBoundingSphere();
+    group.add(mesh);
+   }
+  }
+ };
+}
+function guardBeam(group,entry,a,b,width,material,trim){
+ const av=new THREE.Vector3(a.x-entry.originX,a.y,a.z-entry.originZ),bv=new THREE.Vector3(b.x-entry.originX,b.y,b.z-entry.originZ),d=bv.clone().sub(av);
+ const length=d.length(),position=av.add(bv).multiplyScalar(.5);
+ const rotation=new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,1,0),d.normalize());
+ if(trim)return trim.add(material,position,rotation,width,length,width,true);
+ const o=new THREE.Mesh(new THREE.BoxGeometry(width,length,width),material);
+ o.position.copy(position);o.quaternion.copy(rotation);o.castShadow=o.receiveShadow=true;group.add(o);
 }
 // Open metal guarding: drawing and occupied strip use the same end stations.
-export function renderOpenGuard(group,entry,points,material,{id,kind,source}){
+export function renderOpenGuard(group,entry,points,material,{id,kind,source,trim}){
  entry.furniture??=[];
  for(let i=1;i<points.length;i++){
   const a=points[i-1],b=points[i],lerp=t=>({x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t,z:a.z+(b.z-a.z)*t});
   if(Math.hypot(b.x-a.x,b.z-a.z)<1e-6)continue;
-  for(const height of [.12,1.08])guardBeam(group,entry,{...a,y:a.y+height},{...b,y:b.y+height},.065,material);
+  for(const height of [.12,1.08])guardBeam(group,entry,{...a,y:a.y+height},{...b,y:b.y+height},.065,material,trim);
   const n=Math.ceil(Math.hypot(b.x-a.x,b.z-a.z)/.22);
-  for(let j=i===1?0:1;j<=n;j++){const p=lerp(j/n);guardBeam(group,entry,p,{...p,y:p.y+1.08},.042,material);}
+  for(let j=i===1?0:1;j<=n;j++){const p=lerp(j/n);guardBeam(group,entry,p,{...p,y:p.y+1.08},.042,material,trim);}
   entry.furniture.push(boundarySegment({...a,minY:a.y,maxY:a.y+1.12},{...b,minY:b.y,maxY:b.y+1.12},.12,{id:id+':'+i,kind,source}));
  }
 }
@@ -168,12 +196,13 @@ export function renderCirculationSlab(group,entry,rows,material,{depth,metadata,
  const mesh=new THREE.Mesh(closeRoadDeckGeometry(top,entry,depth),material);mesh.name=metadata.id;mesh.castShadow=mesh.receiveShadow=true;
  walkSurface(mesh,metadata);walkSolid(mesh,{id:metadata.id,mode:'profiled-solid',kind,contactGroup,walkableCap:true,footContactSkin});group.add(mesh);return mesh;
 }
-export function renderCirculation(c,entry,{floor,metal,glass,light}){
+export function renderCirculation(c,entry,{floor,metal,glass,light,instanceTrim=false}){
  entry.furniture??=[];
  const group=new THREE.Group();group.name=c.id;
  let boundaryIndex=0;
  const obstacle=(a,b,width,minY,maxY,kind,endMinY=minY,endMaxY=maxY,options={})=>entry.furniture.push(boundarySegment({...a,minY,maxY},{...b,minY:endMinY,maxY:endMaxY},width,{...options,id:`${c.id}:${kind}:${boundaryIndex++}`,kind,circulationId:c.id,source:c.source}));
-  const beam=(a,b,width,material)=>guardBeam(group,entry,a,b,width,material);
+ const trim=instanceTrim?trimBoxes(group):null;
+ const beam=(a,b,width,material)=>guardBeam(group,entry,a,b,width,material,trim);
  for(const f of c.floors)for(const [index,r]of f.regions.entries()){
   const shape=regionShape(r,entry);
   const g=new THREE.ShapeGeometry(shape);g.rotateX(-Math.PI/2);const p=g.attributes.position,uv=new Float32Array(p.count*2);for(let i=0;i<p.count;i++){uv[i*2]=p.getX(i)/3;uv[i*2+1]=p.getZ(i)/3;}g.setAttribute('uv',new THREE.BufferAttribute(uv,2));
@@ -190,7 +219,7 @@ export function renderCirculation(c,entry,{floor,metal,glass,light}){
     }
     if(s.handrails!=='none')for(const side of[-1,1]){
      const count=Math.ceil(s.length/.32),points=Array.from({length:count+1},(_,i)=>{const d=s.length*i/count,y=s.fromY+(s.toY-s.fromY)*clamp((d-s.landingLength)/(s.length-2*s.landingLength),0,1);return{...stairStation(s,d,side*s.width/2),y};});
-     renderOpenGuard(group,entry,points,glass,{id:s.id+':rail:'+side,kind:'circulation-handrail',source:c.source});
+     renderOpenGuard(group,entry,points,glass,{id:s.id+':rail:'+side,kind:'circulation-handrail',source:c.source,trim});
     }
     continue;
    }
@@ -201,7 +230,12 @@ export function renderCirculation(c,entry,{floor,metal,glass,light}){
     o.userData.walkSurface.steppedTread=true;
     walkSolid(o,{id:o.name,walkableCap:true});
    }
-   const lip=new THREE.Mesh(new THREE.BoxGeometry(s.width-.12,.018,.055),light);const q=position(b-.03);lip.position.set(q.x-entry.originX,y+.01,q.z-entry.originZ);lip.rotation.y=o.rotation.y;group.add(lip);
+   const q=position(b-.03),center=new THREE.Vector3(q.x-entry.originX,y+.01,q.z-entry.originZ);
+   if(trim)trim.add(light,center,o.quaternion,s.width-.12,.018,.055);
+   else{
+    const lip=new THREE.Mesh(new THREE.BoxGeometry(s.width-.12,.018,.055),light);
+    lip.position.copy(center);lip.rotation.y=o.rotation.y;group.add(lip);
+   }
   };
   const overlap=s.landingOverlapMetres??0;
   tread(-overlap,s.landingLength,s.fromY,0);
@@ -227,9 +261,18 @@ export function renderCirculation(c,entry,{floor,metal,glass,light}){
  }
  for(const guard of c.guards){const f=c.floors.find(f=>f.level===guard.level),a={x:guard.a[0],z:guard.a[1]},b={x:guard.b[0],z:guard.b[1]};
   beam({...a,y:f.y+1.05},{...b,y:f.y+1.05},.07,metal);obstacle(a,b,.14,f.y,f.y+1.15,'circulation-guard');
-  const dx=b.x-a.x,dz=b.z-a.z,len=Math.hypot(dx,dz);if(len>.1){const mesh=new THREE.Mesh(new THREE.BoxGeometry(len,.93,.035),glass);mesh.position.set((a.x+b.x)/2-entry.originX,f.y+.53,(a.z+b.z)/2-entry.originZ);mesh.rotation.y=-Math.atan2(dz,dx);group.add(mesh);}
+  const dx=b.x-a.x,dz=b.z-a.z,len=Math.hypot(dx,dz);if(len>.1){
+   const center=new THREE.Vector3((a.x+b.x)/2-entry.originX,f.y+.53,(a.z+b.z)/2-entry.originZ);
+   const yaw=-Math.atan2(dz,dx);
+   if(trim)trim.add(glass,center,new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),yaw),len,.93,.035);
+   else{
+    const mesh=new THREE.Mesh(new THREE.BoxGeometry(len,.93,.035),glass);
+    mesh.position.copy(center);mesh.rotation.y=yaw;group.add(mesh);
+   }
+  }
   for(const p of[a,b])beam({...p,y:f.y},{...p,y:f.y+1.05},.045,metal);
  }
+  trim?.flush();
   entry.circulations??=[];entry.circulations.push(c);entry.pedestrianPaths??=[];entry.pedestrianPaths.unshift(...c.paths.filter(path=>path.ambientPatrol!==false));
   for(const path of c.paths)registerWalkConnection(entry,{id:path.id,objectId:c.objectId,sourceVersion:c.mapVersion,anchorRole:c.entryPathIds.includes(path.id)?'entrance':null,spaceId:c.id,kind:'public-floor-path',width:path.width,source:c.source,...(path.physicalValidation?{physicalValidation:path.physicalValidation}:{}),...(path.contactPolicy?{contactPolicy:path.contactPolicy}:{}),points:path.points.map(p=>({...p,roadAccess:p.roadAccess??(p.level===c.datumLevel)}))});
    entry.navigationPaths??=[];entry.navigationPaths.push(...c.paths.filter(path=>path.ambientPatrol===false),...c.navigation??[]);
