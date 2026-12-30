@@ -1,3 +1,4 @@
+import {createPhotoRayQuery} from './scene-subjects.mjs';
 import {registerPlayerPresentation} from './actor-presentation.mjs';
 
 export function createWorldPhoto({
@@ -5,7 +6,7 @@ export function createWorldPhoto({
     portraitFraming,camera,riding,interactionReachability,emitNotice,setTimeOfDay,syncRealtimeClock,
     stride,footsteps,getClockState,releaseCitizenActivity,citizenActivity,restoreClock,holdCitizenActivity,
     photoPose,resize,updateCamera,notifyState,SCENIC_QUERY_LAYER,entries,nearCameraOccluders,
-    scene,isDecorativeVisual,peopleBatch,captureEvidenceByBlob,findEntry,renderer,prepareFrame,
+    scene,peopleBatch,captureEvidenceByBlob,findEntry,renderer,prepareFrame,
     cityColourEvidence,photoSubjects,currentPlace,placeBindings,canvas,render,applyPhotoFilter,
     normalizePhotoFilter,photoState,friendActors=()=>[]
 }){
@@ -77,6 +78,7 @@ export function createWorldPhoto({
       entry.group.updateWorldMatrix(true,true);
       obstacles.push(...nearCameraOccluders(entry.cameraOccluders,entry.group.matrixWorld,{x:origin.x+photoState.renderOriginX-entry.originX,y:origin.y,z:origin.z+photoState.renderOriginZ-entry.originZ},120));
     }
+    const firstObstacle=createPhotoRayQuery(obstacles);
     const friends=friendActors();
     const actors=[...(playerMade.root.visible?[{id:'player',name:'我',root:playerMade.root}]:[]),...npcs.filter(n=>n.root.visible).map(n=>({id:npcId(n),name:n.name,root:n.root})),...friends];
     return actors.map(actor=>{
@@ -88,7 +90,7 @@ export function createWorldPhoto({
         const direction=target.clone().sub(origin),distance=direction.length();
         if(distance>(scene.fog?.far??Infinity))continue;
         ray.set(origin,direction.normalize());ray.near=framing.near;ray.far=distance+.02;
-        const obstacle=ray.intersectObjects(obstacles,false).find(h=>!isDecorativeVisual(h.object));
+        const obstacle=firstObstacle(ray);
         const crowd=peopleBatch.rayHits(ray)[0];
         const avatar=playerMade.root.visible?ray.intersectObject(playerMade.root,true)
           .find(h=>h.object.visible&&h.object.userData.renderEnabled!==false):null;
@@ -114,10 +116,14 @@ export function createWorldPhoto({
     const targetWidth = Math.max(1, Math.floor(Number(width) || 1920));
     const targetHeight = Math.max(1, Math.floor(Number(height) || 1080));
     let outputCanvas, captureEvidence, sequence;
+    const previousRatio=renderer.getPixelRatio?.()??1;
+    const previousSize=previousRatio!==1?renderer.getSize?.(new THREE.Vector2()):null;
     const previousCaptureVisibility=photoState.captureHidesNpcs;
     fitPortrait(targetWidth/targetHeight);
     try {
       if(photoState.routeLine)photoState.routeLine.visible=false;
+      // Capture dimensions are physical pixels, including on high-DPR screens.
+      if(previousRatio!==1)renderer.setPixelRatio(1);
       renderer.setSize(targetWidth, targetHeight, false);
       camera.aspect = targetWidth / targetHeight; camera.updateProjectionMatrix(); updateCamera();
       photoState.captureHidesNpcs = previousCaptureVisibility || hideNpcs;
@@ -132,6 +138,10 @@ export function createWorldPhoto({
       context.drawImage(canvas, 0, 0, targetWidth, targetHeight);
       sequence = ++photoState.captureSequence;
     } finally {
+      // Three's setPixelRatio implicitly resizes the current logical buffer.
+      // Restore the viewport first so even the recovery path never allocates 4K.
+      if(previousSize)renderer.setSize(previousSize.x,previousSize.y,false);
+      if(previousRatio!==1)renderer.setPixelRatio(previousRatio);
       photoState.capturingActors=false;
       photoState.captureHidesNpcs = previousCaptureVisibility;
       syncNpcPoses();
