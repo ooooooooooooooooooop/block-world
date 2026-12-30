@@ -4058,6 +4058,71 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     }
     return expansionBridgesPromise;
   }
+  let transitRideActiveMode='none';
+  let lastTransitRidePose=null;
+  let pendingTransitGroundSnap=false;
+  let pendingTransitGroundKey=null;
+  function resolveTransitFallbackY(){
+    if(Number.isFinite(player.groundY)&&player.groundY>1)return player.groundY;
+    if(Number.isFinite(manifest?.origin?.y))return Number(manifest.origin.y);
+    return 45;
+  }
+  function sampleTransitGroundY(x,z){
+    const terrainY=fxGroundAt(x,z);
+    if(!Number.isFinite(terrainY))return NaN;
+    const entry=entries.get(keyAt(x,z))??null;
+    const surfaceY=entry?walkingSurface(entry,x,z,terrainY):NaN;
+    return Number.isFinite(surfaceY)?surfaceY:terrainY;
+  }
+  function syncPlayerAfterTransitAlight(){
+    const pose=lastTransitRidePose;
+    lastTransitRidePose=null;
+    playerMade.root.visible=true;
+    if(!pose||!Number.isFinite(pose.x)||!Number.isFinite(pose.z)){
+      pendingTransitGroundSnap=false;
+      pendingTransitGroundKey=null;
+      shadowDirty=true;
+      return;
+    }
+    const sampledY=sampleTransitGroundY(pose.x,pose.z);
+    const targetKey=keyAt(pose.x,pose.z);
+    const hasTargetChunk=Boolean(chunkSources[targetKey]);
+    const safeY=Number.isFinite(sampledY)?sampledY:resolveTransitFallbackY();
+    player.x=pose.x;
+    player.z=pose.z;
+    player.groundY=safeY;
+    player.y=safeY;
+    player.groundSampledHit=Number.isFinite(sampledY);
+    player.jumpOffset=0;
+    player.jumpVelocity=0;
+    player.jumpWasDown=false;
+    player.jumpBufferTimer=0;
+    moveVelocity={x:0,z:0};
+    if(Number.isFinite(pose.yaw))player.yaw=pose.yaw;
+    if(Number.isFinite(sampledY)){
+      player.safe={x:player.x,y:player.groundY,z:player.z};
+      pendingTransitGroundSnap=false;
+      pendingTransitGroundKey=null;
+    }else if(hasTargetChunk){
+      pendingTransitGroundSnap=true;
+      pendingTransitGroundKey=targetKey;
+    }else{
+      pendingTransitGroundSnap=false;
+      pendingTransitGroundKey=null;
+    }
+    playerMade.root.position.set(player.x,player.y,player.z);
+    playerMade.root.rotation.y=-player.yaw;
+    cameraFeetY=player.y;
+    blocked=null;
+    shadowDirty=true;
+    rebaseIfNeeded();
+    if(pendingTransitGroundSnap&&pendingTransitGroundKey&&chunkSources[pendingTransitGroundKey]){
+      void loadChunkKey(pendingTransitGroundKey,true);
+    }else{
+      requestNeighborhood();
+    }
+    updateCamera(0,false);
+  }
   function updateExpansionBridges(dt){
     if(disposed)return;
     if(!expansionBridges){
@@ -4067,8 +4132,86 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       }
       return;
     }
-    if(expansionBridges.transit.getActiveMode()!=='none'){
-      expansionBridges.transit.step(dt);
+    const transitBridge=expansionBridges.transit;
+    const modeBeforeStep=transitBridge.getActiveMode();
+    if(modeBeforeStep!=='none'){
+      pendingTransitGroundSnap=false;
+      pendingTransitGroundKey=null;
+      const snap=transitBridge.step(dt);
+      const anchor=snap?.cameraAnchor;
+      const posePos=snap?.pose?.position??(anchor?.position?{
+        x:anchor.position.x,
+        y:anchor.position.y-(Number.isFinite(anchor.eyeHeight)?anchor.eyeHeight:1.7),
+        z:anchor.position.z,
+      }:null);
+      const poseYaw=Number.isFinite(snap?.pose?.yaw)?snap.pose.yaw:(Number.isFinite(anchor?.yaw)?anchor.yaw:player.yaw);
+      if(posePos&&Number.isFinite(posePos.x)&&Number.isFinite(posePos.z)){
+        lastTransitRidePose={x:posePos.x,y:Number.isFinite(posePos.y)?posePos.y:player.groundY,z:posePos.z,yaw:poseYaw};
+      }
+      if(snap?.mode&&snap.mode!=='none'&&anchor?.position){
+        transitRideActiveMode=snap.mode;
+        camera.position.set(
+          anchor.position.x-renderOriginX,
+          anchor.position.y,
+          anchor.position.z-renderOriginZ,
+        );
+        if(anchor.lookAt){
+          camera.lookAt(
+            anchor.lookAt.x-renderOriginX,
+            anchor.lookAt.y,
+            anchor.lookAt.z-renderOriginZ,
+          );
+        }
+        camera.updateMatrixWorld();
+        if(playerMade.root.visible){
+          playerMade.root.visible=false;
+          shadowDirty=true;
+        }
+        syncChunkVisibility();
+      }else if(transitRideActiveMode!=='none'||modeBeforeStep!=='none'){
+        transitRideActiveMode='none';
+        syncPlayerAfterTransitAlight();
+      }
+    }else if(transitRideActiveMode!=='none'){
+      transitRideActiveMode='none';
+      syncPlayerAfterTransitAlight();
+    }
+    if(pendingTransitGroundSnap){
+      const snapKey=keyAt(player.x,player.z);
+      const resampY=sampleTransitGroundY(player.x,player.z);
+      if(Number.isFinite(resampY)){
+        player.y=resampY;
+        player.groundY=resampY;
+        player.groundSampledHit=true;
+        player.safe={x:player.x,y:resampY,z:player.z};
+        playerMade.root.position.set(player.x,resampY,player.z);
+        playerMade.root.visible=true;
+        cameraFeetY=resampY;
+        shadowDirty=true;
+        pendingTransitGroundSnap=false;
+        pendingTransitGroundKey=null;
+        requestNeighborhood();
+        updateCamera(0,false);
+      }else if(!chunkSources[snapKey]){
+        pendingTransitGroundSnap=false;
+        pendingTransitGroundKey=null;
+        const safeFallbackY=player.safe&&Number.isFinite(player.safe.y)&&player.safe.y>1
+          ?player.safe.y
+          :resolveTransitFallbackY();
+        if(!Number.isFinite(player.y)||player.y<=1){
+          player.y=safeFallbackY;
+          player.groundY=safeFallbackY;
+          playerMade.root.position.set(player.x,safeFallbackY,player.z);
+          cameraFeetY=safeFallbackY;
+          shadowDirty=true;
+          updateCamera(0,false);
+        }
+      }else{
+        if(!inflight.has(snapKey)){
+          void loadChunkKey(snapKey,true);
+        }
+        frameScheduler?.drainBudget?.('chunks',{budgetMs:28});
+      }
     }
     if(expansionBridges.homeLiving.getHomeState().mounted){
       expansionBridges.homeLiving.update(dt);
