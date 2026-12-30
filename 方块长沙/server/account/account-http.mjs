@@ -2,12 +2,18 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { isIP } from 'node:net';
+import { promisify } from 'node:util';
+import { createGunzip, gzip } from 'node:zlib';
 import { formatServiceHealthPayload } from '../../src/core/release-contract.mjs';
 import { OAUTH_FLOW_COOKIE, OAUTH_PENDING_COOKIE, OAUTH_TTL_MS } from './account-oauth.mjs';
 import { PROFILE_MAX_BYTES } from './account-service.mjs';
 
+const gzipAsync = promisify(gzip);
+const utf8Decoder = new TextDecoder('utf-8', { fatal: true });
 const ACCOUNT_PROTOCOL_VERSION = 1;
 const ACCOUNT_DB_SCHEMA_VERSION = 1;
+const GZIP_MIN_BYTES = 1024;
+const GZIP_LEVEL = 3;
 
 function readJsonFileSync(fileUrl) {
   try {
@@ -62,8 +68,8 @@ function resolveServiceCommit(explicitCommit) {
 }
 
 export const SESSION_COOKIE = '__Host-block-world-session';
-const ALLOWED_HEADERS = 'Content-Type, X-CSRF-Token, Idempotency-Key, If-Match, If-None-Match';
-const EXPOSED_HEADERS = 'ETag, X-CSRF-Token, Retry-After';
+const ALLOWED_HEADERS = 'Content-Type, Content-Encoding, X-CSRF-Token, Idempotency-Key, If-Match, If-None-Match, Prefer';
+const EXPOSED_HEADERS = 'ETag, X-CSRF-Token, Retry-After, Preference-Applied';
 const COOKIE_ATTRIBUTES = 'Path=/; Secure; HttpOnly; SameSite=Strict';
 const MINUTE_MS = 60_000;
 const AUTH_BODY_MAX_BYTES = 4096;
@@ -80,13 +86,81 @@ const ROUTES = new Set([
 ]);
 const csrfToken = sessionToken => createHash('sha256').update('block-world-csrf:' + sessionToken).digest('base64url');
 
-function send(response, status, body) {
-  response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
-  response.end(JSON.stringify(body));
+function acceptsGzip(header) {
+  if (typeof header !== 'string' || !header) return false;
+  for (const part of header.split(',')) {
+    const [rawCoding, ...params] = part.split(';');
+    const coding = rawCoding.trim().toLowerCase();
+    if (coding !== 'gzip' && coding !== 'x-gzip') continue;
+    let q = 1;
+    for (const param of params) {
+      const match = param.trim().match(/^q\s*=\s*(.+)$/i);
+      if (match) {
+        const parsed = Number(match[1]);
+        if (Number.isFinite(parsed)) q = parsed;
+      }
+    }
+    if (q > 0) return true;
+  }
+  return false;
 }
 
-function fail(response, status, code) {
-  send(response, status, { ok: false, status, code });
+function etagMatchesIfNoneMatch(header, etag) {
+  if (typeof header !== 'string' || !etag) return false;
+  const trimmed = header.trim();
+  if (!trimmed) return false;
+  if (trimmed === '*') return true;
+  for (const part of trimmed.split(',')) {
+    const candidate = part.trim();
+    if (candidate === etag || (candidate.startsWith('W/') && candidate.slice(2) === etag)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function prefersMinimal(header) {
+  if (typeof header !== 'string' || !header) return false;
+  for (const part of header.split(',')) {
+    if (part.split(';', 1)[0].trim().toLowerCase() === 'return=minimal') return true;
+  }
+  return false;
+}
+
+function formatProfileSnapshotJson(row) {
+  return `{"rev":${row.rev},"etag":${JSON.stringify(row.etag)},"sha256":${JSON.stringify(row.sha256)},"updatedAt":${row.updatedAt},"profile":${row.payloadJson}}`;
+}
+
+async function sendJsonRaw(request, response, status, jsonText) {
+  const raw = Buffer.from(jsonText, 'utf8');
+  if (raw.length >= GZIP_MIN_BYTES) {
+    response.setHeader('Vary', 'Origin, Accept-Encoding');
+    if (acceptsGzip(request.headers['accept-encoding'])) {
+      const compressed = await gzipAsync(raw, { level: GZIP_LEVEL });
+      if (response.destroyed) return;
+      response.writeHead(status, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Encoding': 'gzip',
+        'Content-Length': compressed.length,
+      });
+      response.end(compressed);
+      return;
+    }
+  }
+  if (response.destroyed) return;
+  response.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Content-Length': raw.length,
+  });
+  response.end(raw);
+}
+
+function send(request, response, status, body) {
+  return sendJsonRaw(request, response, status, JSON.stringify(body));
+}
+
+function fail(request, response, status, code) {
+  return send(request, response, status, { ok: false, status, code });
 }
 
 function cookieFrom(request, name) {
@@ -108,16 +182,16 @@ function setSession(response, token, maxAge) {
   response.setHeader('X-CSRF-Token', csrfToken(token));
 }
 
-function sendAuthResult(response, result) {
+function sendAuthResult(request, response, result) {
   const { sessionToken, maxAge, pendingToken, pendingMaxAge, browserBinding, ...body } = result;
   if (sessionToken) setSession(response, sessionToken, maxAge);
   if (pendingToken) setCookie(response, OAUTH_PENDING_COOKIE, pendingToken, pendingMaxAge);
   if (browserBinding) setCookie(response, OAUTH_FLOW_COOKIE, browserBinding, OAUTH_TTL_MS / 1000, FLOW_ATTRIBUTES);
   if (result.status === 429 && result.retryAfterSeconds) response.setHeader('Retry-After', String(result.retryAfterSeconds));
-  if (result.status === 202) return send(response, 202, {
+  if (result.status === 202) return send(request, response, 202, {
     challengeId: body.challengeId, retryAfterSeconds: body.retryAfterSeconds,
   });
-  return send(response, result.status, body);
+  return send(request, response, result.status, body);
 }
 
 function canonicalIp(value) {
@@ -140,22 +214,95 @@ function validCsrfHeader(header, expected) {
   return actual.length === comparison.length && timingSafeEqual(actual, comparison);
 }
 
+async function readBoundedGzipBody(request, limit) {
+  const gunzip = createGunzip({ maxOutputLength: limit + 1 });
+  const outputChunks = [];
+  let compressedSize = 0;
+  let decompressedSize = 0;
+  let settled = false;
+  let failWith;
+  const done = new Promise((resolve, reject) => {
+    failWith = error => {
+      if (settled) return;
+      settled = true;
+      gunzip.destroy();
+      reject(error);
+    };
+    gunzip.on('data', chunk => {
+      decompressedSize += chunk.length;
+      if (decompressedSize > limit) {
+        failWith({ status: 413, code: 'BODY_TOO_LARGE' });
+        return;
+      }
+      outputChunks.push(chunk);
+    });
+    gunzip.on('end', () => {
+      if (settled) return;
+      settled = true;
+      resolve(Buffer.concat(outputChunks, decompressedSize));
+    });
+    gunzip.on('error', err => {
+      if (err?.code === 'ERR_BUFFER_TOO_LARGE') failWith({ status: 413, code: 'BODY_TOO_LARGE' });
+      else failWith({ status: 400, code: 'INVALID_GZIP' });
+    });
+  });
+  done.catch(() => {});
+  try {
+    for await (const chunk of request.iterator({ destroyOnReturn: false })) {
+      if (settled) break;
+      compressedSize += chunk.length;
+      if (compressedSize > limit) {
+        failWith({ status: 413, code: 'BODY_TOO_LARGE' });
+        break;
+      }
+      if (!gunzip.write(chunk) && !settled) {
+        await new Promise(resolve => {
+          const onDone = () => {
+            gunzip.off('drain', onDone);
+            gunzip.off('close', onDone);
+            gunzip.off('error', onDone);
+            resolve();
+          };
+          gunzip.once('drain', onDone);
+          gunzip.once('close', onDone);
+          gunzip.once('error', onDone);
+        });
+      }
+    }
+    if (!settled) gunzip.end();
+  } catch (err) {
+    failWith(err);
+  }
+  return await done;
+}
+
 async function jsonBody(request, limit) {
   if (request.headers['content-type']?.split(';', 1)[0].trim().toLowerCase() !== 'application/json') {
     throw { status: 415, code: 'JSON_REQUIRED' };
   }
+  const encoding = request.headers['content-encoding']?.trim().toLowerCase();
+  const isGzip = encoding === 'gzip' || encoding === 'x-gzip';
+  if (encoding && encoding !== 'identity' && !isGzip) {
+    throw { status: 415, code: 'UNSUPPORTED_ENCODING' };
+  }
   if (Number(request.headers['content-length']) > limit) throw { status: 413, code: 'BODY_TOO_LARGE' };
-  let size = 0;
-  const chunks = [];
-  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
-    size += chunk.length;
-    if (size > limit) throw { status: 413, code: 'BODY_TOO_LARGE' };
-    chunks.push(chunk);
+  let raw;
+  if (isGzip) {
+    raw = await readBoundedGzipBody(request, limit);
+  } else {
+    let size = 0;
+    const chunks = [];
+    for await (const chunk of request.iterator({ destroyOnReturn: false })) {
+      size += chunk.length;
+      if (size > limit) throw { status: 413, code: 'BODY_TOO_LARGE' };
+      chunks.push(chunk);
+    }
+    raw = Buffer.concat(chunks, size);
   }
   try {
-    const body = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)));
+    const body = JSON.parse(utf8Decoder.decode(raw));
     if (body === null || typeof body !== 'object' || Array.isArray(body)) throw new TypeError();
-    return body;
+    return { body, byteLength: raw.length };
   } catch {
     throw { status: 400, code: 'INVALID_JSON' };
   }
@@ -246,7 +393,7 @@ export function createAccountHttpServer({
         response.setHeader('Connection', 'close');
         request.resume();
       }
-      return fail(response, status, code);
+      return fail(request, response, status, code);
     };
     const throttle = () => {
       response.setHeader('Retry-After', '60');
@@ -297,41 +444,41 @@ export function createAccountHttpServer({
     if (!ROUTES.has(route)) return deny(404, 'NOT_FOUND');
     const write = request.method !== 'GET';
     if (write && !trustedOrigin) return deny(403, 'ORIGIN_DENIED');
-    if (route === 'GET /v1/public-key') return send(response, 200, { publicKeyPem: service.getPublicKeyPem() });
+    if (route === 'GET /v1/public-key') return await send(request, response, 200, { publicKeyPem: service.getPublicKeyPem() });
 
     try {
-      if (route === 'GET /v1/health') return send(response, 200, buildHealthPayload());
-      if (route === 'GET /v1/capabilities') return send(response, 200, service.getCapabilities());
+      if (route === 'GET /v1/health') return await send(request, response, 200, buildHealthPayload());
+      if (route === 'GET /v1/capabilities') return await send(request, response, 200, service.getCapabilities());
       const pendingToken = cookieFrom(request, OAUTH_PENDING_COOKIE);
-      if (route === 'GET /v1/oauth/pending') return sendAuthResult(response, service.oauthPending(pendingToken));
+      if (route === 'GET /v1/oauth/pending') return await sendAuthResult(request, response, service.oauthPending(pendingToken));
       const sessionToken = cookieFrom(request, SESSION_COOKIE);
       const publicWrite = PUBLIC_WRITES.has(route);
       if (publicWrite) {
         // Custom header plus exact Origin rejects form posts and untrusted browser preflights.
-        if (!validCsrfHeader(request.headers['x-csrf-token'], '1')) return deny(403, 'CSRF_DENIED');
-        if (!allowed('auth:' + ip, limits.auth)) return throttle();
+        if (!validCsrfHeader(request.headers['x-csrf-token'], '1')) return await deny(403, 'CSRF_DENIED');
+        if (!allowed('auth:' + ip, limits.auth)) return await throttle();
         if (route === 'DELETE /v1/oauth/pending') {
           service.cancelOAuthPending(pendingToken);
           setCookie(response, OAUTH_PENDING_COOKIE, '', 0);
           response.writeHead(204);
           return response.end();
         }
-        const body = await jsonBody(request, AUTH_BODY_MAX_BYTES);
+        const { body } = await jsonBody(request, AUTH_BODY_MAX_BYTES);
         if (route === 'POST /v1/register') {
           const { username, password, inviteCode } = body;
-          const result = service.register({
+          const result = await service.register({
             username, password, inviteCode, idempotencyKey: request.headers['idempotency-key'],
           });
-          return send(response, result.status, result);
+          return await send(request, response, result.status, result);
         }
         let result;
         switch (route) {
-          case 'POST /v1/session': result = service.login(body); break;
-          case 'POST /v1/me/restore': result = service.restoreWithRecoveryCode(body); break;
+          case 'POST /v1/session': result = await service.login(body); break;
+          case 'POST /v1/me/restore': result = await service.restoreWithRecoveryCode(body); break;
           case 'POST /v1/email/code': result = await service.requestEmailCode(body, ip); break;
-          case 'POST /v1/email/register': result = service.completeEmail('register', body, ip); break;
-          case 'POST /v1/email/session': result = service.completeEmail('login', body, ip); break;
-          case 'POST /v1/email/reset-password': result = service.completeEmail('reset_password', body, ip); break;
+          case 'POST /v1/email/register': result = await service.completeEmail('register', body, ip); break;
+          case 'POST /v1/email/session': result = await service.completeEmail('login', body, ip); break;
+          case 'POST /v1/email/reset-password': result = await service.completeEmail('reset_password', body, ip); break;
           case 'POST /v1/oauth/google/start': result = service.oauthStart('google', ip); break;
           case 'POST /v1/oauth/github/start': result = service.oauthStart('github', ip); break;
           case 'POST /v1/oauth/pending/email/code': result = await service.requestPendingCode(body, pendingToken, ip); break;
@@ -342,15 +489,15 @@ export function createAccountHttpServer({
             }
             break;
         }
-        return sendAuthResult(response, result);
+        return await sendAuthResult(request, response, result);
       }
 
       const session = service.getSession(sessionToken);
-      if (!session) return deny(401, 'UNAUTHENTICATED');
+      if (!session) return await deny(401, 'UNAUTHENTICATED');
       const csrf = csrfToken(sessionToken);
-      if (write && !validCsrfHeader(request.headers['x-csrf-token'], csrf)) return deny(403, 'CSRF_DENIED');
+      if (write && !validCsrfHeader(request.headers['x-csrf-token'], csrf)) return await deny(403, 'CSRF_DENIED');
       response.setHeader('X-CSRF-Token', csrf);
-      if (route === 'GET /v1/session') return send(response, 200, { ok: true, ...session });
+      if (route === 'GET /v1/session') return await send(request, response, 200, { ok: true, ...session });
       if (route === 'DELETE /v1/session') {
         service.logout(sessionToken);
         setCookie(response, SESSION_COOKIE, '', 0);
@@ -358,31 +505,71 @@ export function createAccountHttpServer({
         response.writeHead(204);
         return response.end();
       }
-      if (write && !allowed('writes:' + session.accountId, limits.writes)) return throttle();
+      if (write && !allowed('writes:' + session.accountId, limits.writes)) return await throttle();
       if (route === 'GET /v1/me/profile') {
+        if (typeof service.getProfileRaw === 'function') {
+          const ifNoneMatch = request.headers['if-none-match'];
+          if (ifNoneMatch && typeof service.getProfileMeta === 'function') {
+            const meta = service.getProfileMeta(session.accountId);
+            if (meta && etagMatchesIfNoneMatch(ifNoneMatch, meta.etag)) {
+              response.setHeader('ETag', meta.etag);
+              response.setHeader('Vary', 'Origin, Accept-Encoding');
+              response.writeHead(304);
+              return response.end();
+            }
+          }
+          const row = service.getProfileRaw(session.accountId);
+          if (!row) return await send(request, response, 200, { profile: null });
+          response.setHeader('ETag', row.etag);
+          return await sendJsonRaw(request, response, 200, formatProfileSnapshotJson(row));
+        }
         const snapshot = service.getProfile(session.accountId);
         if (snapshot) response.setHeader('ETag', snapshot.etag);
-        return send(response, 200, snapshot ?? { profile: null });
+        return await send(request, response, 200, snapshot ?? { profile: null });
       }
-      const body = await jsonBody(request, route === 'PUT /v1/me/profile' ? PROFILE_MAX_BYTES : AUTH_BODY_MAX_BYTES);
+      const { body, byteLength } = await jsonBody(request, route === 'PUT /v1/me/profile' ? PROFILE_MAX_BYTES : AUTH_BODY_MAX_BYTES);
       // The request body may have taken time to stream. Re-check after reading it.
-      if (!service.getSession(sessionToken)) return deny(401, 'UNAUTHENTICATED');
-      if (route === 'POST /v1/me/email/code') return sendAuthResult(response, await service.requestBindCode(body, sessionToken, ip));
-      if (route === 'POST /v1/me/email') return sendAuthResult(response, service.bindEmail(body, sessionToken, ip));
+      if (!service.getSession(sessionToken)) return await deny(401, 'UNAUTHENTICATED');
+      if (route === 'POST /v1/me/email/code') return await sendAuthResult(request, response, await service.requestBindCode(body, sessionToken, ip));
+      if (route === 'POST /v1/me/email') return await sendAuthResult(request, response, service.bindEmail(body, sessionToken, ip));
       if (route === 'POST /v1/city-ticket') {
         const result = service.issueCityTicket(session.accountId, body);
-        return send(response, result.status, result);
+        return await send(request, response, result.status, result);
       }
       const result = service.putProfile(session.accountId, body, {
-        ifMatch: request.headers['if-match'], ifNoneMatch: request.headers['if-none-match'],
+        ifMatch: request.headers['if-match'],
+        ifNoneMatch: request.headers['if-none-match'],
+        rawByteLength: byteLength,
+        rawResponse: true,
       });
-      const etag = result.etag ?? result.current?.etag;
+      const etag = result.etag ?? result.currentRow?.etag ?? result.current?.etag;
       if (etag) response.setHeader('ETag', etag);
-      return send(response, result.status, result);
+      if (result.status === 412 && Object.hasOwn(result, 'currentRow')) {
+        const currentJson = result.currentRow ? formatProfileSnapshotJson(result.currentRow) : 'null';
+        return await sendJsonRaw(request, response, 412,
+          `{"ok":false,"status":412,"code":"CONFLICT","current":${currentJson}}`);
+      }
+      if (result.ok && typeof result.payloadJson === 'string') {
+        if (prefersMinimal(request.headers.prefer)) {
+          response.setHeader('Preference-Applied', 'return=minimal');
+          return await send(request, response, result.status, {
+            ok: true,
+            status: result.status,
+            rev: result.rev,
+            etag: result.etag,
+            sha256: result.sha256,
+            updatedAt: result.updatedAt,
+            avatarV2: result.avatarV2,
+          });
+        }
+        return await sendJsonRaw(request, response, result.status,
+          `{"ok":true,"status":${result.status},"rev":${result.rev},"etag":${JSON.stringify(result.etag)},"sha256":${JSON.stringify(result.sha256)},"updatedAt":${result.updatedAt},"profile":${result.payloadJson}}`);
+      }
+      return await send(request, response, result.status, result);
     } catch (failure) {
       if (response.destroyed) return;
-      if (failure?.code === 'ERR_SQLITE_ERROR' && failure.errcode === 5) return deny(503, 'ACCOUNT_BUSY');
-      return deny(failure.status ?? 500, failure.status ? failure.code : 'INTERNAL_ERROR');
+      if (failure?.code === 'ERR_SQLITE_ERROR' && failure.errcode === 5) return await deny(503, 'ACCOUNT_BUSY');
+      return await deny(failure.status ?? 500, failure.status ? failure.code : 'INTERNAL_ERROR');
     }
   });
 }
