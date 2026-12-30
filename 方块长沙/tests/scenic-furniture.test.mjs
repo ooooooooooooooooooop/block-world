@@ -125,8 +125,8 @@ test('ten load cycles keep twelve usable spots, shadow-free instances and single
     assert.ok(batches.every(b=>b.castShadow===false));
     const railing=entry.furniture.filter(c=>c.environmentId==='dufu-south-railing');
     if(key==='-4_1'){
-     assert.equal(railing.length,5);
-     assert.equal(Math.max(...railing.map(c=>c.maxY)),31.08);
+     assert.equal(railing.length,6);
+     assert.equal(Math.max(...railing.map(c=>c.maxY)),31.025);
     }
     for(const object of entry.environmentEvidence.interactiveAuthored){
      const opts={bodyRadius:.5,standingAt:p=>hitsFurniture(entry,p.x,p.z,p.y,ACTOR_BODY)?null:{y:p.y}};

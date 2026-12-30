@@ -84,6 +84,7 @@ test('touch charges until release, E taps to hook and held E reels against the l
   await api.bindEconomy();
   assert.equal((await api.commitFishingAction('beginFishingCast',{castId:'cast:no-gear'})).code,C.INSUFFICIENT_STOCK);
   await buyFishingGear(f);
+  api.closePanels();
   api.syncStreetPlay();
   const button=f.button('interact');
   assert.equal(f.pointer('pointerdown',{target:button}).defaultPrevented,true);
@@ -124,6 +125,7 @@ test('pointer cancellation and focus loss stop input and leave E available for a
   t.after(api.close);
   await api.bindEconomy();
   await buyFishingGear(f);
+  api.closePanels();
   api.syncStreetPlay();
   f.pointer('pointerdown',{target:f.button('interact')});
   f.pointer('pointercancel');

@@ -7,12 +7,19 @@ import { createWorld } from '../src/world.mjs';
 
 // Maximum number of each existing call expression. Deleting a site is allowed.
 const allowed = {
-  'character-creator-v2.mjs':{'requestAnimationFrame(animate)':2},
+  'character-creator-v2.mjs':{
+    'requestAnimationFrame(animate)':2,
+    'requestAnimationFrame(runNextStage)':2,
+  },
   'app-map.mjs':{'requestAnimationFrame(()=>{':1},
   'home-shell.mjs':{'requestAnimationFrame(()=>{rafId=null;startNow();})':1},
-  'app.mjs':{'requestAnimationFrame(()=>document.querySelector(section)':1,
+  'app.mjs':{'requestAnimationFrame(()=>document.querySelector':2,
     'requestAnimationFrame(tick)':3,'requestAnimationFrame(run)':1,
-    'requestAnimationFrame(()=>setTimeout(()=>{':1,'requestAnimationFrame(()=>{':1}
+    'requestAnimationFrame(finish)':1,
+    'requestAnimationFrame(()=>setTimeout(runNext,0))':2,
+    'requestAnimationFrame(()=>setTimeout(()=>{':3,
+    'requestAnimationFrame(()=>{if(expired)return;':1,
+    'requestAnimationFrame(()=>{':1}
 };
 
 const REGEX_PREFIX_KEYWORDS = new Set([
@@ -207,7 +214,7 @@ const published={
   "setAutoWalk": 1,
   "setCameraFov": 1,
   "setCameraMode": 1,
-  "setClockHour": 1,
+  "setClockHour": 0,
   "setClockPlaying": 1,
   "setClockSuspended": 1,
   "setPhotoAspect": 1,

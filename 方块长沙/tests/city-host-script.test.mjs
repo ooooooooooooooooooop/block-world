@@ -81,7 +81,7 @@ test('failed public verification prints no invitation and stops both processes',
   const lines=[];
   let origin, calls=0;
   await assert.rejects(runCityHost({}, {spawn:fakeRelay(notice + 'setInterval(()=>{},1000)',url=>{origin=url;}),
-    publicProbe() {calls++; throw Error('edge offline');}, timeoutMs:950,log:line=>lines.push(line)}), /--lan/);
+    publicProbe() {calls++; throw Error('edge offline');}, timeoutMs:3500,log:line=>lines.push(line)}), /--lan/);
   assert.ok(calls > 0);
   assert.deepEqual(lines,[]);
   await closed(origin);

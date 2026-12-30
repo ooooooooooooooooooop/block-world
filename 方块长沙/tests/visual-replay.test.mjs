@@ -94,6 +94,7 @@ test('world-debug.getRenderStats counts pointLights via scene.traverse and prese
     triangles: 86420,
     pointLights: 3,
     visiblePointLights: 1,
+    rainInstances: 0,
     activeChunks: 2,
     chunkKey: '-3_0',
     groundY: 62.5,

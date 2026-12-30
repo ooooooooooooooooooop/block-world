@@ -1,8 +1,10 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {spawn,execFileSync} from 'node:child_process';
+import {existsSync,mkdirSync,mkdtempSync,rmSync,writeFileSync} from 'node:fs';
 import {request} from 'node:http';
 import {once} from 'node:events';
+import {tmpdir} from 'node:os';
 
 function statusForHost(port,path,host,method='GET'){
  return new Promise((resolve,reject)=>{
@@ -39,15 +41,24 @@ test('LAN discovery excludes loopback, link-local and public proxy interfaces',(
  const rows=lanAddresses(4175,interfaces);assert.equal(rows.length,3);assert.equal(rows.at(-1).virtual,true);assert.ok(rows.some(r=>r.url==='http://192.168.0.87:4175/'));
 });
 test('LAN server serves the game, protects production inputs, and accepts only host shutdown',{timeout:15000},async()=>{
+ let serveRoot='dist',tempRoot=null;
+ if(!existsSync(resolve('dist','build-info.json'))){
+  tempRoot=mkdtempSync(resolve(tmpdir(),'block-changsha-lan-dist-'));
+  mkdirSync(resolve(tempRoot,'data'),{recursive:true});
+  writeFileSync(resolve(tempRoot,'build-info.json'),'{"fixture":true}\n');
+  writeFileSync(resolve(tempRoot,'index.html'),'<!doctype html><title>方块长沙</title>\n');
+  writeFileSync(resolve(tempRoot,'data','world-manifest.json'),'{}\n');
+  serveRoot=tempRoot;
+ }
  const socket=net.createServer();await new Promise(r=>socket.listen(0,'127.0.0.1',r));const port=socket.address().port;await new Promise(r=>socket.close(r));
- const child=spawn(process.execPath,['scripts/serve.mjs','dist','--lan'],{cwd:process.cwd(),env:{...process.env,PORT:String(port)},stdio:'pipe',windowsHide:true});let output='';child.stderr.on('data',s=>output+=s);child.stdout.on('data',s=>output+=s);const exited=new Promise(r=>child.on('exit',r));
+ const child=spawn(process.execPath,['scripts/serve.mjs',serveRoot,'--lan'],{cwd:process.cwd(),env:{...process.env,PORT:String(port)},stdio:'pipe',windowsHide:true});let output='';child.stderr.on('data',s=>output+=s);child.stdout.on('data',s=>output+=s);const exited=new Promise(r=>child.on('exit',r));
  const base=`http://127.0.0.1:${port}`;
  try{
   let ready=false;for(let i=0;i<60;i++){try{const r=await fetch(base+'/__game_health');ready=r.ok;}catch{}if(ready)break;await new Promise(r=>setTimeout(r,70));}assert.ok(ready,output);
   for(const path of ['/__game_lan','/__game_health','/__game_shutdown']){
    assert.equal(await statusForHost(port,path,'evil.example:'+port,path==='/__game_shutdown'?'POST':'GET'),403);
   }
-  const status=await(await fetch(base+'/__game_health')).json();assert.equal(status.host,'0.0.0.0');assert.equal(status.mode,'lan');assert.equal(status.root,resolve('dist'));
+  const status=await(await fetch(base+'/__game_health')).json();assert.equal(status.host,'0.0.0.0');assert.equal(status.mode,'lan');assert.equal(status.root,resolve(serveRoot));
   assert.match(await(await fetch(base+'/')).text(),/方块长沙/);assert.match(await(await fetch(base+'/__lan')).text(),/局域网/);
   for(const path of['/data/raw/input.json','/data/authoring/provenance.json','/scripts/build.mjs','/build/server.log','/研究资料/index.html','/.git/config'])assert.equal((await fetch(base+path)).status,403,path);
   assert.equal((await fetch(base+'/data/world-manifest.json')).status,200);
@@ -55,5 +66,5 @@ test('LAN server serves the game, protects production inputs, and accepts only h
   const address=lanAddresses(port).find(r=>!r.virtual)?.address;
   if(address){const remote=`http://${address}:${port}`,health=await(await fetch(remote+'/__game_health')).json();assert.equal(health.root,undefined);assert.equal(health.pid,undefined);assert.equal((await fetch(remote+'/')).status,200);assert.equal((await fetch(remote+'/__game_shutdown',{method:'POST',headers:{'X-Block-Changsha':'launcher'}})).status,403);}
   assert.equal((await fetch(base+'/__game_shutdown',{method:'POST',headers:{'X-Block-Changsha':'launcher'}})).status,200);assert.equal(await exited,0);
- }finally{if(child.exitCode===null){child.kill();await exited;}}
+ }finally{if(child.exitCode===null){child.kill();await exited;}if(tempRoot)rmSync(tempRoot,{recursive:true,force:true});}
 });
