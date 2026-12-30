@@ -66,6 +66,22 @@ const PANTS_PALETTE = [0x2e3640, 0x3d4856, 0x4a453f, 0x333538, 0x565d63, 0x6b605
 const SKIN_PALETTE = [0xdcb89b, 0xd4ad8e, 0xe2c1a6, 0xc89f82];
 const HAIR_PALETTE = [0x23201e, 0x312a25, 0x1c1b1d, 0x473c33];
 
+const _paletteColor = new THREE.Color();
+const decodeRgbPalette = hexList => hexList.map(hex => {
+  _paletteColor.setHex(hex);
+  return [_paletteColor.r, _paletteColor.g, _paletteColor.b];
+});
+const BUS_PAINTS_RGB = decodeRgbPalette(BUS_PAINTS);
+const TAXI_PAINTS_RGB = decodeRgbPalette(TAXI_PAINTS);
+const SEDAN_PAINTS_RGB = decodeRgbPalette(SEDAN_PAINTS);
+const SHIRT_PALETTE_RGB = decodeRgbPalette(SHIRT_PALETTE);
+const PANTS_PALETTE_RGB = decodeRgbPalette(PANTS_PALETTE);
+const SKIN_PALETTE_RGB = decodeRgbPalette(SKIN_PALETTE);
+const HAIR_PALETTE_SHADES = HAIR_PALETTE.map(hex => {
+  _paletteColor.setHex(hex);
+  return (_paletteColor.r + _paletteColor.g + _paletteColor.b) / 3;
+});
+
 const GLASS_COLOR = 0x2c4150;
 const RUBBER_COLOR = 0x1e2126;
 const TRIM_COLOR = 0x343d44;
@@ -222,42 +238,23 @@ function parsePoint3(pt, fallbackY = 0) {
   return null;
 }
 
-function offsetPolyline(points, lateralOffset) {
-  if (Math.abs(lateralOffset) < 1e-4) return points.map(p => ({ ...p }));
-  const n = points.length;
-  const result = new Array(n);
-  for (let i = 0; i < n; i++) {
-    const prev = points[Math.max(0, i - 1)];
-    const next = points[Math.min(n - 1, i + 1)];
-    const dx = next.x - prev.x;
-    const dz = next.z - prev.z;
-    const len = Math.hypot(dx, dz) || 1;
-    // Right-hand perpendicular in XZ plane when forward is (dx, dz): (-dz, dx)
-    const rx = -dz / len;
-    const rz = dx / len;
-    result[i] = {
-      x: points[i].x + rx * lateralOffset,
-      y: points[i].y,
-      z: points[i].z + rz * lateralOffset,
-    };
-  }
-  return result;
-}
-
-function buildLaneRecord(points, meta) {
-  const cumLengths = new Float32Array(points.length);
+function buildLaneRecordFromCoords(coords, pointCount, meta) {
+  const cumLengths = new Float32Array(pointCount);
   let total = 0;
-  for (let i = 1; i < points.length; i++) {
-    const dx = points[i].x - points[i - 1].x;
-    const dy = points[i].y - points[i - 1].y;
-    const dz = points[i].z - points[i - 1].z;
+  for (let i = 1; i < pointCount; i++) {
+    const i3 = i * 3;
+    const p3 = i3 - 3;
+    const dx = coords[i3] - coords[p3];
+    const dy = coords[i3 + 1] - coords[p3 + 1];
+    const dz = coords[i3 + 2] - coords[p3 + 2];
     total += Math.hypot(dx, dy, dz);
     cumLengths[i] = total;
   }
   if (total < 4) return null;
   return {
     id: meta.id,
-    points,
+    coords,
+    pointCount,
     cumLengths,
     totalLength: total,
     isBridge: Boolean(meta.isBridge),
@@ -267,76 +264,240 @@ function buildLaneRecord(points, meta) {
   };
 }
 
+function buildLaneRecord(points, meta) {
+  const n = points.length;
+  const coords = new Float64Array(n * 3);
+  for (let i = 0; i < n; i++) {
+    const p = points[i];
+    const i3 = i * 3;
+    coords[i3] = p.x;
+    coords[i3 + 1] = p.y;
+    coords[i3 + 2] = p.z;
+  }
+  return buildLaneRecordFromCoords(coords, n, meta);
+}
+
+function makeOffsetCoords(baseCoords, rightNormals, n, lateralOffset, reversed) {
+  const out = new Float64Array(n * 3);
+  const applyOffset = Math.abs(lateralOffset) >= 1e-4;
+  for (let i = 0; i < n; i++) {
+    const srcIdx = reversed ? (n - 1 - i) : i;
+    const s3 = srcIdx * 3;
+    const d3 = i * 3;
+    if (applyOffset) {
+      const r2 = srcIdx * 2;
+      out[d3] = baseCoords[s3] + rightNormals[r2] * lateralOffset;
+      out[d3 + 1] = baseCoords[s3 + 1];
+      out[d3 + 2] = baseCoords[s3 + 2] + rightNormals[r2 + 1] * lateralOffset;
+    } else {
+      out[d3] = baseCoords[s3];
+      out[d3 + 1] = baseCoords[s3 + 1];
+      out[d3 + 2] = baseCoords[s3 + 2];
+    }
+  }
+  return out;
+}
+
+const polylineLaneCache = new WeakMap();
+
+function readPointXYZ(pt, fallbackY, out, offset) {
+  if (!pt) return false;
+  if (Array.isArray(pt)) {
+    if (pt.length >= 3) {
+      const x = pt[0], y = pt[1], z = pt[2];
+      if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)) {
+        out[offset] = x; out[offset + 1] = y; out[offset + 2] = z;
+        return true;
+      }
+    } else if (pt.length === 2) {
+      const x = pt[0], z = pt[1];
+      if (Number.isFinite(x) && Number.isFinite(z)) {
+        out[offset] = x; out[offset + 1] = fallbackY; out[offset + 2] = z;
+        return true;
+      }
+    }
+    return false;
+  }
+  if (typeof pt === 'object') {
+    const x = Number(pt.x);
+    const z = Number(pt.z);
+    const y = Number.isFinite(pt.y) ? Number(pt.y) : fallbackY;
+    if (Number.isFinite(x) && Number.isFinite(z)) {
+      out[offset] = x; out[offset + 1] = y; out[offset + 2] = z;
+      return true;
+    }
+  }
+  return false;
+}
+
+const _ptScratch = new Float64Array(6);
+
 function expandPolylineToLanes(raw, index, isBridge) {
   const isArray = Array.isArray(raw);
   const rawPts = isArray ? raw : (raw?.points ?? raw?.path ?? raw?.vertices ?? []);
   const fallbackY = !isArray && Number.isFinite(raw?.y) ? raw.y : 0;
-  const pts = [];
-  for (const p of rawPts) {
-    const parsed = parsePoint3(p, fallbackY);
-    if (parsed && (!pts.length || Math.hypot(parsed.x - pts[pts.length - 1].x, parsed.z - pts[pts.length - 1].z) > 0.05)) {
-      pts.push(parsed);
+  const cacheable = !isArray && raw && typeof raw === 'object' && raw.id != null && Array.isArray(rawPts);
+  let fOk = false, lOk = false;
+  if (cacheable && rawPts.length >= 2) {
+    fOk = readPointXYZ(rawPts[0], fallbackY, _ptScratch, 0);
+    lOk = readPointXYZ(rawPts[rawPts.length - 1], fallbackY, _ptScratch, 3);
+    const cached = polylineLaneCache.get(raw);
+    if (cached &&
+        cached.isBridge === isBridge &&
+        cached.id === raw.id &&
+        cached.rawPts === rawPts &&
+        cached.ptsLen === rawPts.length &&
+        cached.fOk === fOk && cached.lOk === lOk &&
+        (!fOk || (cached.fx === _ptScratch[0] && cached.fy === _ptScratch[1] && cached.fz === _ptScratch[2])) &&
+        (!lOk || (cached.lx === _ptScratch[3] && cached.ly === _ptScratch[4] && cached.lz === _ptScratch[5])) &&
+        cached.lanes === raw.lanes &&
+        cached.laneWidth === raw.laneWidth &&
+        cached.oneway === raw.oneway &&
+        cached.direction === raw.direction &&
+        cached.singleLane === raw.singleLane &&
+        cached.y === raw.y &&
+        cached.roadKind === raw.roadKind &&
+        cached.speedMultiplier === raw.speedMultiplier &&
+        cached.densityMultiplier === raw.densityMultiplier) {
+      return cached.result;
     }
   }
-  if (pts.length < 2) return [];
 
+  const rawLen = rawPts.length;
+  const tmpCoords = new Float64Array(rawLen * 3);
+  let count = 0;
+  let lastX = 0, lastZ = 0;
+  for (let i = 0; i < rawLen; i++) {
+    if (!readPointXYZ(rawPts[i], fallbackY, tmpCoords, count * 3)) continue;
+    const x = tmpCoords[count * 3];
+    const z = tmpCoords[count * 3 + 2];
+    if (count > 0 && Math.hypot(x - lastX, z - lastZ) <= 0.05) continue;
+    lastX = x;
+    lastZ = z;
+    count++;
+  }
+  if (count < 2) return [];
+
+  const baseCoords = count === rawLen ? tmpCoords : tmpCoords.subarray(0, count * 3);
   const baseId = (!isArray && raw?.id != null) ? String(raw.id) : `${isBridge ? 'bridge' : 'road'}-${index}`;
   const oneway = !isArray && (raw?.oneway === true || raw?.direction === 1 || raw?.direction === -1);
   const explicitLanes = !isArray && Number.isFinite(raw?.lanes) ? Math.max(1, Math.round(raw.lanes)) : null;
   const laneWidth = !isArray && Number.isFinite(raw?.laneWidth) ? raw.laneWidth : 3.4;
 
+  let result;
   // Single-lane input (e.g. pre-expanded bridge lane)
   if (explicitLanes === 1 || (!isArray && raw?.singleLane === true) || (isBridge && explicitLanes == null && oneway)) {
-    const ordered = (!isArray && raw?.direction === -1) ? [...pts].reverse() : pts;
-    const lane = buildLaneRecord(ordered, {
+    const reversed = !isArray && raw?.direction === -1;
+    let laneCoords;
+    if (reversed) {
+      laneCoords = new Float64Array(count * 3);
+      for (let i = 0; i < count; i++) {
+        const s3 = (count - 1 - i) * 3;
+        const d3 = i * 3;
+        laneCoords[d3] = baseCoords[s3];
+        laneCoords[d3 + 1] = baseCoords[s3 + 1];
+        laneCoords[d3 + 2] = baseCoords[s3 + 2];
+      }
+    } else {
+      laneCoords = baseCoords.slice();
+    }
+    const lane = buildLaneRecordFromCoords(laneCoords, count, {
       id: baseId,
       isBridge,
       roadKind: raw?.roadKind,
       speedMultiplier: raw?.speedMultiplier,
       densityMultiplier: raw?.densityMultiplier,
     });
-    return lane ? [lane] : [];
+    result = lane ? [lane] : [];
+  } else {
+    const totalLanes = explicitLanes ?? (isBridge ? 4 : 2);
+    const lanes = [];
+    // Compute unit right-hand normals once per polyline vertex.
+    const orderedCoords = (oneway && raw?.direction === -1)
+      ? makeOffsetCoords(baseCoords, null, count, 0, true)
+      : baseCoords;
+    const rightNormals = new Float64Array(count * 2);
+    for (let i = 0; i < count; i++) {
+      const prevIdx = i > 0 ? i - 1 : 0;
+      const nextIdx = i + 1 < count ? i + 1 : count - 1;
+      const dx = orderedCoords[nextIdx * 3] - orderedCoords[prevIdx * 3];
+      const dz = orderedCoords[nextIdx * 3 + 2] - orderedCoords[prevIdx * 3 + 2];
+      const len = Math.hypot(dx, dz) || 1;
+      rightNormals[i * 2] = -dz / len;
+      rightNormals[i * 2 + 1] = dx / len;
+    }
+
+    if (oneway) {
+      for (let i = 0; i < totalLanes; i++) {
+        const offset = (i - (totalLanes - 1) / 2) * laneWidth;
+        const lane = buildLaneRecordFromCoords(
+          makeOffsetCoords(orderedCoords, rightNormals, count, offset, false),
+          count,
+          {
+            id: `${baseId}:L${i}`,
+            isBridge,
+            roadKind: raw?.roadKind,
+            speedMultiplier: raw?.speedMultiplier,
+            densityMultiplier: raw?.densityMultiplier,
+          },
+        );
+        if (lane) lanes.push(lane);
+      }
+    } else {
+      const perDir = Math.max(1, Math.floor(totalLanes / 2));
+      for (let i = 0; i < perDir; i++) {
+        const offset = (i + 0.5) * laneWidth;
+        const fwd = buildLaneRecordFromCoords(
+          makeOffsetCoords(orderedCoords, rightNormals, count, offset, false),
+          count,
+          {
+            id: `${baseId}:F${i}`,
+            isBridge,
+            roadKind: raw?.roadKind,
+            speedMultiplier: raw?.speedMultiplier,
+            densityMultiplier: raw?.densityMultiplier,
+          },
+        );
+        if (fwd) lanes.push(fwd);
+        const bwd = buildLaneRecordFromCoords(
+          makeOffsetCoords(orderedCoords, rightNormals, count, -offset, true),
+          count,
+          {
+            id: `${baseId}:B${i}`,
+            isBridge,
+            roadKind: raw?.roadKind,
+            speedMultiplier: raw?.speedMultiplier,
+            densityMultiplier: raw?.densityMultiplier,
+          },
+        );
+        if (bwd) lanes.push(bwd);
+      }
+    }
+    result = lanes;
   }
 
-  const totalLanes = explicitLanes ?? (isBridge ? 4 : 2);
-  const lanes = [];
-  if (oneway) {
-    const ordered = raw?.direction === -1 ? [...pts].reverse() : pts;
-    for (let i = 0; i < totalLanes; i++) {
-      const offset = (i - (totalLanes - 1) / 2) * laneWidth;
-      const lane = buildLaneRecord(offsetPolyline(ordered, offset), {
-        id: `${baseId}:L${i}`,
-        isBridge,
-        roadKind: raw?.roadKind,
-        speedMultiplier: raw?.speedMultiplier,
-        densityMultiplier: raw?.densityMultiplier,
-      });
-      if (lane) lanes.push(lane);
-    }
-  } else {
-    const perDir = Math.max(1, Math.floor(totalLanes / 2));
-    for (let i = 0; i < perDir; i++) {
-      const offset = (i + 0.5) * laneWidth;
-      const fwd = buildLaneRecord(offsetPolyline(pts, offset), {
-        id: `${baseId}:F${i}`,
-        isBridge,
-        roadKind: raw?.roadKind,
-        speedMultiplier: raw?.speedMultiplier,
-        densityMultiplier: raw?.densityMultiplier,
-      });
-      if (fwd) lanes.push(fwd);
-      const revPts = offsetPolyline(pts, -offset).reverse();
-      const bwd = buildLaneRecord(revPts, {
-        id: `${baseId}:B${i}`,
-        isBridge,
-        roadKind: raw?.roadKind,
-        speedMultiplier: raw?.speedMultiplier,
-        densityMultiplier: raw?.densityMultiplier,
-      });
-      if (bwd) lanes.push(bwd);
-    }
+  if (cacheable && rawPts.length >= 2) {
+    polylineLaneCache.set(raw, {
+      isBridge,
+      id: raw.id,
+      rawPts,
+      ptsLen: rawPts.length,
+      fOk, lOk,
+      fx: _ptScratch[0], fy: _ptScratch[1], fz: _ptScratch[2],
+      lx: _ptScratch[3], ly: _ptScratch[4], lz: _ptScratch[5],
+      lanes: raw.lanes,
+      laneWidth: raw.laneWidth,
+      oneway: raw.oneway,
+      direction: raw.direction,
+      singleLane: raw.singleLane,
+      y: raw.y,
+      roadKind: raw.roadKind,
+      speedMultiplier: raw.speedMultiplier,
+      densityMultiplier: raw.densityMultiplier,
+      result,
+    });
   }
-  return lanes;
+  return result;
 }
 
 function sampleLaneAt(lane, dist, outPos, outDir) {
@@ -349,18 +510,17 @@ function sampleLaneAt(lane, dist, outPos, outDir) {
     if (cum[mid] <= s) lo = mid;
     else hi = mid;
   }
-  const a = lane.points[lo];
-  const b = lane.points[hi];
+  const coords = lane.coords;
+  const a3 = lo * 3;
+  const b3 = hi * 3;
+  const ax = coords[a3], ay = coords[a3 + 1], az = coords[a3 + 2];
+  const bx = coords[b3], by = coords[b3 + 1], bz = coords[b3 + 2];
   const segLen = Math.max(1e-5, cum[hi] - cum[lo]);
   const t = (s - cum[lo]) / segLen;
-  outPos.set(
-    a.x + (b.x - a.x) * t,
-    a.y + (b.y - a.y) * t,
-    a.z + (b.z - a.z) * t,
-  );
-  const dx = b.x - a.x;
-  const dy = b.y - a.y;
-  const dz = b.z - a.z;
+  const dx = bx - ax;
+  const dy = by - ay;
+  const dz = bz - az;
+  outPos.set(ax + dx * t, ay + dy * t, az + dz * t);
   const invLen = 1 / (Math.hypot(dx, dy, dz) || 1);
   outDir.set(dx * invLen, dy * invLen, dz * invLen);
 }
@@ -469,7 +629,11 @@ function roleToEmissiveTag(role) {
   return 0.0;
 }
 
-function createVehicleInstancedMesh(capacity, uniforms) {
+let cachedVehicleGeomTemplate = null;
+let cachedCrowdGeomTemplate = null;
+
+function getVehicleGeometryTemplate() {
+  if (cachedVehicleGeomTemplate) return cachedVehicleGeomTemplate;
   const archetypes = [
     buildArchetypeParts('bus'),
     buildArchetypeParts('taxi'),
@@ -498,11 +662,8 @@ function createVehicleInstancedMesh(capacity, uniforms) {
     }
   }
 
-  const geometry = new THREE.BufferGeometry();
-  geometry.setIndex(new THREE.BufferAttribute(indices, 1));
-  geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
-  geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
-
+  const variantPos = [];
+  const variantTint = [];
   const tmpColor = new THREE.Color();
   for (let m = 0; m < archetypes.length; m++) {
     const parts = archetypes[m];
@@ -527,27 +688,109 @@ function createVehicleInstancedMesh(capacity, uniforms) {
         tint4[vi + 3] = paintMask;
       }
     }
-    geometry.setAttribute(`variantPos${m}`, new THREE.BufferAttribute(pos4, 4));
-    geometry.setAttribute(`variantTint${m}`, new THREE.BufferAttribute(tint4, 4));
+    variantPos.push(pos4);
+    variantTint.push(tint4);
   }
+  unitBox.dispose();
 
   // Standard position attribute populated from sedan (archetype 2) for bounds & inspection.
-  const nominal = geometry.getAttribute('variantPos2');
+  const nominal = variantPos[2];
   const stdPos = new Float32Array(totalVerts * 3);
   for (let i = 0; i < totalVerts; i++) {
-    stdPos[i * 3] = nominal.getX(i);
-    stdPos[i * 3 + 1] = nominal.getY(i);
-    stdPos[i * 3 + 2] = nominal.getZ(i);
+    stdPos[i * 3] = nominal[i * 4];
+    stdPos[i * 3 + 1] = nominal[i * 4 + 1];
+    stdPos[i * 3 + 2] = nominal[i * 4 + 2];
   }
-  geometry.setAttribute('position', new THREE.BufferAttribute(stdPos, 3));
-  geometry.computeBoundingSphere();
+  const tmpGeom = new THREE.BufferGeometry();
+  tmpGeom.setAttribute('position', new THREE.BufferAttribute(stdPos, 3));
+  tmpGeom.computeBoundingSphere();
+  const boundingSphere = tmpGeom.boundingSphere.clone();
+  tmpGeom.dispose();
+
+  cachedVehicleGeomTemplate = { indices, normals, uvs, stdPos, variantPos, variantTint, boundingSphere };
+  return cachedVehicleGeomTemplate;
+}
+
+function getCrowdGeometryTemplate() {
+  if (cachedCrowdGeomTemplate) return cachedCrowdGeomTemplate;
+  // 9-box voxelized miniature pedestrian (~1.72 m tall) + collapsible rain umbrella.
+  // partTag: 1=left leg, 2=right leg, 3=torso, 4=left arm, 5=right arm, 6=head, 7=hair, 8=umbrella canopy, 9=umbrella shaft
+  // colorRole: 0=shirt, 1=pants, 2=skin, 3=hair, 4=umbrella
+  const boxes = [
+    { x: -0.10, y: 0.37, z: 0, sx: 0.15, sy: 0.74, sz: 0.17, partTag: 1, colorRole: 1 },
+    { x:  0.10, y: 0.37, z: 0, sx: 0.15, sy: 0.74, sz: 0.17, partTag: 2, colorRole: 1 },
+    { x:  0.00, y: 1.04, z: 0, sx: 0.40, sy: 0.58, sz: 0.22, partTag: 3, colorRole: 0 },
+    { x: -0.27, y: 1.02, z: 0, sx: 0.12, sy: 0.50, sz: 0.14, partTag: 4, colorRole: 0 },
+    { x:  0.27, y: 1.02, z: 0, sx: 0.12, sy: 0.50, sz: 0.14, partTag: 5, colorRole: 0 },
+    { x:  0.00, y: 1.49, z: 0, sx: 0.27, sy: 0.27, sz: 0.27, partTag: 6, colorRole: 2 },
+    { x:  0.00, y: 1.62, z: -0.01, sx: 0.29, sy: 0.09, sz: 0.29, partTag: 7, colorRole: 3 },
+    { x:  0.12, y: 1.98, z: 0.04, sx: 0.90, sy: 0.09, sz: 0.90, partTag: 8, colorRole: 4 },
+    { x:  0.24, y: 1.60, z: 0.04, sx: 0.04, sy: 0.68, sz: 0.04, partTag: 9, colorRole: 4 },
+  ];
+
+  const unitBox = new THREE.BoxGeometry(1, 1, 1);
+  const boxPos = unitBox.attributes.position;
+  const boxNorm = unitBox.attributes.normal;
+  const boxUv = unitBox.attributes.uv;
+  const boxIdx = unitBox.index.array;
+  const vertsPerBox = boxPos.count;
+
+  const totalVerts = boxes.length * vertsPerBox;
+  const positions = new Float32Array(totalVerts * 3);
+  const normals = new Float32Array(totalVerts * 3);
+  const uvs = new Float32Array(totalVerts * 2);
+  const partMeta = new Float32Array(totalVerts * 2); // x=partTag, y=colorRole
+  const indices = new Uint32Array(boxes.length * boxIdx.length);
+
+  for (let b = 0; b < boxes.length; b++) {
+    const part = boxes[b];
+    const vOff = b * vertsPerBox;
+    normals.set(boxNorm.array, vOff * 3);
+    uvs.set(boxUv.array, vOff * 2);
+    for (let i = 0; i < vertsPerBox; i++) {
+      const vi3 = (vOff + i) * 3;
+      positions[vi3] = part.x + boxPos.getX(i) * part.sx;
+      positions[vi3 + 1] = part.y + boxPos.getY(i) * part.sy;
+      positions[vi3 + 2] = part.z + boxPos.getZ(i) * part.sz;
+      const vi2 = (vOff + i) * 2;
+      partMeta[vi2] = part.partTag;
+      partMeta[vi2 + 1] = part.colorRole;
+    }
+    const iOff = b * boxIdx.length;
+    for (let k = 0; k < boxIdx.length; k++) {
+      indices[iOff + k] = boxIdx[k] + vOff;
+    }
+  }
+  unitBox.dispose();
+
+  const tmpGeom = new THREE.BufferGeometry();
+  tmpGeom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  tmpGeom.computeBoundingSphere();
+  const boundingSphere = tmpGeom.boundingSphere.clone();
+  tmpGeom.dispose();
+
+  cachedCrowdGeomTemplate = { indices, positions, normals, uvs, partMeta, boundingSphere };
+  return cachedCrowdGeomTemplate;
+}
+
+function createVehicleInstancedMesh(capacity, uniforms) {
+  const tpl = getVehicleGeometryTemplate();
+  const geometry = new THREE.BufferGeometry();
+  geometry.setIndex(new THREE.BufferAttribute(tpl.indices, 1));
+  geometry.setAttribute('position', new THREE.BufferAttribute(tpl.stdPos, 3));
+  geometry.setAttribute('normal', new THREE.BufferAttribute(tpl.normals, 3));
+  geometry.setAttribute('uv', new THREE.BufferAttribute(tpl.uvs, 2));
+  for (let m = 0; m < tpl.variantPos.length; m++) {
+    geometry.setAttribute(`variantPos${m}`, new THREE.BufferAttribute(tpl.variantPos[m], 4));
+    geometry.setAttribute(`variantTint${m}`, new THREE.BufferAttribute(tpl.variantTint[m], 4));
+  }
+  geometry.boundingSphere = tpl.boundingSphere.clone();
 
   const safeCap = Math.max(1, capacity);
   const modelAttr = new THREE.InstancedBufferAttribute(new Float32Array(safeCap), 1).setUsage(THREE.DynamicDrawUsage);
   const paintAttr = new THREE.InstancedBufferAttribute(new Float32Array(safeCap * 3), 3).setUsage(THREE.DynamicDrawUsage);
   geometry.setAttribute('instanceVehicleModel', modelAttr);
   geometry.setAttribute('instancePaint', paintAttr);
-  unitBox.dispose();
 
   const material = new THREE.MeshLambertMaterial({ color: 0xffffff, fog: true });
   material.customProgramCacheKey = () => 'ambient-city-vehicles-v1';
@@ -605,67 +848,18 @@ function createVehicleInstancedMesh(capacity, uniforms) {
   mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   mesh.count = 0;
   mesh.visible = false;
-  return { mesh, modelAttr, paintAttr };
+  return { mesh, modelAttr, paintAttr, capacity: safeCap };
 }
 
 function createCrowdInstancedMesh(capacity, uniforms) {
-  // 9-box voxelized miniature pedestrian (~1.72 m tall) + collapsible rain umbrella.
-  // partTag: 1=left leg, 2=right leg, 3=torso, 4=left arm, 5=right arm, 6=head, 7=hair, 8=umbrella canopy, 9=umbrella shaft
-  // colorRole: 0=shirt, 1=pants, 2=skin, 3=hair, 4=umbrella
-  const boxes = [
-    { x: -0.10, y: 0.37, z: 0, sx: 0.15, sy: 0.74, sz: 0.17, partTag: 1, colorRole: 1 },
-    { x:  0.10, y: 0.37, z: 0, sx: 0.15, sy: 0.74, sz: 0.17, partTag: 2, colorRole: 1 },
-    { x:  0.00, y: 1.04, z: 0, sx: 0.40, sy: 0.58, sz: 0.22, partTag: 3, colorRole: 0 },
-    { x: -0.27, y: 1.02, z: 0, sx: 0.12, sy: 0.50, sz: 0.14, partTag: 4, colorRole: 0 },
-    { x:  0.27, y: 1.02, z: 0, sx: 0.12, sy: 0.50, sz: 0.14, partTag: 5, colorRole: 0 },
-    { x:  0.00, y: 1.49, z: 0, sx: 0.27, sy: 0.27, sz: 0.27, partTag: 6, colorRole: 2 },
-    { x:  0.00, y: 1.62, z: -0.01, sx: 0.29, sy: 0.09, sz: 0.29, partTag: 7, colorRole: 3 },
-    { x:  0.12, y: 1.98, z: 0.04, sx: 0.90, sy: 0.09, sz: 0.90, partTag: 8, colorRole: 4 },
-    { x:  0.24, y: 1.60, z: 0.04, sx: 0.04, sy: 0.68, sz: 0.04, partTag: 9, colorRole: 4 },
-  ];
-
-  const unitBox = new THREE.BoxGeometry(1, 1, 1);
-  const boxPos = unitBox.attributes.position;
-  const boxNorm = unitBox.attributes.normal;
-  const boxUv = unitBox.attributes.uv;
-  const boxIdx = unitBox.index.array;
-  const vertsPerBox = boxPos.count;
-
-  const totalVerts = boxes.length * vertsPerBox;
-  const positions = new Float32Array(totalVerts * 3);
-  const normals = new Float32Array(totalVerts * 3);
-  const uvs = new Float32Array(totalVerts * 2);
-  const partMeta = new Float32Array(totalVerts * 2); // x=partTag, y=colorRole
-  const indices = new Uint32Array(boxes.length * boxIdx.length);
-
-  for (let b = 0; b < boxes.length; b++) {
-    const part = boxes[b];
-    const vOff = b * vertsPerBox;
-    normals.set(boxNorm.array, vOff * 3);
-    uvs.set(boxUv.array, vOff * 2);
-    for (let i = 0; i < vertsPerBox; i++) {
-      const vi3 = (vOff + i) * 3;
-      positions[vi3] = part.x + boxPos.getX(i) * part.sx;
-      positions[vi3 + 1] = part.y + boxPos.getY(i) * part.sy;
-      positions[vi3 + 2] = part.z + boxPos.getZ(i) * part.sz;
-      const vi2 = (vOff + i) * 2;
-      partMeta[vi2] = part.partTag;
-      partMeta[vi2 + 1] = part.colorRole;
-    }
-    const iOff = b * boxIdx.length;
-    for (let k = 0; k < boxIdx.length; k++) {
-      indices[iOff + k] = boxIdx[k] + vOff;
-    }
-  }
-  unitBox.dispose();
-
+  const tpl = getCrowdGeometryTemplate();
   const geometry = new THREE.BufferGeometry();
-  geometry.setIndex(new THREE.BufferAttribute(indices, 1));
-  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
-  geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
-  geometry.setAttribute('crowdPartMeta', new THREE.BufferAttribute(partMeta, 2));
-  geometry.computeBoundingSphere();
+  geometry.setIndex(new THREE.BufferAttribute(tpl.indices, 1));
+  geometry.setAttribute('position', new THREE.BufferAttribute(tpl.positions, 3));
+  geometry.setAttribute('normal', new THREE.BufferAttribute(tpl.normals, 3));
+  geometry.setAttribute('uv', new THREE.BufferAttribute(tpl.uvs, 2));
+  geometry.setAttribute('crowdPartMeta', new THREE.BufferAttribute(tpl.partMeta, 2));
+  geometry.boundingSphere = tpl.boundingSphere.clone();
 
   const safeCap = Math.max(1, capacity);
   const shirtAttr = new THREE.InstancedBufferAttribute(new Float32Array(safeCap * 3), 3).setUsage(THREE.DynamicDrawUsage);
@@ -754,7 +948,7 @@ function createCrowdInstancedMesh(capacity, uniforms) {
   mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   mesh.count = 0;
   mesh.visible = false;
-  return { mesh, shirtAttr, pantsAttr, accentAttr, phaseAttr };
+  return { mesh, shirtAttr, pantsAttr, accentAttr, phaseAttr, capacity: safeCap };
 }
 
 function pointInPolygonXZ(x, z, poly) {
@@ -804,14 +998,10 @@ function createPedestrianMotionAndLook(rand, color, zoneKind, isMoving) {
     speedScale = 1.32 + rand() * 0.25;
   }
 
-  const shirtHex = SHIRT_PALETTE[Math.floor(rand() * SHIRT_PALETTE.length)];
-  const pantsHex = PANTS_PALETTE[Math.floor(rand() * PANTS_PALETTE.length)];
-  const skinHex = SKIN_PALETTE[Math.floor(rand() * SKIN_PALETTE.length)];
-  const hairHex = HAIR_PALETTE[Math.floor(rand() * HAIR_PALETTE.length)];
-  color.setHex(shirtHex); const shirt = [color.r, color.g, color.b];
-  color.setHex(pantsHex); const pants = [color.r, color.g, color.b];
-  color.setHex(skinHex); const skin = [color.r, color.g, color.b];
-  color.setHex(hairHex); const hairShade = (color.r + color.g + color.b) / 3;
+  const shirt = SHIRT_PALETTE_RGB[Math.floor(rand() * SHIRT_PALETTE_RGB.length)];
+  const pants = PANTS_PALETTE_RGB[Math.floor(rand() * PANTS_PALETTE_RGB.length)];
+  const skin = SKIN_PALETTE_RGB[Math.floor(rand() * SKIN_PALETTE_RGB.length)];
+  const hairShade = HAIR_PALETTE_SHADES[Math.floor(rand() * HAIR_PALETTE_SHADES.length)];
 
   return {
     role,
@@ -964,18 +1154,49 @@ function generateCrowdAgents(plazaZones, preset, seed) {
   return agents;
 }
 
+const _proxGrid = new Map();
+const _proxActiveKeys = [];
+const _proxBucketPool = [];
+const _proxSamplePos = new THREE.Vector3();
+const _proxSampleDir = new THREE.Vector3();
+const PROX_CELL = 10;
+const PROX_BIAS = 16384;
+const PROX_STRIDE = 32768;
+const PROX_LIMIT = 16000;
+
 function generateVehicleAgents(lanes, preset, seed) {
   const vehicles = [];
-  const color = new THREE.Color();
   const minLaneSpacing = 18;
-  const placedOrigins = [];
-  const samplePos = new THREE.Vector3();
-  const sampleDir = new THREE.Vector3();
+  // Reset reusable 31-bit SMI spatial hash grid (exact 3x3 parity with dx*dx + dz*dz < 100).
+  for (let i = 0; i < _proxActiveKeys.length; i++) {
+    const key = _proxActiveKeys[i];
+    const b = _proxGrid.get(key);
+    if (b) { b.length = 0; _proxBucketPool.push(b); _proxGrid.delete(key); }
+  }
+  _proxActiveKeys.length = 0;
+  let fallbackPlaced = null;
+  const samplePos = _proxSamplePos;
+  const sampleDir = _proxSampleDir;
 
-  // Prioritize bridge lanes first so bridge traffic is always richly populated within budget.
-  const orderedLanes = [...lanes].sort((a, b) => Number(b.isBridge) - Number(a.isBridge));
+  // Prioritize bridge lanes first in O(N) without sorting the full lanes array.
+  let hasNonBridgeBeforeBridge = false;
+  let seenNonBridge = false;
+  for (let i = 0; i < lanes.length; i++) {
+    if (lanes[i].isBridge) {
+      if (seenNonBridge) { hasNonBridgeBeforeBridge = true; break; }
+    } else {
+      seenNonBridge = true;
+    }
+  }
+  let orderedLanes = lanes;
+  if (hasNonBridgeBeforeBridge) {
+    orderedLanes = [];
+    for (let i = 0; i < lanes.length; i++) if (lanes[i].isBridge) orderedLanes.push(lanes[i]);
+    for (let i = 0; i < lanes.length; i++) if (!lanes[i].isBridge) orderedLanes.push(lanes[i]);
+  }
 
-  for (const lane of orderedLanes) {
+  for (let li = 0; li < orderedLanes.length; li++) {
+    const lane = orderedLanes[li];
     if (vehicles.length >= preset.maxVehicles) break;
     if (lane.totalLength < 14) continue;
     const laneRand = mulberry32(hashString(lane.id, seed));
@@ -998,28 +1219,63 @@ function generateVehicleAgents(lanes, preset, seed) {
       else if (roll < 0.36) type = 'taxi';
 
       const spec = VEHICLE_ARCHETYPES[type];
-      const palette = type === 'bus' ? BUS_PAINTS : type === 'taxi' ? TAXI_PAINTS : SEDAN_PAINTS;
-      const hex = palette[Math.floor(laneRand() * palette.length)];
-      color.setHex(hex);
+      const palette = type === 'bus' ? BUS_PAINTS_RGB : type === 'taxi' ? TAXI_PAINTS_RGB : SEDAN_PAINTS_RGB;
+      const paint = palette[Math.floor(laneRand() * palette.length)];
 
       const jitter = maxJitter > 0 ? (laneRand() - 0.5) * 2 * maxJitter : 0;
       const initialOffset = positiveMod((i + 0.5) * step + jitter, lane.totalLength);
 
       // Spatial proximity check prevents overlapping vehicles across adjacent curved ramp stubs.
       sampleLaneAt(lane, initialOffset, samplePos, sampleDir);
+      const sx = samplePos.x, sy = samplePos.y, sz = samplePos.z;
+      const cx = Math.floor(sx / PROX_CELL);
+      const cz = Math.floor(sz / PROX_CELL);
       let tooClose = false;
-      for (let k = 0; k < placedOrigins.length; k++) {
-        const prev = placedOrigins[k];
-        const dx = samplePos.x - prev.x;
-        const dy = samplePos.y - prev.y;
-        const dz = samplePos.z - prev.z;
-        if (dx * dx + dz * dz < 100 && Math.abs(dy) < 3.5) {
-          tooClose = true;
-          break;
+      const inRange = cx > -PROX_LIMIT && cx < PROX_LIMIT && cz > -PROX_LIMIT && cz < PROX_LIMIT;
+      if (inRange) {
+        for (let ox = -1; ox <= 1 && !tooClose; ox++) {
+          const rowBase = (cx + ox + PROX_BIAS) * PROX_STRIDE;
+          for (let oz = -1; oz <= 1; oz++) {
+            const bucket = _proxGrid.get(rowBase + (cz + oz + PROX_BIAS));
+            if (!bucket) continue;
+            for (let k = 0; k < bucket.length; k += 3) {
+              const dx = sx - bucket[k];
+              const dy = sy - bucket[k + 1];
+              const dz = sz - bucket[k + 2];
+              if (dx * dx + dz * dz < 100 && Math.abs(dy) < 3.5) {
+                tooClose = true;
+                break;
+              }
+            }
+            if (tooClose) break;
+          }
+        }
+      }
+      if (!tooClose && fallbackPlaced) {
+        for (let k = 0; k < fallbackPlaced.length; k += 3) {
+          const dx = sx - fallbackPlaced[k];
+          const dy = sy - fallbackPlaced[k + 1];
+          const dz = sz - fallbackPlaced[k + 2];
+          if (dx * dx + dz * dz < 100 && Math.abs(dy) < 3.5) {
+            tooClose = true;
+            break;
+          }
         }
       }
       if (tooClose) continue;
-      placedOrigins.push({ x: samplePos.x, y: samplePos.y, z: samplePos.z });
+      if (inRange) {
+        const key = (cx + PROX_BIAS) * PROX_STRIDE + (cz + PROX_BIAS);
+        let bucket = _proxGrid.get(key);
+        if (!bucket) {
+          bucket = _proxBucketPool.length ? _proxBucketPool.pop() : [];
+          _proxGrid.set(key, bucket);
+          _proxActiveKeys.push(key);
+        }
+        bucket.push(sx, sy, sz);
+      } else {
+        if (!fallbackPlaced) fallbackPlaced = [];
+        fallbackPlaced.push(sx, sy, sz);
+      }
 
       vehicles.push({
         lane,
@@ -1027,10 +1283,17 @@ function generateVehicleAgents(lanes, preset, seed) {
         modelIndex: spec.index,
         initialOffset,
         speed: laneCruiseSpeed,
-        paint: [color.r, color.g, color.b],
+        paint,
       });
     }
   }
+
+  for (let i = 0; i < _proxActiveKeys.length; i++) {
+    const key = _proxActiveKeys[i];
+    const b = _proxGrid.get(key);
+    if (b) { b.length = 0; _proxBucketPool.push(b); _proxGrid.delete(key); }
+  }
+  _proxActiveKeys.length = 0;
 
   return vehicles;
 }
@@ -1048,9 +1311,9 @@ export function createAmbientCityLifeLayer({
   crowdNearCutoff = null,
   crowdFarCutoff = null,
 } = {}) {
-  const tier = Object.hasOwn(AMBIENT_QUALITY_PRESETS, qualityTier) ? qualityTier : 'high';
-  const preset = AMBIENT_QUALITY_PRESETS[tier];
-  const seed = Number.isFinite(deterministicSeed) ? (deterministicSeed >>> 0) : 20261214;
+  let tier = Object.hasOwn(AMBIENT_QUALITY_PRESETS, qualityTier) ? qualityTier : 'high';
+  let preset = AMBIENT_QUALITY_PRESETS[tier];
+  let seed = Number.isFinite(deterministicSeed) ? (deterministicSeed >>> 0) : 20261214;
 
   const effectiveNear = Math.max(0, Number.isFinite(nearCutoff) ? nearCutoff : 360);
   const effectiveNearFade = Math.max(0, Number.isFinite(nearFadeWidth) ? nearFadeWidth : 40);
@@ -1059,16 +1322,22 @@ export function createAmbientCityLifeLayer({
   const effectiveCrowdNear = Math.max(0, Number.isFinite(crowdNearCutoff) ? crowdNearCutoff : effectiveNear);
   const effectiveCrowdFar = Math.max(effectiveCrowdNear + 1, Number.isFinite(crowdFarCutoff) ? crowdFarCutoff : effectiveFar);
 
-  const lanes = [];
-  for (let i = 0; i < bridgeLanes.length; i++) {
-    lanes.push(...expandPolylineToLanes(bridgeLanes[i], i, true));
-  }
-  for (let i = 0; i < roadPolylines.length; i++) {
-    lanes.push(...expandPolylineToLanes(roadPolylines[i], i, false));
+  function compileLanes(nextRoads, nextBridges) {
+    const out = [];
+    for (let i = 0; i < nextBridges.length; i++) {
+      const expanded = expandPolylineToLanes(nextBridges[i], i, true);
+      for (let j = 0; j < expanded.length; j++) out.push(expanded[j]);
+    }
+    for (let i = 0; i < nextRoads.length; i++) {
+      const expanded = expandPolylineToLanes(nextRoads[i], i, false);
+      for (let j = 0; j < expanded.length; j++) out.push(expanded[j]);
+    }
+    return out;
   }
 
-  const vehicles = generateVehicleAgents(lanes, preset, seed);
-  const pedestrians = generateCrowdAgents(plazaZones, preset, seed);
+  let lanes = compileLanes(roadPolylines, bridgeLanes);
+  let vehicles = generateVehicleAgents(lanes, preset, seed);
+  let pedestrians = generateCrowdAgents(plazaZones, preset, seed);
 
   const vehicleUniforms = {
     uNightFactor: { value: 0 },
@@ -1085,12 +1354,66 @@ export function createAmbientCityLifeLayer({
   root.userData = { ...AMBIENT_DECORATION_USER_DATA, qualityTier: tier, deterministicSeed: seed };
   root.raycast = NOOP_RAYCAST;
 
-  const vehicleBatch = createVehicleInstancedMesh(Math.max(1, vehicles.length), vehicleUniforms);
-  const crowdBatch = createCrowdInstancedMesh(Math.max(1, pedestrians.length), crowdUniforms);
+  let vehicleBatch = createVehicleInstancedMesh(Math.max(1, vehicles.length), vehicleUniforms);
+  let crowdBatch = createCrowdInstancedMesh(Math.max(1, pedestrians.length), crowdUniforms);
   root.add(vehicleBatch.mesh, crowdBatch.mesh);
 
   const breakdown = { bus: 0, taxi: 0, sedan: 0 };
-  for (const v of vehicles) breakdown[v.type]++;
+  function refreshBreakdown() {
+    breakdown.bus = 0;
+    breakdown.taxi = 0;
+    breakdown.sedan = 0;
+    for (let i = 0; i < vehicles.length; i++) breakdown[vehicles[i].type]++;
+  }
+  refreshBreakdown();
+
+  function updateRoads({
+    roadPolylines: nextRoads = [],
+    bridgeLanes: nextBridges = [],
+    plazaZones: nextPlazas = null,
+    qualityTier: nextTier = tier,
+    deterministicSeed: nextSeed = seed,
+  } = {}) {
+    if (disposed) return;
+    tier = Object.hasOwn(AMBIENT_QUALITY_PRESETS, nextTier) ? nextTier : tier;
+    preset = AMBIENT_QUALITY_PRESETS[tier];
+    seed = Number.isFinite(nextSeed) ? (nextSeed >>> 0) : seed;
+    root.userData.qualityTier = tier;
+    root.userData.deterministicSeed = seed;
+
+    lanes = compileLanes(nextRoads, nextBridges);
+    vehicles = generateVehicleAgents(lanes, preset, seed);
+    refreshBreakdown();
+    if (vehicles.length > vehicleBatch.capacity) {
+      root.remove(vehicleBatch.mesh);
+      vehicleBatch.mesh.geometry.dispose();
+      vehicleBatch.mesh.material.dispose();
+      vehicleBatch.mesh.dispose();
+      vehicleBatch = createVehicleInstancedMesh(Math.max(vehicles.length, preset.maxVehicles), vehicleUniforms);
+      root.add(vehicleBatch.mesh);
+    } else {
+      vehicleBatch.mesh.count = 0;
+      vehicleBatch.mesh.visible = false;
+    }
+    visibleVehicles = 0;
+
+    if (nextPlazas !== null) {
+      pedestrians = generateCrowdAgents(nextPlazas, preset, seed);
+      if (pedestrians.length > crowdBatch.capacity) {
+        root.remove(crowdBatch.mesh);
+        crowdBatch.mesh.geometry.dispose();
+        crowdBatch.mesh.material.dispose();
+        crowdBatch.mesh.dispose();
+        crowdBatch = createCrowdInstancedMesh(Math.max(pedestrians.length, preset.maxPedestrians), crowdUniforms);
+        root.add(crowdBatch.mesh);
+      } else {
+        crowdBatch.mesh.count = 0;
+        crowdBatch.mesh.visible = false;
+      }
+      visiblePedestrians = 0;
+      umbrellaPedestrians = 0;
+    }
+  }
 
   // Scratch math objects (zero per-frame heap allocations).
   const tmpPos = new THREE.Vector3();
@@ -1376,9 +1699,10 @@ export function createAmbientCityLifeLayer({
 
   return {
     root,
-    vehicleMesh: vehicleBatch.mesh,
-    crowdMesh: crowdBatch.mesh,
+    get vehicleMesh() { return vehicleBatch.mesh; },
+    get crowdMesh() { return crowdBatch.mesh; },
     update,
+    updateRoads,
     setDeterministicTime,
     getDeterministicTime: () => frozenTime,
     getStats,
