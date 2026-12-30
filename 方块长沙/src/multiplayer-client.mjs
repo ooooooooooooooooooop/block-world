@@ -6,10 +6,49 @@ import {GIFT_INVITE_MS, MAX_PAYLOAD_BYTES, MAX_ROOM_PEERS, PROTOCOL_VERSION as v
 import {readRideChallengeEvent} from './ride-challenge.mjs';
 
 export const STATE_INTERVAL_MS = 80;
+export const STATE_KEEPALIVE_MS = 15_000;
 export const HELD_ITEMS = Object.freeze(['tofu-cup', 'noodle-bowl', 'fish-trophy']);
 export const POSE_DURATION_MS = 12_000;
 const encoder = new TextEncoder();
 const socialActions = ['sit', 'stand', 'drink_invite', 'drink_reply', 'toy', 'wear'];
+
+function payloadExceedsLimit(data) {
+  return data.length > MAX_PAYLOAD_BYTES ||
+    (data.length * 3 > MAX_PAYLOAD_BYTES && encoder.encode(data).length > MAX_PAYLOAD_BYTES);
+}
+
+function valueEqual(a, b) {
+  if (Object.is(a, b)) return true;
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (!valueEqual(a[i], b[i])) return false;
+    return true;
+  }
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  for (let i = 0; i < keysA.length; i++) {
+    const k = keysA[i];
+    if (!Object.hasOwn(b, k) || !valueEqual(a[k], b[k])) return false;
+  }
+  return true;
+}
+
+function stateContentEqual(a, b) {
+  if (!a || !b) return false;
+  if (!Object.is(a.x, b.x) || !Object.is(a.y, b.y) || !Object.is(a.z, b.z) ||
+      !Object.is(a.yaw, b.yaw) || a.mode !== b.mode || a.heldItem !== b.heldItem) return false;
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  for (let i = 0; i < keysA.length; i++) {
+    const k = keysA[i];
+    if (k === 'seq' || k === 'x' || k === 'y' || k === 'z' || k === 'yaw' || k === 'mode' || k === 'heldItem') continue;
+    if (!Object.hasOwn(b, k) || !valueEqual(a[k], b[k])) return false;
+  }
+  return true;
+}
 
 export function roomServerUrl(value) {
   try {
@@ -25,7 +64,8 @@ export function createMultiplayerClient({
   onStatus = () => {}, onPeer = () => {}, onDrop = () => {}, onClear = () => {},
   onSocial = () => {}, onChallenge = () => {}, onCoop, onParty, lifecycle = globalThis.window,
 } = {}) {
-  let socket, timer, status = 'idle', seq = 0, lastSent = -Infinity, self, sendsFishing = false;
+  let socket, timer, status = 'idle', seq = 0, lastSent = -Infinity, lastSampled = -Infinity, self, sendsFishing = false;
+  let lastSentState = null, suppressedSinceLastSent = false;
   let social = false, inviteSeq = 0, outgoing;
   let ride = false, sendsRide = false, lastChallengeSeq = -1, hornSeq = 0, lastHorn = -Infinity;
   const members = new Map();
@@ -47,6 +87,10 @@ export function createMultiplayerClient({
     lifecycle?.removeEventListener('offline', goOffline);
     lifecycle?.removeEventListener('pagehide', unload);
     self = undefined;
+    lastSent = -Infinity;
+    lastSampled = -Infinity;
+    lastSentState = null;
+    suppressedSinceLastSent = false;
     sendsFishing = false;
     sendsRide = ride = false;
     lastChallengeSeq = -1;
@@ -69,7 +113,7 @@ export function createMultiplayerClient({
   function send(message) {
     if (socket?.readyState !== 1 || socket.bufferedAmount > 4096) return false;
     const data = JSON.stringify(message);
-    if (encoder.encode(data).length > MAX_PAYLOAD_BYTES) return false;
+    if (payloadExceedsLimit(data)) return false;
     socket.send(data);
     return true;
   }
@@ -154,6 +198,9 @@ export function createMultiplayerClient({
     socket = current;
     seq = inviteSeq = 0;
     lastSent = -Infinity;
+    lastSampled = -Infinity;
+    lastSentState = null;
+    suppressedSinceLastSent = false;
     lifecycle?.addEventListener('offline', goOffline);
     lifecycle?.addEventListener('pagehide', unload);
     setStatus('connecting');
@@ -164,8 +211,7 @@ export function createMultiplayerClient({
     });
     current.addEventListener('error', () => { if (socket === current) leave('failed'); });
     current.addEventListener('message', ({data}) => {
-      if (socket !== current || typeof data !== 'string' || data.length > MAX_PAYLOAD_BYTES ||
-          encoder.encode(data).length > MAX_PAYLOAD_BYTES) return;
+      if (socket !== current || typeof data !== 'string' || payloadExceedsLimit(data)) return;
       let raw;
       try { raw = JSON.parse(data); } catch { return; }
       if (raw?.v !== v) return;
@@ -241,16 +287,26 @@ export function createMultiplayerClient({
     return true;
   }
   function update(readState, at = now()) {
-    if (status !== 'joined' || at - lastSent < STATE_INTERVAL_MS) return;
+    if (status !== 'joined' || at - lastSampled < STATE_INTERVAL_MS) return;
     const sample = readState();
     const state = validateClientMessage({
       ...sample, v, type: 'state', seq,
       ...(sendsFishing && sample?.fishing === undefined && {fishing: null}),
       ...(sendsRide && sample?.ride === undefined && {ride: null}),
     });
-    if (state && send(state)) {
+    if (!state) return;
+    lastSampled = at;
+    const requiresFreshSnapshot = state.mode === 'bike' || state.mode === 'fish' || Boolean(state.ride || state.fishing);
+    if (!requiresFreshSnapshot && lastSentState && stateContentEqual(state, lastSentState) &&
+        at - lastSent < STATE_KEEPALIVE_MS) {
+      suppressedSinceLastSent = true;
+      return;
+    }
+    if (send(state)) {
       sendsFishing ||= Object.hasOwn(state, 'fishing');
       sendsRide ||= Object.hasOwn(state, 'ride');
+      lastSentState = state;
+      suppressedSinceLastSent = false;
       seq++;
       lastSent = at;
     }
@@ -284,6 +340,13 @@ export function createMultiplayerClient({
       if (pending?.inviteSeq !== message.inviteSeq || pending.replied || pending.expires <= now() || !send(message)) return false;
       pending.replied = true;
       return true;
+    }
+    if (type === 'carpool_board' && lastSentState && (suppressedSinceLastSent || now() - lastSent >= 500)) {
+      if (send({...lastSentState, seq})) {
+        seq++;
+        lastSent = now();
+        suppressedSinceLastSent = false;
+      }
     }
     return send(message);
   }

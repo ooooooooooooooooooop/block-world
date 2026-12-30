@@ -53,7 +53,7 @@ test('throttles snapshots, checks remote sequences and presets, and cleans up on
   client.update(() => assert.fail('sampled before welcome'),0);
   socket.receive({type:'welcome',peerId:'self',roomCode:'ROOM',peers:[{peerId:'friend',name:'朋友',state:{...local,seq:4}}]});
   const reads = [];
-  for (let i=0;i<=2*STATE_INTERVAL_MS;i+=10) client.update(() => {reads.push(i);return local;},i);
+  for (let i=0;i<=2*STATE_INTERVAL_MS;i+=10) client.update(() => {reads.push(i);return {...local,x:local.x+i};},i);
   assert.deepEqual(reads,[0,STATE_INTERVAL_MS,2*STATE_INTERVAL_MS]);
   assert.deepEqual(socket.messages.filter(m=>m.type==='state').map(m=>m.seq),[0,1,2]);
   socket.receive({type:'peer_state',peerId:'friend',...local,seq:3});

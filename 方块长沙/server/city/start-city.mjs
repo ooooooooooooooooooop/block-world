@@ -14,6 +14,12 @@ const root = fileURLToPath(new URL('../../', import.meta.url));
 const guid = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 const closeCodes = {PROBE_COMPLETE: 1000, ROOM_LEFT: 1000, SERVER_FULL: 1013, GATEWAY_CLOSED: 1001, MESSAGE_TOO_LARGE: 1009};
 const utf8 = new TextDecoder('utf-8', { fatal: true });
+const EMPTY_BUFFER = Buffer.alloc(0);
+const PING_FRAME = Buffer.from([0x89, 0x00]);
+const DEFAULT_AOI_FLUSH_MS = 80;
+const DEFAULT_HEARTBEAT_MS = 20_000;
+const DEFAULT_MAX_MISSED_PONGS = 2;
+const DEFAULT_MAX_BACKPRESSURE_BYTES = 256 * 1024;
 
 function readJsonFileSync(fileUrl) {
   try {
@@ -85,25 +91,50 @@ export async function readCityDirectory(enabledCities) {
 }
 
 function frame(opcode, payload) {
-  const extended = payload.length >= 126;
-  const header = Buffer.alloc(extended ? 4 : 2);
-  header[0] = 0x80 | opcode;
-  header[1] = extended ? 126 : payload.length;
-  if (extended) header.writeUInt16BE(payload.length, 2);
-  return Buffer.concat([header, payload]);
+  const len = payload.length;
+  const headerLen = len >= 126 ? 4 : 2;
+  const out = Buffer.allocUnsafe(headerLen + len);
+  out[0] = 0x80 | opcode;
+  if (len >= 126) {
+    out[1] = 126;
+    out.writeUInt16BE(len, 2);
+  } else {
+    out[1] = len;
+  }
+  if (len) payload.copy(out, headerLen);
+  return out;
 }
 
-function acceptSocket(socket, head, gateway, roomSubject) {
+function frameText(text) {
+  const len = Buffer.byteLength(text);
+  const headerLen = len >= 126 ? 4 : 2;
+  const out = Buffer.allocUnsafe(headerLen + len);
+  out[0] = 0x81;
+  if (len >= 126) {
+    out[1] = 126;
+    out.writeUInt16BE(len, 2);
+  } else {
+    out[1] = len;
+  }
+  out.write(text, headerLen, len, 'utf8');
+  return out;
+}
+
+function acceptSocket(socket, head, gateway, roomSubject, {
+  maxBackpressureBytes = DEFAULT_MAX_BACKPRESSURE_BYTES, onActivity,
+} = {}) {
   let closing = false;
-  let pending = Buffer.alloc(0);
+  let pending = EMPTY_BUFFER;
   let fragments = [];
   let messageBytes = 0;
+  const pongBackpressureLimit = Math.min(64 * 1024, maxBackpressureBytes);
 
   function end(payload) {
     if (closing) return;
     closing = true;
     socket.end(frame(8, payload));
     const timeout = setTimeout(() => socket.destroy(), 1000);
+    timeout.unref?.();
     socket.once('close', () => clearTimeout(timeout));
   }
 
@@ -114,7 +145,21 @@ function acceptSocket(socket, head, gateway, roomSubject) {
   }
 
   const client = gateway.open({
-    send: text => !closing && socket.write(frame(1, Buffer.from(text))),
+    send(text) {
+      if (closing || !socket.writable) return false;
+      if (socket.writableLength > maxBackpressureBytes) {
+        closing = true;
+        socket.destroy();
+        return false;
+      }
+      const ok = socket.write(frameText(text));
+      if (socket.writableLength > maxBackpressureBytes) {
+        closing = true;
+        socket.destroy();
+        return false;
+      }
+      return ok;
+    },
     close(code) {
       if (code === 'SLOW_CONSUMER' || code === 'TRANSPORT_ERROR') return socket.destroy();
       close(closeCodes[code] ?? 1008);
@@ -166,22 +211,25 @@ function acceptSocket(socket, head, gateway, roomSubject) {
         return end(payload);
       }
       if (opcode === 9) {
-        if (socket.writableLength >= 32 * 1024) return socket.destroy();
+        onActivity?.();
+        if (socket.writableLength >= pongBackpressureLimit) return socket.destroy();
         socket.write(frame(10, payload));
       }
+      if (opcode === 10) onActivity?.();
       if (control) continue;
 
       fragments.push(final ? payload : Buffer.from(payload));
       messageBytes += length;
       if (!final) continue;
-      const message = Buffer.concat(fragments, messageBytes);
+      onActivity?.();
+      const message = fragments.length === 1 ? fragments[0] : Buffer.concat(fragments, messageBytes);
       fragments = [];
       messageBytes = 0;
       let text;
       try { text = utf8.decode(message); } catch { return close(1007); }
       try { client.receive(text); } catch { return close(1011); }
     }
-    pending = closing ? Buffer.alloc(0) : Buffer.from(bytes.subarray(offset));
+    pending = closing || offset === bytes.length ? EMPTY_BUFFER : Buffer.from(bytes.subarray(offset));
   }
 
   socket.on('data', consume);
@@ -217,16 +265,25 @@ export async function listenCity({
   host = '127.0.0.1', port = 4181, allowedOrigins = [], trustedRoomProxies = [],
   version, commit, protocolVersion = CITY_PROTOCOL_VERSION,
   dbSchemaVersion = null, dbTarget = null, dbPathFingerprint = null,
+  aoiFlushIntervalMs = DEFAULT_AOI_FLUSH_MS,
+  heartbeatIntervalMs = DEFAULT_HEARTBEAT_MS,
+  maxMissedPongs = DEFAULT_MAX_MISSED_PONGS,
+  maxBackpressureBytes = DEFAULT_MAX_BACKPRESSURE_BYTES,
   ...options
 }) {
   const origins = new Set(allowedOrigins);
   const proxies = new Set(trustedRoomProxies);
   if ([...proxies].some(value => !isIP(value))) throw new TypeError('Invalid trusted room proxy address');
+  if (!Number.isSafeInteger(heartbeatIntervalMs) || heartbeatIntervalMs < 0 ||
+      !Number.isSafeInteger(maxMissedPongs) || maxMissedPongs < 1 ||
+      !Number.isSafeInteger(maxBackpressureBytes) || maxBackpressureBytes < 1) {
+    throw new TypeError('Invalid city transport configuration');
+  }
   for (const origin of origins) {
     const url = new URL(origin);
     if (url.origin !== origin || !['http:', 'https:'].includes(url.protocol)) throw new TypeError('Invalid origin');
   }
-  const gateway = createCityGateway(options);
+  const gateway = createCityGateway({...options, aoiFlushIntervalMs});
   const maxConnections = options.maxConnections ?? 180;
   const httpOptions = { headersTimeout: 5000, requestTimeout: 10000, maxHeaderSize: 8192, connectionsCheckingInterval: 1000 };
   const enabledCityIds = options.directory ? Object.keys(options.directory).sort() : [];
@@ -295,7 +352,22 @@ export async function listenCity({
     response.end(JSON.stringify(healthy ? buildHealthPayload() : { ok: false }));
   });
   server.maxConnections = maxConnections + 64;
-  const sockets = new Set();
+  const sockets = new Map();
+  const heartbeat = heartbeatIntervalMs ? setInterval(() => {
+    for (const [socket, state] of sockets) {
+      if (socket.destroyed || !socket.writable) {
+        sockets.delete(socket);
+        continue;
+      }
+      if (state.missedPongs >= maxMissedPongs || socket.writableLength > maxBackpressureBytes) {
+        socket.destroy();
+        continue;
+      }
+      state.missedPongs++;
+      socket.write(PING_FRAME);
+    }
+  }, heartbeatIntervalMs) : null;
+  heartbeat?.unref?.();
   server.on('upgrade', (request, socket, head) => {
     const reject = reason => socket.end(`HTTP/1.1 ${reason}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
     socket.on('error', () => socket.destroy());
@@ -311,18 +383,23 @@ export async function listenCity({
     // Include sockets that are still sending their close frame in the transport limit.
     if (sockets.size >= maxConnections) return reject('503 Service Unavailable');
     socket.setTimeout(0);
-    sockets.add(socket);
+    const liveness = {missedPongs: 0};
+    sockets.set(socket, liveness);
     socket.once('close', () => sockets.delete(socket));
     const accept = createHash('sha1').update(key + guid).digest('base64');
     socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n' +
       `Sec-WebSocket-Accept: ${accept}\r\n\r\n`);
     const cookieName = roomCookieName(origin);
     const roomSubject = cookieName && gateway.rooms?.cookieSubject(request.headers.cookie, cookieName);
-    acceptSocket(socket, head, gateway, roomSubject);
+    acceptSocket(socket, head, gateway, roomSubject, {
+      maxBackpressureBytes,
+      onActivity() { liveness.missedPongs = 0; },
+    });
   });
   try {
     await once(server.listen(port, host), 'listening');
   } catch (error) {
+    if (heartbeat) clearInterval(heartbeat);
     gateway.close();
     throw error;
   }
@@ -332,15 +409,19 @@ export async function listenCity({
     stats: gateway.stats,
     close() {
       shutdown ??= new Promise((resolve, reject) => {
+        if (heartbeat) clearInterval(heartbeat);
         gateway.close();
         const timeout = setTimeout(() => {
-          for (const socket of sockets) socket.destroy();
+          for (const socket of sockets.keys()) socket.destroy();
           server.closeAllConnections();
         }, 1500);
+        timeout.unref?.();
         server.close(error => {
           clearTimeout(timeout);
-          if (error) reject(error);
-          else resolve();
+          Promise.resolve(gateway.drainOutbox?.()).finally(() => {
+            if (error) reject(error);
+            else resolve();
+          });
         });
       });
       return shutdown;
