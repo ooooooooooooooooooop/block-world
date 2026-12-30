@@ -2600,7 +2600,7 @@ function bindSmartphone(listen){
     phoneOS.expand();
     syncPhoneStatus();
     syncPhoneApps();
-    syncPhoneLifeFeed(true);
+    if(typeof syncPhoneLifeFeed==='function')syncPhoneLifeFeed(true);
   });
   listen(shell,'close',()=>{
     if(shell.open)return;

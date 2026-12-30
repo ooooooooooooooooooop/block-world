@@ -70,8 +70,8 @@ test('W6-4 wiring: app.mjs mounts phone life feed on first KeyU open, returnToPh
   assert.match(appSrc, /phoneLifeFeedEl\.id='phone-life-feed'/);
   assert.match(appSrc, /home\.insertBefore\(phoneLifeFeedEl,dock\)/);
 
-  // First open via toggle (KeyU) calls syncPhoneLifeFeed(true)
-  assert.match(appSrc, /listen\(toggle,'click',\(\)=>\{[\s\S]*?syncPhoneStatus\(\);\s*syncPhoneApps\(\);\s*syncPhoneLifeFeed\(true\);/);
+  // First open via toggle (KeyU) calls syncPhoneLifeFeed(true) (guarded for vm-extracted sandbox)
+  assert.match(appSrc, /listen\(toggle,'click',\(\)=>\{[\s\S]*?syncPhoneStatus\(\);\s*syncPhoneApps\(\);\s*if\(typeof syncPhoneLifeFeed==='function'\)syncPhoneLifeFeed\(true\);/);
   // returnToPhoneHome calls syncPhoneLifeFeed(true, true)
   assert.match(appSrc, /const returnToPhoneHome=\(\)=>\{[\s\S]*?syncPhoneApps\(\);\s*syncPhoneLifeFeed\(true,true\);/);
   // Lazy-load fallback via loadGameplayRuntime
