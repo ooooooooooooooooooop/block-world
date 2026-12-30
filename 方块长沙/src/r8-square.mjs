@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createPlanarIndex } from './planar-index.mjs';
 import { WUYI_DISTRICT_CHUNKS, WUYI_SAMPLE_BOUNDS, inWuyi, wuyiStart } from './wuyi-bounds.mjs';
 
 const DECORATION_USER_DATA = Object.freeze({
@@ -57,7 +58,123 @@ function isGreenLanduse(area) {
   return /^(grass|park|meadow|garden|recreation_ground|village_green|lawn|scrub|wood|forest)$/.test(kind);
 }
 
-function isNearRoad(x, z, roads, margin) {
+function ringBounds(ring) {
+  if (!Array.isArray(ring) || ring.length < 3) return null;
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  for (let i = 0; i < ring.length; i++) {
+    const p = ring[i];
+    if (!p) return null;
+    const px = p[0], pz = p[1];
+    if (!Number.isFinite(px) || !Number.isFinite(pz)) return null;
+    if (px < minX) minX = px;
+    if (px > maxX) maxX = px;
+    if (pz < minZ) minZ = pz;
+    if (pz > maxZ) maxZ = pz;
+  }
+  return { minX, maxX, minZ, maxZ };
+}
+
+function overlapsBounds(a, b) {
+  return a.maxX >= b.minX && a.minX <= b.maxX && a.maxZ >= b.minZ && a.minZ <= b.maxZ;
+}
+
+function buildContextIndex(context, queryBounds) {
+  const waterItems = [];
+  const waterFallback = [];
+  if (Array.isArray(context.water)) {
+    for (const w of context.water) {
+      const bounds = ringBounds(w?.polygon);
+      if (bounds) {
+        if (!queryBounds || overlapsBounds(bounds, queryBounds)) {
+          waterItems.push({ area: w, bounds });
+        }
+      } else if (Array.isArray(w?.polygon) && w.polygon.length >= 3) {
+        waterFallback.push(w);
+      }
+    }
+  }
+
+  const buildingItems = [];
+  const buildingFallback = [];
+  if (Array.isArray(context.buildings)) {
+    for (const b of context.buildings) {
+      const bounds = ringBounds(b?.polygon);
+      if (bounds) {
+        if (!queryBounds || overlapsBounds(bounds, queryBounds)) {
+          buildingItems.push({ area: b, poly: b.polygon, bounds });
+        }
+      } else if (Array.isArray(b?.polygon) && b.polygon.length >= 3) {
+        buildingFallback.push(b);
+      }
+    }
+  }
+
+  const roadSegments = [];
+  if (Array.isArray(context.roads)) {
+    for (const road of context.roads) {
+      const pts = road?.points;
+      if (!Array.isArray(pts) || pts.length < 2) continue;
+      const baseHalfW = (Number.isFinite(road.width) ? road.width : 5) * 0.5;
+      const pad = Math.abs(baseHalfW);
+      for (let i = 1; i < pts.length; i++) {
+        const a = pts[i - 1];
+        const b = pts[i];
+        const ax = Array.isArray(a) ? a[0] : a?.x;
+        const az = Array.isArray(a) ? a[2] : a?.z;
+        const bx = Array.isArray(b) ? b[0] : b?.x;
+        const bz = Array.isArray(b) ? b[2] : b?.z;
+        if (!Number.isFinite(ax) || !Number.isFinite(bx) || !Number.isFinite(az) || !Number.isFinite(bz)) continue;
+        const minX = (ax < bx ? ax : bx) - pad;
+        const maxX = (ax > bx ? ax : bx) + pad;
+        const minZ = (az < bz ? az : bz) - pad;
+        const maxZ = (az > bz ? az : bz) + pad;
+        if (queryBounds && (maxX < queryBounds.minX || minX > queryBounds.maxX || maxZ < queryBounds.minZ || minZ > queryBounds.maxZ)) {
+          continue;
+        }
+        roadSegments.push({ ax, az, bx, bz, baseHalfW, minX, maxX, minZ, maxZ });
+      }
+    }
+  }
+
+  const furnitureItems = [];
+  if (Array.isArray(context.furniture)) {
+    for (const f of context.furniture) {
+      if (!Number.isFinite(f?.x) || !Number.isFinite(f?.z)) continue;
+      const baseR = Math.max(f.halfAlong ?? 0.6, f.halfAcross ?? 0.6);
+      if (!Number.isFinite(baseR)) continue;
+      const pad = Math.abs(baseR);
+      const minX = f.x - pad;
+      const maxX = f.x + pad;
+      const minZ = f.z - pad;
+      const maxZ = f.z + pad;
+      if (queryBounds && (maxX < queryBounds.minX || minX > queryBounds.maxX || maxZ < queryBounds.minZ || minZ > queryBounds.maxZ)) {
+        continue;
+      }
+      furnitureItems.push({ x: f.x, z: f.z, baseR, minX, maxX, minZ, maxZ });
+    }
+  }
+
+  return {
+    water: waterItems.length ? createPlanarIndex(waterItems, (item) => item.bounds, { cellSize: 32 }) : null,
+    waterFallback,
+    buildings: buildingItems.length ? createPlanarIndex(buildingItems, (item) => item.bounds, { cellSize: 16 }) : null,
+    buildingFallback,
+    roadSegments: roadSegments.length ? createPlanarIndex(roadSegments, (seg) => seg, { cellSize: 16 }) : null,
+    furniture: furnitureItems.length ? createPlanarIndex(furnitureItems, (item) => item, { cellSize: 16 }) : null,
+  };
+}
+
+function isNearRoad(x, z, roads, margin, roadSegmentIndex = null) {
+  if (roadSegmentIndex) {
+    const pad = Math.abs(margin);
+    const nearby = roadSegmentIndex.query(x - pad, z - pad, x + pad, z + pad);
+    for (let i = 0; i < nearby.length; i++) {
+      const seg = nearby[i];
+      const halfW = seg.baseHalfW + margin;
+      if (distToSegmentSq(x, z, seg.ax, seg.az, seg.bx, seg.bz) < halfW * halfW) return true;
+    }
+    return false;
+  }
   if (!Array.isArray(roads)) return false;
   for (const road of roads) {
     const pts = road?.points;
@@ -82,30 +199,95 @@ function isBlockedByContext(x, z, context, marginScale = 1) {
   // Preserve open sightline & 3m pickup/scan clearance around Wuyi spawn.
   if (Math.hypot(x - wuyiStart.x, z - wuyiStart.z) < SPAWN_CLEAR_RADIUS_M) return true;
   if (context.openings?.at?.(x, z)) return true;
-  if (Array.isArray(context.water) && context.water.some((w) => pointInArea(x, z, w))) return true;
-  if (Array.isArray(context.buildings)) {
-    for (const b of context.buildings) {
-      if (pointInArea(x, z, b)) return true;
-      const poly = b?.polygon;
-      if (Array.isArray(poly) && poly.length >= 3) {
-        const mSq = (BUILDING_MARGIN_M * marginScale) ** 2;
+
+  const idx = context.index;
+  if (idx) {
+    if (idx.water) {
+      const nearbyWater = idx.water.query(x, z, x, z);
+      for (let i = 0; i < nearbyWater.length; i++) {
+        if (pointInArea(x, z, nearbyWater[i].area)) return true;
+      }
+    }
+    for (let i = 0; i < idx.waterFallback.length; i++) {
+      if (pointInArea(x, z, idx.waterFallback[i])) return true;
+    }
+
+    const bMargin = BUILDING_MARGIN_M * marginScale;
+    const bPad = Math.abs(bMargin);
+    const bMarginSq = bMargin * bMargin;
+    if (idx.buildings) {
+      const nearbyBuildings = idx.buildings.query(x - bPad, z - bPad, x + bPad, z + bPad);
+      for (let k = 0; k < nearbyBuildings.length; k++) {
+        const rec = nearbyBuildings[k];
+        const bnd = rec.bounds;
+        if (x >= bnd.minX && x <= bnd.maxX && z >= bnd.minZ && z <= bnd.maxZ && pointInArea(x, z, rec.area)) {
+          return true;
+        }
+        const poly = rec.poly;
         for (let i = 0; i < poly.length; i++) {
           const a = poly[i];
           const c = poly[(i + 1) % poly.length];
-          if (distToSegmentSq(x, z, a[0], a[1], c[0], c[1]) < mSq) return true;
+          const ax = a[0], az = a[1], cx = c[0], cz = c[1];
+          if (x < (ax < cx ? ax : cx) - bPad || x > (ax > cx ? ax : cx) + bPad ||
+              z < (az < cz ? az : cz) - bPad || z > (az > cz ? az : cz) + bPad) {
+            continue;
+          }
+          if (distToSegmentSq(x, z, ax, az, cx, cz) < bMarginSq) return true;
         }
       }
     }
-  }
-  if (isNearRoad(x, z, context.roads, ROAD_MARGIN_M * marginScale)) return true;
-  if (Array.isArray(context.furniture)) {
-    const fMargin = FURNITURE_MARGIN_M * marginScale;
-    for (const f of context.furniture) {
-      if (!Number.isFinite(f?.x) || !Number.isFinite(f?.z)) continue;
-      const r = Math.max(f.halfAlong ?? 0.6, f.halfAcross ?? 0.6) + fMargin;
-      if ((x - f.x) ** 2 + (z - f.z) ** 2 < r * r) return true;
+    for (let k = 0; k < idx.buildingFallback.length; k++) {
+      const b = idx.buildingFallback[k];
+      if (pointInArea(x, z, b)) return true;
+      const poly = b?.polygon;
+      if (Array.isArray(poly) && poly.length >= 3) {
+        for (let i = 0; i < poly.length; i++) {
+          const a = poly[i];
+          const c = poly[(i + 1) % poly.length];
+          if (distToSegmentSq(x, z, a[0], a[1], c[0], c[1]) < bMarginSq) return true;
+        }
+      }
+    }
+
+    if (idx.roadSegments && isNearRoad(x, z, null, ROAD_MARGIN_M * marginScale, idx.roadSegments)) return true;
+
+    if (idx.furniture) {
+      const fMargin = FURNITURE_MARGIN_M * marginScale;
+      const fPad = Math.abs(fMargin);
+      const nearbyFurniture = idx.furniture.query(x - fPad, z - fPad, x + fPad, z + fPad);
+      for (let i = 0; i < nearbyFurniture.length; i++) {
+        const f = nearbyFurniture[i];
+        const r = f.baseR + fMargin;
+        if ((x - f.x) ** 2 + (z - f.z) ** 2 < r * r) return true;
+      }
+    }
+  } else {
+    if (Array.isArray(context.water) && context.water.some((w) => pointInArea(x, z, w))) return true;
+    if (Array.isArray(context.buildings)) {
+      for (const b of context.buildings) {
+        if (pointInArea(x, z, b)) return true;
+        const poly = b?.polygon;
+        if (Array.isArray(poly) && poly.length >= 3) {
+          const mSq = (BUILDING_MARGIN_M * marginScale) ** 2;
+          for (let i = 0; i < poly.length; i++) {
+            const a = poly[i];
+            const c = poly[(i + 1) % poly.length];
+            if (distToSegmentSq(x, z, a[0], a[1], c[0], c[1]) < mSq) return true;
+          }
+        }
+      }
+    }
+    if (isNearRoad(x, z, context.roads, ROAD_MARGIN_M * marginScale)) return true;
+    if (Array.isArray(context.furniture)) {
+      const fMargin = FURNITURE_MARGIN_M * marginScale;
+      for (const f of context.furniture) {
+        if (!Number.isFinite(f?.x) || !Number.isFinite(f?.z)) continue;
+        const r = Math.max(f.halfAlong ?? 0.6, f.halfAcross ?? 0.6) + fMargin;
+        if ((x - f.x) ** 2 + (z - f.z) ** 2 < r * r) return true;
+      }
     }
   }
+
   if (Array.isArray(context.reservedPoints)) {
     for (const pt of context.reservedPoints) {
       if (!Number.isFinite(pt?.x) || !Number.isFinite(pt?.z)) continue;
@@ -152,7 +334,16 @@ export function planSquareForegroundDetails(entry, data = {}, options = {}) {
     furniture: entry.furniture ?? [],
     openings: entry.groundOpenings ?? null,
     reservedPoints: options.reservedPoints ?? [],
+    index: null,
   };
+  const maxMarginPad = Math.max(BUILDING_MARGIN_M, ROAD_MARGIN_M, FURNITURE_MARGIN_M) + 1;
+  const queryBounds = {
+    minX: Math.max(ox, WUYI_SAMPLE_BOUNDS.minX) - maxMarginPad,
+    maxX: Math.min(ox + size, WUYI_SAMPLE_BOUNDS.maxX) + maxMarginPad,
+    minZ: Math.max(oz, WUYI_SAMPLE_BOUNDS.minZ) - maxMarginPad,
+    maxZ: Math.min(oz + size, WUYI_SAMPLE_BOUNDS.maxZ) + maxMarginPad,
+  };
+  context.index = buildContextIndex(context, queryBounds);
 
   const tufts = [];
   const shrubs = [];
@@ -170,8 +361,23 @@ export function planSquareForegroundDetails(entry, data = {}, options = {}) {
 
   // 1. Walk existing green landuse edges for multi-tone grass tufts, shrubs, planters & benches.
   const greenAreas = (data.landuse ?? []).filter((area) => isGreenLanduse(area) && area.polygon?.length >= 3);
+  const greenAreaItems = [];
+  const greenAreaFallback = [];
+  for (const area of greenAreas) {
+    const bounds = ringBounds(area.polygon);
+    if (bounds) {
+      if (overlapsBounds(bounds, queryBounds)) greenAreaItems.push({ area, bounds });
+    } else {
+      greenAreaFallback.push(area);
+    }
+  }
+  const greenAreaIndex = greenAreaItems.length
+    ? createPlanarIndex(greenAreaItems, (item) => item.bounds, { cellSize: 32 })
+    : null;
   for (const area of greenAreas) {
     const poly = area.polygon;
+    const areaBounds = ringBounds(poly);
+    if (areaBounds && !overlapsBounds(areaBounds, queryBounds)) continue;
     // Compute polygon centroid for inward edge normal.
     let cx = 0, cz = 0;
     for (const p of poly) { cx += p[0]; cz += p[1]; }
@@ -301,7 +507,8 @@ export function planSquareForegroundDetails(entry, data = {}, options = {}) {
         const px = wuyiStart.x + forwardX * dist + rightX * (lat * 4.4);
         const pz = wuyiStart.z + forwardZ * dist + rightZ * (lat * 4.4);
         if (!inChunk(px, pz) || isBlockedByContext(px, pz, context, 0.75)) continue;
-        const onGreen = greenAreas.some((a) => pointInArea(px, pz, a));
+        const onGreen = (greenAreaIndex ? greenAreaIndex.query(px, pz, px, pz).some((item) => pointInArea(px, pz, item.area)) : false)
+          || greenAreaFallback.some((a) => pointInArea(px, pz, a));
         const y = sampleY(px, pz);
         if (!Number.isFinite(y)) continue;
         const r = hash2D(px, pz, 73);
