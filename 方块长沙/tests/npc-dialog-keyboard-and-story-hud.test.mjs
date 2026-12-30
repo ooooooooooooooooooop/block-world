@@ -16,19 +16,29 @@ function part(start,end){
 }
 function dialog(npcConversation){
   const document=new EventTarget(),session={started:true},nodes={};
-  const $=id=>nodes[id]??={hidden:false,focus(){document.activeElement=this;}};
+  const $=id=>nodes[id]??={hidden:false,
+    focus(options){document.activeElement=this;this.focusOptions=options;},
+    contains(node){return node===this||Boolean(node?.parentElement&&this.contains(node.parentElement));},
+    closest(selector){
+      if(selector.split(/,\s*/).includes(this.tagName?.toLowerCase()))return this;
+      if(this.isContentEditable&&selector.includes('[contenteditable]'))return this;
+      return this.parentElement?.closest(selector);
+    }};
+  document.body=$('body');
+  $('npc-message').parentElement=$('npc-dialog');
   const context={document,session,$,npcConversation,localizedText,t,audio:null,syncNpcVoiceButton(){},
     showPanel(id){session.panel=id;document.activeElement={tagName:'BUTTON'};},
     emoteWheel:null,visible:()=>false,dismissPanel(){session.panel=null;}};
   const back=runInNewContext([
     part('function showNpcDialog()', 'function askNpc()'),
-    part("$('npc-dialog').onkeydown=", ';')+';',
+    part("$('npc-dialog').onkeydown=", "$('npc-done').onclick="),
+    part("if($('modal-backdrop'))$('modal-backdrop').onclick=", 'const client=createOnlineClient'),
     part('function handleAction(action,value){','if(!session.started)return;')+'}',
     'showNpcDialog();handleAction',
   ].join('\n'),context);
   const key=(code,extra={})=>{
     const event=Object.assign(new Event('keydown',{cancelable:true}),{code,...extra});
-    $('npc-dialog').onkeydown(event);
+    if($('npc-dialog').contains(document.activeElement))$('npc-dialog').onkeydown(event);
     return event;
   };
   return {key,$,document,session,back};
@@ -54,7 +64,7 @@ test('controls, modified keys, missing turns and hidden or inactive dialogs keep
   const npc={turn:0,dialogue:{followUp:'下一句'}};
   const {document,key,$,session}=dialog(npc);
   for(const tagName of ['BUTTON','A','INPUT','TEXTAREA','SELECT','SUMMARY','DIV']){
-    document.activeElement={tagName,isContentEditable:tagName==='DIV'};
+    document.activeElement={tagName,isContentEditable:tagName==='DIV',parentElement:$('npc-dialog')};
     for(const code of ['Enter','Space','KeyE'])assert.equal(key(code).defaultPrevented,false);
   }
   document.activeElement=$('npc-message');
@@ -70,6 +80,53 @@ test('controls, modified keys, missing turns and hidden or inactive dialogs keep
   for(const empty of [null,{}, {namedNpcId:'chen',deepTalkLines:[],dialogue:npc.dialogue}]){
     assert.equal(dialog(empty).key('Space').defaultPrevented,false);
   }
+});
+
+test('dialog text and padding recover focus after blur and advance once without world actions',()=>{
+  const npc={namedNpcId:'zhou',turn:0,deepTalkLines:['一','二','三']};
+  const {document,key,$,session}=dialog(npc);
+  const win=document.defaultView=new EventTarget(),actions=[];
+  const canvas=Object.assign(new EventTarget(),{ownerDocument:document,style:{}});
+  const input=bindGameInput({canvas,getContext:()=>session,onAction:action=>actions.push(action)});
+  const panel=$('npc-dialog'),message=$('npc-message');
+  $('npc-name').parentElement=panel;
+  for(const [i,code] of ['Enter','Space','KeyE'].entries()){
+    document.activeElement=document.body;
+    win.dispatchEvent(key(code));
+    assert.equal(npc.turn,i);
+    panel.onclick({target:[message,panel,$('npc-name')][i]});
+    assert.equal(document.activeElement,message);
+    assert.equal(message.focusOptions.preventScroll,true);
+    const event=key(code);
+    assert.ok(event.defaultPrevented);
+    win.dispatchEvent(event);
+    assert.equal(npc.turn,i+1);
+  }
+  assert.deepEqual(actions,[]);
+  input.dispose();
+});
+
+test('controls and their children retain focus and the separate backdrop still dismisses',()=>{
+  const npc={turn:0,dialogue:{followUp:'下一句'}};
+  const {document,key,$,session}=dialog(npc),panel=$('npc-dialog');
+  $('npc-story-choices').parentElement=panel;
+  for(const [id,tagName] of [['npc-done','BUTTON'],['npc-ask','BUTTON'],['story','BUTTON'],
+    ['close','BUTTON'],['link','A'],['field','INPUT'],['text','TEXTAREA'],['select','SELECT'],
+    ['summary','SUMMARY'],['editor','DIV']]){
+    const control=Object.assign($(id),{tagName,isContentEditable:id==='editor',
+      parentElement:id==='story'?$('npc-story-choices'):panel});
+    control.focus();
+    panel.onclick({target:control});
+    panel.onclick({target:Object.assign($('icon'),{parentElement:control})});
+    assert.equal(document.activeElement,control);
+    for(const code of ['Enter','Space'])assert.equal(key(code).defaultPrevented,false);
+  }
+  assert.equal(npc.turn,0);
+  document.activeElement=document.body;
+  panel.onclick({target:$('modal-backdrop')});
+  assert.equal(document.activeElement,document.body);
+  $('modal-backdrop').onclick();
+  assert.equal(session.panel,null);
 });
 
 test('Escape reaches the existing game input and panel dismissal path',()=>{

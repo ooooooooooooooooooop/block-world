@@ -4960,6 +4960,12 @@ function showNpcDialog(){
   message.tabIndex=-1;
   message.focus({preventScroll:true});
 }
+function refocusNpcDialogText(event){
+  const panel=$('npc-dialog');
+  if(session.panel!=='npc-dialog'||panel.hidden||!panel.contains(event.target))return;
+  if(event.target.closest('button, a, input, textarea, select, summary, [contenteditable]'))return;
+  $('npc-message').focus({preventScroll:true});
+}
 function advanceNpcDialogKey(event){
   if(session.panel!=='npc-dialog'||$('npc-dialog')?.hidden!==false||$('npc-more')?.hidden!==false)return;
   if(event.defaultPrevented||event.repeat||event.ctrlKey||event.metaKey||event.altKey||event.isComposing||event.keyCode===229)return;
@@ -7366,6 +7372,7 @@ function bind(){
   }
   $('save-progress').onclick=()=>saveProgress(true);
   $('npc-dialog').onkeydown=advanceNpcDialogKey;
+  $('npc-dialog').onclick=refocusNpcDialogText;
   $('npc-done').onclick=()=>closePanels();$('npc-voice').onclick=()=>{if(npcConversation?.activeVoicePath)void playNpcVoice(npcConversation.activeVoicePath);};$('npc-more').onclick=moreNpc;$('npc-ask').onclick=askNpc;$('npc-photo').onclick=()=>enterPhoto({companionId:npcConversation.npcId,view:'selfie'});$('photo-view').onchange=e=>world.setPhotoView(e.target.value);$('photo-pose').onchange=e=>world.setPhotoMode(true,{pose:e.target.value});$('photo-zoom').oninput=e=>world.setCameraFov(e.target.value);$('exit-photo').onclick=exitPhoto;$('photo-grid').onclick=()=>{$('grid-lines').hidden=!$('grid-lines').hidden;$('photo-grid').setAttribute('aria-pressed',String(!$('grid-lines').hidden));};$('photo-ratio').onchange=syncPhotoFrame;$('photo-npcs').onchange=()=>world.setPhotoMode(true,{hideNpcs:!$('photo-npcs').checked});$('shutter').onclick=takePhoto;$('save-photo').onclick=savePhoto;$('download-photo').onclick=()=>previewBlob&&download(previewBlob,`方块长沙-${t(previewMeta.place)}-${previewMeta.id.slice(0,8)}.png`);
   $('auto-walk').onclick=()=>{
     if(pendingRoute){const {poi,walk}=pendingRoute;void planRoute(poi,{track:!poi.itineraryStopKey,walk:Boolean(walk),streetAnchor:Boolean(poi.streetAnchor),forceWalk:Boolean(poi.sharedDockTrack)});return;}
