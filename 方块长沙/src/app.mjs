@@ -9648,7 +9648,21 @@ function mountV7Overlays(){
         ['transit',localizedText({zh:'公共交通',en:'Transit'})],
         ['home',localizedText({zh:'屋里空间',en:'Home'})],
         ['precinct',localizedText({zh:'高校医院',en:'Campus'})],
+        ['street',localizedText({zh:'街头玩耍',en:'Street'})],
       ];
+      let streetPlayMetaPromise=null;
+      const loadStreetPlayMeta=()=>streetPlayMetaPromise??=Promise.all([
+        import('./street-toys.mjs'),
+        import('./street-tricks.mjs'),
+      ]).then(([toysMod,tricksMod])=>({
+        toys:typeof toysMod.listLocalStreetToys==='function'?toysMod.listLocalStreetToys():Object.values(toysMod.LOCAL_STREET_TOY_PROPS||{}),
+        presets:typeof tricksMod.listStreetTrickPresets==='function'?tricksMod.listStreetTrickPresets():Object.values(tricksMod.STREET_TRICK_PRESETS||{}),
+        actions:Array.isArray(tricksMod.TRICK_ACTIONS)?tricksMod.TRICK_ACTIONS:['step-left','step-right','hop','spin','clap'],
+      }));
+      let streetRefreshTimer=0;
+      const stopStreetRefresh=()=>{
+        if(streetRefreshTimer){clearInterval(streetRefreshTimer);streetRefreshTimer=0;}
+      };
       const tabButtons=new Map();
       const MAGLEV_STOP_NAMES={
         'maglev-south':'磁浮高铁站',
@@ -9667,6 +9681,7 @@ function mountV7Overlays(){
         if(closingDrawer)return;
         closingDrawer=true;
         try{
+          stopStreetRefresh();
           activeKind=null;
           drawer.hidden=true;
           syncTriggerExpanded();
@@ -9691,7 +9706,8 @@ function mountV7Overlays(){
             ?world.ensureExpansionBridgesLoaded()
             :Promise.resolve(world?.getExpansionBridges?.()??null),
         ]);
-        const {buildTransitRideCard,buildHomeLivingCard,buildPrecinctActivityCard}=uiMod;
+        const {buildTransitRideCard,buildHomeLivingCard,buildPrecinctActivityCard,buildStreetPlayCard}=uiMod;
+        if(targetKind!=='street')stopStreetRefresh();
         const store=scooterSession?.store??null;
         let card=null;
         if(targetKind==='transit'){
@@ -9912,7 +9928,7 @@ function mountV7Overlays(){
             onPluckChime:(idx)=>{try{homeLiving?.pluckChime?.(idx);}catch{}void renderCard('home');},
             onSpinSnack:()=>{try{homeLiving?.spinSnackWheel?.();}catch{}void renderCard('home');},
           });
-        }else{
+        }else if(targetKind==='precinct'){
           const precincts=bridges?.precincts;
           const pos=world?.getState?.();
           const updateRes=pos&&precincts?.update?precincts.update({x:pos.x,z:pos.z}):null;
@@ -10001,6 +10017,163 @@ function mountV7Overlays(){
             onQuoteHospitalSupply:(itemId)=>{try{const r=precincts?.quoteHospitalSupply?.({itemId,quantity:1});if(r?.ok)toast(`${itemId}: ${formatCoins(r.totalYuan??0)}`);}catch{}},
             onTriggerHospitalExperience:(experienceId)=>{try{const r=precincts?.triggerHospitalExperience?.({experienceId});if(r?.message)toast(r.message);}catch{}},
           });
+        }else if(targetKind==='street'){
+          const meta=await loadStreetPlayMeta().catch(()=>({toys:[],presets:[],actions:['step-left','step-right','hop','spin','clap']}));
+          const streetState=world?.getStreetPlayState?.()??null;
+          const explainStreetFail=(kind,detail)=>{
+            const st=world?.getStreetPlayState?.()??null;
+            const toysSt=st?.toys??null;
+            const trickSt=st?.trick??null;
+            const mobilityMode=world?.getTravelState?.()?.mobility?.mode;
+            const isBlocked=Boolean(toysSt?.blocked||session?.photography||(mobilityMode&&mobilityMode!=='walk'));
+            if(isBlocked){
+              return localizedText({
+                zh:'骑行中、室内或拍照模式下无法街头玩耍，请下车回到户外后再试',
+                en:'Unavailable while riding, indoors, or in photo mode. Step outside on foot to try again.',
+              });
+            }
+            if(kind==='toy-hold'){
+              if(detail&&toysSt?.held===detail){
+                return localizedText({zh:'已手持该道具，点击「玩一下」即可互动',en:'Already holding this prop. Click Play to use it.'});
+              }
+              return localizedText({zh:'当前无法手持该道具，请确认已在户外步行状态',en:'Cannot hold this prop right now. Walk outdoors to try again.'});
+            }
+            if(kind==='toy-use-prop'){
+              if(toysSt?.hornReady===false){
+                return localizedText({zh:'喇叭仍在 1.25 秒冷却中，请稍后再试',en:'Horn is on 1.25s cooldown; please wait a moment.'});
+              }
+              return localizedText({zh:'道具互动未触发，请确认已在户外步行状态',en:'Prop action did not trigger. Walk outdoors to try again.'});
+            }
+            if(kind==='toy-stow')return localizedText({zh:'当前没有手持街头道具可收起',en:'No street prop is currently held.'});
+            if(kind==='toy-wave')return localizedText({zh:'需先佩戴荧光手环才可挥手应援',en:'Equip a glow bracelet first to wave.'});
+            if(kind==='toy-nod')return localizedText({zh:'需先佩戴小黄鸭摇摆帽才可点头互动',en:'Equip a bouncing duck hat first to nod.'});
+            if(kind==='toy-unequip')return localizedText({zh:'该槽位当前未佩戴饰品',en:'No accessory equipped in that slot.'});
+            if(kind==='trick-start'){
+              if(trickSt?.phase==='active'){
+                return localizedText({zh:'已有街头节拍正在进行中，可先完成或结束本轮',en:'A street trick is already active. Finish or cancel it first.'});
+              }
+              return localizedText({zh:'节拍套路启动失败，请确认已在户外步行状态',en:'Could not start street trick. Walk outdoors to try again.'});
+            }
+            if(kind==='trick-input'){
+              const fbMsg=trickSt?.lastFeedback?.message;
+              if(typeof fbMsg==='string'&&fbMsg)return fbMsg;
+              return localizedText({zh:'未命中当前节拍，看清下一步提示再按',en:'Missed the beat. Watch the next prompt.'});
+            }
+            if(kind==='trick-cancel')return localizedText({zh:'当前没有进行中的街头节拍',en:'No active street trick to cancel.'});
+            return localizedText({zh:'街头互动暂未生效，请稍后再试',en:'Street action did not trigger. Please try again.'});
+          };
+          const handleTrickInputAction=(trickAction)=>{
+            try{
+              const ok=Boolean(world?.actStreetPlay?.('trick-input',trickAction));
+              const after=world?.getStreetPlayState?.()??null;
+              if(ok){
+                const fb=after?.trick?.lastFeedback?.message;
+                if(!after?.trick){
+                  toast(localizedText({zh:'街头节拍套路完成！干得漂亮',en:'Street rhythm trick completed!'}));
+                }else if(fb){
+                  toast(fb);
+                }
+              }else{
+                toast(explainStreetFail('trick-input',trickAction));
+              }
+            }catch{
+              toast(localizedText({zh:'节拍输入异常，请稍后重试',en:'Trick input error; please retry.'}));
+            }
+            if(!drawer.hidden&&activeKind==='street')void renderCard('street');
+          };
+          drawer._handleStreetTrickInput=handleTrickInputAction;
+          card=buildStreetPlayCard(document,{
+            toys:meta.toys,
+            presets:meta.presets,
+            actions:meta.actions,
+            toysState:streetState?.toys??null,
+            trickState:streetState?.trick??null,
+            t,
+            onHoldToy:(sku,toy)=>{
+              try{
+                const ok=Boolean(world?.actStreetPlay?.('toy-hold',sku));
+                if(ok){
+                  toast(localizedText({zh:`已手持${toy?.name||sku}`,en:`Holding ${sku}`}));
+                }else{
+                  toast(explainStreetFail('toy-hold',sku));
+                }
+              }catch{toast(localizedText({zh:'手持道具失败，请稍后重试',en:'Failed to hold prop.'}));}
+              void renderCard('street');
+            },
+            onUseProp:(sku,toy)=>{
+              try{
+                const ok=Boolean(world?.actStreetPlay?.('toy-use-prop',sku));
+                if(ok){
+                  toast(localizedText({zh:`已触发${toy?.name||sku}互动`,en:`Used ${sku}`}));
+                }else{
+                  toast(explainStreetFail('toy-use-prop',sku));
+                }
+              }catch{toast(localizedText({zh:'道具互动失败，请稍后重试',en:'Failed to use prop.'}));}
+              void renderCard('street');
+            },
+            onStowToy:()=>{
+              try{
+                const ok=Boolean(world?.actStreetPlay?.('toy-stow'));
+                toast(ok?localizedText({zh:'已收起街头道具',en:'Street prop stowed'}):explainStreetFail('toy-stow'));
+              }catch{toast(localizedText({zh:'收起道具失败，请稍后重试',en:'Failed to stow prop.'}));}
+              void renderCard('street');
+            },
+            onUnequipSlot:(slot)=>{
+              try{
+                const ok=Boolean(world?.actStreetPlay?.('toy-unequip',slot));
+                toast(ok?localizedText({zh:'已卸下街头饰品',en:'Accessory unequipped'}):explainStreetFail('toy-unequip',slot));
+              }catch{toast(localizedText({zh:'卸下饰品失败，请稍后重试',en:'Failed to unequip accessory.'}));}
+              void renderCard('street');
+            },
+            onWave:()=>{
+              try{
+                const ok=Boolean(world?.actStreetPlay?.('toy-wave'));
+                toast(ok?localizedText({zh:'挥手应援！',en:'Waving!'}):explainStreetFail('toy-wave'));
+              }catch{toast(localizedText({zh:'挥手互动失败，请稍后重试',en:'Wave action failed.'}));}
+              void renderCard('street');
+            },
+            onNod:()=>{
+              try{
+                const ok=Boolean(world?.actStreetPlay?.('toy-nod'));
+                toast(ok?localizedText({zh:'点头摇摆！',en:'Nodding!'}):explainStreetFail('toy-nod'));
+              }catch{toast(localizedText({zh:'点头互动失败，请稍后重试',en:'Nod action failed.'}));}
+              void renderCard('street');
+            },
+            onStartTrick:(presetId,preset)=>{
+              try{
+                const ok=Boolean(world?.actStreetPlay?.('trick-start',{presetId}));
+                if(ok){
+                  toast(localizedText({
+                    zh:`已开始「${preset?.name||presetId}」：按 1–5 或点击按钮踩拍`,
+                    en:`Started "${presetId}": press 1–5 or click buttons on the beat`,
+                  }));
+                }else{
+                  toast(explainStreetFail('trick-start',presetId));
+                }
+              }catch{toast(localizedText({zh:'节拍套路启动异常，请稍后重试',en:'Failed to start trick.'}));}
+              void renderCard('street');
+            },
+            onTrickInput:handleTrickInputAction,
+            onCancelTrick:()=>{
+              try{
+                const ok=Boolean(world?.actStreetPlay?.('trick-cancel','manual'));
+                toast(ok?localizedText({zh:'已结束本轮街头节拍',en:'Street trick cancelled'}):explainStreetFail('trick-cancel'));
+              }catch{toast(localizedText({zh:'结束节拍失败，请稍后重试',en:'Failed to cancel trick.'}));}
+              void renderCard('street');
+            },
+          });
+          if(streetState?.trick?.phase==='active'){
+            if(!streetRefreshTimer){
+              streetRefreshTimer=setInterval(()=>{
+                if(drawer.hidden||activeKind!=='street'){stopStreetRefresh();return;}
+                const cur=world?.getStreetPlayState?.();
+                if(!cur?.trick||cur.trick.phase!=='active'){stopStreetRefresh();}
+                void renderCard('street');
+              },250);
+            }
+          }else{
+            stopStreetRefresh();
+          }
         }
         bodySlot.replaceChildren?.();
         while(bodySlot.firstChild)bodySlot.removeChild(bodySlot.firstChild);
@@ -10071,6 +10244,36 @@ function mountV7Overlays(){
             if(phoneShellEl.open&&!drawer.hidden)closeDrawer();
           }).observe(phoneShellEl,{attributes:true,attributeFilter:['open']});
         }catch{}
+      }
+      const STREET_TRICK_KEY_ACTIONS=['step-left','step-right','hop','spin','clap'];
+      if(typeof window!=='undefined'&&typeof window.addEventListener==='function'){
+        window.addEventListener('keydown',event=>{
+          if(event.defaultPrevented||event.ctrlKey||event.metaKey||event.altKey||event.repeat)return;
+          const idx=event.code?.startsWith?.('Digit')
+            ?Number(event.code.slice(5))-1
+            :(typeof event.key==='string'&&/^[1-5]$/.test(event.key)?Number(event.key)-1:-1);
+          if(idx<0||idx>=STREET_TRICK_KEY_ACTIONS.length)return;
+          const activeEl=event.target||document.activeElement;
+          const tag=activeEl?.tagName?.toUpperCase?.()||'';
+          if(tag==='INPUT'||tag==='TEXTAREA'||tag==='SELECT'||activeEl?.isContentEditable||activeEl?.closest?.('[contenteditable="true"]'))return;
+          if(!session?.started||session?.panel||session?.photography)return;
+          if(phoneShellEl?.open||emoteWheel?.isOpen?.())return;
+          if((typeof visible==='function')&&(visible('confirm-dialog')||visible('postcard-lightbox')||visible('tools-menu')))return;
+          const trick=world?.getStreetPlayState?.()?.trick;
+          if(!trick||trick.phase!=='active')return;
+          event.preventDefault();
+          const action=STREET_TRICK_KEY_ACTIONS[idx];
+          if(typeof drawer._handleStreetTrickInput==='function'){
+            drawer._handleStreetTrickInput(action);
+          }else{
+            const ok=Boolean(world?.actStreetPlay?.('trick-input',action));
+            if(!ok){
+              const fb=world?.getStreetPlayState?.()?.trick?.lastFeedback?.message;
+              toast(fb||localizedText({zh:'未命中当前节拍，看清下一步提示再按',en:'Missed the beat. Watch the next prompt.'}));
+            }
+            if(!drawer.hidden&&activeKind==='street')void renderCard('street');
+          }
+        });
       }
       expansionDrawer=drawer;
       expansionPanels={

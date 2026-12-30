@@ -644,3 +644,379 @@ export function buildPrecinctActivityCard(doc, {
 
   return card;
 }
+
+const STREET_TOY_EN_META = Object.freeze({
+  'folding-stool': Object.freeze({
+    name: 'Folding Stool',
+    description: 'Pop-open stool for riverside breezes and alley noodle lines',
+  }),
+  'glow-wand': Object.freeze({
+    name: 'Glow Wand',
+    description: 'Self-lit cheer wand for riverside nights and Jiefang West',
+  }),
+  'mini-fan': Object.freeze({
+    name: 'Mini Fan',
+    description: 'Pocket fan for a refreshing Changsha summer breeze',
+  }),
+  'badminton-racket': Object.freeze({
+    name: 'Badminton Racket',
+    description: 'Casual street racket for a quick evening rally',
+  }),
+});
+
+const STREET_TRICK_PRESET_EN_META = Object.freeze({
+  'changsha-square-dance': Object.freeze({
+    name: 'Star City Square Dance',
+    subtitle: '4-beat Xiangjiang evening groove · step & clap',
+  }),
+  'huagu-step': Object.freeze({
+    name: 'Huagu Opera Footwork',
+    subtitle: 'Classic Changsha folk gong beat · spin & pose',
+  }),
+});
+
+const STREET_TRICK_ACTION_LABELS = Object.freeze({
+  'step-left': Object.freeze({ zh: '左踏', en: 'Step Left' }),
+  'step-right': Object.freeze({ zh: '右踏', en: 'Step Right' }),
+  hop: Object.freeze({ zh: '轻跳', en: 'Hop' }),
+  spin: Object.freeze({ zh: '转身', en: 'Spin' }),
+  clap: Object.freeze({ zh: '拍手', en: 'Clap' }),
+});
+
+const DEFAULT_STREET_TRICK_ACTIONS = Object.freeze([
+  'step-left',
+  'step-right',
+  'hop',
+  'spin',
+  'clap',
+]);
+
+function resolveStreetActionLabel(action, t) {
+  const entry = STREET_TRICK_ACTION_LABELS[action];
+  if (!entry) return String(action || '');
+  return tr(entry.zh, entry.en, t);
+}
+
+/**
+ * 4. Street Play Card (Local Street Props & Rhythm Tricks)
+ */
+export function buildStreetPlayCard(doc, {
+  toys = [],
+  presets = [],
+  actions = DEFAULT_STREET_TRICK_ACTIONS,
+  toysState = null,
+  trickState = null,
+  onHoldToy,
+  onUseProp,
+  onStowToy,
+  onUnequipSlot,
+  onWave,
+  onNod,
+  onStartTrick,
+  onTrickInput,
+  onCancelTrick,
+  t,
+} = {}) {
+  const card = createEl(doc, 'section', 'v7-exp-card');
+  card.dataset.cardKind = 'street';
+
+  const blocked = Boolean(toysState?.blocked);
+  const heldSku = typeof toysState?.held === 'string' && toysState.held ? toysState.held : null;
+  const activeGesture = typeof toysState?.action === 'string' && toysState.action ? toysState.action : null;
+  const equipment = toysState?.equipment && typeof toysState.equipment === 'object' ? toysState.equipment : {};
+  const hornReady = toysState?.hornReady !== false;
+  const trickActive = Boolean(trickState && trickState.phase === 'active');
+
+  let pillText = tr('街头畅玩', 'Ready', t);
+  let pillTone = 'jade';
+  let pillStatus = 'ready';
+  if (blocked) {
+    pillText = tr('需下车到户外', 'On foot outdoors', t);
+    pillTone = 'cinnabar';
+    pillStatus = 'blocked';
+  } else if (trickActive) {
+    pillText = tr('节拍进行中', 'Trick Active', t);
+    pillTone = 'gold';
+    pillStatus = 'active';
+  } else if (heldSku) {
+    pillText = tr('手持道具中', 'Holding Prop', t);
+    pillTone = 'jade';
+    pillStatus = 'ready';
+  }
+
+  card.appendChild(createCardHeader(doc, {
+    iconKind: 'street',
+    title: tr('街头玩耍', 'Street Play', t),
+    subtitle: tr('随身街头道具 · 零门槛节拍套路 · 随时开玩', 'Street Props · Zero-Barrier Rhythm Tricks', t),
+    pillText,
+    pillTone,
+    pillStatus,
+  }));
+
+  if (blocked) {
+    const notice = createEl(
+      doc,
+      'p',
+      'v7-exp-empty',
+      tr(
+        '当前处于骑行、室内或拍照模式，请下车回到户外街头后再玩道具或节拍套路。',
+        'Currently riding, indoors, or in photo mode. Step outside on foot to play street props and tricks.',
+        t,
+      ),
+    );
+    notice.dataset.streetBlocked = 'true';
+    card.appendChild(notice);
+  }
+
+  // Section 1: Street Props
+  const propSection = createEl(doc, 'div', 'v7-exp-section');
+  propSection.appendChild(createEl(doc, 'h4', 'v7-exp-section-title', tr('随身街头道具', 'Street Props', t)));
+
+  const toyList = Array.isArray(toys) ? toys : [];
+  const heldToyMeta = heldSku ? toyList.find(item => item?.sku === heldSku) : null;
+  if (heldSku || toysState?.status || !hornReady) {
+    const statusRow = createEl(doc, 'div', 'v7-exp-meta-row');
+    const bits = [];
+    if (heldSku) {
+      const heldEn = STREET_TOY_EN_META[heldSku]?.name || heldSku;
+      const heldLabel = tr(heldToyMeta?.name || heldSku, heldEn, t);
+      bits.push(`${tr('当前手持', 'Holding', t)}: ${heldLabel}`);
+    }
+    if (toysState?.status) {
+      const secs = Number.isFinite(toysState.statusRemainingMs) && toysState.statusRemainingMs > 0
+        ? ` (${Math.ceil(toysState.statusRemainingMs / 1000)}s)`
+        : '';
+      const statusLabel = toysState.status === 'cool'
+        ? tr('清凉状态', 'Cool breeze', t)
+        : toysState.status === 'warm'
+          ? tr('暖意状态', 'Warm', t)
+          : String(toysState.status);
+      bits.push(`${statusLabel}${secs}`);
+    }
+    if (!hornReady) {
+      bits.push(tr('喇叭冷却中（1.25s）', 'Horn cooling down (1.25s)', t));
+    }
+    statusRow.appendChild(createEl(doc, 'span', 'v7-exp-meta-strong', bits.join(' · ')));
+    propSection.appendChild(statusRow);
+  }
+
+  if (toyList.length > 0) {
+    const ul = createEl(doc, 'ul', 'v7-exp-list');
+    for (const toy of toyList) {
+      if (!toy || !toy.sku) continue;
+      const li = createEl(doc, 'li', 'v7-exp-item');
+      const info = createEl(doc, 'div', 'v7-exp-item-info');
+      const enMeta = STREET_TOY_EN_META[toy.sku];
+      info.appendChild(createEl(doc, 'span', 'v7-exp-item-name', tr(toy.name || toy.sku, enMeta?.name || toy.sku, t)));
+      if (toy.description || enMeta?.description) {
+        info.appendChild(createEl(
+          doc,
+          'span',
+          'v7-exp-item-meta',
+          tr(toy.description || '', enMeta?.description || toy.description || '', t),
+        ));
+      }
+      li.appendChild(info);
+
+      const itemActions = createEl(doc, 'div', 'v7-exp-item-actions');
+      const isHeld = heldSku === toy.sku;
+      itemActions.appendChild(createButton(doc, {
+        className: 'v7-exp-btn-chip',
+        label: isHeld ? tr('已手持', 'Held', t) : tr('手持', 'Hold', t),
+        onClick: () => {
+          if (typeof onHoldToy === 'function') onHoldToy(toy.sku, toy);
+        },
+        dataset: { action: 'toy-hold', sku: toy.sku, active: isHeld ? 'true' : 'false' },
+      }));
+      itemActions.appendChild(createButton(doc, {
+        className: 'v7-exp-btn-primary',
+        label: tr('玩一下', 'Play', t),
+        onClick: () => {
+          if (typeof onUseProp === 'function') onUseProp(toy.sku, toy);
+        },
+        dataset: { action: 'toy-use-prop', sku: toy.sku },
+      }));
+      li.appendChild(itemActions);
+      ul.appendChild(li);
+    }
+    propSection.appendChild(ul);
+  } else {
+    propSection.appendChild(createEl(doc, 'p', 'v7-exp-empty', tr('街头道具正在准备中', 'Street props loading', t)));
+  }
+
+  const propControls = createEl(doc, 'div', 'v7-exp-actions');
+  propControls.appendChild(createButton(doc, {
+    className: 'v7-exp-btn-secondary',
+    label: tr('收起道具', 'Stow Prop', t),
+    disabled: !heldSku && !activeGesture,
+    onClick: () => {
+      if (typeof onStowToy === 'function') onStowToy();
+    },
+    dataset: { action: 'toy-stow' },
+  }));
+
+  if (equipment.wrist) {
+    if (equipment.wrist === 'glow-bracelet') {
+      propControls.appendChild(createButton(doc, {
+        className: 'v7-exp-btn-chip',
+        label: tr('挥手应援', 'Wave', t),
+        onClick: () => {
+          if (typeof onWave === 'function') onWave();
+        },
+        dataset: { action: 'toy-wave' },
+      }));
+    }
+    propControls.appendChild(createButton(doc, {
+      className: 'v7-exp-btn-chip',
+      label: tr('卸下手腕', 'Unequip Wrist', t),
+      onClick: () => {
+        if (typeof onUnequipSlot === 'function') onUnequipSlot('wrist');
+      },
+      dataset: { action: 'toy-unequip', slot: 'wrist' },
+    }));
+  }
+
+  if (equipment.head) {
+    if (equipment.head === 'bouncing-duck-hat') {
+      propControls.appendChild(createButton(doc, {
+        className: 'v7-exp-btn-chip',
+        label: tr('点头摇摆', 'Nod', t),
+        onClick: () => {
+          if (typeof onNod === 'function') onNod();
+        },
+        dataset: { action: 'toy-nod' },
+      }));
+    }
+    propControls.appendChild(createButton(doc, {
+      className: 'v7-exp-btn-chip',
+      label: tr('卸下头饰', 'Unequip Head', t),
+      onClick: () => {
+        if (typeof onUnequipSlot === 'function') onUnequipSlot('head');
+      },
+      dataset: { action: 'toy-unequip', slot: 'head' },
+    }));
+  }
+
+  propSection.appendChild(propControls);
+  card.appendChild(propSection);
+
+  // Section 2: Street Rhythm Tricks
+  const trickSection = createEl(doc, 'div', 'v7-exp-section');
+  trickSection.appendChild(createEl(doc, 'h4', 'v7-exp-section-title', tr('街头节拍套路（数字键 1–5）', 'Street Rhythm Tricks (Keys 1–5)', t)));
+
+  const actionList = Array.isArray(actions) && actions.length > 0 ? actions : DEFAULT_STREET_TRICK_ACTIONS;
+  const presetList = Array.isArray(presets) ? presets : [];
+
+  if (trickActive) {
+    const presetEn = trickState.presetId ? STREET_TRICK_PRESET_EN_META[trickState.presetId]?.name : null;
+    const activeTitle = tr(trickState.presetName || '街头节拍', presetEn || trickState.presetName || 'Street Rhythm', t);
+    const totalSteps = Number.isFinite(trickState.totalSteps) ? trickState.totalSteps : 0;
+    const currentIdx = Number.isFinite(trickState.stepIndex) ? Math.min(trickState.stepIndex + 1, Math.max(1, totalSteps)) : 1;
+    const expectedAction = trickState.currentStep?.action ?? null;
+    const expectedKeyNum = expectedAction ? actionList.indexOf(expectedAction) + 1 : 0;
+
+    const statusBox = createEl(doc, 'div', 'v7-exp-pis');
+    statusBox.appendChild(createEl(
+      doc,
+      'p',
+      'v7-exp-pis-zh',
+      `${activeTitle} · ${currentIdx}/${totalSteps} · ${tr('连击', 'Streak', t)} ${trickState.streak ?? 0} · ${tr('得分', 'Score', t)} ${trickState.comboScore ?? 0}`,
+    ));
+    if (expectedAction) {
+      const promptText = expectedKeyNum > 0
+        ? `${tr('当前节拍动作', 'Next beat', t)}: [${expectedKeyNum}] ${resolveStreetActionLabel(expectedAction, t)}`
+        : `${tr('当前节拍动作', 'Next beat', t)}: ${resolveStreetActionLabel(expectedAction, t)}`;
+      statusBox.appendChild(createEl(doc, 'p', 'v7-exp-pis-en', promptText));
+    }
+    if (trickState.lastFeedback?.message) {
+      statusBox.appendChild(createEl(doc, 'p', 'v7-exp-item-meta', trickState.lastFeedback.message));
+    }
+    trickSection.appendChild(statusBox);
+  } else {
+    if (trickState?.lastCompleted) {
+      const done = trickState.lastCompleted;
+      const summary = createEl(doc, 'div', 'v7-exp-meta-row');
+      summary.appendChild(createEl(doc, 'span', '', tr('上次完成', 'Last run', t)));
+      summary.appendChild(createEl(
+        doc,
+        'span',
+        'v7-exp-meta-strong v7-exp-num',
+        `${done.validHits}/${done.totalSteps} · ${tr('最高连击', 'Max streak', t)} ${done.maxStreak}`,
+      ));
+      trickSection.appendChild(summary);
+    }
+
+    if (presetList.length > 0) {
+      const presetUl = createEl(doc, 'ul', 'v7-exp-list');
+      for (const preset of presetList) {
+        if (!preset || !preset.id) continue;
+        const li = createEl(doc, 'li', 'v7-exp-item');
+        const info = createEl(doc, 'div', 'v7-exp-item-info');
+        const enPreset = STREET_TRICK_PRESET_EN_META[preset.id];
+        info.appendChild(createEl(doc, 'span', 'v7-exp-item-name', tr(preset.name || preset.id, enPreset?.name || preset.id, t)));
+        const stepCount = Array.isArray(preset.sequence) ? preset.sequence.length : 10;
+        const bpmPart = Number.isFinite(preset.bpm) ? `${preset.bpm} BPM · ${stepCount}${tr('拍', ' beats', t)}` : `${stepCount}${tr('拍', ' beats', t)}`;
+        const subText = tr(preset.subtitle || '', enPreset?.subtitle || preset.subtitle || '', t);
+        info.appendChild(createEl(doc, 'span', 'v7-exp-item-meta', subText ? `${subText} · ${bpmPart}` : bpmPart));
+        li.appendChild(info);
+
+        li.appendChild(createButton(doc, {
+          className: 'v7-exp-btn-primary',
+          label: tr('开始节拍', 'Start', t),
+          onClick: () => {
+            if (typeof onStartTrick === 'function') onStartTrick(preset.id, preset);
+          },
+          dataset: { action: 'trick-start', presetId: preset.id },
+        }));
+        presetUl.appendChild(li);
+      }
+      trickSection.appendChild(presetUl);
+    }
+  }
+
+  const expectedAction = trickActive ? (trickState.currentStep?.action ?? null) : null;
+  const trickBtns = createEl(doc, 'div', 'v7-exp-actions');
+  for (let i = 0; i < actionList.length; i += 1) {
+    const act = actionList[i];
+    const keyNum = i + 1;
+    const isExpected = expectedAction === act;
+    trickBtns.appendChild(createButton(doc, {
+      className: isExpected ? 'v7-exp-btn-primary' : 'v7-exp-btn-chip',
+      label: `${keyNum}. ${resolveStreetActionLabel(act, t)}`,
+      disabled: !trickActive,
+      onClick: () => {
+        if (typeof onTrickInput === 'function') onTrickInput(act);
+      },
+      dataset: {
+        action: 'trick-input',
+        trickAction: act,
+        keyHint: String(keyNum),
+        active: isExpected ? 'true' : 'false',
+      },
+    }));
+  }
+  trickSection.appendChild(trickBtns);
+
+  if (trickActive) {
+    const cancelRow = createEl(doc, 'div', 'v7-exp-actions');
+    cancelRow.appendChild(createButton(doc, {
+      className: 'v7-exp-btn-secondary',
+      label: tr('结束本轮', 'Cancel Trick', t),
+      onClick: () => {
+        if (typeof onCancelTrick === 'function') onCancelTrick();
+      },
+      dataset: { action: 'trick-cancel' },
+    }));
+    trickSection.appendChild(cancelRow);
+  } else {
+    trickSection.appendChild(createEl(
+      doc,
+      'p',
+      'v7-exp-item-meta',
+      tr('开始套路后可点击动作按钮或按数字键 1–5 踩拍。', 'Start a routine, then click buttons or press keys 1–5 on the beat.', t),
+    ));
+  }
+
+  card.appendChild(trickSection);
+  return card;
+}
