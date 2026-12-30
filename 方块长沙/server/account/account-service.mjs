@@ -17,47 +17,81 @@ const TICKET_HEADER = Buffer.from('{"alg":"EdDSA","typ":"city-ticket+jwt"}').toS
 const SCRYPT_OPTIONS = { N: 32768, r: 8, p: 3, maxmem: 64 * 1024 * 1024 };
 const UV_THREADS = Math.max(4, Number.parseInt(process.env.UV_THREADPOOL_SIZE ?? '4', 10) || 4);
 const DEFAULT_SCRYPT_CONCURRENCY = Math.max(2, Math.min(3, UV_THREADS - 1, availableParallelism() - 1));
+const DEFAULT_SCRYPT_MAX_QUEUE = 256;
 const MODES = new Set(['closed', 'invite', 'open']);
 const DUMMY_SALT = randomBytes(16);
 const NEEDS_PASSWORD_HASH = Symbol('NEEDS_PASSWORD_HASH');
+const SCRYPT_CANCELLED = Symbol('SCRYPT_CANCELLED');
+const SCRYPT_BUSY = Symbol('SCRYPT_BUSY');
 
 const sha256 = value => createHash('sha256').update(value).digest('hex');
 const randomSecret = () => randomBytes(32).toString('base64url');
 const isSecret = value => typeof value === 'string' && /^[A-Za-z0-9_-]{43}$/.test(value);
 const nonnegative = value => Number.isSafeInteger(value) && value >= 0;
 
-function createScryptLimiter(concurrency) {
+function createScryptLimiter(concurrency, maxQueue = DEFAULT_SCRYPT_MAX_QUEUE) {
   let active = 0;
   let head = 0;
+  let pendingCount = 0;
   const queue = [];
+  const compact = () => {
+    if (head === queue.length) {
+      queue.length = 0;
+      head = 0;
+    } else if (head >= 64 && head * 2 >= queue.length) {
+      queue.splice(0, head);
+      head = 0;
+    }
+  };
   const drain = () => {
     while (active < concurrency && head < queue.length) {
       const job = queue[head];
       queue[head++] = undefined;
-      if (head >= 64 && head * 2 >= queue.length) {
-        queue.splice(0, head);
-        head = 0;
-      }
+      if (!job || job.cancelled) continue;
+      pendingCount--;
       active++;
-      scrypt(job.password, job.salt, 32, SCRYPT_OPTIONS, (failure, derivedKey) => {
+      try {
+        scrypt(job.password, job.salt, 32, SCRYPT_OPTIONS, (failure, derivedKey) => {
+          active--;
+          drain();
+          if (failure) job.reject(failure);
+          else job.resolve(derivedKey);
+        });
+      } catch (syncFailure) {
         active--;
-        drain();
-        if (failure) job.reject(failure);
-        else job.resolve(derivedKey);
-      });
+        job.reject(syncFailure);
+      }
     }
-    if (head === queue.length) {
-      queue.length = 0;
-      head = 0;
-    }
+    compact();
   };
-  return (password, salt) => new Promise((resolve, reject) => {
-    queue.push({ password, salt, resolve, reject });
-    drain();
-  });
+  return {
+    hash(password, salt, owner = null) {
+      return new Promise((resolve, reject) => {
+        if (active >= concurrency && pendingCount >= maxQueue) {
+          reject(SCRYPT_BUSY);
+          return;
+        }
+        queue.push({ password, salt, owner, cancelled: false, resolve, reject });
+        pendingCount++;
+        drain();
+      });
+    },
+    cancel(owner) {
+      for (let i = head; i < queue.length; i++) {
+        const job = queue[i];
+        if (!job || job.cancelled || job.owner !== owner) continue;
+        job.cancelled = true;
+        pendingCount--;
+        queue[i] = undefined;
+        job.reject(SCRYPT_CANCELLED);
+      }
+      while (head < queue.length && queue[head] === undefined) head++;
+      compact();
+    },
+  };
 }
 
-const defaultScryptHash = createScryptLimiter(DEFAULT_SCRYPT_CONCURRENCY);
+const defaultScryptLimiter = createScryptLimiter(DEFAULT_SCRYPT_CONCURRENCY, DEFAULT_SCRYPT_MAX_QUEUE);
 
 function usernameKey(value) {
   if (typeof value !== 'string' || value.length > 128) return null;
@@ -114,20 +148,39 @@ function matchesRev(ifMatch, row) {
 export function createAccountService({
   dbPath, mode = 'closed', cap = 200, signingKey, issuer = DEFAULT_ISSUER,
   allowLocalWs = false, now = Date.now, legacyUsernameRegistrationEnabled = true,
-  email: emailOptions, oauth: oauthOptions, mailer, fetchImpl, scryptConcurrency,
+  email: emailOptions, oauth: oauthOptions, mailer, fetchImpl, scryptConcurrency, scryptMaxQueue,
 } = {}) {
   if (!dbPath || !MODES.has(mode) || !nonnegative(cap)) throw new TypeError('Invalid account service configuration');
   if (scryptConcurrency !== undefined && (!Number.isSafeInteger(scryptConcurrency) || scryptConcurrency < 1)) {
     throw new TypeError('Invalid scrypt concurrency');
   }
+  if (scryptMaxQueue !== undefined && (!Number.isSafeInteger(scryptMaxQueue) || scryptMaxQueue < 0)) {
+    throw new TypeError('Invalid scrypt max queue');
+  }
   const injectedKey = signingKey?.type === 'private' ? signingKey : signingKey ? createPrivateKey(signingKey) : null;
   if (injectedKey && injectedKey.asymmetricKeyType !== 'ed25519') throw new TypeError('Expected an Ed25519 private key');
-  const hashPassword = scryptConcurrency === undefined ? defaultScryptHash : createScryptLimiter(scryptConcurrency);
+  const scryptLimiter = (scryptConcurrency === undefined && scryptMaxQueue === undefined)
+    ? defaultScryptLimiter
+    : createScryptLimiter(scryptConcurrency ?? DEFAULT_SCRYPT_CONCURRENCY, scryptMaxQueue ?? DEFAULT_SCRYPT_MAX_QUEUE);
+  const serviceOwner = Symbol('account-service');
   const database = openAccountDatabase(dbPath);
   const { run, get, transaction } = database;
   const emailAuth = createEmailAuth(database, { fetchImpl, ...emailOptions, ...(mailer && { mailer }), now });
   const oauth = createOAuth(database, { fetchImpl, ...oauthOptions, now });
   let closed = false;
+  const hashPassword = (password, salt) => {
+    if (closed) return Promise.reject(SCRYPT_CANCELLED);
+    return scryptLimiter.hash(password, salt, serviceOwner);
+  };
+  async function withScryptGuard(action) {
+    if (closed) return error(503, 'ACCOUNT_BUSY');
+    try {
+      return await action();
+    } catch (failure) {
+      if (failure === SCRYPT_CANCELLED || failure === SCRYPT_BUSY) return error(503, 'ACCOUNT_BUSY');
+      throw failure;
+    }
+  }
   let privateKey;
   try {
     privateKey = transaction(() => {
@@ -198,52 +251,54 @@ export function createAccountService({
     return { accountId, username, email, ...(recoveryCode && { recoveryCode }) };
   }
 
-  async function register({ username, password, inviteCode, idempotencyKey } = {}) {
-    if (!legacyUsernameRegistrationEnabled) return error(403, 'EMAIL_VERIFICATION_REQUIRED');
-    const key = usernameKey(username);
-    const normalizedInvite = typeof inviteCode === 'string' ? inviteCode.trim() : undefined;
-    if (!key || !validPassword(password) || (inviteCode !== undefined &&
-      (typeof inviteCode !== 'string' || normalizedInvite.length > 128)) ||
-      (idempotencyKey !== undefined && (typeof idempotencyKey !== 'string' ||
-        idempotencyKey.length < 1 || idempotencyKey.length > 128))) return error(400, 'INVALID_REGISTRATION');
-    const keyHash = idempotencyKey === undefined ? null : sha256(idempotencyKey);
-    const inviteHash = sha256(normalizedInvite ?? '');
-    if (keyHash) {
-      const replay = get(`SELECT a.*, r.inviteHash FROM register_idempotency r
-        JOIN accounts a USING (accountId) WHERE r.keyHash = ?`, keyHash);
-      if (replay) {
-        return replay.username === key && replay.inviteHash === inviteHash && await passwordMatches(hashPassword, replay, password)
-          ? { ok: true, status: 200, ...accountSummary(replay), replayed: true }
-          : error(409, 'IDEMPOTENCY_KEY_REUSED');
-      }
-    }
-    const unavailable = registrationGate(normalizedInvite, { checkOnly: true });
-    if (unavailable) return unavailable;
-    if (get('SELECT 1 FROM accounts WHERE username = ?', key)) return error(409, 'USERNAME_TAKEN');
-    const preGate = registrationGate(normalizedInvite, { legacy: true, consume: false });
-    if (preGate) return preGate;
-    const credentials = await preparePasswordCredentials(hashPassword, password);
-    if (closed) return error(503, 'ACCOUNT_BUSY');
-    const outcome = transaction(() => {
+  function register({ username, password, inviteCode, idempotencyKey } = {}) {
+    return withScryptGuard(async () => {
+      if (!legacyUsernameRegistrationEnabled) return error(403, 'EMAIL_VERIFICATION_REQUIRED');
+      const key = usernameKey(username);
+      const normalizedInvite = typeof inviteCode === 'string' ? inviteCode.trim() : undefined;
+      if (!key || !validPassword(password) || (inviteCode !== undefined &&
+        (typeof inviteCode !== 'string' || normalizedInvite.length > 128)) ||
+        (idempotencyKey !== undefined && (typeof idempotencyKey !== 'string' ||
+          idempotencyKey.length < 1 || idempotencyKey.length > 128))) return error(400, 'INVALID_REGISTRATION');
+      const keyHash = idempotencyKey === undefined ? null : sha256(idempotencyKey);
+      const inviteHash = sha256(normalizedInvite ?? '');
       if (keyHash) {
         const replay = get(`SELECT a.*, r.inviteHash FROM register_idempotency r
           JOIN accounts a USING (accountId) WHERE r.keyHash = ?`, keyHash);
-        if (replay) return { replay };
+        if (replay) {
+          return replay.username === key && replay.inviteHash === inviteHash && await passwordMatches(hashPassword, replay, password)
+            ? { ok: true, status: 200, ...accountSummary(replay), replayed: true }
+            : error(409, 'IDEMPOTENCY_KEY_REUSED');
+        }
       }
-      const gateUnavailable = registrationGate(normalizedInvite, { checkOnly: true });
-      if (gateUnavailable) return gateUnavailable;
+      const unavailable = registrationGate(normalizedInvite, { checkOnly: true });
+      if (unavailable) return unavailable;
       if (get('SELECT 1 FROM accounts WHERE username = ?', key)) return error(409, 'USERNAME_TAKEN');
-      const gate = registrationGate(normalizedInvite, { legacy: true });
-      if (gate) return gate;
-      const account = insertAccount(key, credentials);
-      if (keyHash) run('INSERT INTO register_idempotency VALUES (?, ?, ?)', keyHash, account.accountId, inviteHash);
-      return { ok: true, status: 201, ...account };
+      const preGate = registrationGate(normalizedInvite, { legacy: true, consume: false });
+      if (preGate) return preGate;
+      const credentials = await preparePasswordCredentials(hashPassword, password);
+      if (closed) return error(503, 'ACCOUNT_BUSY');
+      const outcome = transaction(() => {
+        if (keyHash) {
+          const replay = get(`SELECT a.*, r.inviteHash FROM register_idempotency r
+            JOIN accounts a USING (accountId) WHERE r.keyHash = ?`, keyHash);
+          if (replay) return { replay };
+        }
+        const gateUnavailable = registrationGate(normalizedInvite, { checkOnly: true });
+        if (gateUnavailable) return gateUnavailable;
+        if (get('SELECT 1 FROM accounts WHERE username = ?', key)) return error(409, 'USERNAME_TAKEN');
+        const gate = registrationGate(normalizedInvite, { legacy: true });
+        if (gate) return gate;
+        const account = insertAccount(key, credentials);
+        if (keyHash) run('INSERT INTO register_idempotency VALUES (?, ?, ?)', keyHash, account.accountId, inviteHash);
+        return { ok: true, status: 201, ...account };
+      });
+      if (!outcome.replay) return outcome;
+      const { replay } = outcome;
+      return replay.username === key && replay.inviteHash === inviteHash && await passwordMatches(hashPassword, replay, password)
+        ? { ok: true, status: 200, ...accountSummary(replay), replayed: true }
+        : error(409, 'IDEMPOTENCY_KEY_REUSED');
     });
-    if (!outcome.replay) return outcome;
-    const { replay } = outcome;
-    return replay.username === key && replay.inviteHash === inviteHash && await passwordMatches(hashPassword, replay, password)
-      ? { ok: true, status: 200, ...accountSummary(replay), replayed: true }
-      : error(409, 'IDEMPOTENCY_KEY_REUSED');
   }
 
   function createSession(account) {
@@ -255,18 +310,20 @@ export function createAccountService({
 
   const accountByEmail = email => email && get('SELECT * FROM accounts WHERE email = ? AND email_verified_at IS NOT NULL', email);
 
-  async function login({ username, identifier = username, password } = {}) {
-    if (!validPassword(password)) return error(401, 'INVALID_CREDENTIALS');
-    const account = typeof identifier === 'string' && identifier.includes('@')
-      ? accountByEmail(normalizeEmail(identifier))
-      : get('SELECT * FROM accounts WHERE username = ?', usernameKey(identifier));
-    if (!await passwordMatches(hashPassword, account, password)) return error(401, 'INVALID_CREDENTIALS');
-    if (closed) return error(503, 'ACCOUNT_BUSY');
-    return transaction(() => {
-      // A concurrent password recovery may have revoked the credentials during scrypt.
-      const current = get('SELECT passwordHash, password_enabled FROM accounts WHERE accountId = ?', account.accountId);
-      if (!current?.password_enabled || !timingSafeEqual(current.passwordHash, account.passwordHash)) return error(401, 'INVALID_CREDENTIALS');
-      return createSession(account);
+  function login({ username, identifier = username, password } = {}) {
+    return withScryptGuard(async () => {
+      if (!validPassword(password)) return error(401, 'INVALID_CREDENTIALS');
+      const account = typeof identifier === 'string' && identifier.includes('@')
+        ? accountByEmail(normalizeEmail(identifier))
+        : get('SELECT * FROM accounts WHERE username = ?', usernameKey(identifier));
+      if (!await passwordMatches(hashPassword, account, password)) return error(401, 'INVALID_CREDENTIALS');
+      if (closed) return error(503, 'ACCOUNT_BUSY');
+      return transaction(() => {
+        // A concurrent password recovery may have revoked the credentials during scrypt.
+        const current = get('SELECT passwordHash, password_enabled FROM accounts WHERE accountId = ?', account.accountId);
+        if (!current?.password_enabled || !timingSafeEqual(current.passwordHash, account.passwordHash)) return error(401, 'INVALID_CREDENTIALS');
+        return createSession(account);
+      });
     });
   }
 
@@ -281,19 +338,21 @@ export function createAccountService({
     if (isSecret(sessionToken)) run('DELETE FROM sessions WHERE sessionHash = ?', sha256(sessionToken));
   }
 
-  async function restoreWithRecoveryCode({ username, recoveryCode, newPassword } = {}) {
-    const key = usernameKey(username);
-    if (!key || !isSecret(recoveryCode) || !validPassword(newPassword)) return error(400, 'INVALID_RECOVERY');
-    const recoveryHash = sha256(recoveryCode);
-    if (!get('SELECT 1 FROM accounts WHERE username = ? AND recoveryHash = ?', key, recoveryHash)) {
-      return error(401, 'INVALID_RECOVERY');
-    }
-    const credentials = await preparePasswordCredentials(hashPassword, newPassword);
-    if (closed) return error(503, 'ACCOUNT_BUSY');
-    return transaction(() => {
-      const account = get('SELECT * FROM accounts WHERE username = ? AND recoveryHash = ?', key, recoveryHash);
-      if (!account) return error(401, 'INVALID_RECOVERY');
-      return rotatePassword(account, credentials);
+  function restoreWithRecoveryCode({ username, recoveryCode, newPassword } = {}) {
+    return withScryptGuard(async () => {
+      const key = usernameKey(username);
+      if (!key || !isSecret(recoveryCode) || !validPassword(newPassword)) return error(400, 'INVALID_RECOVERY');
+      const recoveryHash = sha256(recoveryCode);
+      if (!get('SELECT 1 FROM accounts WHERE username = ? AND recoveryHash = ?', key, recoveryHash)) {
+        return error(401, 'INVALID_RECOVERY');
+      }
+      const credentials = await preparePasswordCredentials(hashPassword, newPassword);
+      if (closed) return error(503, 'ACCOUNT_BUSY');
+      return transaction(() => {
+        const account = get('SELECT * FROM accounts WHERE username = ? AND recoveryHash = ?', key, recoveryHash);
+        if (!account) return error(401, 'INVALID_RECOVERY');
+        return rotatePassword(account, credentials);
+      });
     });
   }
 
@@ -316,72 +375,76 @@ export function createAccountService({
     });
   }
 
-  async function completeEmail(flow, { email: address, challengeId, code, password, newPassword, inviteCode }, ip) {
-    if ((flow === 'register' && !validPassword(password)) ||
-        (flow === 'reset_password' && !validPassword(newPassword))) return error(400, 'INVALID_PASSWORD');
-    const email = normalizeEmail(address);
-    const nextPassword = flow === 'register' ? password : flow === 'reset_password' ? newPassword : null;
-    let credentials = null;
-    if (nextPassword !== null) {
-      const preAccount = accountByEmail(email);
-      const shouldHash = flow === 'register'
-        ? (!preAccount && !registrationGate(inviteCode, { consume: false }) &&
-          emailAuth.peekCodeMatch({ email, challengeId, code, flow, target: null }))
-        : (!!preAccount && emailAuth.peekCodeMatch({ email, challengeId, code, flow, target: preAccount.accountId }));
-      if (shouldHash) {
+  function completeEmail(flow, { email: address, challengeId, code, password, newPassword, inviteCode }, ip) {
+    return withScryptGuard(async () => {
+      if ((flow === 'register' && !validPassword(password)) ||
+          (flow === 'reset_password' && !validPassword(newPassword))) return error(400, 'INVALID_PASSWORD');
+      const email = normalizeEmail(address);
+      const nextPassword = flow === 'register' ? password : flow === 'reset_password' ? newPassword : null;
+      let credentials = null;
+      if (nextPassword !== null) {
+        const preAccount = accountByEmail(email);
+        const shouldHash = flow === 'register'
+          ? (!preAccount && !registrationGate(inviteCode, { consume: false }) &&
+            emailAuth.peekCodeMatch({ email, challengeId, code, flow, target: null }))
+          : (!!preAccount && emailAuth.peekCodeMatch({ email, challengeId, code, flow, target: preAccount.accountId }));
+        if (shouldHash) {
+          credentials = await preparePasswordCredentials(hashPassword, nextPassword);
+          if (closed) return error(503, 'ACCOUNT_BUSY');
+        }
+      }
+      const commitEmail = () => transaction(() => {
+        const account = accountByEmail(email);
+        const proof = emailAuth.verifyCode({ email, challengeId, code, flow, ip,
+          target: flow === 'register' ? null : account?.accountId ?? null });
+        if (!proof.ok) return proof;
+        if (flow === 'register') {
+          if (account) {
+            emailAuth.consume(challengeId);
+            return error(409, 'EMAIL_ALREADY_REGISTERED');
+          }
+          const gate = registrationGate(inviteCode, { consume: credentials !== null });
+          if (gate) return gate;
+          if (credentials === null) throw NEEDS_PASSWORD_HASH;
+          const created = insertAccount(null, credentials, email);
+          emailAuth.consume(challengeId);
+          return { ...createSession(created), status: 201, recoveryCode: created.recoveryCode };
+        }
+        if (!account) return error(400, 'INVALID_EMAIL_CODE');
+        if (flow === 'reset_password' && credentials === null) throw NEEDS_PASSWORD_HASH;
+        emailAuth.consume(challengeId);
+        return flow === 'reset_password' ? rotatePassword(account, credentials) : createSession(account);
+      });
+      try {
+        return commitEmail();
+      } catch (signal) {
+        if (signal !== NEEDS_PASSWORD_HASH) throw signal;
         credentials = await preparePasswordCredentials(hashPassword, nextPassword);
         if (closed) return error(503, 'ACCOUNT_BUSY');
+        return commitEmail();
       }
-    }
-    const commitEmail = () => transaction(() => {
-      const account = accountByEmail(email);
-      const proof = emailAuth.verifyCode({ email, challengeId, code, flow, ip,
-        target: flow === 'register' ? null : account?.accountId ?? null });
-      if (!proof.ok) return proof;
-      if (flow === 'register') {
-        if (account) {
-          emailAuth.consume(challengeId);
-          return error(409, 'EMAIL_ALREADY_REGISTERED');
-        }
-        const gate = registrationGate(inviteCode, { consume: credentials !== null });
-        if (gate) return gate;
-        if (credentials === null) throw NEEDS_PASSWORD_HASH;
-        const created = insertAccount(null, credentials, email);
-        emailAuth.consume(challengeId);
-        return { ...createSession(created), status: 201, recoveryCode: created.recoveryCode };
-      }
-      if (!account) return error(400, 'INVALID_EMAIL_CODE');
-      if (flow === 'reset_password' && credentials === null) throw NEEDS_PASSWORD_HASH;
-      emailAuth.consume(challengeId);
-      return flow === 'reset_password' ? rotatePassword(account, credentials) : createSession(account);
     });
-    try {
-      return commitEmail();
-    } catch (signal) {
-      if (signal !== NEEDS_PASSWORD_HASH) throw signal;
-      credentials = await preparePasswordCredentials(hashPassword, nextPassword);
-      if (closed) return error(503, 'ACCOUNT_BUSY');
-      return commitEmail();
-    }
   }
 
-  async function requestBindCode({ email: address, password, locale }, sessionToken, ip) {
-    if (!emailAuth.enabled) return error(503, 'EMAIL_CODE_DISABLED');
-    const session = getSession(sessionToken);
-    if (!session) return error(401, 'UNAUTHENTICATED');
-    const account = get('SELECT * FROM accounts WHERE accountId = ?', session.accountId);
-    if (!validPassword(password) || !await passwordMatches(hashPassword, account, password)) return error(401, 'INVALID_CREDENTIALS');
-    if (closed) return error(503, 'ACCOUNT_BUSY');
-    return emailAuth.issue({
-      email: normalizeEmail(address), purpose: 'login', flow: 'bind', target: account.accountId,
-      binding: sha256(sessionToken), ip, locale,
-      eligibility: () => {
-        if (!getSession(sessionToken)) return error(401, 'UNAUTHENTICATED');
-        if (get('SELECT email FROM accounts WHERE accountId = ?', account.accountId).email !== null) {
-          return error(409, 'EMAIL_ALREADY_BOUND');
-        }
-        return true;
-      },
+  function requestBindCode({ email: address, password, locale }, sessionToken, ip) {
+    return withScryptGuard(async () => {
+      if (!emailAuth.enabled) return error(503, 'EMAIL_CODE_DISABLED');
+      const session = getSession(sessionToken);
+      if (!session) return error(401, 'UNAUTHENTICATED');
+      const account = get('SELECT * FROM accounts WHERE accountId = ?', session.accountId);
+      if (!validPassword(password) || !await passwordMatches(hashPassword, account, password)) return error(401, 'INVALID_CREDENTIALS');
+      if (closed) return error(503, 'ACCOUNT_BUSY');
+      return emailAuth.issue({
+        email: normalizeEmail(address), purpose: 'login', flow: 'bind', target: account.accountId,
+        binding: sha256(sessionToken), ip, locale,
+        eligibility: () => {
+          if (!getSession(sessionToken)) return error(401, 'UNAUTHENTICATED');
+          if (get('SELECT email FROM accounts WHERE accountId = ?', account.accountId).email !== null) {
+            return error(409, 'EMAIL_ALREADY_BOUND');
+          }
+          return true;
+        },
+      });
     });
   }
 
@@ -610,7 +673,9 @@ export function createAccountService({
     oauthStart: oauth.start, oauthCallback, oauthPending, requestPendingCode, completeOAuth,
     cancelOAuthPending: oauth.consumePending, createInvite,
     close: () => {
+      if (closed) return;
       closed = true;
+      scryptLimiter.cancel(serviceOwner);
       clearInterval(cleanup);
       emailAuth.close();
       database.close();

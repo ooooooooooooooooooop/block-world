@@ -106,6 +106,7 @@ export function createOnlineClient({ apiBaseUrl = '', fetcher = globalThis.fetch
   let session = new AbortController();
   let csrf, signedIn = false, baseline, pending;
   let authBusy = false, authGeneration = 0;
+  let gzipUploadSupported = true, preferMinimalSupported = true;
 
   function reset() {
     session.abort();
@@ -115,28 +116,45 @@ export function createOnlineClient({ apiBaseUrl = '', fetcher = globalThis.fetch
   }
 
   async function request(path, {
-    method = 'GET', body, headers, token = csrf, endpointBase = base + '/v1/', signal = session.signal, compress = false,
+    method = 'GET', body, headers, token = csrf, endpointBase = base + '/v1/', signal = session.signal,
+    compress = false, preferMinimal = false,
   } = {}) {
     if (!base) throw failure('API_UNCONFIGURED');
     const currentSession = session;
     const jsonText = body === undefined ? undefined : JSON.stringify(body);
-    const compressed = compress && jsonText !== undefined ? await gzipJsonPayload(jsonText) : null;
+    const compressed = compress && gzipUploadSupported && jsonText !== undefined ? await gzipJsonPayload(jsonText) : null;
+    const usePrefer = preferMinimal && preferMinimalSupported;
     signal?.throwIfAborted();
-    const execute = async useGzip => fetcher(endpointBase + path, {
+    const execute = async (useGzip, sendPrefer) => fetcher(endpointBase + path, {
       method, signal, credentials: 'include', cache: 'no-store', redirect: 'error',
       headers: {
         ...(jsonText !== undefined && { 'Content-Type': 'application/json' }),
         ...(useGzip && { 'Content-Encoding': 'gzip' }),
+        ...(sendPrefer && { Prefer: 'return=minimal' }),
         ...(method !== 'GET' && { 'X-CSRF-Token': token }),
         ...headers,
       },
       body: jsonText === undefined ? undefined : (useGzip ? compressed : jsonText),
     });
-    let response = await execute(compressed !== null);
-    if (compressed !== null && response.status === 415) {
+    let response;
+    try {
+      response = await execute(compressed !== null, usePrefer);
+    } catch (error) {
+      // Cross-origin legacy servers without Content-Encoding/Prefer in CORS
+      // Access-Control-Allow-Headers fail preflight with TypeError.
+      if (error instanceof TypeError && !signal?.aborted && (compressed !== null || usePrefer)) {
+        response = await execute(false, false);
+        gzipUploadSupported = false;
+        preferMinimalSupported = false;
+      } else {
+        throw error;
+      }
+    }
+    if (compressed !== null && (response.status === 415 || response.status === 400)) {
       await response.body?.cancel?.().catch?.(() => {});
       signal?.throwIfAborted();
-      response = await execute(false);
+      response = await execute(false, usePrefer);
+      if (response.ok || response.status === 412) gzipUploadSupported = false;
     }
     const data = response.status === 204 || response.status === 304 ? null : await response.json().catch(error => {
       if (response.ok) throw error;
@@ -213,18 +231,16 @@ export function createOnlineClient({ apiBaseUrl = '', fetcher = globalThis.fetch
         if (snapshotOnly && !baseline) return { action: 'unlinked' };
       }
       if (cloud && !cloud.etag) throw failure('INVALID_CLOUD_VERSION');
-      const { data, etag } = await request('me/profile', {
+      const { status, data, etag } = await request('me/profile', {
         method: 'PUT',
         body: local,
         compress: true,
-        headers: {
-          ...(cloud ? { 'If-Match': cloud.etag } : { 'If-None-Match': '*' }),
-          Prefer: 'return=minimal',
-        },
+        preferMinimal: true,
+        headers: cloud ? { 'If-Match': cloud.etag } : { 'If-None-Match': '*' },
         signal: active.signal,
       });
-      if (data.status === 412) {
-        if (optimistic && data.current) {
+      if (status === 412 || data?.status === 412) {
+        if (optimistic && data?.current) {
           const conflictChoice = resolveProfileSyncDecision({
             local: { profile: local },
             cloud: data.current,
@@ -235,7 +251,7 @@ export function createOnlineClient({ apiBaseUrl = '', fetcher = globalThis.fetch
             return { action: 'synced', cloud: data.current };
           }
         }
-        return { action: 'conflict', local, cloud: data.current };
+        return { action: 'conflict', local, cloud: data?.current ?? null };
       }
       const { avatarV2: minimalAvatarV2, ...rest } = data;
       const returnedAvatarV2 = data.profile !== undefined ? data.profile?.avatarV2 : minimalAvatarV2;

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, statSync } from 'node:fs';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -135,6 +135,7 @@ test('SQLite WAL pragmas, prepared statement cache, partial indexes, zero full s
     rmSync(dir, { recursive: true, force: true });
   });
 
+  assert.equal(handle.get('PRAGMA busy_timeout').timeout, 5000);
   assert.equal(handle.get('PRAGMA journal_mode').journal_mode, 'wal');
   assert.equal(handle.get('PRAGMA synchronous').synchronous, 1); // NORMAL
   assert.equal(handle.get('PRAGMA cache_size').cache_size, -32768);
@@ -664,5 +665,310 @@ test('online-client detects stripped avatarV2 extensions, retries uncompressed o
     await client.fetchCloudProfile();
     assert.deepEqual(seenIfNoneMatch, [null]);
     assert.equal(typeof releasePut, 'function');
+  }
+});
+
+test('WAL graceful close checkpoints cleanly, idempotent close is safe, and busy_timeout handles brief lock contention', async t => {
+  const { dir, dbPath } = createTempDir('bw-wal-close-');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+  const handle = openAccountDatabase(dbPath);
+  const salt = Buffer.alloc(16, 7);
+  const pw = Buffer.alloc(32, 9);
+  handle.transaction(() => {
+    handle.run(
+      'INSERT INTO accounts (accountId, username, salt, passwordHash, recoveryHash, password_enabled) VALUES (?, ?, ?, ?, ?, 1)',
+      'wal-acc-1', 'wal_user', salt, pw, 'wal-rec-1',
+    );
+  });
+  handle.close();
+  handle.close(); // idempotent double close must not throw
+
+  // After graceful close, WAL file is absent or truncated to 0 bytes and data is persisted in main DB file
+  let walSize = 0;
+  try { walSize = statSync(dbPath + '-wal').size; } catch { walSize = 0; }
+  assert.equal(walSize, 0);
+
+  const reader = new DatabaseSync(dbPath, { readOnly: true });
+  try {
+    assert.equal(reader.prepare('SELECT username FROM accounts WHERE accountId = ?').get('wal-acc-1').username, 'wal_user');
+  } finally {
+    reader.close();
+  }
+
+  // WAL allows concurrent reads while a second connection holds a write transaction, and writes succeed once committed
+  const db1 = openAccountDatabase(dbPath);
+  const db2 = new DatabaseSync(dbPath, { timeout: 5000 });
+  try {
+    assert.equal(db1.get('PRAGMA busy_timeout').timeout, 5000);
+    db2.exec('BEGIN IMMEDIATE');
+    db2.prepare('INSERT INTO sessions (sessionHash, accountId, expiresAt) VALUES (?, ?, ?)').run('s-lock-1', 'wal-acc-1', Date.now() + 60_000);
+    // Concurrent reader does not block under WAL
+    assert.equal(db1.get('SELECT username FROM accounts WHERE accountId = ?', 'wal-acc-1').username, 'wal_user');
+    db2.exec('COMMIT');
+    db1.transaction(() => {
+      db1.run('INSERT INTO sessions (sessionHash, accountId, expiresAt) VALUES (?, ?, ?)', 's-lock-2', 'wal-acc-1', Date.now() + 60_000);
+    });
+    assert.equal(db1.get('SELECT count(*) AS c FROM sessions WHERE accountId = ?', 'wal-acc-1').c, 2);
+  } finally {
+    db2.close();
+    db1.close();
+  }
+});
+
+test('async scrypt bounded queue caps backlog, cancels queued jobs on close, and resists invalid inputs', async () => {
+  assert.throws(() => createAccountService({ dbPath: ':memory:', scryptMaxQueue: -1 }), TypeError);
+
+  // 1. Bounded queue saturation: concurrency=1, maxQueue=1 -> 1 active + 1 queued succeed, excess returns 503 ACCOUNT_BUSY immediately
+  const bounded = createAccountService({ dbPath: ':memory:', mode: 'open', cap: 10, scryptConcurrency: 1, scryptMaxQueue: 1 });
+  try {
+    const reg = await bounded.register({ username: 'queue-user', password: PASSWORD });
+    assert.equal(reg.ok, true);
+    // Invalid password inputs must not consume or starve scrypt queue slots
+    for (const badPw of [null, 123, 'short', 'x'.repeat(300)]) {
+      const rejected = await bounded.login({ username: 'queue-user', password: badPw });
+      assert.equal(rejected.status, 401);
+    }
+    const burst = await Promise.all(
+      Array.from({ length: 5 }, () => bounded.login({ username: 'queue-user', password: PASSWORD })),
+    );
+    const okCount = burst.filter(r => r.ok).length;
+    const busyCount = burst.filter(r => r.status === 503 && r.code === 'ACCOUNT_BUSY').length;
+    assert.equal(okCount, 2);
+    assert.equal(busyCount, 3);
+    // After burst drains, queue remains completely healthy
+    assert.equal((await bounded.login({ username: 'queue-user', password: PASSWORD })).ok, true);
+  } finally {
+    bounded.close();
+  }
+
+  // 2. Closing service with multiple queued jobs immediately rejects queued waiters without running their scrypt
+  const closing = createAccountService({ dbPath: ':memory:', mode: 'open', cap: 10, scryptConcurrency: 1, scryptMaxQueue: 16 });
+  await closing.register({ username: 'cancel-user', password: PASSWORD });
+  const t0 = performance.now();
+  const waiters = Array.from({ length: 6 }, () => closing.login({ username: 'cancel-user', password: PASSWORD }));
+  closing.close();
+  closing.close(); // idempotent double close
+  const results = await Promise.all(waiters);
+  const elapsedMs = performance.now() - t0;
+  for (const res of results) {
+    assert.equal(res.ok, false);
+    assert.equal(res.status, 503);
+    assert.equal(res.code, 'ACCOUNT_BUSY');
+  }
+  // If queued jobs were NOT cancelled, 6 sequential scrypts would take ~1,200+ ms; only the 1 already-started job runs.
+  assert.ok(elapsedMs < 900, `Expected queued jobs to cancel promptly on close, elapsed=${elapsedMs.toFixed(1)}ms`);
+  // Calling async auth method after close returns 503 cleanly instead of hitting closed DB
+  assert.equal((await closing.login({ username: 'cancel-user', password: PASSWORD })).status, 503);
+});
+
+test('HTTP profile sync backward-compatibility matrix: old client <-> new server, new client <-> legacy server, weak/strong ETags, empty/truncated bodies, and 412 race', async t => {
+  const api = await startFixture(t);
+  const auth = await registerAndLogin(api.port, 'compat-matrix-user');
+  const authHeaders = { Cookie: auth.cookie, 'X-CSRF-Token': auth.csrf };
+
+  // --- A. Old client (NO Accept-Encoding, NO If-None-Match, NO Prefer, NO Content-Encoding) -> New server ---
+  const p1 = makeProfile('compat-prof', 100, { largeOps: 35, withExtensions: true });
+  const missingPrecond = await rawHttpRequest(api.port, {
+    method: 'PUT',
+    path: '/v1/me/profile',
+    headers: { ...authHeaders, 'Content-Type': 'application/json' },
+    body: JSON.stringify(p1),
+  });
+  assert.equal(missingPrecond.status, 428);
+
+  const legacyPut = await rawHttpRequest(api.port, {
+    method: 'PUT',
+    path: '/v1/me/profile',
+    headers: { ...authHeaders, 'Content-Type': 'application/json', 'If-None-Match': '*' },
+    body: JSON.stringify(p1),
+  });
+  assert.equal(legacyPut.status, 201);
+  assert.equal(legacyPut.headers['content-encoding'], undefined);
+  assert.equal(legacyPut.headers['preference-applied'], undefined);
+  assert.equal(legacyPut.headers.etag, '"1"');
+  const legacyPutBody = JSON.parse(legacyPut.raw.toString('utf8'));
+  assert.equal(legacyPutBody.ok, true);
+  assert.equal(legacyPutBody.rev, 1);
+  assert.deepEqual(legacyPutBody.profile, p1);
+
+  const legacyGet = await rawHttpRequest(api.port, {
+    path: '/v1/me/profile',
+    headers: authHeaders,
+  });
+  assert.equal(legacyGet.status, 200);
+  assert.equal(legacyGet.headers['content-encoding'], undefined);
+  assert.deepEqual(JSON.parse(legacyGet.raw.toString('utf8')).profile, p1);
+
+  // Weak ETag: If-Match MUST enforce strong comparison (412), while If-None-Match allows weak comparison (304)
+  const weakIfMatch = await rawHttpRequest(api.port, {
+    method: 'PUT',
+    path: '/v1/me/profile',
+    headers: { ...authHeaders, 'Content-Type': 'application/json', 'If-Match': 'W/"1"' },
+    body: JSON.stringify(p1),
+  });
+  assert.equal(weakIfMatch.status, 412);
+  const weakIfNoneMatch = await rawHttpRequest(api.port, {
+    path: '/v1/me/profile',
+    headers: { ...authHeaders, 'If-None-Match': 'W/"1"' },
+  });
+  assert.equal(weakIfNoneMatch.status, 304);
+
+  // Empty plain body, empty gzip body, and truncated valid gzip body -> clean 400
+  const emptyPlain = await rawHttpRequest(api.port, {
+    method: 'PUT',
+    path: '/v1/me/profile',
+    headers: { ...authHeaders, 'Content-Type': 'application/json', 'If-Match': '"1"' },
+    body: Buffer.alloc(0),
+  });
+  assert.equal(emptyPlain.status, 400);
+
+  const emptyGzip = await rawHttpRequest(api.port, {
+    method: 'PUT',
+    path: '/v1/me/profile',
+    headers: { ...authHeaders, 'Content-Type': 'application/json', 'Content-Encoding': 'gzip', 'If-Match': '"1"' },
+    body: Buffer.alloc(0),
+  });
+  assert.equal(emptyGzip.status, 400);
+
+  const fullGzip = gzipSync(JSON.stringify(p1));
+  const truncatedGzip = await rawHttpRequest(api.port, {
+    method: 'PUT',
+    path: '/v1/me/profile',
+    headers: { ...authHeaders, 'Content-Type': 'application/json', 'Content-Encoding': 'gzip', 'If-Match': '"1"' },
+    body: fullGzip.subarray(0, Math.floor(fullGzip.length / 2)),
+  });
+  assert.equal(truncatedGzip.status, 400);
+  assert.equal(JSON.parse(truncatedGzip.raw.toString('utf8')).code, 'INVALID_GZIP');
+
+  // Concurrent PUT race on same ETag -> exactly 1 200 winner + 1 412 carrying winner's full profile
+  const pRaceA = makeProfile('compat-prof', 201, { largeOps: 35, withExtensions: true });
+  const pRaceB = makeProfile('compat-prof', 202, { largeOps: 35, withExtensions: true });
+  const [race1, race2] = await Promise.all([
+    rawHttpRequest(api.port, {
+      method: 'PUT',
+      path: '/v1/me/profile',
+      headers: { ...authHeaders, 'Content-Type': 'application/json', 'Content-Encoding': 'gzip', 'If-Match': '"1"' },
+      body: gzipSync(JSON.stringify(pRaceA)),
+    }),
+    rawHttpRequest(api.port, {
+      method: 'PUT',
+      path: '/v1/me/profile',
+      headers: { ...authHeaders, 'Content-Type': 'application/json', 'Content-Encoding': 'gzip', 'If-Match': '"1"' },
+      body: gzipSync(JSON.stringify(pRaceB)),
+    }),
+  ]);
+  assert.deepEqual([race1.status, race2.status].sort(), [200, 412]);
+  const winner = race1.status === 200 ? JSON.parse(race1.raw.toString('utf8')) : JSON.parse(race2.raw.toString('utf8'));
+  const loser = race1.status === 412 ? JSON.parse(race1.raw.toString('utf8')) : JSON.parse(race2.raw.toString('utf8'));
+  assert.equal(winner.rev, 2);
+  assert.equal(loser.code, 'CONFLICT');
+  assert.deepEqual(loser.current.profile, winner.profile);
+
+  // --- B. New client (online-client.mjs) -> Legacy server (returns 400 INVALID_JSON on gzip, ignores Prefer & If-None-Match) ---
+  {
+    const calls = [];
+    let stored = makeProfile('legacy-srv', 10, { largeOps: 35, withExtensions: true });
+    let rev = 1;
+    const client = createOnlineClient({
+      apiBaseUrl: 'http://127.0.0.1:9999',
+      fetcher: async (url, init = {}) => {
+        const path = new URL(url).pathname;
+        const headers = new Headers(init.headers ?? {});
+        calls.push({ method: init.method ?? 'GET', path, ce: headers.get('content-encoding'), prefer: headers.get('prefer'), inm: headers.get('if-none-match') });
+        if (path.endsWith('/session')) {
+          return Response.json({ ok: true, accountId: 'a1' }, { headers: { 'X-CSRF-Token': 'tok' } });
+        }
+        if (init.method === 'PUT') {
+          // Exact behavior of origin/main server: feeds gzip binary into UTF-8 JSON.parse -> 400 INVALID_JSON
+          if (headers.get('content-encoding') === 'gzip') {
+            return Response.json({ ok: false, status: 400, code: 'INVALID_JSON' }, { status: 400 });
+          }
+          stored = JSON.parse(init.body);
+          rev++;
+          // Legacy server ignores Prefer: return=minimal and returns full profile
+          return Response.json({ ok: true, status: 200, rev, etag: `"${rev}"`, profile: stored }, { headers: { ETag: `"${rev}"` } });
+        }
+        // Legacy server ignores If-None-Match and always returns 200 with full profile
+        return Response.json({ rev, etag: `"${rev}"`, profile: stored }, { headers: { ETag: `"${rev}"`, 'X-CSRF-Token': 'tok' } });
+      },
+    });
+    await client.restoreSession();
+    client.useCloudSnapshot({ rev: 1, etag: '"1"', profile: stored });
+    calls.length = 0;
+
+    // 1st dirty sync: tries gzip -> 400 -> transparently retries uncompressed and latches gzipUploadSupported=false
+    const next1 = makeProfile('legacy-srv', 20, { largeOps: 35, withExtensions: true });
+    const res1 = await client.syncCloudProfile(next1);
+    assert.equal(res1.action, 'synced');
+    assert.equal(res1.cloud.rev, 2);
+    assert.equal(calls.length, 2);
+    assert.equal(calls[0].ce, 'gzip');
+    assert.equal(calls[1].ce, null);
+
+    // 2nd dirty sync: latched -> goes straight to uncompressed in 1 single PUT!
+    calls.length = 0;
+    const next2 = makeProfile('legacy-srv', 30, { largeOps: 35, withExtensions: true });
+    const res2 = await client.syncCloudProfile(next2);
+    assert.equal(res2.action, 'synced');
+    assert.equal(res2.cloud.rev, 3);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].ce, null);
+
+    // Unchanged sync against legacy server that ignores If-None-Match -> receives 200 and settles cleanly
+    calls.length = 0;
+    const resSame = await client.syncCloudProfile({ ...next2, updatedAt: next2.updatedAt + 999 });
+    assert.equal(resSame.action, 'synced');
+    assert.equal(resSame.cloud.rev, 3);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].inm, '"3"');
+  }
+
+  // --- C. New client -> Cross-origin legacy server rejecting Content-Encoding / Prefer in CORS preflight (TypeError) ---
+  {
+    const calls = [];
+    let stored = makeProfile('cors-legacy', 10, { largeOps: 35, withExtensions: true });
+    let rev = 1;
+    const client = createOnlineClient({
+      apiBaseUrl: 'https://account.legacy.example',
+      fetcher: async (url, init = {}) => {
+        const path = new URL(url).pathname;
+        const headers = new Headers(init.headers ?? {});
+        calls.push({ method: init.method ?? 'GET', ce: headers.get('content-encoding'), prefer: headers.get('prefer') });
+        if (path.endsWith('/session')) {
+          return Response.json({ ok: true, accountId: 'a1' }, { headers: { 'X-CSRF-Token': 'tok' } });
+        }
+        if (init.method === 'PUT') {
+          if (headers.get('content-encoding') || headers.get('prefer')) {
+            throw new TypeError('Failed to fetch (CORS preflight rejected header)');
+          }
+          stored = JSON.parse(init.body);
+          rev++;
+          return Response.json({ ok: true, status: 200, rev, etag: `"${rev}"`, profile: stored }, { headers: { ETag: `"${rev}"` } });
+        }
+        return Response.json({ rev, etag: `"${rev}"`, profile: stored }, { headers: { ETag: `"${rev}"`, 'X-CSRF-Token': 'tok' } });
+      },
+    });
+    await client.restoreSession();
+    client.useCloudSnapshot({ rev: 1, etag: '"1"', profile: stored });
+    calls.length = 0;
+
+    const r1 = await client.syncCloudProfile(makeProfile('cors-legacy', 25, { largeOps: 35, withExtensions: true }));
+    assert.equal(r1.action, 'synced');
+    assert.equal(r1.cloud.rev, 2);
+    assert.equal(calls.length, 2);
+    assert.equal(calls[0].ce, 'gzip');
+    assert.equal(calls[0].prefer, 'return=minimal');
+    assert.equal(calls[1].ce, null);
+    assert.equal(calls[1].prefer, null);
+
+    // 2nd sync uses latched legacy headers directly in 1 call
+    calls.length = 0;
+    const r2 = await client.syncCloudProfile(makeProfile('cors-legacy', 40, { largeOps: 35, withExtensions: true }));
+    assert.equal(r2.action, 'synced');
+    assert.equal(r2.cloud.rev, 3);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].ce, null);
+    assert.equal(calls[0].prefer, null);
   }
 });

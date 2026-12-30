@@ -49,6 +49,7 @@ export function openAccountDatabase(path) {
 
   try {
     db.exec(`
+      PRAGMA busy_timeout = 5000;
       PRAGMA journal_mode = WAL;
       PRAGMA foreign_keys = ON;
       PRAGMA synchronous = NORMAL;
@@ -60,13 +61,23 @@ export function openAccountDatabase(path) {
     }
     transaction(() => migrate(db));
     statements.clear();
+    let closed = false;
     return {
       run,
       get,
       all,
       transaction,
       close: () => {
+        if (closed) return;
+        closed = true;
         statements.clear();
+        if (path !== ':memory:') {
+          try {
+            db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+          } catch {
+            // Best-effort WAL flush on shutdown; SQLite recovers WAL on reopen if busy.
+          }
+        }
         db.close();
       },
     };
