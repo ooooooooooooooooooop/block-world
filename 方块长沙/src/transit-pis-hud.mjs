@@ -159,6 +159,7 @@ export function buildPisTicker(doc, options = {}) {
   el.appendChild(progressWrap);
 
   function hide() {
+    if (el.hidden && el.dataset.visible === 'false' && el.dataset.overflow === 'false') return;
     el.hidden = true;
     el.dataset.visible = 'false';
     el.dataset.overflow = 'false';

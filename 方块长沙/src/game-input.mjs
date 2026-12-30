@@ -39,16 +39,20 @@ function canFocus(element) {
     element.ownerDocument.defaultView.getComputedStyle(element).visibility === 'visible';
 }
 
-export function modalTabStops(panel) {
+function orderedTabCandidates(panel) {
   return [...panel.querySelectorAll(FOCUSABLE)]
-    .filter(element => (element.tabIndex >= 0 || element.matches('summary:not([tabindex])')) && canFocus(element))
+    .filter(element => element.tabIndex >= 0 || element.matches('summary:not([tabindex])'))
     .sort((a,b) => (a.tabIndex > 0 ? a.tabIndex : Infinity) - (b.tabIndex > 0 ? b.tabIndex : Infinity));
+}
+
+export function modalTabStops(panel) {
+  return orderedTabCandidates(panel).filter(canFocus);
 }
 
 export function focusModal(panel, trigger) {
   const close = panel.querySelector('[data-close], #postcard-lightbox-close');
   const target = panel.contains(trigger) && canFocus(trigger) ? trigger :
-    canFocus(close) ? close : modalTabStops(panel)[0] ?? panel;
+    canFocus(close) ? close : orderedTabCandidates(panel).find(canFocus) ?? panel;
   target.focus({preventScroll:true});
 }
 
