@@ -1,5 +1,5 @@
 export {stableWalkPolicy} from './routes.mjs';
-import {stableWalkPolicy,buildGraphAsync,routeProjections,findRouteAsync} from './routes.mjs';
+import {stableWalkPolicy,admissibleWalkCost,buildGraph,createOverlayGraph,routeProjectionsLite,findRouteAsync} from './routes.mjs';
 import {ACTOR_BODY} from './actor-motion.mjs';
 import {regionClearance} from './space-boundaries.mjs';
 import {collectRoadBandsAsync,pairKey,segmentOverlapsCarriagewayLongitudinally,ROADSIDE_MAX_SLOPE,ROADSIDE_MAX_STEP} from './walk-road-bands.mjs';
@@ -90,7 +90,7 @@ export async function findWalkRoute(graph,start,target,{trace,isCurrent=alwaysCu
   if(owner&&owner!==graph)cache.clear();
   walkTraceCacheGraph.set(cache,graph);
  }
- const excluded=new Set(),evidence={attempts:0,computed:0,reused:0,rejected:[],deferred:[],yieldCount:0},now=()=>performance.now();let slice=now();
+ const excluded=new Set(),excludedEdgeIds=new Set(),evidence={attempts:0,computed:0,reused:0,rejected:[],deferred:[],yieldCount:0},now=()=>performance.now();let slice=now();
  const check=()=>{if(!isCurrent())throw new Error('navigation-environment-changed');};
  const checkpoint=async()=>{check();if(now()-slice<budgetMs)return;await new Promise(resolve=>setTimeout(resolve,0));evidence.yieldCount++;slice=now();check();};
  const key=(edgeId,fromT,toT)=>JSON.stringify([edgeId,fromT,toT]);
@@ -107,7 +107,22 @@ export async function findWalkRoute(graph,start,target,{trace,isCurrent=alwaysCu
  // different bands at a junction and carry no sourceEdge, so they never qualify.
  const isRelaxableBandEdge=edge=>Boolean(edge&&edge.network==='local'&&edge.crossing!==true&&edge.sourceEdge!=null&&(edge.kind==='sidewalk'||edge.kind==='walkway'||edge.kind==='derived-roadside'));
  let hasGenericBandEdges=false;
- for(const e of graph?.edges??[])if(hasParallelBand(e)&&!isRestrictedCarriageway(e)){hasGenericBandEdges=true;break;}
+ if(graph?._isCsr){
+  const checkMeta=m=>Boolean(m&&hasParallelBand(m)&&!isRestrictedCarriageway(m));
+  if(graph._isOverlay){
+   if(graph.baseEdgeMetaOverrides)for(const m of graph.baseEdgeMetaOverrides.values())if(checkMeta(m)){hasGenericBandEdges=true;break;}
+   if(!hasGenericBandEdges&&graph.localEdgeMeta)for(let i=0;i<graph.localEdgeMeta.length;i++)if(checkMeta(graph.localEdgeMeta[i])){hasGenericBandEdges=true;break;}
+   if(!hasGenericBandEdges&&graph.base?.edgeMeta)for(const m of graph.base.edgeMeta.values())if(checkMeta(m)){hasGenericBandEdges=true;break;}
+  }else if(graph.edgeMeta){
+   for(const m of graph.edgeMeta.values())if(checkMeta(m)){hasGenericBandEdges=true;break;}
+  }
+  if(!hasGenericBandEdges&&graph._hasExternalEdgeViews?.()){
+   const cached=graph._getCachedEdgeEntries?.();
+   if(cached)for(const e of cached)if(e&&checkMeta(e)){hasGenericBandEdges=true;break;}
+  }
+ }else{
+  for(const e of graph?.edges??[])if(hasParallelBand(e)&&!isRestrictedCarriageway(e)){hasGenericBandEdges=true;break;}
+ }
  // Precise edge-level carriageway relaxation: only the native sourceEdge whose
  // band segment actually failed physical trace is released (all native graph
  // pieces sharing that sourceEdge). Neighbouring sourceEdges stay closed.
@@ -127,6 +142,7 @@ export async function findWalkRoute(graph,start,target,{trace,isCurrent=alwaysCu
   const relaxedSourceSnapshot=new Set(relaxedSourceEdges);
   const isRelaxedCarriageway=edge=>isRestrictedCarriageway(edge)&&relaxedSourceSnapshot.has(edge.sourceEdge);
   const excludedSnapshot=new Set(excluded);
+  const excludedEdgeIdsSnapshot=new Set(excludedEdgeIds);
   const allowGenericSnapshot=allowGenericBands;
   const userEdgeCost=typeof options.edgeCost==='function'?options.edgeCost:null;
   const edgeCost=(edge,dist)=>{
@@ -145,7 +161,7 @@ export async function findWalkRoute(graph,start,target,{trace,isCurrent=alwaysCu
    return base;
   };
   const segmentAccept=(edge,fromT,toT)=>{
-   if(excludedSnapshot.has(key(edge.id,fromT,toT)))return false;
+   if(excludedEdgeIdsSnapshot.size>0&&excludedEdgeIdsSnapshot.has(edge.id)&&excludedSnapshot.has(key(edge.id,fromT,toT)))return false;
    if(preferBands&&fromT!==toT&&hasParallelBand(edge)){
     if(isRestrictedCarriageway(edge)){if(!relaxedSourceSnapshot.has(edge.sourceEdge))return false;}
     else if(!allowGenericSnapshot)return false;
@@ -159,6 +175,7 @@ export async function findWalkRoute(graph,start,target,{trace,isCurrent=alwaysCu
    // Exclusions and local relaxations change only between attempts. Every
    // relaxed carriageway segment still uses positive, fixed non-negative cost.
    [stableWalkPolicy]:options[stableWalkPolicy]===true||(isCurrent===alwaysCurrent&&!userEdgeCost&&!options.segmentAccept&&!options.startAccept&&!options.targetAccept&&!options.targetEndTrace),
+   [admissibleWalkCost]:!userEdgeCost,
    checkpoint,
    edgeCost,
    segmentAccept,
@@ -204,7 +221,7 @@ export async function findWalkRoute(graph,start,target,{trace,isCurrent=alwaysCu
     else{considerVerified(result.last,segment.from?.y??0);considerVerified(segment.from,segment.from?.y??0);prefixValid=false;}
    }
    if(!result.allowed){
-    excluded.add(k);invalid=true;
+    excluded.add(k);excludedEdgeIds.add(segment.edgeId);invalid=true;
     evidence.rejected.push({...segment,anchorId,rejectReason:result.reason,reason:result.reason,at:result.last});
     // Release only the affected band's own sourceEdge native carriageway when a
     // real physical obstacle blocks the band. Never relax on a lane-shortcut
@@ -276,10 +293,10 @@ export function executionWalkPath(path,connection){
  * It does not invent a station beyond an exit's closed modeled end.
  */
 export async function buildWalkNetwork(roads,connections,{trace,bodyTrace=trace,bridgeContactTrace=bodyTrace,standingAt,roadHeight,roadsideQuery=null,prepareConnections,nativeAreaEdges=new Map(),nativeAreaNodes=new Map(),sourceFootways=[],loadedRoads=[],joinRadius=24,roadRadius=150,isCurrent=()=>true,budgetMs=24}={}){
- const now=()=>performance.now(),began=now(),timings={},nodes=[],edges=[],local=[],ports=new Map(),byContact=new Map(),accepted=[],rejected=[],parents=new Map();
+ const now=()=>performance.now(),began=now(),timings={},localNodes=[],localEdges=[],local=[],ports=new Map(),byContact=new Map(),accepted=[],rejected=[],parents=new Map();
  // Results belong to this immutable construction only. Direction and exact
  // XYZ stay in the key: stairs and stacked floors are not interchangeable.
- const traceCache=new Map(),bodyTraceCache=new Map(),standingCache=new Map(),traceChecks={requests:0,computed:0,reused:0},standingChecks={requests:0,computed:0,reused:0},liveRoadNodes=new Map();
+ const traceCache=new Map(),bodyTraceCache=new Map(),standingCache=new Map(),traceChecks={requests:0,computed:0,reused:0},standingChecks={requests:0,computed:0,reused:0};
  const key=p=>JSON.stringify([p.x,p.y??null,p.z]);
  const checkedTrace=async(a,b)=>{await yieldFrame();traceChecks.requests++;const k=key(a)+'>'+key(b);if(traceCache.has(k)){traceChecks.reused++;return traceCache.get(k);}traceChecks.computed++;const value=await trace(a,b);checkCurrent();traceCache.set(k,value);return value;};
  const checkedBodyTrace=async(a,b)=>{await yieldFrame();const k=key(a)+'>'+key(b);if(bodyTraceCache.has(k))return bodyTraceCache.get(k);const value=await bodyTrace(a,b);checkCurrent();bodyTraceCache.set(k,value);return value;};
@@ -303,24 +320,65 @@ export async function buildWalkNetwork(roads,connections,{trace,bodyTrace=trace,
  const root=id=>{let p=parents.get(id)??id;while((parents.get(p)??p)!==p)p=parents.get(p);return p;};
  const merge=(a,b)=>parents.set(root(a),root(b));
  const evidence={records:connections.map(c=>({id:c.id,spaceId:c.spaceId,kind:c.kind,owner:c.owner,source:c.source,terminal:c.terminal,levels:[...new Set(c.points.map(p=>p.level).filter(Boolean))]})),layout:preparation.evidence,accepted,rejected,traceChecks,standingChecks,roadHeightBindings:0};
- for(const n of roads.nodes.values()){
-  const y=roadHeight(n);if(Number.isFinite(y)&&Math.abs(y-n.y)>1e-6)evidence.roadHeightBindings++;
-  const actualY=Number.isFinite(y)?y:n.y;nodes.push([n.id,n.x,actualY,n.z,{network:'road'}]);liveRoadNodes.set(n.id,{...n,y:actualY,network:'road'});
-  if(nodes.length%512===0)await yieldFrame();
+
+ // Reuse the immutable base CSR city graph directly without cloning 114k nodes / 126k edges.
+ let baseRoads=roads;
+ if(!baseRoads?._isCsr){
+  const rawNodes=[];
+  for(const n of roads?.nodes?.values?.()??[])rawNodes.push([n.id,n.x,n.y,n.z,n]);
+  const rawEdges=[];
+  for(const e of roads?.edges??[])rawEdges.push([e.fromId,e.toId,e.distance,!e.reverse,e]);
+  baseRoads=buildGraph({nodes:rawNodes,edges:rawEdges,snapRadius:roads?.snapRadius});
  }
+ const baseN=baseRoads.nodeCount;
+ let heightOverrides=null;
+ if(typeof roadHeight==='function'&&baseN>0){
+  const isBaseOverlay=baseRoads._isOverlay===true;
+  const bx=isBaseOverlay?null:baseRoads.nodeX;
+  const by=isBaseOverlay?null:baseRoads.nodeY;
+  const bz=isBaseOverlay?null:baseRoads.nodeZ;
+  const bNumIds=isBaseOverlay||baseRoads.nodeStrIds?null:baseRoads.nodeNumIds;
+  const probe={id:0,x:0,y:0,z:0};
+  for(let i=0;i<baseN;i++){
+   probe.id=bNumIds?bNumIds[i]:baseRoads._getNodeId(i);
+   probe.x=bx?bx[i]:baseRoads._getNodeX(i);
+   probe.y=by?by[i]:baseRoads._getNodeY(i);
+   probe.z=bz?bz[i]:baseRoads._getNodeZ(i);
+   const y=roadHeight(probe);
+   if(y!=null&&Number.isFinite(y)&&Math.abs(y-probe.y)>1e-6){
+    evidence.roadHeightBindings++;
+    if(!heightOverrides)heightOverrides=new Map();
+    heightOverrides.set(i,y);
+   }
+   if((i&511)===511){
+    checkCurrent();
+    if(now()-yieldedAt>=budgetMs)await yieldFrame();
+   }
+  }
+ }
+ const getLiveRoadNode=id=>{
+  const idx=baseRoads._lookupNodeIdx(id);
+  if(idx<0)return undefined;
+  const y=heightOverrides?.get(idx)??baseRoads._getNodeY(idx);
+  return {id,x:baseRoads._getNodeX(idx),y,z:baseRoads._getNodeZ(idx),network:'road'};
+ };
+ const liveRoadNodes={
+  has:id=>baseRoads._lookupNodeIdx(id)>=0,
+  get:getLiveRoadNode,
+ };
  timings.roadHeights=now()-began-timings.connectionLayout;
  const vertex=(raw,c)=>{
   const resolved=checkedStanding(raw,c);if(!resolved||raw.bind!=='outdoor-ground'&&Math.abs(resolved.y-raw.y)>.2){rejected.push({record:c.id,reason:'endpoint-missing-or-wrong-level',point:raw,actualY:resolved?.y});return null;}
   const p={...raw,y:resolved.y},key=[p.x,p.y,p.z].map(v=>v.toFixed(4)).join('/')+(p.nativeNodeId==null?'':'/native:'+String(p.nativeSource)+'#'+String(p.nativeNodeId));
   if(byContact.has(key)){const n=byContact.get(key);if(!n.recordIds.includes(c.id))n.recordIds.push(c.id);n.roadAccess||=raw.roadAccess;return n;}
-  const n={...p,id:`walk:${local.length}`,spaceId:c.spaceId,network:'local',recordIds:[c.id]};nodes.push([n.id,n.x,n.y,n.z,{spaceId:n.spaceId,level:n.level,network:n.network}]);local.push(n);byContact.set(key,n);return n;
+  const n={...p,id:`walk:${local.length}`,spaceId:c.spaceId,network:'local',recordIds:[c.id]};localNodes.push([n.id,n.x,n.y,n.z,{spaceId:n.spaceId,level:n.level,network:n.network}]);local.push(n);byContact.set(key,n);return n;
  };
  const link=async(a,b,meta,check=meta.physicalValidation==='body'?checkedBodyTrace:checkedTrace)=>{
   if(!a||!b||a.id===b.id)return false;
   const forward=await check(a,b),back=meta.oneWay?null:forward.allowed?await check(b,a):null;
   checkCurrent();
   if(!forward.allowed||back&&!back.allowed){rejected.push({...meta,reason:!forward.allowed?forward.reason:back.reason,at:!forward.allowed?forward.last:back.last});return false;}
-  const row=[a.id,b.id,distance(a,b),meta.oneWay===true,{network:'local',...meta}],acceptance={from:a.id,to:b.id,...meta};edges.push(row);accepted.push(acceptance);if(!meta.oneWay)merge(a.id,b.id);return{row,acceptance};
+  const row={fromId:a.id,toId:b.id,distance:distance(a,b),direction:meta.oneWay===true,meta:{network:'local',...meta}},acceptance={from:a.id,to:b.id,...meta};localEdges.push(row);accepted.push(acceptance);if(!meta.oneWay)merge(a.id,b.id);return{row,acceptance};
  };
  const states=[],declaredPairs=[],joints=[];evidence.joints=joints;
  for(const c of connections){
@@ -355,7 +413,7 @@ export async function buildWalkNetwork(roads,connections,{trace,bodyTrace=trace,
   if(piece){for(const [u,v]of [[piece.a,p],[p,piece.b],...(!target.c.oneWay?[[p,piece.a],[piece.b,p]]:[])]){const result=await checkedTrace(u,v);if(!result.allowed){reject(result.reason,{at:result.last,targetSegment:candidate.index});splitAllowed=false;break;}}if(!splitAllowed)continue;}
   const b=vertex(p,target.c);if(!b){reject('joint-target-unavailable');continue;}
   if(piece&&b.id!==piece.a.id&&b.id!==piece.b.id){
-   edges.splice(edges.indexOf(piece.linked.row),1);accepted.splice(accepted.indexOf(piece.linked.acceptance),1);
+   localEdges.splice(localEdges.indexOf(piece.linked.row),1);accepted.splice(accepted.indexOf(piece.linked.acceptance),1);
    const left=await link(piece.a,b,{record:target.c.id,kind:target.c.kind,source:target.c.source,oneWay:target.c.oneWay}),right=await link(b,piece.b,{record:target.c.id,kind:target.c.kind,source:target.c.source,oneWay:target.c.oneWay});
    pieces.splice(pieces.indexOf(piece),1,{a:piece.a,b,fromT:piece.fromT,toT:candidate.t,linked:left},{a:b,b:piece.b,fromT:candidate.t,toT:piece.toT,linked:right});
   }
@@ -364,13 +422,13 @@ export async function buildWalkNetwork(roads,connections,{trace,bodyTrace=trace,
  }
  timings.authoredPaths=now()-began-timings.connectionLayout-timings.roadHeights;
  // Join short visible contacts, never all nodes sharing a textual floor name.
-  // Crossing stairs/floors at the same XZ still need a complete standing walk.
-  // A closed, stacked route may opt out of proximity contacts: its identical
-  // XYZ mouths are already shared vertices, as are any authored joints.
-  const contacts=[],bodyRecords=new Set(connections.filter(c=>c.physicalValidation==='body').map(c=>c.id)),coincidentOnly=new Set(connections.filter(c=>c.contactPolicy==='coincident-only').map(c=>c.id));
+ // Crossing stairs/floors at the same XZ still need a complete standing walk.
+ // A closed, stacked route may opt out of proximity contacts: its identical
+ // XYZ mouths are already shared vertices, as are any authored joints.
+ const contacts=[],bodyRecords=new Set(connections.filter(c=>c.physicalValidation==='body').map(c=>c.id)),coincidentOnly=new Set(connections.filter(c=>c.contactPolicy==='coincident-only').map(c=>c.id));
  for(let i=0;i<local.length;i++)for(let j=i+1;j<local.length;j++){
-   const a=local[i],b=local[j];if(horizontal(a,b)>joinRadius||distance(a,b)<.01)continue;
-   if(a.recordIds.some(id=>coincidentOnly.has(id))||b.recordIds.some(id=>coincidentOnly.has(id)))continue;
+  const a=local[i],b=local[j];if(horizontal(a,b)>joinRadius||distance(a,b)<.01)continue;
+  if(a.recordIds.some(id=>coincidentOnly.has(id))||b.recordIds.some(id=>coincidentOnly.has(id)))continue;
   if(declaredPairs.some(([from,to])=>a.recordIds.includes(from)&&b.recordIds.includes(to)||a.recordIds.includes(to)&&b.recordIds.includes(from)))continue;
   if(a.recordIds.some(id=>bodyRecords.has(id)&&b.recordIds.includes(id)))continue;
   if(a.recordIds.some(id=>b.recordIds.includes(id)&&connections.find(c=>c.id===id)?.oneWay))continue;
@@ -383,38 +441,38 @@ export async function buildWalkNetwork(roads,connections,{trace,bodyTrace=trace,
  // The full actor is checked in both directions before adding this contact.
  for(const n of local){
   if(n.nativeNodeId==null)continue;
-  const target=liveRoadNodes.get(n.nativeNodeId),meta={kind:'native-area-contact',sourceNodeId:n.nativeNodeId,record:n.recordIds[0]},proof=nativeAreaNodes.get(String(n.nativeSource)+'#'+String(n.nativeNodeId));
+  const target=getLiveRoadNode(n.nativeNodeId),meta={kind:'native-area-contact',sourceNodeId:n.nativeNodeId,record:n.recordIds[0]},proof=nativeAreaNodes.get(String(n.nativeSource)+'#'+String(n.nativeNodeId));
   if(!proof||proof.id!==n.nativeNodeId||horizontal(n,proof)>.02){rejected.push({...meta,reason:'unverified-native-anchor'});continue;}
   if(!target||horizontal(n,target)>.02||Math.abs(n.y-target.y)>.2){rejected.push({...meta,reason:'native-anchor-mismatch'});continue;}
   const forward=await checkedBodyTrace(n,target),back=forward.allowed?await checkedBodyTrace(target,n):null;
   if(!forward.allowed||!back?.allowed){rejected.push({...meta,reason:!forward.allowed?forward.reason:back.reason});continue;}
-  edges.push([n.id,target.id,distance(n,target),false,{network:'local',...meta}]);accepted.push({from:n.id,to:target.id,...meta});
+  localEdges.push({fromId:n.id,toId:target.id,distance:distance(n,target),direction:false,meta:{network:'local',...meta}});accepted.push({from:n.id,to:target.id,...meta});
  }
  // Roads use their own finished surfaces, never an overlapping mall floor.
  // Test each proposed attachment all the way to the physical road surface.
  const roadCandidates=[];
  for(const n of local){
   if(!n.roadAccess)continue;
-  const candidates=routeProjections(roads,n,roadRadius,{horizontal:true});
-  for(const p of candidates){
+  const candidates=routeProjectionsLite(baseRoads,n,roadRadius);
+  const comp=root(n.id);
+  for(let ci=0;ci<candidates.length;ci++){
+   const p=candidates[ci];
    const y=roadHeight(p.point);if(!Number.isFinite(y)||Math.abs(y-n.y)>1.25)continue;
-   roadCandidates.push({n,p,point:{...p.point,y},component:root(n.id)});
+   p.point.y=y;
+   roadCandidates.push({n,p,point:p.point,dist:distance(n,p.point),component:comp});
   }
   await yieldFrame();
  }
- const roadCompSize=new Map(),roadParent=new Map();
- const roadRoot=id=>{let r=id;while((roadParent.get(r)??r)!==r)r=roadParent.get(r);let cur=id;while(cur!==r){const nxt=roadParent.get(cur)??cur;roadParent.set(cur,r);cur=nxt;}return r;};
+ // Reuse precomputed base CSR connected component IDs & sizes in O(roadCandidates) (vs 126k Union-Find!).
  if(roadCandidates.length){
-  let edgeOps=0;
-  for(const e of roads.edges){
-   const ra=roadRoot(e.fromId),rb=roadRoot(e.toId);
-   if(ra!==rb)roadParent.set(ra,rb);
-   if(++edgeOps%2048===0)await yieldFrame();
+  for(const c of roadCandidates){
+   const uIdx=c.p.uIdx!=null?c.p.uIdx:baseRoads._lookupNodeIdx(c.p.edge.fromId);
+   const comp=uIdx>=0?baseRoads._getCompId(uIdx):c.p.edge.fromId;
+   c.roadComp=comp;
+   c.roadCompSize=uIdx>=0?baseRoads._getCompSize(comp):1;
   }
-  for(const id of roads.nodes.keys()){const r=roadRoot(id);roadCompSize.set(r,(roadCompSize.get(r)??0)+1);}
-  for(const c of roadCandidates){const r=roadRoot(c.p.edge.fromId);c.roadComp=r;c.roadCompSize=roadCompSize.get(r)??1;}
  }
- roadCandidates.sort((a,b)=>distance(a.n,a.point)-distance(b.n,b.point));
+ roadCandidates.sort((a,b)=>a.dist-b.dist);
  const attached=new Map(),attachedEndpoints=new Map(),attachedEndpointCoords=new Map(),attachedRoadComps=new Map(),maxRoadCompSize=new Map(),usedContacts=new Set();
  const maxCandidateCompSize=new Map();
  for(const c of roadCandidates){
@@ -439,7 +497,7 @@ export async function buildWalkNetwork(roads,connections,{trace,bodyTrace=trace,
   // Bridge contacts have a finer sweep spacing than the general trace cache.
   const check=bridgeSidewalk?(a=>a===n?forward:back):traceContact;
   if(!await link(n,port,{kind:'road-contact',roadEdge:p.edge.id,basis:'source road projection on finished road; loaded-model physical walk',...(needsBody?{physicalValidation:'body'}:{})},check))return false;
-  if(!existing){ports.set(key,port);nodes.push([port.id,port.x,port.y,port.z,{network:'road'}]);}
+  if(!existing){ports.set(key,port);localNodes.push([port.id,port.x,port.y,port.z,{network:'road'}]);}
   attached.set(component,(attached.get(component)??0)+1);
   const endpoints=attachedEndpoints.get(component)??new Set();endpoints.add(n.id);attachedEndpoints.set(component,endpoints);
   const coords=attachedEndpointCoords.get(component)??[];coords.push(n);attachedEndpointCoords.set(component,coords);
@@ -465,7 +523,7 @@ export async function buildWalkNetwork(roads,connections,{trace,bodyTrace=trace,
    // Long multi-entrance street precincts (e.g. historic pedestrian streets merged
    // with landmark thresholds) need physically verified street contacts at distant
    // roadAccess entrances so pedestrians are not forced to overshoot and backtrack.
-   if(endpoints.has(n.id)||distance(n,point)>25)continue;
+   if(endpoints.has(n.id)||item.dist>25)continue;
    const coords=attachedEndpointCoords.get(component)??[];
    if(coords.some(p=>horizontal(p,n)<40))continue;
   }
@@ -481,9 +539,8 @@ export async function buildWalkNetwork(roads,connections,{trace,bodyTrace=trace,
  const {bandsByPair,carriagewayPairs,stats:roadBandStats}=await collectRoadBandsAsync(loadedRoads,{liveRoadNodes,roadHeight,roadsideQuery,checkpoint:yieldFrame});
  evidence.roadBands=roadBandStats;
  timings.roadBands=now()-assemblyBegan;
- const bandNodes=new Map(),bandEdges=new Set(),bandEndpointsByNode=new Map();
+ const bandNodes=new Map(),bandEdges=new Map(),bandEndpointsByNode=new Map();
  let bandMidCounter=0,bandPortNodeCounter=0;
- let sourceEdges=0;
  const continuationEdges=new Set();
  // Transverse curb/sidewalk connector validation: never creates a longitudinal
  // carriageway link, and requires physical clearance on the finished scene.
@@ -502,26 +559,76 @@ export async function buildWalkNetwork(roads,connections,{trace,bodyTrace=trace,
  };
  const checkCornerSeg=checkCurbLinkSeg;
  let bandCornerCounter=0;
- for(const e of roads.edges){
+
+ // Identify ONLY the base road edges actually affected by ports, nativeAreaEdges,
+ // carriagewayPairs, or bandsByPair — avoiding iterating all 126k city edges!
+ const affectedBaseEdgeSet=new Set();
+ for(const edgeId of portGroups.keys())affectedBaseEdgeSet.add(edgeId);
+ const resolveKeyNodeIdx=part=>{
+  const asNum=Number(part);
+  if(Number.isFinite(asNum)&&String(asNum)===part){
+   const idx=baseRoads._lookupNodeIdx(asNum);
+   if(idx>=0)return idx;
+  }
+  return baseRoads._lookupNodeIdx(part);
+ };
+ const addBaseEdgesForPairKey=pk=>{
+  const slash=pk.indexOf('/');
+  if(slash>0&&pk.indexOf('/',slash+1)===-1){
+   const uIdx=resolveKeyNodeIdx(pk.slice(0,slash));
+   const vIdx=resolveKeyNodeIdx(pk.slice(slash+1));
+   if(uIdx>=0&&vIdx>=0){
+    const adjHead=baseRoads.adjHead,adjTo=baseRoads.adjTo,adjEdge=baseRoads.adjEdge;
+    if(adjHead){
+     for(let k=adjHead[uIdx],end=adjHead[uIdx+1];k<end;k++){
+      if(adjTo[k]===vIdx)affectedBaseEdgeSet.add(adjEdge[k]>>>1);
+     }
+     for(let k=adjHead[vIdx],end=adjHead[vIdx+1];k<end;k++){
+      if(adjTo[k]===uIdx)affectedBaseEdgeSet.add(adjEdge[k]>>>1);
+     }
+    }
+    return;
+   }
+  }
+  // Fallback for composite node IDs containing '/'
+  for(let e=0;e<baseRoads.edgeCount;e++){
+   const fId=baseRoads._getNodeId(baseRoads.edgeFrom[e]),tId=baseRoads._getNodeId(baseRoads.edgeTo[e]);
+   if(pairKey(fId,tId)===pk)affectedBaseEdgeSet.add(e);
+  }
+ };
+ for(const pk of nativeAreaEdges.keys())addBaseEdgesForPairKey(pk);
+ for(const pk of carriagewayPairs.keys())addBaseEdgesForPairKey(pk);
+ for(const pk of bandsByPair.keys())addBaseEdgesForPairKey(pk);
+ const affectedBaseEdges=[...affectedBaseEdgeSet].sort((a,b)=>a-b);
+
+ const replacedBaseEdges=new Set();
+ const baseEdgeMetaOverrides=new Map();
+ let sourceEdges=0;
+ for(const eId of affectedBaseEdges){
   if(++sourceEdges%512===0)await yieldFrame();
-  const pk=pairKey(e.fromId,e.toId);
+  const uIdx=baseRoads.edgeFrom[eId],vIdx=baseRoads.edgeTo[eId];
+  const eFromId=baseRoads._getNodeId(uIdx),eToId=baseRoads._getNodeId(vIdx);
+  const eDist=baseRoads.edgeDist[eId];
+  const eReverse=(baseRoads.edgeFlags[eId]&2)!==0;
+  const baseMeta=baseRoads.edgeMeta?.get(eId);
+  const pk=pairKey(eFromId,eToId);
   const area=nativeAreaEdges.get(pk);
   const cw=carriagewayPairs.get(pk);
   const source={
    network:'road',
-   sourceEdge:e.id,
-   ...(cw?{role:'carriageway',carriageway:true,onCarriageway:true,carriagewayLength:e.distance,...(cw.width!=null?{carriagewayWidth:cw.width}:{}),...(cw.lanes!=null?{lanes:cw.lanes}:{})}:{}),
-   ...(e.sourceBinding?{sourceBinding:e.sourceBinding,physicalValidation:e.physicalValidation}:{}),
+   sourceEdge:eId,
+   ...(cw?{role:'carriageway',carriageway:true,onCarriageway:true,carriagewayLength:eDist,...(cw.width!=null?{carriagewayWidth:cw.width}:{}),...(cw.lanes!=null?{lanes:cw.lanes}:{})}:{}),
+   ...(baseMeta?.sourceBinding?{sourceBinding:baseMeta.sourceBinding,physicalValidation:baseMeta.physicalValidation}:{}),
    ...(area?{sourceBinding:area,physicalValidation:'required-at-runtime'}:{}),
   };
   const chainsForEdge=[];
   for(const span of bandsByPair.get(pk)??[]){
    const chainRows=[];
    const {ids,points,road,band,startIdx}=span;
-   const forwardOrder=ids[0]===e.fromId;
+   const forwardOrder=ids[0]===eFromId;
    const orderedPoints=forwardOrder?points:[...points].reverse();
    const orderedIds=forwardOrder?ids:[ids[1],ids[0]];
-   const baseMeta={
+   const baseBandMeta={
     network:'local',
     kind:band.role,
     role:band.role,
@@ -529,7 +636,7 @@ export async function buildWalkNetwork(roads,connections,{trace,bodyTrace=trace,
     derived:band.derived===true,
     ...(band.basis?{basis:band.basis}:{}),
     onCarriageway:false,
-    sourceEdge:e.id,
+    sourceEdge:eId,
     source:road.sourceKey??road.id,
    };
    const ensureEndpoint=(nativeId,p)=>{
@@ -537,8 +644,8 @@ export async function buildWalkNetwork(roads,connections,{trace,bodyTrace=trace,
     if(!bandNodes.has(nodeKey)){
      const id='walk-band:'+bandNodes.size;
      bandNodes.set(nodeKey,id);
-     nodes.push([id,p.x,p.y,p.z,{network:'local',kind:band.role,side:band.side}]);
-     edges.push([nativeId,id,distance(liveRoadNodes.get(nativeId),p),false,{...baseMeta,kind:'band-crossing',crossing:true}]);
+     localNodes.push([id,p.x,p.y,p.z,{network:'local',kind:band.role,side:band.side}]);
+     localEdges.push({fromId:nativeId,toId:id,distance:distance(getLiveRoadNode(nativeId),p),direction:false,meta:{...baseBandMeta,kind:'band-crossing',crossing:true}});
      if(!bandEndpointsByNode.has(nativeId))bandEndpointsByNode.set(nativeId,[]);
      bandEndpointsByNode.get(nativeId).push({id,point:p,roadId:road.id,side:band.side,role:band.role,derived:band.derived===true});
     }
@@ -548,28 +655,29 @@ export async function buildWalkNetwork(roads,connections,{trace,bodyTrace=trace,
    for(let m=1;m<orderedPoints.length-1;m++){
     const p=orderedPoints[m];
     const midId='walk-band-mid:'+(bandMidCounter++);
-    nodes.push([midId,p.x,p.y,p.z,{network:'local',kind:band.role,side:band.side}]);
+    localNodes.push([midId,p.x,p.y,p.z,{network:'local',kind:band.role,side:band.side}]);
     chainIds.push(midId);
    }
    chainIds.push(ensureEndpoint(orderedIds[1],orderedPoints[orderedPoints.length-1]));
    for(let m=1;m<chainIds.length;m++){
     const aId=chainIds[m-1],bId=chainIds[m];
     const pA=orderedPoints[m-1],pB=orderedPoints[m];
-    const ek=JSON.stringify([aId,bId,e.id,m]);
+    const ek=JSON.stringify([aId,bId,eId,m]);
     if(!bandEdges.has(ek)){
      const sourceSegment=forwardOrder?startIdx+m-1:span.endIdx-m;
-     chainRows.push(edges.length);
-     edges.push([aId,bId,distance(pA,pB),!e.reverse,{...baseMeta,sourceSegment}]);
-     bandEdges.add(ek);
+     const rowIdx=localEdges.length;
+     chainRows.push(rowIdx);
+     localEdges.push({fromId:aId,toId:bId,distance:distance(pA,pB),direction:!eReverse,meta:{...baseBandMeta,sourceSegment}});
+     bandEdges.set(ek,rowIdx);
     }else{
-     chainRows.push(edges.findIndex(r=>r[0]===aId&&r[1]===bId));
+     chainRows.push(bandEdges.get(ek));
     }
    }
    chainsForEdge.push({ids:chainIds,points:orderedPoints,side:band.side,role:band.role,rowIndices:chainRows});
    if(band.derived===true)source.hasDerivedRoadside=true;
    else source.hasSidewalk=true;
   }
-  const group=portGroups.get(e.id);
+  const group=portGroups.get(eId);
   // Road-contact ports sit on the native centreline; attach each port laterally
   // to its parallel band chain by perpendicular polyline projection (splitting
   // the band segment when interior) so curb access never requires riding native
@@ -592,33 +700,41 @@ export async function buildWalkNetwork(roads,connections,{trace,bodyTrace=trace,
      else if(best.t>=1-1e-5){qId=ch.ids[best.m+1];qPoint=ch.points[best.m+1];}
      else{
       qId='walk-band-port:'+(bandPortNodeCounter++);qPoint=best.q;
-      const m=best.m,rowIdx=ch.rowIndices[m],oldRow=edges[rowIdx];
+      const m=best.m,rowIdx=ch.rowIndices[m],oldRow=localEdges[rowIdx];
       if(rowIdx==null||!oldRow)continue;
-      nodes.push([qId,qPoint.x,qPoint.y,qPoint.z,{network:'local',kind:ch.role,side:ch.side}]);
+      localNodes.push([qId,qPoint.x,qPoint.y,qPoint.z,{network:'local',kind:ch.role,side:ch.side}]);
       const leftId=ch.ids[m],rightId=ch.ids[m+1],leftPt=ch.points[m],rightPt=ch.points[m+1];
       ch.ids.splice(m+1,0,qId);ch.points.splice(m+1,0,qPoint);
-      edges[rowIdx]=[leftId,qId,distance(leftPt,qPoint),oldRow[3],{...oldRow[4]}];
-      const rightIndex=edges.length;
-      edges.push([qId,rightId,distance(qPoint,rightPt),oldRow[3],{...oldRow[4]}]);
+      localEdges[rowIdx]={fromId:leftId,toId:qId,distance:distance(leftPt,qPoint),direction:oldRow.direction,meta:{...oldRow.meta}};
+      const rightIndex=localEdges.length;
+      localEdges.push({fromId:qId,toId:rightId,distance:distance(qPoint,rightPt),direction:oldRow.direction,meta:{...oldRow.meta}});
       ch.rowIndices.splice(m+1,0,rightIndex);
      }
      const ck='port-link:'+p.id+'|'+qId;
      if(continuationEdges.has(ck))continue;
-     continuationEdges.add(ck);bandEdges.add(ck);
-     edges.push([p.id,qId,distance(portNode,qPoint),false,{network:'local',kind:'band-crossing',role:'band-crossing',crossing:true,onCarriageway:false,sourceEdge:e.id,side:ch.side,curbAccess:true}]);
+     continuationEdges.add(ck);bandEdges.set(ck,-1);
+     localEdges.push({fromId:p.id,toId:qId,distance:distance(portNode,qPoint),direction:false,meta:{network:'local',kind:'band-crossing',role:'band-crossing',crossing:true,onCarriageway:false,sourceEdge:eId,side:ch.side,curbAccess:true}});
     }
    }
   }
-  if(!group){edges.push([e.fromId,e.toId,e.distance,!e.reverse,source]);continue;}
-  const chain=[{id:e.fromId,t:0},...group.sort((a,b)=>a.t-b.t),{id:e.toId,t:1}];
+  if(!group){
+   baseEdgeMetaOverrides.set(eId,source);
+   continue;
+  }
+  replacedBaseEdges.add(eId);
+  const chain=[{id:eFromId,t:0},...group.sort((a,b)=>a.t-b.t),{id:eToId,t:1}];
   for(let i=1;i<chain.length;i++){
-   const segDist=e.distance*(chain[i].t-chain[i-1].t);
-   edges.push([chain[i-1].id,chain[i].id,segDist,!e.reverse,{...source,...(source.carriageway?{carriagewayLength:segDist}:{})}]);
+   const segDist=eDist*(chain[i].t-chain[i-1].t);
+   localEdges.push({
+    fromId:chain[i-1].id,toId:chain[i].id,distance:segDist,direction:!eReverse,
+    meta:{...source,...(source.carriageway?{carriagewayLength:segDist}:{})},
+    reuseBaseSlot:i===1?eId:null,
+   });
   }
  }
  for(const [nativeId,endpoints] of bandEndpointsByNode){
   if(endpoints.length<2)continue;
-  const center=liveRoadNodes.get(nativeId);
+  const center=getLiveRoadNode(nativeId);
   if(!center)continue;
   for(let i=0;i<endpoints.length;i++){
    for(let j=i+1;j<endpoints.length;j++){
@@ -646,29 +762,37 @@ export async function buildWalkNetwork(roads,connections,{trace,bodyTrace=trace,
      ))&&checkCornerSeg(u.point,corner)&&checkCornerSeg(corner,v.point);
      if(cornerClear){
       const cid='walk-band-corner:'+(bandCornerCounter++);
-      nodes.push([cid,corner.x,corner.y,corner.z,{network:'local',kind:'sidewalk-continuation'}]);
-      edges.push([u.id,cid,distance(u.point,corner),false,contMeta]);
-      edges.push([cid,v.id,distance(corner,v.point),false,contMeta]);
+      localNodes.push([cid,corner.x,corner.y,corner.z,{network:'local',kind:'sidewalk-continuation'}]);
+      localEdges.push({fromId:u.id,toId:cid,distance:distance(u.point,corner),direction:false,meta:contMeta});
+      localEdges.push({fromId:cid,toId:v.id,distance:distance(corner,v.point),direction:false,meta:contMeta});
       continuationEdges.add(ck);
-      bandEdges.add('cont:'+ck);
+      bandEdges.set('cont:'+ck,-1);
       continue;
      }
     }
     if(!checkCornerSeg(u.point,v.point))continue;
     continuationEdges.add(ck);
-    edges.push([u.id,v.id,d,false,contMeta]);
-    bandEdges.add('cont:'+ck);
+    localEdges.push({fromId:u.id,toId:v.id,distance:d,direction:false,meta:contMeta});
+    bandEdges.set('cont:'+ck,-1);
    }
   }
  }
  for(const source of sourceFootways){
-  const a=liveRoadNodes.get(source.from),b=liveRoadNodes.get(source.to);
-  if(a&&b)edges.push([a.id,b.id,distance(a,b),false,{network:'road',sourceBinding:source,physicalValidation:'required-at-runtime'}]);
+  const a=getLiveRoadNode(source.from),b=getLiveRoadNode(source.to);
+  if(a&&b)localEdges.push({fromId:a.id,toId:b.id,distance:distance(a,b),direction:false,meta:{network:'road',sourceBinding:source,physicalValidation:'required-at-runtime'}});
  }
- const graph=await buildGraphAsync({nodes,edges,snapRadius:roads.snapRadius},{checkpoint:yieldFrame});
- graph.hasWalkingBands=bandEdges.size>0;
+ const graph=createOverlayGraph(baseRoads,{
+  heightOverrides,
+  baseEdgeMetaOverrides,
+  replacedBaseEdges,
+  localNodes,
+  localEdges,
+  baseDefaultNodeNetwork:'road',
+  hasWalkingBands:bandEdges.size>0,
+  snapRadius:baseRoads.snapRadius,
+ });
  checkCurrent();recordSlice();timings.graphAssembly=now()-assemblyBegan;
  timings.total=now()-began;evidence.timings=timings;evidence.yieldCount=yieldCount;evidence.scheduling={budgetMs,method:nativeYield?'scheduler.yield+timer-fairness':'setTimeout',fairYieldEvery:8,fairYieldCount,computeMs,yieldWaitMs,maxSliceMs};
- evidence.localNodes=local.length;evidence.roadContacts=ports.size;evidence.localEdges=edges.filter(e=>e[4]?.network==='local').length;
+ evidence.localNodes=local.length;evidence.roadContacts=ports.size;evidence.localEdges=localEdges.filter(e=>e.meta?.network==='local').length;
  return {graph,evidence,connections};
 }
