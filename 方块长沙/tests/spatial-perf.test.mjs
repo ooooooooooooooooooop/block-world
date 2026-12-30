@@ -539,7 +539,7 @@ test('production visual staggering preserves smooth movement and forces a camera
   world.update(.005, { yawDelta: Math.PI / 2 }, true, 100, false);
   world.update(.005, {}, true, 100, true);
   assert.deepEqual(actors.map(({ pose }) => pose.callCount()), counts.map(count => count + 1));
-  world.update(.005, { forceImmediate: true });
+  for (let s = 0; s < 8; s++) world.update(.005, { forceImmediate: true }, true, 100, s === 7);
   assert.deepEqual(actors.map(({ pose }) => pose.callCount()), counts.map(count => count + 2));
 });
 

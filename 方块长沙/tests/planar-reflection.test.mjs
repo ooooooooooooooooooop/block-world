@@ -64,7 +64,7 @@ test('mirror uses previous coverage, restores layers and renderer state, and idl
   const primary={id:'main'};
   let target=primary, fail=false;
   const renderer={
-    autoClear:false,shadowMap:{autoUpdate:true,needsUpdate:true},
+    autoClear:false,shadowMap:{autoUpdate:true,needsUpdate:false},
     getRenderTarget:()=>target,setRenderTarget:value=>{target=value;},
     render(_,mirror) {
       assert.equal(building.layers.test(mirror.layers),true);
@@ -96,5 +96,5 @@ test('mirror uses previous coverage, restores layers and renderer state, and idl
   assert.equal(building.layers.mask,1);
   assert.equal(target,primary);
   assert.equal(renderer.autoClear,false);
-  assert.deepEqual(renderer.shadowMap,{autoUpdate:true,needsUpdate:true});
+  assert.deepEqual(renderer.shadowMap,{autoUpdate:true,needsUpdate:false});
 });

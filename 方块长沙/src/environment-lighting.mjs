@@ -219,6 +219,12 @@ export function createEnvironmentLighting(parent, {setFacadeGlow, ...decalOption
         activeDistrict = resolveNightDistrictProfile(options.district).id;
       }
       const nf = THREE.MathUtils.clamp(nightFactor, 0, 1);
+      if (lampGlow <= 0 && nf <= 0.001) {
+        accentPoolCount = 0;
+        highlightCappedCount = 0;
+        decals.update(player, []);
+        return;
+      }
       const quantizedNightFactor = Math.round(nf * 1000);
       const profile = resolveNightDistrictProfile(activeDistrict);
       const needsAccent = nf > 0.001 && profile.id !== 'default' && profile.accentOffsets.length > 0;
