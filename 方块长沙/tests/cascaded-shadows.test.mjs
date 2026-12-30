@@ -35,10 +35,15 @@ test('preset splits, shadow-only far lights and weather intensity match the CSM 
   assert.deepEqual(CASCADE_SPLITS.high,[.5,28,160,900]);
   assert.deepEqual(CASCADE_SPLITS.ultra,CASCADE_SPLITS.high);
   assert.deepEqual(CASCADE_SPLITS.medium,[.5,60,420]);
-  assert.deepEqual(lights.map(light=>light.shadow.mapSize.x),[2048,2048,2048]);
+  assert.deepEqual(lights.map(light=>light.shadow.mapSize.x),[1536,1536,1536]);
   assert.deepEqual(cascades.farLights.map(light=>light.intensity),[0,0]);
   assert.match(THREE.ShaderChunk.lights_fragment_begin,/cityShadowDepth < 900\.0/);
   assert.match(THREE.ShaderChunk.lights_fragment_begin,/cityShadowDepth < 420\.0/);
+
+  cascades.setQuality('ultra');
+  assert.deepEqual(lights.map(light=>light.shadow.mapSize.x),[2048,2048,2048]);
+  cascades.setQuality('high');
+  assert.deepEqual(lights.map(light=>light.shadow.mapSize.x),[1536,1536,1536]);
 
   cascades.setMode('rain');
   assert.deepEqual(lights.map(light=>light.shadow.intensity),[0,.35,.35]);

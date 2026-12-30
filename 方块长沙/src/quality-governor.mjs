@@ -1,5 +1,3 @@
-import { computePercentile } from './frame-metrics.mjs';
-
 export const QUALITY_TIERS = Object.freeze(['ultra', 'high', 'medium', 'low']);
 
 export const HARD_LOCK_MODES = Object.freeze(['photo', 'recording', 'art-bench', 'manual']);
@@ -98,6 +96,7 @@ export const DEFAULT_GOVERNOR_POLICY = Object.freeze({
   upgradeHoldMs: 15_000,
   cooldownMs: 2_000,
   maxHistory: 32,
+  statsIntervalMs: 250,
 });
 
 function assertValidTier(tier) {
@@ -225,6 +224,8 @@ export function createQualityGovernor(options = {}) {
     ? options.cooldownMs : DEFAULT_GOVERNOR_POLICY.cooldownMs;
   const maxHistory = Number.isInteger(options.maxHistory) && options.maxHistory >= 1
     ? options.maxHistory : DEFAULT_GOVERNOR_POLICY.maxHistory;
+  const statsIntervalMs = Number.isFinite(options.statsIntervalMs) && options.statsIntervalMs >= 0
+    ? options.statsIntervalMs : DEFAULT_GOVERNOR_POLICY.statsIntervalMs;
 
   if (upgradeThresholdMs >= downgradeThresholdMs) {
     throw new RangeError('upgradeThresholdMs must be strictly less than downgradeThresholdMs');
@@ -235,9 +236,27 @@ export function createQualityGovernor(options = {}) {
   let tierIndex = QUALITY_TIERS.indexOf(assertValidTier(options.initialTier ?? DEFAULT_GOVERNOR_POLICY.initialTier));
   // Ordered map of active lock reason -> explicit target tier (or null if locking current tier)
   const activeLocks = new Map();
+  let cachedLockReasons = Object.freeze([]);
+  let cachedLockTargets = Object.freeze({});
 
-  // Sliding window entries: { t: number, ms: number }
-  let samples = [];
+  // Fixed-capacity power-of-two typed-array ring buffer (auto-grows on overflow)
+  let ringCapacity = 1024;
+  let ringMask = ringCapacity - 1;
+  let ringTimes = new Float64Array(ringCapacity);
+  let ringValues = new Float64Array(ringCapacity);
+  let sortScratch = new Float64Array(ringCapacity);
+  let ringHead = 0;
+  let ringTail = 0;
+  let ringCount = 0;
+  // Exact O(1) threshold counters for nearest-rank p95 comparisons:
+  // p95 > downgradeThresholdMs  <=>  aboveDowngradeCount >= ringCount - p95Index
+  // p95 < upgradeThresholdMs    <=>  belowUpgradeCount >= p95Index + 1
+  let aboveDowngradeCount = 0;
+  let belowUpgradeCount = 0;
+  const cachedStats = { p50Ms: 0, p95Ms: 0, maxMs: 0 };
+  let statsDirty = false;
+  let lastStatsMs = -Infinity;
+
   let currentTimeMs = 0;
   let hasClock = false;
   let downgradeStreakMs = 0;
@@ -247,6 +266,7 @@ export function createQualityGovernor(options = {}) {
   let transitionCount = 0;
   let lastTransition = null;
   const history = [];
+  let cachedHistory = Object.freeze([]);
 
   function currentTier() {
     return QUALITY_TIERS[tierIndex];
@@ -254,6 +274,11 @@ export function createQualityGovernor(options = {}) {
 
   function isLocked() {
     return activeLocks.size > 0;
+  }
+
+  function syncLockCaches() {
+    cachedLockReasons = Object.freeze(Array.from(activeLocks.keys()));
+    cachedLockTargets = Object.freeze(Object.fromEntries(activeLocks));
   }
 
   function resolveActiveLockTarget() {
@@ -279,8 +304,42 @@ export function createQualityGovernor(options = {}) {
   }
 
   function clearWindow() {
-    samples = [];
+    ringHead = 0;
+    ringTail = 0;
+    ringCount = 0;
+    aboveDowngradeCount = 0;
+    belowUpgradeCount = 0;
+    cachedStats.p50Ms = 0;
+    cachedStats.p95Ms = 0;
+    cachedStats.maxMs = 0;
+    statsDirty = false;
+    lastStatsMs = -Infinity;
     clearStreaks();
+  }
+
+  function growRing() {
+    const nextCapacity = ringCapacity * 2;
+    const nextTimes = new Float64Array(nextCapacity);
+    const nextValues = new Float64Array(nextCapacity);
+    if (ringCount > 0) {
+      if (ringHead + ringCount <= ringCapacity) {
+        nextTimes.set(ringTimes.subarray(ringHead, ringHead + ringCount), 0);
+        nextValues.set(ringValues.subarray(ringHead, ringHead + ringCount), 0);
+      } else {
+        const firstPart = ringCapacity - ringHead;
+        nextTimes.set(ringTimes.subarray(ringHead, ringCapacity), 0);
+        nextTimes.set(ringTimes.subarray(0, ringCount - firstPart), firstPart);
+        nextValues.set(ringValues.subarray(ringHead, ringCapacity), 0);
+        nextValues.set(ringValues.subarray(0, ringCount - firstPart), firstPart);
+      }
+    }
+    ringTimes = nextTimes;
+    ringValues = nextValues;
+    sortScratch = new Float64Array(nextCapacity);
+    ringCapacity = nextCapacity;
+    ringMask = nextCapacity - 1;
+    ringHead = 0;
+    ringTail = ringCount;
   }
 
   function recordTransition(from, to, reason, p95Ms) {
@@ -295,6 +354,7 @@ export function createQualityGovernor(options = {}) {
     lastTransition = event;
     history.push(event);
     if (history.length > maxHistory) history.shift();
+    cachedHistory = Object.freeze(history.slice());
     onTierChange?.(event, QUALITY_TIER_BUDGETS[to]);
     return event;
   }
@@ -311,24 +371,85 @@ export function createQualityGovernor(options = {}) {
     return true;
   }
 
+  function pushSample(tMs, frameMs) {
+    if (ringCount === ringCapacity) growRing();
+    ringTimes[ringTail] = tMs;
+    ringValues[ringTail] = frameMs;
+    ringTail = (ringTail + 1) & ringMask;
+    ringCount++;
+    if (frameMs > downgradeThresholdMs) aboveDowngradeCount++;
+    else if (frameMs < upgradeThresholdMs) belowUpgradeCount++;
+    statsDirty = true;
+  }
+
   function pruneWindow(nowMs) {
     const cutoff = nowMs - windowMs;
-    let dropCount = 0;
-    while (dropCount < samples.length && samples[dropCount].t < cutoff) {
-      dropCount++;
+    while (ringCount > 0 && ringTimes[ringHead] < cutoff) {
+      const oldMs = ringValues[ringHead];
+      if (oldMs > downgradeThresholdMs) aboveDowngradeCount--;
+      else if (oldMs < upgradeThresholdMs) belowUpgradeCount--;
+      ringHead = (ringHead + 1) & ringMask;
+      ringCount--;
+      statsDirty = true;
     }
-    if (dropCount > 0) samples.splice(0, dropCount);
   }
 
   function computeWindowStats() {
-    if (samples.length === 0) {
-      return { p50Ms: 0, p95Ms: 0, maxMs: 0 };
+    if (ringCount === 0) {
+      cachedStats.p50Ms = 0;
+      cachedStats.p95Ms = 0;
+      cachedStats.maxMs = 0;
+      statsDirty = false;
+      lastStatsMs = currentTimeMs;
+      return cachedStats;
     }
-    const values = samples.map(s => s.ms);
+    if (ringHead + ringCount <= ringCapacity) {
+      sortScratch.set(ringValues.subarray(ringHead, ringHead + ringCount), 0);
+    } else {
+      const firstPart = ringCapacity - ringHead;
+      sortScratch.set(ringValues.subarray(ringHead, ringCapacity), 0);
+      sortScratch.set(ringValues.subarray(0, ringCount - firstPart), firstPart);
+    }
+    const view = sortScratch.subarray(0, ringCount);
+    view.sort();
+    cachedStats.p50Ms = view[Math.max(0, Math.ceil(ringCount * 50 / 100) - 1)];
+    cachedStats.p95Ms = view[Math.max(0, Math.ceil(ringCount * 95 / 100) - 1)];
+    cachedStats.maxMs = view[ringCount - 1];
+    statsDirty = false;
+    lastStatsMs = currentTimeMs;
+    return cachedStats;
+  }
+
+  function ensureWindowStats() {
+    return statsDirty ? computeWindowStats() : cachedStats;
+  }
+
+  function buildFastSnapshot() {
+    const tier = currentTier();
     return {
-      p50Ms: computePercentile(values, 50),
-      p95Ms: computePercentile(values, 95),
-      maxMs: computePercentile(values, 100),
+      tier,
+      effectiveTier: tier,
+      tierIndex,
+      budget: QUALITY_TIER_BUDGETS[tier],
+      locked: isLocked(),
+      lockReasons: cachedLockReasons,
+      lockTargets: cachedLockTargets,
+      windowMs,
+      windowSampleCount: ringCount,
+      p50Ms: cachedStats.p50Ms,
+      p95Ms: cachedStats.p95Ms,
+      maxMs: cachedStats.maxMs,
+      downgradeThresholdMs,
+      upgradeThresholdMs,
+      downgradeHoldMs,
+      upgradeHoldMs,
+      downgradeStreakMs,
+      upgradeStreakMs,
+      cooldownRemainingMs,
+      totalFrames,
+      transitionCount,
+      lastTransition,
+      history: cachedHistory,
     };
   }
 
@@ -339,7 +460,7 @@ export function createQualityGovernor(options = {}) {
   function recordFrame(frameTimeMs, { nowMs, dtMs, active = true } = {}) {
     if (!active || !Number.isFinite(frameTimeMs) || frameTimeMs <= 0) {
       clearWindow();
-      return getTelemetry();
+      return buildFastSnapshot();
     }
 
     let stepMs;
@@ -353,34 +474,42 @@ export function createQualityGovernor(options = {}) {
     hasClock = true;
     totalFrames++;
 
-    samples.push({ t: currentTimeMs, ms: frameTimeMs });
+    pushSample(currentTimeMs, frameTimeMs);
     pruneWindow(currentTimeMs);
 
-    const { p95Ms } = computeWindowStats();
+    if (statsDirty && (currentTimeMs - lastStatsMs >= statsIntervalMs)) {
+      computeWindowStats();
+    }
 
     // Hard lock prevents any automatic downgrade or upgrade
     if (isLocked()) {
       clearStreaks();
-      return getTelemetry();
+      return buildFastSnapshot();
     }
 
     // Cooldown debounce after a recent automatic tier switch
     if (cooldownRemainingMs > 0) {
       cooldownRemainingMs = Math.max(0, cooldownRemainingMs - stepMs);
       clearStreaks();
-      return getTelemetry();
+      return buildFastSnapshot();
     }
 
-    if (p95Ms > downgradeThresholdMs) {
+    const p95Index = Math.max(0, Math.ceil(ringCount * 95 / 100) - 1);
+    const p95AboveDowngrade = ringCount > 0 && aboveDowngradeCount >= (ringCount - p95Index);
+    const p95BelowUpgrade = ringCount > 0 && belowUpgradeCount >= (p95Index + 1);
+
+    if (p95AboveDowngrade) {
       downgradeStreakMs += stepMs;
       upgradeStreakMs = 0;
       if (downgradeStreakMs >= downgradeHoldMs && tierIndex < QUALITY_TIERS.length - 1) {
+        const { p95Ms } = ensureWindowStats();
         applyTier(QUALITY_TIERS[tierIndex + 1], 'auto-downgrade', p95Ms);
       }
-    } else if (p95Ms < upgradeThresholdMs) {
+    } else if (p95BelowUpgrade) {
       upgradeStreakMs += stepMs;
       downgradeStreakMs = 0;
       if (upgradeStreakMs >= upgradeHoldMs && tierIndex > 0) {
+        const { p95Ms } = ensureWindowStats();
         applyTier(QUALITY_TIERS[tierIndex - 1], 'auto-upgrade', p95Ms);
       }
     } else {
@@ -388,7 +517,7 @@ export function createQualityGovernor(options = {}) {
       clearStreaks();
     }
 
-    return getTelemetry();
+    return buildFastSnapshot();
   }
 
   function lockTier(reason, tier = null) {
@@ -397,6 +526,7 @@ export function createQualityGovernor(options = {}) {
     const targetTier = tier != null ? assertValidTier(tier) : null;
     activeLocks.delete(key);
     activeLocks.set(key, targetTier);
+    syncLockCaches();
     syncTierToActiveLocks(targetTier != null ? `lock:${key}` : undefined);
     clearStreaks();
     return getTelemetry();
@@ -406,6 +536,7 @@ export function createQualityGovernor(options = {}) {
     const key = String(reason ?? '').trim();
     if (!key || !activeLocks.has(key)) return getTelemetry();
     activeLocks.delete(key);
+    syncLockCaches();
     syncTierToActiveLocks(`unlock:${key}`);
     clearStreaks();
     return getTelemetry();
@@ -438,7 +569,9 @@ export function createQualityGovernor(options = {}) {
   function resumeAuto({ clearModeLocks = false } = {}) {
     if (clearModeLocks) {
       activeLocks.clear();
+      syncLockCaches();
     } else if (activeLocks.delete('manual')) {
+      syncLockCaches();
       syncTierToActiveLocks('unlock:manual');
     }
     clearStreaks();
@@ -457,18 +590,49 @@ export function createQualityGovernor(options = {}) {
     return checkTierBudgetCompliance(currentTier(), metrics);
   }
 
-  function getTelemetry() {
-    const stats = computeWindowStats();
+  function getState() {
+    const stats = ensureWindowStats();
     const tier = currentTier();
     return {
       tier,
+      effectiveTier: tier,
+      tierIndex,
+      budget: QUALITY_TIER_BUDGETS[tier],
+      locked: isLocked(),
+      lockReasons: cachedLockReasons,
+      lockTargets: cachedLockTargets,
+      windowMs,
+      windowSampleCount: ringCount,
+      p50Ms: stats.p50Ms,
+      p95Ms: stats.p95Ms,
+      maxMs: stats.maxMs,
+      downgradeStreakMs,
+      upgradeStreakMs,
+      cooldownRemainingMs,
+      totalFrames,
+      transitionCount,
+      lastTransition,
+    };
+  }
+
+  function evaluate() {
+    ensureWindowStats();
+    return getState();
+  }
+
+  function getTelemetry() {
+    const stats = ensureWindowStats();
+    const tier = currentTier();
+    return {
+      tier,
+      effectiveTier: tier,
       tierIndex,
       budget: QUALITY_TIER_BUDGETS[tier],
       locked: isLocked(),
       lockReasons: Array.from(activeLocks.keys()),
       lockTargets: Object.fromEntries(activeLocks),
       windowMs,
-      windowSampleCount: samples.length,
+      windowSampleCount: ringCount,
       p50Ms: stats.p50Ms,
       p95Ms: stats.p95Ms,
       maxMs: stats.maxMs,
@@ -491,16 +655,16 @@ export function createQualityGovernor(options = {}) {
       tierIndex = QUALITY_TIERS.indexOf(assertValidTier(tier));
     }
     activeLocks.clear();
-    samples = [];
+    syncLockCaches();
+    clearWindow();
     currentTimeMs = 0;
     hasClock = false;
-    downgradeStreakMs = 0;
-    upgradeStreakMs = 0;
     cooldownRemainingMs = 0;
     totalFrames = 0;
     transitionCount = 0;
     lastTransition = null;
     history.length = 0;
+    cachedHistory = Object.freeze([]);
     return getTelemetry();
   }
 
@@ -515,6 +679,8 @@ export function createQualityGovernor(options = {}) {
     setManualTier,
     resumeAuto,
     getTier,
+    getState,
+    evaluate,
     getTierConfig,
     checkBudget,
     getTelemetry,

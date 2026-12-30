@@ -1891,7 +1891,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     preserveDrawingBuffer: false, powerPreference: mobile?'low-power':'high-performance' });
   if (renderer.debug) renderer.debug.checkShaderErrors = false;
   let pixelRatio = Math.min(win.devicePixelRatio || 1,mobileProfile.maxDpr??QUALITY_PRESETS[qualityMode].maxDpr);
-  let lastMobileRender, appliedMobileDprCap, lastTextureSample=-Infinity, fixedTextureBytes=0;
+  let lastMobileRender, lastGovernorFrame, appliedMobileDprCap, lastTextureSample=-Infinity, fixedTextureBytes=0;
+  let sceneMountRevision=0, applyingGovernorTier=false, governorWarmupUntilMs=0, wasWelcomePreview=Boolean(initialWelcomePreview);
   const ownedTextureBytes=new Map();
   renderer.setPixelRatio(pixelRatio);
   const toneCurves=['agx','aces','neutral'];
@@ -1913,6 +1914,17 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   });
   const qualityGovernor = createQualityGovernor({
     initialTier: qualityMode,
+    onTierChange(event) {
+      if (disposed || applyingGovernorTier) return;
+      if (event.reason !== 'auto-downgrade' && event.reason !== 'auto-upgrade') return;
+      if (event.to === qualityMode) return;
+      applyingGovernorTier = true;
+      try {
+        setQuality(event.to, { fromGovernor: true });
+      } finally {
+        applyingGovernorTier = false;
+      }
+    },
   });
   const isArtBenchContext = Boolean(
     visualDetails.artBench
@@ -1920,6 +1932,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   );
   if (isArtBenchContext) {
     qualityGovernor.setArtBenchLock(true, qualityMode);
+  } else if (mobile) {
+    qualityGovernor.lockTier('mobile', qualityMode);
   }
   const activeArtProfileConfig = () => artLayerHost.getProfileConfig();
   const isModernArtProfile = (id) => id === ROUTE_B_PROFILE_ID || id === NEXT_GEN4_PROFILE_ID;
@@ -5785,20 +5799,31 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     queueMeshPrograms(mesh,queueUpload,seen);
   }
 
+  function currentSceneRevision(){
+    return (((spatialRevision*31+shadowPageVersion)*31+routeVersion)*31+sceneMountRevision);
+  }
+
   function shaderWarmupOptions(){
     return {
       ...bloomOptions(),
       toneMapping:selectedToneMapping(),
+      lutEnabled,
       taaActive:g4TaaTiltShift.wantsMsaaDisabled(),
+      sample:clockSample??{hour:clock.hour,time:timeMode,weather},
       artProfileConfig:activeArtProfileConfig(),
     };
   }
 
   function shaderTargetSuffix(options){
-    return selectiveBloom.willUseHdrTarget?.(options)?'/hdr':'/direct';
+    const hdr=Boolean(selectiveBloom.willUseHdrTarget?.(options));
+    const shadowCascades=renderer.shadowMap?.enabled
+      ?(sun.castShadow?1:0)+cascades.farLights.reduce((n,light)=>n+(light.castShadow?1:0),0)
+      :0;
+    const curve=hdr?'hdr':`direct:${options.toneMapping??selectedToneMapping()}:${options.lutEnabled?1:0}`;
+    return `/${curve}/s${shadowCascades}`;
   }
 
-  function compileMaterialVariant(mesh,material,side,variant,trackPending=false,warmupOptions=null){
+  function compileMaterialVariant(mesh,material,side,variant,trackPending=false,warmupOptions=null,targetScene=scene){
     const options=warmupOptions??shaderWarmupOptions();
     const runCompile=()=>{
       if(compiledMaterials.get(material)?.has(variant))return false;
@@ -5808,9 +5833,9 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       try{
         material.side=side;
         if(typeof renderer.compileAsync==='function'&&renderer.extensions?.has?.('KHR_parallel_shader_compile')){
-          pendingPromise=Promise.resolve(renderer.compileAsync(sample,camera,scene)).catch(()=>{});
+          pendingPromise=Promise.resolve(renderer.compileAsync(sample,camera,targetScene)).catch(()=>{});
         }else{
-          renderer.compile(sample,camera,scene);
+          renderer.compile(sample,camera,targetScene);
         }
       }finally{material.side=previousSide;}
       if(!compiledMaterials.has(material))compiledMaterials.set(material,new Set());
@@ -5825,16 +5850,69 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       return true;
     };
     if(typeof selectiveBloom.withWarmupTarget==='function'){
-      return selectiveBloom.withWarmupTarget(options,runCompile);
+      return selectiveBloom.withWarmupTarget({...options,material,scene:targetScene},runCompile);
     }
     return runCompile();
   }
 
-  function materialVariantShape(node,material){
+  function warmSceneMaterialsParallel(warmupOptions=null){
+    if(disposed||typeof renderer.compileAsync!=='function'||!renderer.extensions?.has?.('KHR_parallel_shader_compile'))return 0;
+    const options=warmupOptions??shaderWarmupOptions();
+    selectiveBloom.warmupScreenPasses?.(options);
+    const targetSuffix=shaderTargetSuffix(options);
+    const roots=farAtmosphere?.scene ? [scene,farAtmosphere.scene] : [scene];
+    const seen=new Map();
+    let submitted=0;
+    const runAll=()=>{
+      for(const root of roots){
+        const isFarRoot=root===farAtmosphere?.scene;
+        const stack=[root];
+        while(stack.length){
+          const node=stack.pop();
+          if(!node||node.visible===false)continue;
+          const renderable=(node.isMesh||node.isPoints||node.isLine||node.isSprite)&&node.geometry;
+          if(renderable&&(isFarRoot||node.layers?.isEnabled?.(0))){
+            for(const material of Array.isArray(node.material)?node.material:[node.material]){
+              if(!material||material.visible===false)continue;
+              const shape=materialVariantShape(node,material,root);
+              const sides=material.transparent&&material.side===THREE.DoubleSide&&!material.forceSinglePass
+                ?[THREE.BackSide,THREE.FrontSide]:[material.side];
+              for(const side of sides){
+                const variant=shape+'/'+side+targetSuffix;
+                if(seen.get(material)?.has(variant)||compiledMaterials.get(material)?.has(variant))continue;
+                if(!seen.has(material))seen.set(material,new Set());
+                seen.get(material).add(variant);
+                const sample=Object.assign(Object.create(node),{material,children:[]});
+                const previousSide=material.side;
+                try{
+                  material.side=side;
+                  void Promise.resolve(renderer.compileAsync(sample,camera,root)).catch(()=>{});
+                }finally{material.side=previousSide;}
+                if(!compiledMaterials.has(material))compiledMaterials.set(material,new Set());
+                compiledMaterials.get(material).add(variant);
+                submitted++;
+              }
+            }
+          }
+          if(node.children?.length){
+            for(let i=node.children.length-1;i>=0;i--)stack.push(node.children[i]);
+          }
+        }
+      }
+    };
+    if(typeof selectiveBloom.withWarmupTarget==='function'){
+      selectiveBloom.withWarmupTarget({...options,scene,sceneRevision:currentSceneRevision()},runAll);
+    }else{
+      runAll();
+    }
+    return submitted;
+  }
+
+  function materialVariantShape(node,material,targetScene=scene){
     return [material.version,node.type,Boolean(node.isInstancedMesh),Boolean(node.instanceColor),
       Object.keys(node.geometry.attributes).join(','),Object.keys(node.geometry.morphAttributes).join(','),
       node.receiveShadow,node.geometry.attributes.color?.itemSize,
-      Boolean(material.envMap),Boolean(scene.environment),Boolean(scene.fog)].join('/');
+      Boolean(material.envMap),Boolean(targetScene.environment),Boolean(targetScene.fog)].join('/');
   }
 
   function warmWelcomeShadowStage(nowMs){
@@ -5970,14 +6048,14 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
             if(renderable&&(isFarRoot||node.layers?.isEnabled?.(0))){
               for(const material of Array.isArray(node.material)?node.material:[node.material]){
                 if(!material||material.visible===false)continue;
-                const shape=materialVariantShape(node,material);
+                const shape=materialVariantShape(node,material,root);
                 const sides=material.transparent&&material.side===THREE.DoubleSide&&!material.forceSinglePass
                   ?[THREE.BackSide,THREE.FrontSide]:[material.side];
                 for(const side of sides){
                   const variant=shape+'/'+side+targetSuffix;
                   if(compiledMaterials.get(material)?.has(variant))continue;
                   if(submitted<maxSubmit){
-                    compileMaterialVariant(node,material,side,variant,true,warmupOptions);
+                    compileMaterialVariant(node,material,side,variant,true,warmupOptions,root);
                     submitted++;
                   }else{
                     hasRemaining=true;
@@ -12978,6 +13056,14 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   }
   function syncG4ProfileAndQuality() {
     if (disposed) return;
+    if (wasWelcomePreview && !welcomePreview) {
+      wasWelcomePreview = false;
+      governorWarmupUntilMs = performance.now() + 3500;
+      lastGovernorFrame = undefined;
+      if (!welcomeShadersReady) warmSceneMaterialsParallel();
+    } else if (welcomePreview) {
+      wasWelcomePreview = true;
+    }
     const gen = ++g4SyncGen;
     const cfg = activeArtProfileConfig();
     const isGen4 = cfg.profileId === NEXT_GEN4_PROFILE_ID;
@@ -13063,6 +13149,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
           g4WaterMicroDetail = mod.createG4WaterMicroDetail({ quality: liveTier });
           g4WaterMicroDetail.attach(worldRoot);
           g4WaterMicroRoot = worldRoot.getObjectByName('g4-water-micro-detail');
+          sceneMountRevision++;
         });
       } else {
         g4WaterMicroDetail.setQuality(tier);
@@ -13089,6 +13176,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
           if (!liveIsGen4 || liveTier === 'low') return;
           g4CityLifeMicro = mod.createG4CityLifeMicro({ quality: liveTier });
           g4CityLifeMicro.attach(worldRoot);
+          sceneMountRevision++;
         });
       } else {
         g4CityLifeMicro.setQuality(tier);
@@ -13291,12 +13379,13 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     notifyState(true);
     return activeArtProfileConfig().profileId;
   }
-  function setQuality(mode,{acesEnabled:aces,selectiveBloomEnabled:bloom,toneMapping:curve,lutEnabled:lut,artProfile}={}) {
+  function setQuality(mode,{acesEnabled:aces,selectiveBloomEnabled:bloom,toneMapping:curve,lutEnabled:lut,artProfile,fromGovernor=false}={}) {
     if (disposed || !Object.hasOwn(QUALITY_PRESETS, mode)) return;
     const prevTone = toneMapping;
     const prevLut = lutEnabled;
     const prevBloom = selectiveBloomEnabled;
     const prevProfileId = artLayerHost.getProfile().id;
+    const prevWarmupSuffix = shaderTargetSuffix(shaderWarmupOptions());
     if (typeof aces==='boolean') toneMapping=aces?'aces':'neutral';
     if (toneCurves.includes(curve)) toneMapping=curve;
     if (typeof lut==='boolean') lutEnabled=lut;
@@ -13309,9 +13398,18 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       || lutEnabled !== prevLut
       || selectiveBloomEnabled !== prevBloom
       || nextProfileId !== prevProfileId;
-    if (!qualityChanged) return;
+    if (!qualityChanged) {
+      if (!fromGovernor) {
+        if (isArtBenchContext) {
+          qualityGovernor.setArtBenchLock(true, mode);
+        } else {
+          qualityGovernor.setManualTier(mode);
+        }
+      }
+      return;
+    }
     const shadowQuality=qualityMode;
-    if (qualityMode!==mode) selectiveBloom.release();
+    if (qualityMode!==mode && mode==='low') selectiveBloom.releaseTargets?.();
     qualityMode = mode;
     if (atmosphereController.getQualityPreset(mode)) atmosphereController.setQuality(mode);
     const threeTierMode = mode === 'ultra' ? 'high' : mode;
@@ -13325,10 +13423,12 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     }
     gtao.setQuality(mode);
     artLayerHost.setProfile(nextProfileId, { qualityTier: mode });
-    if (isArtBenchContext) {
-      qualityGovernor.setArtBenchLock(true, mode);
-    } else {
-      qualityGovernor.setManualTier(mode);
+    if (!fromGovernor) {
+      if (isArtBenchContext) {
+        qualityGovernor.setArtBenchLock(true, mode);
+      } else {
+        qualityGovernor.setManualTier(mode);
+      }
     }
     gtao.setAdaptiveProfile(activeArtProfileConfig().ao?.mode === 'multi-scale', mode);
     lighting.setArtProfile(activeArtProfileConfig());
@@ -13357,6 +13457,12 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     ambientTransitBridge.setQuality(mode);
     shadowDirty = true;
     resize();
+    if (!welcomePreview && entries.size > 0) {
+      const nextWarmupOptions = shaderWarmupOptions();
+      if (shaderTargetSuffix(nextWarmupOptions) !== prevWarmupSuffix) {
+        warmSceneMaterialsParallel(nextWarmupOptions);
+      }
+    }
     notifyState(true);
   }
   function releaseShadowTargets(contextRestored=false) {
@@ -13582,7 +13688,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     let post=false;
     try {
       post=farAtmosphere.draw(()=>selectiveBloom.render(scene,camera,{...options,toneMapping:selectedToneMapping(),lutEnabled,
-        taaActive,jitter,
+        taaActive,jitter,sceneRevision:currentSceneRevision(),
         sample:clockSample??{hour:clock.hour,time:timeMode,weather},artProfileConfig:activeArtProfileConfig()},wuyiKit.setScreenBloom));
     } finally {
       if (taaActive) g4TaaTiltShift.restoreJitter(camera);
@@ -13611,6 +13717,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     if (disposed || !Number.isFinite(player.x)) return;
     if(memoryGovernor&&restorePins.size){
       lastMobileRender=undefined;
+      lastGovernorFrame=undefined;
       return;
     }
     if(memoryGovernor&&Number.isFinite(frame)){
@@ -13625,11 +13732,13 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       if(appliedMobileDprCap!==memoryGovernor.getSnapshot().maxDpr)resize();
     }
     if(venues.instance){
+      lastGovernorFrame=undefined;
       selectiveBloom.release();
       renderer.render(venues.instance.scene,venueCamera);
       return;
     }
     if(welcomePreview&&!welcomeCoverRevealed){
+      lastGovernorFrame=undefined;
       const nowMs=Number.isFinite(frame)?frame:performance.now();
       let prewarmReady=false;
       try{
@@ -13648,8 +13757,41 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     syncRealtimeClock(frame);
     if(routeLine)routeLine.visible=!photoMode;
     updateDeliveryPickupMarker(frame);
+    const renderStartMs=Number.isFinite(frame)?performance.now():0;
     prepareFrame();renderOutdoor();
     renderFrameCount+=1;
+    if(Number.isFinite(frame)){
+      const hidden=Boolean(canvas.ownerDocument?.hidden);
+      if(welcomePreview||hidden||performance.now()<governorWarmupUntilMs){
+        lastGovernorFrame=undefined;
+        qualityGovernor.recordFrame(0,{active:false});
+      }else if(lastGovernorFrame===undefined){
+        lastGovernorFrame=frame;
+      }else{
+        const interval=frame-lastGovernorFrame;
+        lastGovernorFrame=frame;
+        const renderCpuMs=performance.now()-renderStartMs;
+        const gpuMap=selectiveBloom.evidence().gpuMs;
+        let gpuTotalMs=0;
+        if(gpuMap){
+          for(const v of Object.values(gpuMap)){
+            if(Number.isFinite(v)&&v>0)gpuTotalMs+=v;
+          }
+        }
+        const workMs=Math.max(renderCpuMs,gpuTotalMs);
+        const isActiveFrame=interval>0&&(interval<5000||workMs>=500)&&interval<30000;
+        if(isActiveFrame){
+          // When hardware GPU timer queries are available, prevent 60Hz VSync quantization slips
+          // or intentionally panel-throttled 30Hz frames from falsely downgrading a fast GPU.
+          const sampleMs=gpuTotalMs>0
+            ?(workMs>18.5?workMs:Math.min(interval,18.5))
+            :interval;
+          qualityGovernor.recordFrame(sampleMs,{nowMs:frame,dtMs:interval,active:true});
+        }else{
+          qualityGovernor.recordFrame(0,{active:false});
+        }
+      }
+    }
     const playerIdle=(moveVelocity.x*moveVelocity.x+moveVelocity.z*moveVelocity.z)<0.04&&!autoWalk;
     if(!welcomePreview&&playerIdle&&!bvhSceneSeeded&&entries.size>0&&Number.isFinite(player.groundY)){
       if(!bvhSeedQueue){
@@ -13800,6 +13942,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     if(enabled&&venues.instance)return;
     if(enabled&&!photoMode&&!riding())exitStreetPlay({preserveToyHold:true});
     const result=changePhotoMode(enabled,options);
+    qualityGovernor.setPhotoModeLock(Boolean(photoMode));
     updateDeliveryPickupMarker();
     g4TaaTiltShift.setConfig({ photoMode: Boolean(photoMode) });
     streetToyContext();
@@ -15008,6 +15151,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   }
 
   syncG4ProfileAndQuality();
+  syncShadowPolicy();
   heightRiverFog.attach(scene);
   resize();
   if (!Object.keys(chunkSources).length) {
@@ -15205,7 +15349,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   const baseGetRenderStats=()=>debugHost.getRenderStats();
   const extendedGetRenderStats=()=>{
     const base=baseGetRenderStats();
-    const activeQuality=qualityGovernor?.getSnapshot?.()?.effectiveTier??qualityMode;
+    const activeQuality=qualityGovernor?.getState?.()?.effectiveTier??qualityMode;
     const dpr=Number(typeof renderer.getPixelRatio==='function'?renderer.getPixelRatio():pixelRatio);
     const vehicleEvidence=typeof traffic.evidence==='function'?traffic.evidence():null;
     const vehicleCount=Number(vehicleEvidence?.activeVehicles??vehicleEvidence?.vehicles??0);

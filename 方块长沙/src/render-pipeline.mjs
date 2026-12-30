@@ -349,8 +349,8 @@ export function createRenderPipeline(renderer) {
     return false;
   }
 
-  function outputCurve(lutEnabled) {
-    return lutEnabled || toneMapping==='agx' ? THREE.CustomToneMapping : TONE_MAPPINGS[toneMapping];
+  function outputCurve(lutEnabled,curveName=toneMapping) {
+    return lutEnabled || curveName==='agx' ? THREE.CustomToneMapping : TONE_MAPPINGS[curveName];
   }
 
   function releaseBloomTargets() {
@@ -387,7 +387,12 @@ export function createRenderPipeline(renderer) {
   function ensureTargets(samples,bloomMipCount,gl) {
     renderer.getDrawingBufferSize(size);
     const width=Math.max(1,size.x), height=Math.max(1,size.y);
-    if (main && (main.width!==width || main.height!==height || main.samples!==samples)) releaseTargets();
+    if (main && (main.width!==width || main.height!==height)) releaseTargets();
+    else if (main && main.samples!==samples) {
+      main.dispose();
+      main=undefined;
+      if (screen) screen.source.value=null;
+    }
     const check=rt=>{
       renderer.setRenderTarget(rt);
       if (gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE) {
@@ -435,7 +440,7 @@ export function createRenderPipeline(renderer) {
     renderer.render(screen.scene,screen.camera);
   }
 
-  function direct(scene,camera,setGeometryHalo,reason,lut,skipped=[]) {
+  function direct(scene,camera,setGeometryHalo,reason,lut,skipped=[],sceneRevision) {
     if (main) releaseTargets();
     stats=emptyStats(reason);
     names=['scene'];
@@ -444,7 +449,7 @@ export function createRenderPipeline(renderer) {
     setGeometryHalo(false);
     const previous=renderer.toneMapping;
     const curve=outputCurve(lut);
-    if (curve===THREE.CustomToneMapping) grading.bindScene(scene);
+    if (curve===THREE.CustomToneMapping) grading.bindScene(scene,sceneRevision);
     renderer.toneMapping=curve;
     try {timers.measure('scene',()=>renderer.render(scene,camera));}
     finally {renderer.toneMapping=previous;}
@@ -479,10 +484,10 @@ export function createRenderPipeline(renderer) {
     const post=!options.interior && !options.weak && options.quality!=='low' &&
       (bloom || hasActivePass(options));
     if (!post || previous) {
-      return direct(scene,camera,setGeometryHalo,'direct',lutEnabled && !previous,collectInactivePassNames(options));
+      return direct(scene,camera,setGeometryHalo,'direct',lutEnabled && !previous,collectInactivePassNames(options),options.sceneRevision);
     }
     if (unavailable || !renderer.extensions?.has?.('EXT_color_buffer_float')) {
-      return direct(scene,camera,setGeometryHalo,'unavailable',lutEnabled);
+      return direct(scene,camera,setGeometryHalo,'unavailable',lutEnabled,[],options.sceneRevision);
     }
     const taaActive=resolveTaaActive(options);
     let samples=taaActive ? 0 : Math.min(hdrSamples(options),renderer.capabilities?.maxSamples??4);
@@ -498,7 +503,7 @@ export function createRenderPipeline(renderer) {
         catch {unavailable=true;}
       } else unavailable=true;
       renderer.setRenderTarget(null);
-      if (unavailable) return direct(scene,camera,setGeometryHalo,'unavailable',lutEnabled);
+      if (unavailable) return direct(scene,camera,setGeometryHalo,'unavailable',lutEnabled,[],options.sceneRevision);
     }
 
     screen ??= screenPasses(grading);
@@ -626,8 +631,24 @@ export function createRenderPipeline(renderer) {
     if (typeof fn!=='function') return undefined;
     const previous=renderer.getRenderTarget?.() ?? null;
     const previousTone=renderer.toneMapping;
+    const curveName=Object.hasOwn(TONE_MAPPINGS,options.toneMapping) ? options.toneMapping : toneMapping;
+    const lut=Boolean(options.lutEnabled);
+    const runDirectWarmup=()=>{
+      grading.sync({toneMapping:curveName,lutEnabled:lut,sample:options.sample,artProfileConfig:options.artProfileConfig ?? null});
+      const curve=outputCurve(lut,curveName);
+      if (curve===THREE.CustomToneMapping) {
+        if (options.material) {
+          if (Array.isArray(options.material)) options.material.forEach(grading.bindMaterial);
+          else grading.bindMaterial(options.material);
+        } else if (options.scene) {
+          grading.bindScene(options.scene,options.sceneRevision);
+        }
+      }
+      renderer.toneMapping=curve;
+      return fn(false);
+    };
     try {
-      if (!willUseHdrTarget(options)) return fn(false);
+      if (!willUseHdrTarget(options)) return runDirectWarmup();
       const gl=renderer.getContext?.();
       const bloom=useBloom(options);
       const bloomMipCount=bloom ? resolveBloomMipCount(options) : 0;
@@ -645,9 +666,10 @@ export function createRenderPipeline(renderer) {
           catch {unavailable=true;}
         } else unavailable=true;
         renderer.setRenderTarget?.(previous);
-        if (unavailable) return fn(false);
+        if (unavailable) return runDirectWarmup();
       }
       renderer.setRenderTarget?.(main);
+      renderer.toneMapping=THREE.NoToneMapping;
       return fn(true);
     } finally {
       renderer.setRenderTarget?.(previous);
@@ -748,8 +770,11 @@ export function createRenderPipeline(renderer) {
         screen.mesh.material=screen.up;
         promises.push(Promise.resolve(renderer.compileAsync(screen.scene,screen.camera)).catch(()=>{}));
       }
+      const curveName=Object.hasOwn(TONE_MAPPINGS,options.toneMapping) ? options.toneMapping : toneMapping;
+      const lut=Boolean(options.lutEnabled);
+      grading.sync({toneMapping:curveName,lutEnabled:lut,sample:options.sample,artProfileConfig:options.artProfileConfig ?? null});
       renderer.setRenderTarget?.(null);
-      renderer.toneMapping=outputCurve(Boolean(options.lutEnabled));
+      renderer.toneMapping=outputCurve(lut,curveName);
       screen.mesh.material=screen.output;
       promises.push(Promise.resolve(renderer.compileAsync(screen.scene,screen.camera)).catch(()=>{}));
     } finally {
@@ -760,7 +785,7 @@ export function createRenderPipeline(renderer) {
   }
 
   return {
-    render,release,addPass,removePass,willUseHdrTarget,withWarmupTarget,warmupScreenPasses,warmupPostPassesStep,
+    render,release,releaseTargets,addPass,removePass,willUseHdrTarget,withWarmupTarget,warmupScreenPasses,warmupPostPassesStep,
     setTaaActive(active) {externalTaaActive=Boolean(active);},
     setG4MemoryProviders(providers={}) {
       g4MemoryProviders=providers && typeof providers==='object' ? {...providers} : {};

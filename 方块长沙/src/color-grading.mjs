@@ -419,6 +419,7 @@ export function createColorGrading(renderer) {
   let textures;
   let activeProfileKey = 'legacy-gen1';
   let blend;
+  let boundSceneRevisions = new WeakMap();
 
   function resolveLutRecipes(artProfileConfig) {
     if (!artProfileConfig || (artProfileConfig.profileId !== 'route-b-2024' && artProfileConfig.profileId !== 'next-gen4-preview')) {
@@ -614,12 +615,25 @@ export function createColorGrading(renderer) {
       uniforms.cityLutBlend.value=blend.a===blend.b ? 0 : blend.weight;
       uniforms.cityLutRainBlend.value=blend.rainWeight;
     },
-    bindScene(scene) {
-      scene.traverseVisible(({material})=>{
+    bindMaterial: bind,
+    bindScene(scene, sceneRevision) {
+      if (!scene) return;
+      const hasRevision = sceneRevision !== undefined && sceneRevision !== null;
+      if (hasRevision && boundSceneRevisions.get(scene) === sceneRevision) {
+        bind(scene.overrideMaterial);
+        return;
+      }
+      const visit = ({material})=>{
         if (Array.isArray(material)) material.forEach(bind);
         else bind(material);
-      });
+      };
+      if (hasRevision && typeof scene.traverse === 'function') {
+        scene.traverse(visit);
+      } else {
+        scene.traverseVisible(visit);
+      }
       bind(scene.overrideMaterial);
+      if (hasRevision) boundSceneRevisions.set(scene, sceneRevision);
     },
     evidence:()=>blend ? {enabled:true,size:LUT_SIZE,...blend} : {enabled:false},
     get bytes() {
@@ -628,6 +642,7 @@ export function createColorGrading(renderer) {
     release() {
       if (textures) Object.values(textures).forEach(texture=>texture.dispose());
       textures=blend=undefined;
+      boundSceneRevisions = new WeakMap();
       uniforms.cityLutEnabled.value=false;
       uniforms.cityLutA.value=uniforms.cityLutB.value=uniforms.cityLutRain.value=null;
     },
