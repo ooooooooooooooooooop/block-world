@@ -10055,7 +10055,7 @@ function mountV7Overlays(){
               return localizedText({zh:'节拍套路启动失败，请确认已在户外步行状态',en:'Could not start street trick. Walk outdoors to try again.'});
             }
             if(kind==='trick-input'){
-              const fbMsg=trickSt?.lastFeedback?.message;
+              const fbMsg=uiMod.streetTrickFeedbackText(trickSt?.lastFeedback);
               if(typeof fbMsg==='string'&&fbMsg)return fbMsg;
               return localizedText({zh:'未命中当前节拍，看清下一步提示再按',en:'Missed the beat. Watch the next prompt.'});
             }
@@ -10067,9 +10067,9 @@ function mountV7Overlays(){
               const ok=Boolean(world?.actStreetPlay?.('trick-input',trickAction));
               const after=world?.getStreetPlayState?.()??null;
               if(ok){
-                const fb=after?.trick?.lastFeedback?.message;
+                const fb=uiMod.streetTrickFeedbackText(after?.trick?.lastFeedback);
                 if(!after?.trick){
-                  toast(localizedText({zh:'街头节拍套路完成！干得漂亮',en:'Street rhythm trick completed!'}));
+                  toast(uiMod.streetTrickFeedbackText({type:'complete'}));
                 }else if(fb){
                   toast(fb);
                 }
@@ -10157,7 +10157,7 @@ function mountV7Overlays(){
             onCancelTrick:()=>{
               try{
                 const ok=Boolean(world?.actStreetPlay?.('trick-cancel','manual'));
-                toast(ok?localizedText({zh:'已结束本轮街头节拍',en:'Street trick cancelled'}):explainStreetFail('trick-cancel'));
+                toast(ok?uiMod.streetTrickFeedbackText({type:'cancel'}):explainStreetFail('trick-cancel'));
               }catch{toast(localizedText({zh:'结束节拍失败，请稍后重试',en:'Failed to cancel trick.'}));}
               void renderCard('street');
             },
@@ -10248,6 +10248,7 @@ function mountV7Overlays(){
       const STREET_TRICK_KEY_ACTIONS=['step-left','step-right','hop','spin','clap'];
       if(typeof window!=='undefined'&&typeof window.addEventListener==='function'){
         window.addEventListener('keydown',event=>{
+          if(event.isComposing||event.keyCode===229)return;
           if(event.defaultPrevented||event.ctrlKey||event.metaKey||event.altKey||event.repeat)return;
           const idx=event.code?.startsWith?.('Digit')
             ?Number(event.code.slice(5))-1
@@ -10257,8 +10258,9 @@ function mountV7Overlays(){
           const tag=activeEl?.tagName?.toUpperCase?.()||'';
           if(tag==='INPUT'||tag==='TEXTAREA'||tag==='SELECT'||activeEl?.isContentEditable||activeEl?.closest?.('[contenteditable="true"]'))return;
           if(!session?.started||session?.panel||session?.photography)return;
+          if(Boolean($('tools-menu')?.open))return;
           if(phoneShellEl?.open||emoteWheel?.isOpen?.())return;
-          if((typeof visible==='function')&&(visible('confirm-dialog')||visible('postcard-lightbox')||visible('tools-menu')))return;
+          if((typeof visible==='function')&&(visible('confirm-dialog')||visible('postcard-lightbox')))return;
           const trick=world?.getStreetPlayState?.()?.trick;
           if(!trick||trick.phase!=='active')return;
           event.preventDefault();
@@ -10268,8 +10270,10 @@ function mountV7Overlays(){
           }else{
             const ok=Boolean(world?.actStreetPlay?.('trick-input',action));
             if(!ok){
-              const fb=world?.getStreetPlayState?.()?.trick?.lastFeedback?.message;
-              toast(fb||localizedText({zh:'未命中当前节拍，看清下一步提示再按',en:'Missed the beat. Watch the next prompt.'}));
+              const feedback=world?.getStreetPlayState?.()?.trick?.lastFeedback;
+              const missed=()=>toast(localizedText({zh:'未命中当前节拍，看清下一步提示再按',en:'Missed the beat. Watch the next prompt.'}));
+              if(feedback)void loadExpansionPanelsUi().then(ui=>toast(ui.streetTrickFeedbackText(feedback)),missed);
+              else missed();
             }
             if(!drawer.hidden&&activeKind==='street')void renderCard('street');
           }

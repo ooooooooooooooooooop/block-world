@@ -1,3 +1,6 @@
+import { runInNewContext } from 'node:vm';
+import { getLocale, setLocale, localizedText } from '../src/i18n.mjs';
+import * as uiMod from '../src/expansion-panels-ui.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -6,7 +9,6 @@ import { fileURLToPath } from 'node:url';
 import * as THREE from 'three';
 import { makeBlockPerson } from '../src/character.mjs';
 import { PRODUCTS } from '../src/economy-catalog.mjs';
-import { buildStreetPlayCard } from '../src/expansion-panels-ui.mjs';
 import {
   createStreetToys,
   listLocalStreetToys,
@@ -19,6 +21,7 @@ import {
   TRICK_ACTIONS,
 } from '../src/street-tricks.mjs';
 
+const { buildStreetPlayCard } = uiMod;
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(__dirname, '..');
 
@@ -405,4 +408,150 @@ test('app.mjs wiring contract: street tab registered with real toy/trick actions
   assert.doesNotMatch(appSrc, /actStreetPlay\?\.\('toy-use'/);
   assert.doesNotMatch(appSrc, /actStreetPlay\?\.\('toy-equip'/);
   assert.match(appSrc, /STREET_TRICK_KEY_ACTIONS=\['step-left','step-right','hop','spin','clap'\]/);
+});
+
+const appSource = readFileSync(resolve(ROOT, 'src/app.mjs'), 'utf8');
+
+test('real HTML defaults and app keydown listener: 5/5 in exploration, 0/5 behind overlays or during editing', async t => {
+  const html = readFileSync(resolve(ROOT, 'index.html'), 'utf8');
+  function element(tag, id) {
+    const opening = html.match(new RegExp('<' + tag + '\\b[^>]*\\sid="' + id + '"[^>]*>'))?.[0];
+    assert.ok(opening, id);
+    return { hidden: /\shidden(?=[\s=>])/.test(opening), open: /\sopen(?=[\s=>])/.test(opening) };
+  }
+  const nodes = {
+    'tools-menu': element('details', 'tools-menu'),
+    'smartphone-shell': element('dialog', 'smartphone-shell'),
+    'confirm-dialog': element('section', 'confirm-dialog'),
+    'postcard-lightbox': element('section', 'postcard-lightbox'),
+  };
+  assert.deepEqual(nodes['tools-menu'], { hidden: false, open: false });
+  const actions = [];
+  const session = { started: true };
+  const wheel = { open: false, isOpen() { return this.open; } };
+  const window = new EventTarget();
+  const start = appSource.indexOf('const STREET_TRICK_KEY_ACTIONS=');
+  const end = appSource.indexOf('expansionDrawer=drawer;', start);
+  assert.ok(start >= 0 && end > start);
+  const context = {
+    window, session, $: id => nodes[id], phoneShellEl: nodes['smartphone-shell'], emoteWheel: wheel,
+    world: { getStreetPlayState: () => ({ trick: { phase: 'active' } }) },
+    drawer: { _handleStreetTrickInput: action => actions.push(action) },
+  };
+  runInNewContext(appSource.match(/const visible=.*?;/)[0] + appSource.slice(start, end), context);
+  function check(label, props = {}, expected = []) {
+    actions.length = 0;
+    for (const code of ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Escape']) {
+      const event = Object.assign(new Event('keydown', { cancelable: true }), { code, ...props });
+      if (props.consumed) event.preventDefault();
+      window.dispatchEvent(event);
+      assert.equal(event.defaultPrevented, Boolean(props.consumed || (expected.length && code !== 'Escape')), label + code);
+    }
+    assert.deepEqual(actions, expected, label);
+  }
+  check('exploration', {}, ['step-left', 'step-right', 'hop', 'spin', 'clap']);
+  for (const [label, obj, key, value] of [
+    ['tools', nodes['tools-menu'], 'open', true],
+    ['phone', nodes['smartphone-shell'], 'open', true],
+    ['NPC', session, 'panel', 'npc-dialog'],
+    ['photo', session, 'photography', true],
+    ['wheel', wheel, 'open', true],
+    ['confirm', nodes['confirm-dialog'], 'hidden', false],
+    ['lightbox', nodes['postcard-lightbox'], 'hidden', false],
+    ...['INPUT', 'TEXTAREA', 'SELECT'].map(tag => [tag, window, 'tagName', tag]),
+    ['editable', window, 'isContentEditable', true],
+  ]) {
+    const original = obj[key];
+    obj[key] = value;
+    check(label);
+    obj[key] = original;
+  }
+  for (const key of ['isComposing', 'ctrlKey', 'metaKey', 'altKey', 'repeat', 'consumed']) check(key, { [key]: true });
+  check('IME 229', { keyCode: 229 });
+
+  // Before the first street card render the keyboard uses the lazy UI module.
+  const previous = getLocale();
+  t.after(() => setLocale(previous));
+  setLocale('en');
+  const tricks = createStreetTricks();
+  const player = { x: 0, z: 0 };
+  assert.ok(tricks.start(player, { presetId: 'changsha-square-dance' }));
+  const toasts = [];
+  context.drawer = { hidden: true };
+  context.world = {
+    getStreetPlayState: () => ({ trick: tricks.getState() }),
+    actStreetPlay: (_, action) => tricks.input(action, player).ok,
+  };
+  context.toast = text => toasts.push(text);
+  context.loadExpansionPanelsUi = async () => uiMod;
+  window.dispatchEvent(Object.assign(new Event('keydown'), { code: 'Digit1' }));
+  await Promise.resolve();
+  assert.deepEqual(toasts, ['Too early. Wait for the center of the beat.']);
+});
+
+test('real trick feedback is localized in both the card and app toasts', t => {
+  const previous = getLocale();
+  t.after(() => setLocale(previous));
+  setLocale('en');
+  const player = { x: 0, z: 0 };
+  const events = [];
+  const tricks = createStreetTricks({ onChange: (_, event) => events.push(event) });
+  const drawer = { hidden: true };
+  const toasts = [];
+  const world = {
+    actStreetPlay: (_, action) => tricks.input(action, player).ok,
+    getStreetPlayState: () => ({ trick: tricks.getState().phase === 'active' ? tricks.getState() : null }),
+  };
+  const start = appSource.indexOf('const explainStreetFail=');
+  const end = appSource.indexOf('card=buildStreetPlayCard(', start);
+  assert.ok(start >= 0 && end > start);
+  runInNewContext(appSource.slice(start, end), {
+    drawer, world, uiMod, localizedText, session: {}, toast: text => toasts.push(text),
+  });
+  function verify(pattern) {
+    const state = tricks.getState();
+    assert.match(state.lastFeedback.message, /[\u4e00-\u9fff]/);
+    const card = buildStreetPlayCard(createMockDocument(), { trickState: state });
+    const status = card.queryAll(n => n.className === 'v7-exp-pis')[0];
+    const feedback = status.children.at(-1).textContent;
+    assert.match(feedback, pattern);
+    assert.doesNotMatch(feedback, /[\u4e00-\u9fff]/);
+    assert.equal(toasts.at(-1), feedback);
+  }
+  const play = () => drawer._handleStreetTrickInput(tricks.getState().currentStep.action);
+  function advance(offset = 0) {
+    const state = tricks.getState();
+    tricks.update(state.currentStep.idealTime - state.elapsedSeconds + offset, player);
+  }
+  assert.ok(tricks.start(player, { presetId: 'changsha-square-dance', graceMisses: 0 }));
+  play();
+  verify(/Too early/);
+  play();
+  verify(/Repeated key/);
+  advance();
+  drawer._handleStreetTrickInput(TRICK_ACTIONS.find(a => a !== tricks.getState().currentStep.action));
+  verify(/Wrong move/);
+  play();
+  verify(/Perfect timing/);
+  advance(0.2);
+  play();
+  verify(/Good timing/);
+  while (tricks.getState().phase === 'active') {
+    advance();
+    play();
+  }
+  assert.equal(events.at(-1).type, 'complete');
+  assert.equal(toasts.at(-1), 'Street rhythm trick completed!');
+  assert.ok(tricks.start(player, { presetId: 'changsha-square-dance' }));
+  advance();
+  play();
+  play();
+  verify(/Grace used/);
+  advance(1);
+  assert.match(uiMod.streetTrickFeedbackText(tricks.getState().lastFeedback), /Missed the beat/);
+  assert.ok(tricks.cancel());
+  assert.match(uiMod.streetTrickFeedbackText(events.at(-1)), /cancelled/);
+  assert.match(uiMod.streetTrickFeedbackText({ reason: 'late-input' }), /Too late/);
+  assert.match(uiMod.streetTrickFeedbackText({ message: '\u672a\u77e5' }), /Find the rhythm/);
+  assert.doesNotMatch(toasts.join(' '), /[\u4e00-\u9fff]/);
 });

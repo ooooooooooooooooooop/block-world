@@ -697,6 +697,29 @@ function resolveStreetActionLabel(action, t) {
   return tr(entry.zh, entry.en, t);
 }
 
+export function streetTrickFeedbackText(feedback) {
+  if (!feedback) return '';
+  const { kind, type, hitGrade, grade, reason, message } = feedback;
+  const key = kind === 'grace-saved' || feedback.usedGrace
+    ? 'grace-saved' : hitGrade ?? type ?? reason ?? grade ?? kind;
+  switch (key) {
+    case 'perfect': return localizedText({ zh: '精准卡点！', en: 'Perfect timing!' });
+    case 'good': return localizedText({ zh: '稳稳接住！', en: 'Good timing!' });
+    case 'grace-saved': return localizedText({ zh: '节奏微偏，已触发容错缓冲，稳住接上下一拍！', en: 'Grace used! Keep your streak going on the next beat.' });
+    case 'early':
+    case 'early-input': return localizedText({ zh: '稍微抢拍了，等节拍靠近中心再按', en: 'Too early. Wait for the center of the beat.' });
+    case 'late':
+    case 'late-input': return localizedText({ zh: '晚了一拍，直接跟上下一个动作', en: 'Too late. Try the next move.' });
+    case 'wrong-action': return localizedText({ zh: '动作按错啦，看清下一步提示', en: 'Wrong move. Watch the next prompt.' });
+    case 'repeated-key': return localizedText({ zh: '连续重复按键无效，切换不同动作继续', en: 'Repeated key. Try a different move.' });
+    case 'miss':
+    case 'timeout-miss': return localizedText({ zh: '错过这一拍，稳住节奏跟上下一拍', en: 'Missed the beat. Catch the next one.' });
+    case 'complete': return localizedText({ zh: '街头节拍套路完成！干得漂亮', en: 'Street rhythm trick completed!' });
+    case 'cancel': return localizedText({ zh: '已结束本轮街头节拍', en: 'Street trick cancelled.' });
+    default: return localizedText({ zh: message || '调整节奏，继续下一拍', en: 'Find the rhythm and try the next beat.' });
+  }
+}
+
 /**
  * 4. Street Play Card (Local Street Props & Rhythm Tricks)
  */
@@ -928,8 +951,8 @@ export function buildStreetPlayCard(doc, {
         : `${tr('当前节拍动作', 'Next beat', t)}: ${resolveStreetActionLabel(expectedAction, t)}`;
       statusBox.appendChild(createEl(doc, 'p', 'v7-exp-pis-en', promptText));
     }
-    if (trickState.lastFeedback?.message) {
-      statusBox.appendChild(createEl(doc, 'p', 'v7-exp-item-meta', trickState.lastFeedback.message));
+    if (trickState.lastFeedback) {
+      statusBox.appendChild(createEl(doc, 'p', 'v7-exp-item-meta', streetTrickFeedbackText(trickState.lastFeedback)));
     }
     trickSection.appendChild(statusBox);
   } else {
