@@ -10,7 +10,7 @@ test('rain uses one lazy, fixed instanced batch across quality and shelter chang
  weather.setWeather('mist');weather.setWeather('constructor');assert.equal(scene.children.length,0);
  weather.setWeather('rain');
  const [mesh]=scene.children,seed=mesh.geometry.getAttribute('aRainSeed');
- assert.equal(seed.count,768);
+ assert.equal(seed.count,512);
  assert.equal(mesh.geometry.index.count,6);
  assert.equal(mesh.castShadow,false);
  assert.equal(mesh.material.side,THREE.FrontSide);
@@ -18,7 +18,7 @@ test('rain uses one lazy, fixed instanced batch across quality and shelter chang
  assert.equal(mesh.material.depthTest,true);
  assert.equal(mesh.material.depthWrite,false);
  assert.deepEqual(mesh.userData,{decorativeVisual:true,estimated:true});
- for(const [quality,count] of [['low',192],['medium',384],['high',768]]){
+ for(const [quality,count] of [['low',192],['medium',384],['high',512]]){
   weather.setQuality(quality);assert.equal(mesh.geometry.instanceCount,count);
   assert.equal(weather.evidence().drawCalls,1);
  }

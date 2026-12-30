@@ -15,7 +15,7 @@ test('指针锁、确认、关图和室内退出分别消费一次，进城空�
  const events=[],session={started:true,panel:'map-panel'},document={pointerLockElement:true,exitPointerLock(){events.push('unlock');this.pointerLockElement=null;}};
  let confirm=true,inside=true;
  const back=runInNewContext(part('function handleAction(action,value){','if(!session.started)return;')+'} ;handleAction',{
-  document,session,emoteWheel:null,visible:id=>confirm&&id==='confirm-dialog',
+  document,session,emoteWheel:null,expansionPanels:null,visible:id=>confirm&&id==='confirm-dialog',
   settleConfirmDialog(){confirm=false;events.push('confirm');},$:id=>id==='world'?{id}:null,
   dismissPanel(){events.push('map');session.panel=null;},currentCompletion:null,
   streetAction(){if(inside){events.push('exit');inside=false;return true;}return false;},

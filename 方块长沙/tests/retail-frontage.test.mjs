@@ -77,10 +77,10 @@ test('static batching preserves RGBA alpha and normalized RGB, and gives uncolou
     if(kind===1)g.setAttribute('color',new THREE.Uint8BufferAttribute(Array.from({length:n},()=>[255,0,0]).flat(),3,true));
     const o=new THREE.Mesh(g,m);o.position.x=kind*3;group.add(o);
   }
-  mergeStaticMeshes(group,m);assert.equal(group.children.length,1);const g=group.children[0].geometry,c=g.attributes.color;
+  mergeStaticMeshes(group,m);assert.equal(group.children.length,1);const raw=group.children[0].geometry,g=raw.index?raw.toNonIndexed():raw,c=g.attributes.color;
   assert.equal(c.itemSize,4);assert.equal(c.count,g.attributes.position.count);assert.equal(c.count,18);
   for(let i=0;i<6;i++){near(c.getX(i),.2);near(c.getY(i),.4);near(c.getZ(i),.6);near(c.getW(i),.25);}
   for(let i=6;i<12;i++)assert.deepEqual([c.getX(i),c.getY(i),c.getZ(i),c.getW(i)],[1,0,0,1]);
   for(let i=12;i<18;i++)assert.deepEqual([c.getX(i),c.getY(i),c.getZ(i),c.getW(i)],[1,1,1,1]);
-  g.computeBoundingBox();assert.equal(g.boundingBox.min.x,-1);assert.equal(g.boundingBox.max.x,7);g.dispose();m.dispose();
+  g.computeBoundingBox();assert.equal(g.boundingBox.min.x,-1);assert.equal(g.boundingBox.max.x,7);if(g!==raw)g.dispose();raw.dispose();m.dispose();
 });

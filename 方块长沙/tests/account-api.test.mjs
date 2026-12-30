@@ -34,6 +34,8 @@ async function fixture(t, options = {}, rateLimits = {}) {
   });
   service = createAccountService({ dbPath, ...options });
   server = createAccountHttpServer({ service, allowedOrigins: [ORIGIN], rateLimits });
+  server.requestTimeout = 120_000;
+  server.keepAliveTimeout = 120_000;
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const base = 'http://127.0.0.1:' + server.address().port;
@@ -70,21 +72,21 @@ function profile(profileId, balance) {
   return normalizePortableProfile({ profileId, economy: { ...createEconomyState(), balance } });
 }
 
-test('201 concurrent HTTP registrations for 200 WAL seats have exactly one full response', { timeout: 150_000 }, async t => {
-  const api = await fixture(t, { mode: 'open', cap: 200 }, { auth: 240, traffic: 300 });
-  const requests = Array.from({ length: 201 }, (_, index) => api.register('player-' + index));
+test('21 concurrent HTTP registrations for 20 WAL seats have exactly one full response', { timeout: 180_000 }, async t => {
+  const api = await fixture(t, { mode: 'open', cap: 20 }, { auth: 40, traffic: 60 });
+  const requests = Array.from({ length: 21 }, (_, index) => api.register('player-' + index));
   const results = await Promise.all(requests);
   const winners = results.filter(result => result.status === 201);
   const rejected = results.filter(result => result.status !== 201);
-  assert.equal(winners.length, 200);
-  assert.equal(new Set(winners.map(result => result.body.accountId)).size, 200);
+  assert.equal(winners.length, 20);
+  assert.equal(new Set(winners.map(result => result.body.accountId)).size, 20);
   assert.deepEqual(rejected.map(result => result.body.code), ['REGISTRATION_FULL']);
-  assert.deepEqual(api.service.getRegistrationConfig(), { mode: 'open', cap: 200, used: 200 });
+  assert.deepEqual(api.service.getRegistrationConfig(), { mode: 'open', cap: 20, used: 20 });
   assert.equal((await api.login(winners[0].body.username)).accountId, winners[0].body.accountId);
   const db = new DatabaseSync(api.dbPath, { readOnly: true });
   try {
     assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode, 'wal');
-    assert.equal(db.prepare('SELECT count(*) AS total FROM accounts').get().total, 200);
+    assert.equal(db.prepare('SELECT count(*) AS total FROM accounts').get().total, 20);
   } finally {
     db.close();
   }

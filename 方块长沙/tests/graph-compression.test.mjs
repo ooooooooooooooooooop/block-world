@@ -104,6 +104,7 @@ test('paused graph fill does not block other HTTP clients, abort releases its bu
 
   const cold=await request(url,gzip),compressed=await body(cold);
   assert.deepEqual(gunzipSync(compressed),raw);
+  for(let i=0;i<100&&(await info()).entries<1;i++)await delay(20);
   const hot=await request(url,gzip);
   assert.equal(Number(hot.headers['content-length']),compressed.length);
   assert.deepEqual(await body(hot),compressed);
