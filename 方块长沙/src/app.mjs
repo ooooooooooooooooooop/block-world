@@ -9595,8 +9595,8 @@ function mountV7Overlays(){
             snapshot,
             t,
             formatCoins,
-            onBoardBus:()=>{try{const r=transit?.boardBus?.({lineId:'2'});if(r&&!r.ok)toast(r.code==='INSUFFICIENT_FUNDS'||r.code==='FARE_DEBIT_REJECTED'?t('余额不足，无法乘公交'):t('当前暂无可上车公交线路'));}catch{toast(t('公交乘车暂不可用'));}void renderCard('transit');},
-            onBoardMetro:()=>{try{const r=transit?.boardMetro?.({lineId:'line-2',fromStationId:'station:五一广场',toStationId:'station:光达'});if(r&&!r.ok)toast(r.code==='INSUFFICIENT_FUNDS'||r.code==='FARE_DEBIT_REJECTED'?t('余额不足，无法乘地铁'):t('当前暂无可乘地铁班次'));}catch{toast(t('地铁乘车暂不可用'));}void renderCard('transit');},
+            onBoardBus:async()=>{try{const r=await transit?.boardBus?.({lineId:'2'});if(r&&!r.ok)toast(r.code==='INSUFFICIENT_FUNDS'||r.code==='FARE_DEBIT_REJECTED'?t('余额不足，无法乘公交'):r.code==='STORE_UNAVAILABLE'?t('离线账本暂不可用，无法乘公交'):t('当前暂无可上车公交线路'));}catch{toast(t('公交乘车暂不可用'));}void renderCard('transit');},
+            onBoardMetro:async()=>{try{if(!store){toast(t('离线账本暂不可用，无法乘地铁'));void renderCard('transit');return;}let params={lineId:'line-2',fromStationId:'station:五一广场',toStationId:'station:光达'};if(store?.snapshot){const snapRes=await store.snapshot();const bal=snapRes?.snapshot?.balance;if(Number.isSafeInteger(bal))params.balance=bal;}const r=await transit?.boardMetro?.(params);if(r&&!r.ok)toast(r.code==='INSUFFICIENT_FUNDS'||r.code==='FARE_DEBIT_REJECTED'?t('余额不足，无法乘地铁'):r.code==='STORE_UNAVAILABLE'?t('离线账本暂不可用，无法乘地铁'):t('当前暂无可乘地铁班次'));}catch{toast(t('地铁乘车暂不可用'));}void renderCard('transit');},
             onStartMaglev:async()=>{try{let params={};if(store?.snapshot){const snapRes=await store.snapshot();const bal=snapRes?.snapshot?.balance;if(Number.isSafeInteger(bal))params={balance:bal};}const r=await intercity?.startMaglevTrip?.(params);if(r&&!r.ok)toast(r.code==='INSUFFICIENT_FUNDS'?t('余额不足，无法购票乘磁浮'):t('磁浮快线暂不可发车'));}catch{toast(t('磁浮快线暂不可用'));}void renderCard('transit');},
             onSkipStop:()=>{
               try{
@@ -10645,6 +10645,60 @@ async function boot(){try{
     Object.defineProperty(window,'__r15FirstRevealFrame',{value:snapshot,writable:false,configurable:false,enumerable:true});
   };
   const worldReady=createWorld({canvas:$('world'),manifest,pois,playerAppearance,environmentObjects,waterBodies,streetLifeCatalog,spawnPrefetch,publicAreas:publicAreaCatalog,buildingHeightEvidence:resolvedHeightEvidence,buildingHeightEvidenceResolver,buildingSourceSha256:buildingAssets.sourceSha256,buildingExteriorCatalog:resolvedExteriorCatalog,buildingExteriorResolver,facadeLookOptions:{districtContext},visualDetails:{streamingRenderDetails:true},budgetNpcCorridorWidths:perfOptions.get('npcCorridorBudget')!=='0',welcomePreview:true,onStreetFind:(kind,id)=>{if(journey?.recordStreetFind(kind,id))saveProgress();},onFootstep:step=>audio?.footstep(step),
+  onDebitFare:async payload=>{
+    const amount=Math.trunc(Number(payload?.amountYuan??payload?.fareYuan??0));
+    if(!Number.isSafeInteger(amount)||amount<=0)return {ok:false,code:'INVALID_FARE_AMOUNT'};
+    const mode=payload?.mode==='metro'?'metro':'bus';
+    if(!scooterSession?.store||typeof _economyUiMod?.commitCityLifeDebit!=='function'){
+      if(!document.hidden)toast(t('离线账本暂不可用，无法扣款乘车'));
+      return {ok:false,code:'STORE_UNAVAILABLE'};
+    }
+    const opId=newEconomyOperationId();
+    const label=mode==='metro'
+      ?`${t('长沙地铁')}${payload?.lineId?` ${payload.lineId}`:''}`
+      :`${t('长沙公交')}${payload?.lineId?` ${payload.lineId}路`:''}`;
+    try{
+      const result=await scooterSession.commit(store=>{
+        if(!store)return economyResult(economyCodes.DB_UNAVAILABLE);
+        return commitCityLifeDebit(store,{
+          operationId:opId,
+          kind:mode==='metro'?'metro-fare':'bus-fare',
+          quote:()=>({
+            ok:true,
+            amount,
+            label,
+            meta:{
+              settlementId:opId,
+              transitSettlementId:payload?.settlementId??null,
+              mode,
+              lineId:payload?.lineId??null,
+              routeId:payload?.routeId??null,
+              fromStopId:payload?.fromStopId??payload?.fromStationId??null,
+              toStationId:payload?.toStationId??null,
+              distanceMeters:Number.isFinite(payload?.distanceMeters)?payload.distanceMeters:0,
+            },
+          }),
+        });
+      },opId);
+      if(result?.ok){
+        if(!document.hidden)toast(message`已支付车费 ${formatCoins(amount)}`);
+        return {ok:true,amountYuan:amount,settlementId:opId,balance:result.snapshot?.balance};
+      }
+      const code=result?.code===economyCodes.INSUFFICIENT_FUNDS
+        ?'INSUFFICIENT_FUNDS'
+        :(result?.code===economyCodes.DB_UNAVAILABLE||result?.code===economyCodes.STORE_CLOSED
+          ?'STORE_UNAVAILABLE'
+          :(result?.code||'FARE_DEBIT_REJECTED'));
+      if(!document.hidden){
+        if(code==='INSUFFICIENT_FUNDS')toast(mode==='metro'?t('余额不足，无法支付地铁车费'):t('余额不足，无法支付公交车费'));
+        else if(code==='STORE_UNAVAILABLE')toast(t('离线账本暂不可用，无法扣款乘车'));
+      }
+      return {ok:false,code};
+    }catch(err){
+      if(!document.hidden)toast(t('车费扣款失败，请稍后重试'));
+      return {ok:false,code:'FARE_DEBIT_FAILED',message:err?.message??String(err)};
+    }
+  },
   rendererFactory:options=>{
     const renderer=new WebGLRenderer(options),render=renderer.render.bind(renderer);
     let firstFrameMarked=false;
