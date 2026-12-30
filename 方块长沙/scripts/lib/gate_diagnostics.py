@@ -41,10 +41,46 @@ _JS_SNAPSHOT_PROBE = """() => {
     const v = el.id.trim().slice(0, 64);
     return /^[a-zA-Z0-9_.:-]+$/.test(v) ? v : null;
   };
+  const getStyle = (node) => {
+    try {
+      const fn = (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function')
+        ? window.getComputedStyle
+        : (typeof getComputedStyle === 'function' ? getComputedStyle : null);
+      return fn ? fn(node) : null;
+    } catch {
+      return null;
+    }
+  };
+  const isTrulyVisible = (el) => {
+    if (!el) return false;
+    let cur = el;
+    let depth = 0;
+    while (cur && depth < 32) {
+      if (cur.hidden === true) return false;
+      const st = getStyle(cur);
+      if (st) {
+        if (st.display === 'none' || st.visibility === 'hidden' || st.visibility === 'collapse') return false;
+        const op = Number.parseFloat(st.opacity);
+        if (Number.isFinite(op) && op <= 0) return false;
+      }
+      cur = cur.parentElement || null;
+      depth += 1;
+    }
+    if (typeof el.getBoundingClientRect === 'function') {
+      const rect = el.getBoundingClientRect();
+      if (!rect || !(rect.width > 0 && rect.height > 0)) return false;
+    }
+    if (typeof el.getClientRects === 'function') {
+      const rects = el.getClientRects();
+      if (rects && rects.length === 0) return false;
+    }
+    return true;
+  };
   const visibleOverlays = [];
   if (typeof document !== 'undefined' && document.querySelectorAll) {
     const els = document.querySelectorAll('[role="dialog"], .overlay, .modal, [data-overlay]');
     for (const el of els) {
+      if (!isTrulyVisible(el)) continue;
       const id = safeId(el);
       if (!id) continue;
       if (visibleOverlays.length >= 16) break;
@@ -52,17 +88,59 @@ _JS_SNAPSHOT_PROBE = """() => {
     }
   }
   const active = (typeof document !== 'undefined') ? document.activeElement : null;
-  const g = (typeof window !== 'undefined') ? (window.__gameState || window.__GAME_STATE__ || null) : null;
+  const gLegacy = (typeof window !== 'undefined') ? (window.__gameState || window.__GAME_STATE__ || null) : null;
+  const gLive = (typeof window !== 'undefined' && window.__game && typeof window.__game === 'object') ? window.__game : null;
+  let travel = null;
+  try {
+    travel = gLive && gLive.world && typeof gLive.world.getTravelState === 'function'
+      ? gLive.world.getTravelState()
+      : null;
+  } catch { travel = null; }
+  let liveCoords = null;
+  try {
+    if (gLive && gLive.world && typeof gLive.world.getPlayerPosition === 'function') {
+      liveCoords = gLive.world.getPlayerPosition();
+    } else if (gLive && typeof gLive.getPlayerPosition === 'function') {
+      liveCoords = gLive.getPlayerPosition();
+    } else if (travel && travel.coords && typeof travel.coords === 'object') {
+      liveCoords = travel.coords;
+    }
+  } catch { liveCoords = null; }
+  let liveClock = null;
+  try {
+    if (gLive && gLive.world && typeof gLive.world.getClockHour === 'function') {
+      liveClock = gLive.world.getClockHour();
+    } else if (gLive && typeof gLive.getClockHour === 'function') {
+      liveClock = gLive.getClockHour();
+    } else if (gLive && (typeof gLive.clock === 'number' || typeof gLive.clock === 'string')) {
+      liveClock = gLive.clock;
+    }
+  } catch { liveClock = null; }
+  const moveModeRaw = (gLegacy && typeof gLegacy.moveMode === 'string')
+    ? gLegacy.moveMode
+    : (travel && typeof travel.moveMode === 'string' ? travel.moveMode : null);
+  const routePointsRaw = (gLegacy && typeof gLegacy.routePoints === 'number')
+    ? gLegacy.routePoints
+    : (travel && typeof travel.routePoints === 'number'
+      ? travel.routePoints
+      : (travel && Array.isArray(travel.routePoints) ? travel.routePoints.length : null));
+  const autoWalkRaw = (gLegacy && typeof gLegacy.autoWalk === 'boolean')
+    ? gLegacy.autoWalk
+    : (travel && typeof travel.autoWalk === 'boolean' ? travel.autoWalk : null);
+  const coordsObj = (gLegacy && gLegacy.coords && typeof gLegacy.coords === 'object')
+    ? gLegacy.coords
+    : (liveCoords && typeof liveCoords === 'object' ? liveCoords : null);
+  const clockRaw = (gLegacy && (typeof gLegacy.clock === 'number' || typeof gLegacy.clock === 'string'))
+    ? gLegacy.clock
+    : ((typeof liveClock === 'number' || typeof liveClock === 'string') ? liveClock : null);
   return {
-    move_mode: g && typeof g.moveMode === 'string' ? g.moveMode.slice(0, 32) : null,
-    route_points: g && typeof g.routePoints === 'number' ? g.routePoints : null,
-    auto_walk: g && typeof g.autoWalk === 'boolean' ? g.autoWalk : null,
+    move_mode: moveModeRaw ? moveModeRaw.slice(0, 32) : null,
+    route_points: routePointsRaw,
+    auto_walk: autoWalkRaw,
     visible_overlay_ids: visibleOverlays,
     focus_control_id: safeId(active),
-    coords: g && g.coords && typeof g.coords === 'object'
-      ? { x: g.coords.x, y: g.coords.y, z: g.coords.z }
-      : null,
-    clock: g && (typeof g.clock === 'number' || typeof g.clock === 'string') ? g.clock : null,
+    coords: coordsObj ? { x: coordsObj.x, y: coordsObj.y, z: coordsObj.z } : null,
+    clock: clockRaw,
   };
 }"""
 

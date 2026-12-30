@@ -21,7 +21,8 @@ UTF8_BOM = b"\xef\xbb\xbf"
 
 ENTRY_MODULES = frozenset({"app.mjs", "main.mjs", "sw.js", "index.mjs"})
 
-# Mirrors LEGACY_RAF_ALLOWLIST in 方块长沙/tests/perf-contract.test.mjs
+# Fallback copy of LEGACY_RAF_ALLOWLIST; dynamically synced from
+# 方块长沙/tests/perf-contract.test.mjs at runtime when present.
 LEGACY_RAF_ALLOWLIST: dict[str, list[str]] = {
     "app-map.mjs": [
         "if(!ui.mapFrame&&!ui.appSuspended&&!document.hidden&&visible('map-panel'))ui.mapFrame=requestAnimationFrame(()=>{",
@@ -29,6 +30,9 @@ LEGACY_RAF_ALLOWLIST: dict[str, list[str]] = {
     "character-creator-v2.mjs": [
         "frame = previewWindow.requestAnimationFrame(animate);",
         "frame = previewWindow.requestAnimationFrame(animate);",
+        "if(deferred&&typeof previewWindow?.requestAnimationFrame==='function'){",
+        "disposeFrame=previewWindow.requestAnimationFrame(runNextStage);",
+        "disposeFrame=previewWindow.requestAnimationFrame(runNextStage);",
     ],
     "home-shell.mjs": [
         "if (typeof win?.requestAnimationFrame === 'function') {",
@@ -39,6 +43,107 @@ LEGACY_RAF_ALLOWLIST: dict[str, list[str]] = {
         "if(frameScheduler||typeof startupWindow?.requestAnimationFrame==='function')streaming.beginStartup(entry.key);",
     ],
 }
+
+_JS_STRING_LITERAL_RE = re.compile(
+    r"""'((?:\\.|[^'\\])*)'|"((?:\\.|[^"\\])*)"|`((?:\\.|[^`\\])*)`"""
+)
+
+
+def _unescape_js_literal(raw: str) -> str:
+    return (
+        raw.replace("\\'", "'")
+        .replace('\\"', '"')
+        .replace("\\`", "`")
+        .replace("\\\\", "\\")
+    )
+
+
+def load_legacy_raf_allowlist(project_dir: Path) -> dict[str, list[str]]:
+    """Dynamically parse LEGACY_RAF_ALLOWLIST from tests/perf-contract.test.mjs when available."""
+    perf_test = project_dir / "tests" / "perf-contract.test.mjs"
+    if not perf_test.is_file():
+        return {k: list(v) for k, v in LEGACY_RAF_ALLOWLIST.items()}
+    try:
+        text = perf_test.read_text(encoding="utf-8-sig", errors="replace")
+        m_start = re.search(r"LEGACY_RAF_ALLOWLIST\s*=\s*new\s+Map\s*\(\s*\[", text)
+        if not m_start:
+            return {k: list(v) for k, v in LEGACY_RAF_ALLOWLIST.items()}
+        # Balance square brackets from the outer '[' of new Map([...])
+        idx = m_start.end() - 1
+        depth = 0
+        in_quote: str | None = None
+        end_idx = -1
+        i = idx
+        n = len(text)
+        while i < n:
+            ch = text[i]
+            if in_quote:
+                if ch == "\\":
+                    i += 2
+                    continue
+                if ch == in_quote:
+                    in_quote = None
+            else:
+                if ch in ("'", '"', "`"):
+                    in_quote = ch
+                elif ch == "[":
+                    depth += 1
+                elif ch == "]":
+                    depth -= 1
+                    if depth == 0:
+                        end_idx = i
+                        break
+            i += 1
+        if end_idx == -1:
+            return {k: list(v) for k, v in LEGACY_RAF_ALLOWLIST.items()}
+        body = text[idx + 1 : end_idx]
+        parsed: dict[str, list[str]] = {}
+        # Parse each top-level entry ['filename.mjs', [ ... ]]
+        pos = 0
+        bn = len(body)
+        while pos < bn:
+            open_entry = body.find("[", pos)
+            if open_entry == -1:
+                break
+            edepth = 0
+            eq: str | None = None
+            epos = open_entry
+            eend = -1
+            while epos < bn:
+                c = body[epos]
+                if eq:
+                    if c == "\\":
+                        epos += 2
+                        continue
+                    if c == eq:
+                        eq = None
+                else:
+                    if c in ("'", '"', "`"):
+                        eq = c
+                    elif c == "[":
+                        edepth += 1
+                    elif c == "]":
+                        edepth -= 1
+                        if edepth == 0:
+                            eend = epos
+                            break
+                epos += 1
+            if eend == -1:
+                break
+            entry_src = body[open_entry + 1 : eend]
+            literals = [
+                _unescape_js_literal(m.group(1) if m.group(1) is not None else (m.group(2) if m.group(2) is not None else m.group(3)))
+                for m in _JS_STRING_LITERAL_RE.finditer(entry_src)
+            ]
+            if len(literals) >= 2:
+                fname = literals[0].replace("\\", "/")
+                parsed[fname] = [line.strip() for line in literals[1:]]
+            pos = eend + 1
+        if parsed:
+            return parsed
+    except Exception:
+        pass
+    return {k: list(v) for k, v in LEGACY_RAF_ALLOWLIST.items()}
 
 RAF_EXEMPT_ENTRIES = frozenset({"app.mjs"})
 
@@ -373,8 +478,10 @@ def check_dead_modules(project_dir: Path, parsed_src: dict[Path, tuple[str, str,
 def check_unregistered_raf(
     src_dir: Path,
     parsed_src: dict[Path, tuple[str, str, list[tuple[int, int, int, str, str]]]],
+    allowlist: dict[str, list[str]] | None = None,
 ) -> dict[str, Any]:
     """Detect unregistered requestAnimationFrame usages in 方块长沙/src/**/*.mjs."""
+    effective_allowlist = allowlist if allowlist is not None else LEGACY_RAF_ALLOWLIST
     hits: list[dict[str, Any]] = []
     total_raf_calls = 0
     registered_count = 0
@@ -385,7 +492,7 @@ def check_unregistered_raf(
         rel_in_src = fpath.relative_to(src_dir).as_posix()
         raw_lines = raw.splitlines()
         masked_lines = masked.splitlines()
-        allowed_pool = list(LEGACY_RAF_ALLOWLIST.get(rel_in_src, []))
+        allowed_pool = list(effective_allowlist.get(rel_in_src, []))
 
         for idx, m_line in enumerate(masked_lines, 1):
             if not RAF_RE.search(m_line):
@@ -650,8 +757,9 @@ def run_audit(repo_root: Path) -> dict[str, Any]:
             masked, strings = "", []
         parsed_src[fpath] = (raw, masked, strings)
 
+    active_raf_allowlist = load_legacy_raf_allowlist(project_dir)
     dead_modules = check_dead_modules(project_dir, parsed_src)
-    unregistered_raf = check_unregistered_raf(src_dir, parsed_src)
+    unregistered_raf = check_unregistered_raf(src_dir, parsed_src, allowlist=active_raf_allowlist)
     bare_spc = check_bare_set_pointer_capture(src_dir, parsed_src)
     i18n_leaks = check_i18n_en_cjk_leaks(project_dir)
     redline = check_redline_baseline(repo_root, project_dir, parsed_src)
@@ -683,7 +791,7 @@ def run_audit(repo_root: Path) -> dict[str, Any]:
             "entry_modules_excluded_from_dead_check": sorted(ENTRY_MODULES),
             "registered_raf_modules": {
                 "exempt_entry": sorted(RAF_EXEMPT_ENTRIES),
-                "legacy_allowlist": LEGACY_RAF_ALLOWLIST,
+                "legacy_allowlist": active_raf_allowlist,
             },
         },
         "invalidation_conditions": [

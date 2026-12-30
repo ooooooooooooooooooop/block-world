@@ -31,7 +31,7 @@ function parseArgs(argv) {
     host: null,
     key: null,
     report: null,
-    profile: 'r15',
+    profile: 'r16',
     dryRun: false,
     allowDirty: false,
   };

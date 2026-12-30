@@ -41,6 +41,19 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
+
+def configure_stdio() -> None:
+    """Force UTF-8 stdio with replacement so Windows GBK consoles never crash on Unicode output."""
+    for stream in (sys.stdout, sys.stderr):
+        if stream is not None and hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
+
+
+configure_stdio()
+
 PROBE_VERSION = "1.0.0"
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_DIST_DIR = REPO_ROOT / "dist"

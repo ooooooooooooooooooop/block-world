@@ -6,6 +6,7 @@ import {parseArgs} from 'node:util';
 import {createCityContext,loadCityPack,parseEnabledCities} from '../src/city-context.mjs';
 import {accountApiUrl,cityServerUrl} from '../src/online-client.mjs';
 import {copyFileIsolated,copyDirIsolated,areFilesIsolated} from './lib/isolated-copy.mjs';
+import {resolveValidGitRoot} from './lib/git-root.mjs';
 const {values}=parseArgs({options:{
  target:{type:'string',default:'local'},cities:{type:'string'},out:{type:'string'},
  'api-base-url':{type:'string'},'official-city-wss':{type:'string'},
@@ -619,7 +620,8 @@ for(const family of ['city-kit','landmarks']){
  const catalog=await readFile(file,'utf8');
  await writeFile(file,catalog.replace(/"\/(?=assets\/)/g,'"./'));
 }
-const git=(...args)=>execFileSync('git',args,{cwd:root,encoding:'utf8'}).trim();
+const gitRoot=resolveValidGitRoot(root);
+const git=(...args)=>execFileSync('git',args,{cwd:gitRoot,encoding:'utf8'}).trim();
 const bundles=target==='public'?await (await import('./lib/public-esm.mjs')).bundlePublic(out):null;
 async function shortAssetHash(relPath){
  return createHash('sha256').update(await readFile(resolve(out,relPath))).digest('hex').slice(0,10);

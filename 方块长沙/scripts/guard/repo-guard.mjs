@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { resolveValidGitRootWithInfo } from "../lib/git-root.mjs";
 
 export const MAX_BLOB_BYTES = 50 * 1024 * 1024; // 50 MiB
 
@@ -37,22 +38,7 @@ function runGit(repoRoot, args, options = {}) {
 }
 
 export function resolveRepoRoot(cwd = process.cwd()) {
-  if (!process.env.GIT_DIR && !process.env.GIT_WORK_TREE) {
-    let dir = path.resolve(cwd);
-    while (true) {
-      if (fs.existsSync(path.join(dir, ".git"))) {
-        return dir;
-      }
-      const parent = path.dirname(dir);
-      if (parent === dir) break;
-      dir = parent;
-    }
-  }
-  const out = execFileSync("git", ["rev-parse", "--show-toplevel"], {
-    cwd,
-    encoding: "utf8",
-  });
-  return out.trim();
+  return resolveValidGitRootWithInfo(cwd).repoRoot;
 }
 
 export function checkR2Path(relPath) {
@@ -454,7 +440,12 @@ function getAllTrackedEntries(repoRoot, preloadedHeadTree = null) {
 
 export function runGuard({ mode = "staged", cwd = process.cwd() } = {}) {
   const startMs = Date.now();
-  const repoRoot = resolveRepoRoot(cwd);
+  const { repoRoot, skippedNestedEmptyGit } = resolveValidGitRootWithInfo(cwd);
+  if (skippedNestedEmptyGit.length > 0) {
+    console.warn(
+      `[repo-guard] WARN nested-git: skipped empty nested .git at ${skippedNestedEmptyGit.join(", ")}; scanning enclosing repo ${repoRoot}`
+    );
+  }
   const headTree = mode === "all" ? tryLoadHeadTreeWithSizes(repoRoot) : null;
   const { baseline, violations } = loadAndValidateBaseline(repoRoot, mode, headTree);
 

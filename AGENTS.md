@@ -6,7 +6,8 @@
 
 ## 2. 必跑验证命令（在 `方块长沙/` 下执行）
 - 统一验收：`cd 方块长沙 && npm run verify`（按 `package.json` 顺序依次执行 `node scripts/guard/architecture-guard.mjs`、`npm test`、`npm run build`、`node scripts/guard/repo-guard.mjs --all`、`npm run perf:contract`、`node scripts/guard/ux-redline-guard.mjs`；体验红线守卫为末步，不可省略）
-- 单元测试：`cd 方块长沙 && npm test`（调用 `node scripts/test-timing.mjs all`，实际执行 `node --test` 覆盖 `tests/*.test.mjs`；并发数由脚本按 `Math.max(1, Math.min(availableParallelism() - 1, memorySlots, 23))` 动态计算，其中 `memorySlots = Math.floor(freemem() / (4 * 1024 ** 3)) - 1`，不设固定并发数）。用例数以 `npm test` 实时输出为准。
+- 单元测试：`cd 方块长沙 && npm test`（调用 `node scripts/test-timing.mjs all`，`--help` 可查完整参数）。并发数按档位动态计算：重档（`all`/`slow`/`timing`）为 `1.5 GiB/槽`、上限 `16`；轻档（`fast`/`changed`）为 `0.5 GiB/槽`、上限 `20`（可用 `TEST_CONCURRENCY` 覆写，不设固定并发数）。日常推荐增量 `npm run test:changed` 与低 token 紧凑全量 `npm run test:agent`（`all --compact`），用例数以实时输出为准。
+- 隔离 Worktree 依赖与只读预检：新切 worktree 缺失 `node_modules` 时执行 `cd 方块长沙 && npm run worktree:bootstrap`（CJK 安全 Node Junction，避免手敲中文 `mklink /J`）；快速 8 合 1 只读预检执行 `cd 方块长沙 && python -B scripts/ops/r20-preflight.py --repo ..`；机群失败评测 `npm run eval:fleet:tools` / `npm run eval:fleet`。
 - 体验红线守卫：`cd 方块长沙 && npm run guard:ux`（校验体验红线 G1/G2/G3/G5，亦为 `npm run verify` 末步）
 - 构建与资产校验：`cd 方块长沙 && npm run build`（含 `check-building-assets.mjs` 与 `build.mjs`）
 - 发版验收：`cd 方块长沙 && npm run verify:release`（先完整执行 `npm run verify`，再校验 `dist/build-info.json` 的 `rawSourceVerified === true`，随后执行 `npm run test:browser`，最后执行 `python scripts/r11-real-walk.py`；真机步行位于浏览器测试之后，不可省略）
@@ -42,3 +43,4 @@
 - 原探图与改进台账已冻结，只读保留，禁止追加。自拆分起，新条目追加到 `研究资料/docs/台账/` 下对应主题文件，并在 `索引.md` 增加一行，链接到新条目；冻结文件（`研究资料/docs/archive/`、`方块长沙/data/authoring/`、旧 PRD、旧性能报告、历史验收原文等）按 [历史资料阅读导航](./研究资料/docs/历史资料阅读导航.md) 查阅，不得改写。
 - 检索台账时排除 `研究资料/artifacts/**` 下的文档快照。仓库根目录检索示例：`rg -g '*.md' -g '!研究资料/artifacts/**' '关键词' 研究资料`。
 - 迭代提速、送审反假阳性清单、自由度防回归与三源盲测规范见 [高效迭代与门禁沉淀规范](./研究资料/docs/高效迭代与门禁沉淀规范.md)（复用门禁底座 `方块长沙/scripts/lib/fast-gate-core.py`，增量上线统一用 `方块长沙/scripts/ops/deploy-incremental.mjs`；现役命令索引、局部示例与帮助入口见该规范第一、二节）。
+- 项目内置按需技能（`.claude/skills/` 与 `.agents/skills/` 同步维护，避免本文件膨胀）：`blockworld-workflow`（工作目录/单测/worktree/派工单 schema）、`blockworld-windows-shell`（PowerShell 5.1/BOM/GBK/无 `/tmp`）、`blockworld-gates-and-browser`（Playwright/角色定制页入口/`probe-policy`/反假阳性排障）。

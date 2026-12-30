@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "name": "block-world-fleet-failure-eval",
+  "description": "Fleet-mined recurring failure evaluation suite for Block World (方块世界 / 方块长沙) covering internal tools, guards, CLAUDE.md, AGENTS.md, project skills, and system prompts.",
+  "fleetMiningSnapshot": {
+    "minedDate": "2026-12-30",
+    "baselineCommit": "803b65a560e9bf4d323eba4fd9591df582963024",
+    "sourcesScanned": {
+      "claudeCodeSessions": 433,
+      "codexRollouts": 901,
+      "codexIndexedThreads": 1756,
+      "antigravityTranscripts": 152,
+      "piSessions": 74,
+      "opencodeSessions": 13,
+      "t3Threads": 3836,
+      "t3Messages": 25861,
+      "kettuThreads": 20
+    },
+    "cliToolCallsScanned": 57587,
+    "strictCliToolErrors": 1621
+  },
+  "editableSurfaces": {
+    "claudeMd": "CLAUDE.md",
+    "agentsMd": "AGENTS.md",
+    "skillsDirs": [
+      ".claude/skills",
+      ".agents/skills"
+    ],
+    "systemPromptFile": "方块长沙/evals/fleet-failure/prompts/system-prompt.md",
+    "toolsRoot": "方块长沙/scripts",
+    "docsRef": "研究资料/docs/高效迭代与门禁沉淀规范.md"
+  },
+  "agentRunnerDefaults": {
+    "runner": "claude",
+    "model": null,
+    "maxTurns": 6,
+    "timeoutSec": 120,
+    "concurrency": 2,
+    "magpieBaseUrl": "http://127.0.0.1:3425/v1",
+    "magpieModel": "kimi/k3.2-flash"
+  }
+}

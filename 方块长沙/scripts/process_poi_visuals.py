@@ -8,9 +8,17 @@ import json
 import math
 import os
 import subprocess
+import sys
 import tempfile
 from collections import deque
 from pathlib import Path
+
+for _stream in (sys.stdout, sys.stderr):
+    if _stream is not None and hasattr(_stream, "reconfigure"):
+        try:
+            _stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
 
 from PIL import Image, ImageDraw, ImageFilter, ImageStat
 
