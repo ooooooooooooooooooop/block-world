@@ -67,9 +67,7 @@ function signedArea2(poly) {
   return sum;
 }
 
-export function isPointInPolygon2D(x, z, polygon) {
-  if (!Array.isArray(polygon) || polygon.length < 3) return false;
-  const pts = normalizePolygonPoints(polygon, false);
+function isPointInNormalizedPolygon2D(x, z, pts) {
   let inside = false;
   for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
     const xi = pts[i].x, zi = pts[i].z, xj = pts[j].x, zj = pts[j].z;
@@ -77,6 +75,12 @@ export function isPointInPolygon2D(x, z, polygon) {
     if (intersect) inside = !inside;
   }
   return inside;
+}
+
+export function isPointInPolygon2D(x, z, polygon) {
+  if (!Array.isArray(polygon) || polygon.length < 3) return false;
+  const pts = normalizePolygonPoints(polygon, false);
+  return isPointInNormalizedPolygon2D(x, z, pts);
 }
 
 function closestPointOnSegment(px, pz, ax, az, bx, bz) {
@@ -87,9 +91,56 @@ function closestPointOnSegment(px, pz, ax, az, bx, bz) {
   return { x: ax + t * dx, z: az + t * dz, t };
 }
 
+const SPATIAL_CELL_M = 64;
+const ROAD_INDEX_CACHE = new WeakMap();
+const BUILDING_INDEX_CACHE = new WeakMap();
+
+function buildSpatialGrid(items, cellSize = SPATIAL_CELL_M) {
+  const rows = new Map();
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    const left = Math.floor(it.minX / cellSize);
+    const right = Math.floor(it.maxX / cellSize);
+    const top = Math.floor(it.minZ / cellSize);
+    const bottom = Math.floor(it.maxZ / cellSize);
+    for (let gz = top; gz <= bottom; gz++) {
+      let row = rows.get(gz);
+      if (!row) {
+        row = new Map();
+        rows.set(gz, row);
+      }
+      for (let gx = left; gx <= right; gx++) {
+        let cell = row.get(gx);
+        if (!cell) {
+          cell = [];
+          row.set(gx, cell);
+        }
+        cell.push(i);
+      }
+    }
+  }
+  return {
+    rows,
+    cellSize,
+    seenStamp: new Uint32Array(items.length),
+    stamp: 0,
+  };
+}
+
+function nextGridStamp(grid) {
+  let stamp = (grid.stamp + 1) >>> 0;
+  if (stamp === 0) {
+    grid.seenStamp.fill(0);
+    stamp = 1;
+  }
+  grid.stamp = stamp;
+  return stamp;
+}
+
 function normalizeRoads(roads) {
   const segments = [];
   const list = Array.isArray(roads) ? roads : [];
+  let hasWalkable = false;
   for (let r = 0; r < list.length; r++) {
     const road = list[r];
     if (!road || typeof road !== 'object') continue;
@@ -97,12 +148,17 @@ function normalizeRoads(roads) {
     if (pts.length < 2) continue;
     const highway = String(road.sourceTags?.highway ?? road.kind ?? '').toLowerCase();
     const walkable = road.walkable !== false && !NON_WALKABLE_ROAD_KINDS.has(highway);
+    if (walkable) hasWalkable = true;
     const width = Number.isFinite(Number(road.width)) ? Number(road.width) : 6;
     for (let i = 0; i < pts.length - 1; i++) {
       const a = pts[i], b = pts[i + 1];
       if (Math.hypot(b.x - a.x, b.z - a.z) < 1e-6) continue;
       segments.push({
         ax: a.x, az: a.z, bx: b.x, bz: b.z,
+        minX: a.x < b.x ? a.x : b.x,
+        maxX: a.x > b.x ? a.x : b.x,
+        minZ: a.z < b.z ? a.z : b.z,
+        maxZ: a.z > b.z ? a.z : b.z,
         roadId: road.id != null ? String(road.id) : null,
         kind: road.kind ?? highway ?? null,
         walkable,
@@ -110,12 +166,138 @@ function normalizeRoads(roads) {
       });
     }
   }
-  return segments;
+  return { segments, hasWalkable };
 }
 
-function nearestRoadInfo(px, pz, segments, preferWalkable = true) {
+function getRoadIndex(roads) {
+  if (!Array.isArray(roads) || roads.length === 0) return null;
+  const cached = ROAD_INDEX_CACHE.get(roads);
+  if (cached && cached.length === roads.length && cached.first === roads[0] && cached.last === roads[roads.length - 1]) {
+    return cached;
+  }
+  const { segments, hasWalkable } = normalizeRoads(roads);
+  const entry = {
+    length: roads.length,
+    first: roads[0],
+    last: roads[roads.length - 1],
+    segments,
+    hasWalkable,
+    grid: segments.length > 0 ? buildSpatialGrid(segments, SPATIAL_CELL_M) : null,
+  };
+  ROAD_INDEX_CACHE.set(roads, entry);
+  return entry;
+}
+
+function getBuildingIndex(buildings) {
+  if (!Array.isArray(buildings) || buildings.length === 0) return null;
+  const cached = BUILDING_INDEX_CACHE.get(buildings);
+  if (cached && cached.length === buildings.length && cached.first === buildings[0] && cached.last === buildings[buildings.length - 1]) {
+    return cached;
+  }
+  const items = [];
+  for (let i = 0; i < buildings.length; i++) {
+    const nb = buildings[i];
+    if (!nb || typeof nb !== 'object') continue;
+    const nbPoly = normalizePolygonPoints(nb.polygon, false);
+    if (nbPoly.length < 3) continue;
+    let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity;
+    for (let k = 0; k < nbPoly.length; k++) {
+      const p = nbPoly[k];
+      if (p.x < minX) minX = p.x;
+      if (p.x > maxX) maxX = p.x;
+      if (p.z < minZ) minZ = p.z;
+      if (p.z > maxZ) maxZ = p.z;
+    }
+    items.push({
+      ref: nb,
+      id: nb.id != null ? String(nb.id) : null,
+      sourceKey: nb.sourceKey ?? nb.assetSource?.key ?? null,
+      poly: nbPoly,
+      minX,
+      minZ,
+      maxX,
+      maxZ,
+    });
+  }
+  const entry = {
+    length: buildings.length,
+    first: buildings[0],
+    last: buildings[buildings.length - 1],
+    items,
+    grid: items.length > 0 ? buildSpatialGrid(items, SPATIAL_CELL_M) : null,
+  };
+  BUILDING_INDEX_CACHE.set(buildings, entry);
+  return entry;
+}
+
+function nearestRoadInRadius(px, pz, roadIndex, radius, preferWalkable) {
+  const { segments, grid } = roadIndex;
+  const { rows, cellSize, seenStamp } = grid;
+  const stamp = nextGridStamp(grid);
+  const loX = px - radius, hiX = px + radius;
+  const loZ = pz - radius, hiZ = pz + radius;
+  const left = Math.floor(loX / cellSize);
+  const right = Math.floor(hiX / cellSize);
+  const top = Math.floor(loZ / cellSize);
+  const bottom = Math.floor(hiZ / cellSize);
+
   let best = null;
   let bestDist = Infinity;
+  let bestPtX = 0;
+  let bestPtZ = 0;
+
+  for (let gz = top; gz <= bottom; gz++) {
+    const row = rows.get(gz);
+    if (!row) continue;
+    for (let gx = left; gx <= right; gx++) {
+      const cell = row.get(gx);
+      if (!cell) continue;
+      for (let k = 0; k < cell.length; k++) {
+        const idx = cell[k];
+        if (seenStamp[idx] === stamp) continue;
+        seenStamp[idx] = stamp;
+        const s = segments[idx];
+        if (preferWalkable && !s.walkable) continue;
+        if (s.maxX < loX || s.minX > hiX || s.maxZ < loZ || s.minZ > hiZ) continue;
+        const c = closestPointOnSegment(px, pz, s.ax, s.az, s.bx, s.bz);
+        const d = Math.hypot(px - c.x, pz - c.z);
+        const better = best === null || d < bestDist - 1e-6
+          || (Math.abs(d - bestDist) <= 1e-6 && (s.ax < best.ax - 1e-6 || (Math.abs(s.ax - best.ax) <= 1e-6 && s.az < best.az - 1e-6)));
+        if (better) {
+          bestDist = d;
+          best = s;
+          bestPtX = c.x;
+          bestPtZ = c.z;
+        }
+      }
+    }
+  }
+  return best ? { ...best, pointX: bestPtX, pointZ: bestPtZ, distanceM: bestDist } : null;
+}
+
+function nearestRoadInfo(px, pz, roadIndex, preferWalkable = true, maxDist = Infinity) {
+  if (!roadIndex || roadIndex.segments.length === 0) return null;
+  if (preferWalkable && !roadIndex.hasWalkable) return null;
+
+  const cap = Number.isFinite(maxDist) ? Math.max(0, maxDist) : Infinity;
+
+  if (roadIndex.grid) {
+    const r1 = cap < 48 ? cap + 1e-4 : 48;
+    const hit1 = nearestRoadInRadius(px, pz, roadIndex, r1, preferWalkable);
+    if (hit1 && hit1.distanceM <= r1 - 1e-5) return hit1;
+    if (cap <= 48) return hit1;
+
+    const r2 = cap < 160 ? cap + 1e-4 : 160 + 1e-4;
+    const hit2 = nearestRoadInRadius(px, pz, roadIndex, r2, preferWalkable);
+    if (hit2 && hit2.distanceM <= r2 - 1e-5) return hit2;
+    if (cap <= 160) return hit2;
+  }
+
+  const segments = roadIndex.segments;
+  let best = null;
+  let bestDist = Infinity;
+  let bestPtX = 0;
+  let bestPtZ = 0;
   for (let i = 0; i < segments.length; i++) {
     const s = segments[i];
     if (preferWalkable && !s.walkable) continue;
@@ -126,10 +308,55 @@ function nearestRoadInfo(px, pz, segments, preferWalkable = true) {
       || (Math.abs(d - bestDist) <= 1e-6 && (s.ax < best.ax - 1e-6 || (Math.abs(s.ax - best.ax) <= 1e-6 && s.az < best.az - 1e-6)));
     if (better) {
       bestDist = d;
-      best = { ...s, pointX: c.x, pointZ: c.z, distanceM: d };
+      best = s;
+      bestPtX = c.x;
+      bestPtZ = c.z;
     }
   }
-  return best;
+  return best ? { ...best, pointX: bestPtX, pointZ: bestPtZ, distanceM: bestDist } : null;
+}
+
+function blockedByNeighborsPenalty(neighborIndex, building, selfId, selfSourceKey, ox, oz, ix, iz) {
+  if (!neighborIndex || !neighborIndex.grid) return 0;
+  const { items, grid } = neighborIndex;
+  const { rows, cellSize, seenStamp } = grid;
+  const stamp = nextGridStamp(grid);
+  const loX = ox < ix ? ox : ix;
+  const hiX = ox > ix ? ox : ix;
+  const loZ = oz < iz ? oz : iz;
+  const hiZ = oz > iz ? oz : iz;
+  const left = Math.floor(loX / cellSize);
+  const right = Math.floor(hiX / cellSize);
+  const top = Math.floor(loZ / cellSize);
+  const bottom = Math.floor(hiZ / cellSize);
+
+  let penalty = 0;
+  for (let gz = top; gz <= bottom; gz++) {
+    const row = rows.get(gz);
+    if (!row) continue;
+    for (let gx = left; gx <= right; gx++) {
+      const cell = row.get(gx);
+      if (!cell) continue;
+      for (let k = 0; k < cell.length; k++) {
+        const idx = cell[k];
+        if (seenStamp[idx] === stamp) continue;
+        seenStamp[idx] = stamp;
+        const nb = items[idx];
+        if (nb.ref === building) continue;
+        if ((selfId && nb.id === selfId) || (selfSourceKey && nb.sourceKey === selfSourceKey)) continue;
+        const hitOut = ox >= nb.minX && ox <= nb.maxX && oz >= nb.minZ && oz <= nb.maxZ
+          && isPointInNormalizedPolygon2D(ox, oz, nb.poly);
+        if (hitOut) {
+          penalty += 500;
+          continue;
+        }
+        const hitIn = ix >= nb.minX && ix <= nb.maxX && iz >= nb.minZ && iz <= nb.maxZ
+          && isPointInNormalizedPolygon2D(ix, iz, nb.poly);
+        if (hitIn) penalty += 500;
+      }
+    }
+  }
+  return penalty;
 }
 
 function canonicalEdge(a, b, nx, nz, lengthM) {
@@ -281,27 +508,19 @@ export function computeBuildingEntrance(buildingOrOptions = {}, maybeOptions = {
   const maxRoadDistM = Number.isFinite(Number(options.maxRoadDistanceM)) ? Number(options.maxRoadDistanceM) : DEFAULT_MAX_ROAD_DIST_M;
 
   const explicitPoints = extractExplicitEntrancePoints(building, options);
-  const roadSegments = normalizeRoads(options.roads);
+  const roadIndex = getRoadIndex(options.roads);
   const walkableAt = typeof options.walkableAt === 'function' ? options.walkableAt : null;
 
   // Neighbour polygons to avoid placing a derived entrance inside an adjacent building.
-  const neighbourPolys = [];
   const neighborList = options.buildings ?? options.neighborBuildings ?? null;
-  if (Array.isArray(neighborList)) {
-    const selfId = building?.id != null ? String(building.id) : null;
-    const selfSourceKey = building?.sourceKey ?? building?.assetSource?.key ?? null;
-    for (const nb of neighborList) {
-      if (!nb || nb === building) continue;
-      const nbId = nb.id != null ? String(nb.id) : null;
-      const nbKey = nb.sourceKey ?? nb.assetSource?.key ?? null;
-      if ((selfId && nbId === selfId) || (selfSourceKey && nbKey === selfSourceKey)) continue;
-      const nbPoly = normalizePolygonPoints(nb.polygon, false);
-      if (nbPoly.length >= 3) neighbourPolys.push(nbPoly);
-    }
-  }
+  const neighborIndex = getBuildingIndex(neighborList);
+  const selfId = building?.id != null ? String(building.id) : null;
+  const selfSourceKey = building?.sourceKey ?? building?.assetSource?.key ?? null;
 
   // ---- Path A: explicit OSM entrance node(s) -> basis 'osm-entrance' ----
   if (explicitPoints.length > 0 && poly.length >= 3) {
+    const area2 = signedArea2(poly);
+    const outSign = area2 >= 0 ? 1 : -1;
     let bestChoice = null;
     for (const ep of explicitPoints) {
       for (let i = 0; i < poly.length; i++) {
@@ -311,14 +530,13 @@ export function computeBuildingEntrance(buildingOrOptions = {}, maybeOptions = {
         if (len < 1) continue;
         const c = closestPointOnSegment(ep.x, ep.z, a.x, a.z, b.x, b.z);
         const dist = Math.hypot(ep.x - c.x, ep.z - c.z);
-        const area2 = signedArea2(poly);
-        let nx = (area2 >= 0 ? 1 : -1) * (dz / len);
-        let nz = (area2 >= 0 ? 1 : -1) * (-dx / len);
-        if (isPointInPolygon2D(c.x + nx * 1.2, c.z + nz * 1.2, poly)) { nx = -nx; nz = -nz; }
+        let nx = outSign * (dz / len);
+        let nz = outSign * (-dx / len);
+        if (isPointInNormalizedPolygon2D(c.x + nx * 1.2, c.z + nz * 1.2, poly)) { nx = -nx; nz = -nz; }
         const score = dist + (walkableAt && !walkableAt(c.x + nx * standOffM, c.z + nz * standOffM) ? 100 : 0);
         const tieKey = `${round4(c.x).toFixed(4)}:${round4(c.z).toFixed(4)}`;
         if (!bestChoice || score < bestChoice.score - 1e-6 || (Math.abs(score - bestChoice.score) <= 1e-6 && tieKey < bestChoice.tieKey)) {
-          bestChoice = { score, tieKey, wallPoint: { x: c.x, z: c.z }, nx, nz, a, b, len, ratio: c.t, dist, roadInfo: nearestRoadInfo(c.x, c.z, roadSegments, true) };
+          bestChoice = { score, tieKey, wallPoint: { x: c.x, z: c.z }, nx, nz, a, b, len, ratio: c.t, dist };
         }
       }
     }
@@ -335,7 +553,7 @@ export function computeBuildingEntrance(buildingOrOptions = {}, maybeOptions = {
         estimated: false,
         positionSource: 'osm-entrance-node',
         confidence: Math.max(0.55, 0.85 - Math.min(bestChoice.dist, 30) * 0.01),
-        roadInfo: bestChoice.roadInfo,
+        roadInfo: nearestRoadInfo(bestChoice.wallPoint.x, bestChoice.wallPoint.z, roadIndex, true),
         standOffM,
         insideInsetM,
         baseElevationM,
@@ -358,7 +576,7 @@ export function computeBuildingEntrance(buildingOrOptions = {}, maybeOptions = {
       estimated: false,
       positionSource: 'osm-entrance-node-no-polygon',
       confidence: 0.75,
-      roadInfo: nearestRoadInfo(ep.x, ep.z, roadSegments, true),
+      roadInfo: nearestRoadInfo(ep.x, ep.z, roadIndex, true),
       standOffM,
       insideInsetM,
       baseElevationM,
@@ -372,7 +590,7 @@ export function computeBuildingEntrance(buildingOrOptions = {}, maybeOptions = {
 
   const area2 = signedArea2(poly);
   const outSign = area2 >= 0 ? 1 : -1;
-  const hasWalkableRoad = roadSegments.some(s => s.walkable);
+  const hasWalkableRoad = Boolean(roadIndex?.hasWalkable);
   let best = null;
 
   for (let pass = 0; pass < 2; pass++) {
@@ -387,9 +605,9 @@ export function computeBuildingEntrance(buildingOrOptions = {}, maybeOptions = {
       let nx = outSign * (dz / len);
       let nz = outSign * (-dx / len);
       const mx = (a.x + b.x) * 0.5, mz = (a.z + b.z) * 0.5;
-      if (isPointInPolygon2D(mx + nx * 1.2, mz + nz * 1.2, poly)) { nx = -nx; nz = -nz; }
+      if (isPointInNormalizedPolygon2D(mx + nx * 1.2, mz + nz * 1.2, poly)) { nx = -nx; nz = -nz; }
 
-      const roadInfo = nearestRoadInfo(mx, mz, roadSegments, preferWalkable);
+      const roadInfo = nearestRoadInfo(mx, mz, roadIndex, preferWalkable, maxRoadDistM);
       const roadDist = roadInfo ? roadInfo.distanceM : Infinity;
       if (roadDist > maxRoadDistM) continue;
 
@@ -402,12 +620,9 @@ export function computeBuildingEntrance(buildingOrOptions = {}, maybeOptions = {
       const wx = a.x + dx * ratio, wz = a.z + dz * ratio;
       const ox = wx + nx * standOffM, oz = wz + nz * standOffM;
 
-      let blockedPenalty = 0;
-      for (const nbPoly of neighbourPolys) {
-        if (isPointInPolygon2D(ox, oz, nbPoly) || isPointInPolygon2D(wx - nx * 0.4, wz - nz * 0.4, nbPoly)) {
-          blockedPenalty += 500;
-        }
-      }
+      let blockedPenalty = blockedByNeighborsPenalty(
+        neighborIndex, building, selfId, selfSourceKey, ox, oz, wx - nx * 0.4, wz - nz * 0.4,
+      );
       if (walkableAt && !walkableAt(ox, oz)) blockedPenalty += 250;
 
       let score;
@@ -437,7 +652,7 @@ export function computeBuildingEntrance(buildingOrOptions = {}, maybeOptions = {
       const len = Math.hypot(dx, dz);
       if (len < 1e-3) continue;
       let nx = outSign * (dz / len), nz = outSign * (-dx / len);
-      if (isPointInPolygon2D((a.x + b.x) / 2 + nx, (a.z + b.z) / 2 + nz, poly)) { nx = -nx; nz = -nz; }
+      if (isPointInNormalizedPolygon2D((a.x + b.x) / 2 + nx, (a.z + b.z) / 2 + nz, poly)) { nx = -nx; nz = -nz; }
       if (!best || len > best.len + 1e-6 || (Math.abs(len - best.len) <= 1e-6 && `${Math.round(a.x * 100)}:${Math.round(a.z * 100)}` < best.tieKey)) {
         best = { score: 100, tieKey: `${Math.round(a.x * 100)}:${Math.round(a.z * 100)}`, wx: (a.x + b.x) / 2, wz: (a.z + b.z) / 2, nx, nz, a, b, len, ratio: 0.5, roadInfo: null };
       }

@@ -1,11 +1,55 @@
-import poisData from '../data/pois.json' with { type: 'json' };
-
 const AUTHORED_SOURCE = 'authored-local';
 const MIN_CLEARANCE_METERS = 2.0;
 
-const poiById = new Map(
-  (Array.isArray(poisData?.records) ? poisData.records : []).map(record => [record.id, record]),
-);
+// Exact verified campus anchor records copied verbatim from data/pois.json
+// (avoiding a 976.5 KB static JSON import in the runtime bundle; verified
+// against data/pois.json by tests/campus-precincts.test.mjs).
+const VERIFIED_CAMPUS_POIS = Object.freeze([
+  {
+    id: 'osm-node-3933408807',
+    name: '湖南师范大学黉门',
+    district: '岳麓区',
+    position: { source: 'https://www.openstreetmap.org/node/3933408807' },
+    world: { x: -5070.962, y: 0, z: 1482.219 },
+  },
+  {
+    id: 'osm-node-12082074791',
+    name: '湖南师范大学老校门',
+    district: '岳麓区',
+    position: { source: 'https://www.openstreetmap.org/node/12082074791' },
+    world: { x: -5583.768, y: 0, z: 854.612 },
+  },
+  {
+    id: 'osm-way-382796824',
+    name: '中南大学图书馆前坪',
+    district: '岳麓区',
+    position: { source: 'https://www.openstreetmap.org/way/382796824' },
+    world: { x: -6094.997, y: 0, z: 5161.87 },
+  },
+  {
+    id: 'osm-node-5344997561',
+    name: '中南大学校碑',
+    district: '岳麓区',
+    position: { source: 'https://www.openstreetmap.org/node/5344997561' },
+    world: { x: -7209.895, y: 0, z: 3341.434 },
+  },
+  {
+    id: 'osm-node-4619022539',
+    name: '长郡中学校史馆',
+    district: '天心区',
+    position: { source: 'https://www.openstreetmap.org/node/4619022539' },
+    world: { x: -3026.243, y: 0, z: 1122.47 },
+  },
+  {
+    id: 'osm-node-9954538711',
+    name: '长沙府中学堂牌坊',
+    district: '岳麓区',
+    position: { source: 'https://www.openstreetmap.org/node/9954538711' },
+    world: { x: -6690.415, y: 0, z: -5075.611 },
+  },
+]);
+
+const poiById = new Map(VERIFIED_CAMPUS_POIS.map(record => [record.id, record]));
 
 function deepFreeze(value) {
   if (value && typeof value === 'object') {

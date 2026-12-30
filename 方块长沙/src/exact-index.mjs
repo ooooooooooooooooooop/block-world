@@ -1,17 +1,100 @@
 import * as THREE from 'three';
 
 const UINT16_MAX = 65535;
-const FNV_OFFSET = 2166136261 >>> 0;
-const FNV_PRIME = 16777619;
+const MURMUR_SEED = 2166136261 | 0;
+
+function fmix32(h) {
+  h ^= h >>> 16;
+  h = Math.imul(h, 0x85ebca6b);
+  h ^= h >>> 13;
+  h = Math.imul(h, 0xc2b2ae35);
+  h ^= h >>> 16;
+  return h >>> 0;
+}
 
 function hashBytes(seed, bytes, offset, length) {
-  let h = seed >>> 0;
-  const end = offset + length;
-  for (let i = offset; i < end; i++) {
-    h ^= bytes[i];
-    h = Math.imul(h, FNV_PRIME) >>> 0;
+  let h = seed | 0;
+  let i = offset;
+  const end4 = offset + (length & ~3);
+  while (i < end4) {
+    let k = bytes[i] | (bytes[i + 1] << 8) | (bytes[i + 2] << 16) | (bytes[i + 3] << 24);
+    k = Math.imul(k, 0xcc9e2d51);
+    k = (k << 15) | (k >>> 17);
+    k = Math.imul(k, 0x1b873593);
+    h ^= k;
+    h = (h << 13) | (h >>> 19);
+    h = (Math.imul(h, 5) + 0xe6546b64) | 0;
+    i += 4;
   }
-  return h;
+  const rem = offset + length - i;
+  if (rem > 0) {
+    let k = 0;
+    if (rem === 3) k ^= bytes[i + 2] << 16;
+    if (rem >= 2) k ^= bytes[i + 1] << 8;
+    k ^= bytes[i];
+    k = Math.imul(k, 0xcc9e2d51);
+    k = (k << 15) | (k >>> 17);
+    k = Math.imul(k, 0x1b873593);
+    h ^= k;
+  }
+  return h | 0;
+}
+
+function copyCompactedAttribute(info, uniqueSrcIds, uniqueCount) {
+  const { attr, arr, itemBytes, bytes, u32, u32Len } = info;
+  const itemSize = attr.itemSize;
+  const Ctor = arr.constructor;
+  const dstArr = new Ctor(uniqueCount * itemSize);
+  if (u32) {
+    const dstU32 = new Uint32Array(dstArr.buffer, dstArr.byteOffset, dstArr.byteLength >> 2);
+    if (u32Len === 3) {
+      for (let u = 0; u < uniqueCount; u++) {
+        const s = uniqueSrcIds[u] * 3;
+        const d = u * 3;
+        dstU32[d] = u32[s];
+        dstU32[d + 1] = u32[s + 1];
+        dstU32[d + 2] = u32[s + 2];
+      }
+    } else if (u32Len === 2) {
+      for (let u = 0; u < uniqueCount; u++) {
+        const s = uniqueSrcIds[u] * 2;
+        const d = u * 2;
+        dstU32[d] = u32[s];
+        dstU32[d + 1] = u32[s + 1];
+      }
+    } else if (u32Len === 1) {
+      for (let u = 0; u < uniqueCount; u++) {
+        dstU32[u] = u32[uniqueSrcIds[u]];
+      }
+    } else if (u32Len === 4) {
+      for (let u = 0; u < uniqueCount; u++) {
+        const s = uniqueSrcIds[u] * 4;
+        const d = u * 4;
+        dstU32[d] = u32[s];
+        dstU32[d + 1] = u32[s + 1];
+        dstU32[d + 2] = u32[s + 2];
+        dstU32[d + 3] = u32[s + 3];
+      }
+    } else {
+      for (let u = 0; u < uniqueCount; u++) {
+        const s = uniqueSrcIds[u] * u32Len;
+        const d = u * u32Len;
+        for (let k = 0; k < u32Len; k++) dstU32[d + k] = u32[s + k];
+      }
+    }
+  } else if ((arr.BYTES_PER_ELEMENT === 2 || arr.BYTES_PER_ELEMENT === 1) && itemSize === 1) {
+    for (let u = 0; u < uniqueCount; u++) {
+      dstArr[u] = arr[uniqueSrcIds[u]];
+    }
+  } else {
+    const dstBytes = new Uint8Array(dstArr.buffer, dstArr.byteOffset, dstArr.byteLength);
+    for (let u = 0; u < uniqueCount; u++) {
+      const s = uniqueSrcIds[u] * itemBytes;
+      const d = u * itemBytes;
+      for (let k = 0; k < itemBytes; k++) dstBytes[d + k] = bytes[s + k];
+    }
+  }
+  return dstArr;
 }
 
 function isDynamicUsage(usage) {
@@ -81,72 +164,130 @@ export function compactRenderGeometry(g) {
   let uniqueCount = 0;
 
   let tableSize = 16;
-  while (tableSize < drawCount) tableSize <<= 1;
+  while (tableSize < drawCount * 2) tableSize <<= 1;
   const tableMask = tableSize - 1;
   const head = new Int32Array(tableSize);
   head.fill(-1);
   const next = new Int32Array(drawCount);
 
   const attrCount = attrInfos.length;
-  const matchesUnique = (srcId, uniqueId) => {
-    const prevSrcId = uniqueSrcIds[uniqueId];
-    if (prevSrcId === srcId) return true;
-    for (let a = 0; a < attrCount; a++) {
-      const info = attrInfos[a];
-      if (info.u32) {
-        const u32 = info.u32;
-        const len = info.u32Len;
-        const pOff = prevSrcId * len;
-        const cOff = srcId * len;
-        for (let b = 0; b < len; b++) {
-          if (u32[pOff + b] !== u32[cOff + b]) return false;
+  const fast3 = attrCount === 3
+    && attrInfos[0].u32 && attrInfos[0].u32Len === 3
+    && attrInfos[1].u32 && attrInfos[1].u32Len === 3
+    && attrInfos[2].u32 && attrInfos[2].u32Len === 2;
+
+  if (fast3) {
+    const aU32 = attrInfos[0].u32;
+    const bU32 = attrInfos[1].u32;
+    const cU32 = attrInfos[2].u32;
+    for (let d = 0; d < drawCount; d++) {
+      const srcId = srcIndexArr ? srcIndexArr[d] : d;
+      const o3 = srcId * 3;
+      const o2 = srcId * 2;
+      const a0 = aU32[o3], a1 = aU32[o3 + 1], a2 = aU32[o3 + 2];
+      const b0 = bU32[o3], b1 = bU32[o3 + 1], b2 = bU32[o3 + 2];
+      const c0 = cU32[o2], c1 = cU32[o2 + 1];
+
+      let h = MURMUR_SEED;
+      let k = Math.imul(a0, 0xcc9e2d51); k = Math.imul((k << 15) | (k >>> 17), 0x1b873593); h ^= k; h = (Math.imul((h << 13) | (h >>> 19), 5) + 0xe6546b64) | 0;
+      k = Math.imul(a1, 0xcc9e2d51); k = Math.imul((k << 15) | (k >>> 17), 0x1b873593); h ^= k; h = (Math.imul((h << 13) | (h >>> 19), 5) + 0xe6546b64) | 0;
+      k = Math.imul(a2, 0xcc9e2d51); k = Math.imul((k << 15) | (k >>> 17), 0x1b873593); h ^= k; h = (Math.imul((h << 13) | (h >>> 19), 5) + 0xe6546b64) | 0;
+      k = Math.imul(b0, 0xcc9e2d51); k = Math.imul((k << 15) | (k >>> 17), 0x1b873593); h ^= k; h = (Math.imul((h << 13) | (h >>> 19), 5) + 0xe6546b64) | 0;
+      k = Math.imul(b1, 0xcc9e2d51); k = Math.imul((k << 15) | (k >>> 17), 0x1b873593); h ^= k; h = (Math.imul((h << 13) | (h >>> 19), 5) + 0xe6546b64) | 0;
+      k = Math.imul(b2, 0xcc9e2d51); k = Math.imul((k << 15) | (k >>> 17), 0x1b873593); h ^= k; h = (Math.imul((h << 13) | (h >>> 19), 5) + 0xe6546b64) | 0;
+      k = Math.imul(c0, 0xcc9e2d51); k = Math.imul((k << 15) | (k >>> 17), 0x1b873593); h ^= k; h = (Math.imul((h << 13) | (h >>> 19), 5) + 0xe6546b64) | 0;
+      k = Math.imul(c1, 0xcc9e2d51); k = Math.imul((k << 15) | (k >>> 17), 0x1b873593); h ^= k; h = (Math.imul((h << 13) | (h >>> 19), 5) + 0xe6546b64) | 0;
+      h ^= h >>> 16; h = Math.imul(h, 0x85ebca6b); h ^= h >>> 13; h = Math.imul(h, 0xc2b2ae35); h ^= h >>> 16;
+
+      const slot = (h >>> 0) & tableMask;
+      let uid = head[slot];
+      while (uid !== -1) {
+        const prev = uniqueSrcIds[uid];
+        if (prev === srcId) break;
+        const p3 = prev * 3;
+        const p2 = prev * 2;
+        if (aU32[p3] === a0 && aU32[p3 + 1] === a1 && aU32[p3 + 2] === a2 &&
+            bU32[p3] === b0 && bU32[p3 + 1] === b1 && bU32[p3 + 2] === b2 &&
+            cU32[p2] === c0 && cU32[p2 + 1] === c1) {
+          break;
         }
-      } else {
-        const bytes = info.bytes;
-        const len = info.itemBytes;
-        const pOff = prevSrcId * len;
-        const cOff = srcId * len;
-        for (let b = 0; b < len; b++) {
-          if (bytes[pOff + b] !== bytes[cOff + b]) return false;
+        uid = next[uid];
+      }
+
+      if (uid === -1) {
+        uid = uniqueCount++;
+        uniqueSrcIds[uid] = srcId;
+        next[uid] = head[slot];
+        head[slot] = uid;
+      }
+
+      outIndices[d] = uid;
+    }
+  } else {
+    const matchesUnique = (srcId, uniqueId) => {
+      const prevSrcId = uniqueSrcIds[uniqueId];
+      if (prevSrcId === srcId) return true;
+      for (let a = 0; a < attrCount; a++) {
+        const info = attrInfos[a];
+        if (info.u32) {
+          const u32 = info.u32;
+          const len = info.u32Len;
+          const pOff = prevSrcId * len;
+          const cOff = srcId * len;
+          for (let b = 0; b < len; b++) {
+            if (u32[pOff + b] !== u32[cOff + b]) return false;
+          }
+        } else {
+          const bytes = info.bytes;
+          const len = info.itemBytes;
+          const pOff = prevSrcId * len;
+          const cOff = srcId * len;
+          for (let b = 0; b < len; b++) {
+            if (bytes[pOff + b] !== bytes[cOff + b]) return false;
+          }
         }
       }
-    }
-    return true;
-  };
+      return true;
+    };
 
-  for (let d = 0; d < drawCount; d++) {
-    const srcId = srcIndexArr ? srcIndexArr[d] : d;
-    let h = FNV_OFFSET;
-    for (let a = 0; a < attrCount; a++) {
-      const info = attrInfos[a];
-      if (info.u32) {
-        const u32 = info.u32;
-        const off = srcId * info.u32Len;
-        const end = off + info.u32Len;
-        for (let i = off; i < end; i++) {
-          h ^= u32[i];
-          h = Math.imul(h, FNV_PRIME) >>> 0;
+    for (let d = 0; d < drawCount; d++) {
+      const srcId = srcIndexArr ? srcIndexArr[d] : d;
+      let h = MURMUR_SEED;
+      for (let a = 0; a < attrCount; a++) {
+        const info = attrInfos[a];
+        if (info.u32) {
+          const u32 = info.u32;
+          const off = srcId * info.u32Len;
+          const end = off + info.u32Len;
+          for (let i = off; i < end; i++) {
+            let k = Math.imul(u32[i], 0xcc9e2d51);
+            k = (k << 15) | (k >>> 17);
+            k = Math.imul(k, 0x1b873593);
+            h ^= k;
+            h = (h << 13) | (h >>> 19);
+            h = (Math.imul(h, 5) + 0xe6546b64) | 0;
+          }
+        } else {
+          h = hashBytes(h, info.bytes, srcId * info.itemBytes, info.itemBytes);
         }
-      } else {
-        h = hashBytes(h, info.bytes, srcId * info.itemBytes, info.itemBytes);
       }
-    }
 
-    const slot = h & tableMask;
-    let uid = head[slot];
-    while (uid !== -1) {
-      if (matchesUnique(srcId, uid)) break;
-      uid = next[uid];
-    }
+      const slot = fmix32(h) & tableMask;
+      let uid = head[slot];
+      while (uid !== -1) {
+        if (matchesUnique(srcId, uid)) break;
+        uid = next[uid];
+      }
 
-    if (uid === -1) {
-      uid = uniqueCount++;
-      uniqueSrcIds[uid] = srcId;
-      next[uid] = head[slot];
-      head[slot] = uid;
-    }
+      if (uid === -1) {
+        uid = uniqueCount++;
+        uniqueSrcIds[uid] = srcId;
+        next[uid] = head[slot];
+        head[slot] = uid;
+      }
 
-    outIndices[d] = uid;
+      outIndices[d] = uid;
+    }
   }
   const indexBytesPerEl = uniqueCount <= UINT16_MAX ? 2 : 4;
   const newBytes = uniqueCount * bytesPerVertex + drawCount * indexBytesPerEl;
@@ -154,15 +295,9 @@ export function compactRenderGeometry(g) {
 
   const out = new THREE.BufferGeometry();
   for (let a = 0; a < attrInfos.length; a++) {
-    const { name, attr, arr, itemBytes, bytes } = attrInfos[a];
-    const Ctor = arr.constructor;
-    const dstArr = new Ctor(uniqueCount * attr.itemSize);
-    const dstBytes = new Uint8Array(dstArr.buffer, dstArr.byteOffset, dstArr.byteLength);
-    for (let u = 0; u < uniqueCount; u++) {
-      const srcOff = uniqueSrcIds[u] * itemBytes;
-      const dstOff = u * itemBytes;
-      dstBytes.set(bytes.subarray(srcOff, srcOff + itemBytes), dstOff);
-    }
+    const info = attrInfos[a];
+    const { name, attr } = info;
+    const dstArr = copyCompactedAttribute(info, uniqueSrcIds, uniqueCount);
     const dstAttr = new THREE.BufferAttribute(dstArr, attr.itemSize, attr.normalized);
     if (attr.gpuType !== undefined) dstAttr.gpuType = attr.gpuType;
     if (attr.usage !== undefined) dstAttr.usage = attr.usage;
@@ -243,6 +378,16 @@ export function createIndexedBatchWriter(layout) {
     capacity = nextCap;
   }
 
+  const srcBytesCache = new WeakMap();
+  function getSrcBytes(arr) {
+    let view = srcBytesCache.get(arr);
+    if (!view) {
+      view = new Uint8Array(arr.buffer, arr.byteOffset, arr.byteLength);
+      srcBytesCache.set(arr, view);
+    }
+    return view;
+  }
+
   function packVertex(attributes, index) {
     let sOff = 0;
     for (let i = 0; i < specs.length; i++) {
@@ -250,8 +395,10 @@ export function createIndexedBatchWriter(layout) {
       const src = attributes[s.name];
       const arr = src?.isBufferAttribute ? src.array : src;
       const srcOff = index * s.itemBytes;
-      const srcBytes = new Uint8Array(arr.buffer, arr.byteOffset, arr.byteLength);
-      scratch.set(srcBytes.subarray(srcOff, srcOff + s.itemBytes), sOff);
+      const srcBytes = getSrcBytes(arr);
+      for (let b = 0; b < s.itemBytes; b++) {
+        scratch[sOff + b] = srcBytes[srcOff + b];
+      }
       sOff += s.itemBytes;
     }
   }
@@ -273,7 +420,7 @@ export function createIndexedBatchWriter(layout) {
   return {
     appendVertex(attributes, index = 0) {
       packVertex(attributes, index);
-      const h = hashBytes(FNV_OFFSET, scratch, 0, totalItemBytes);
+      const h = fmix32(hashBytes(MURMUR_SEED, scratch, 0, totalItemBytes));
       let uid = -1;
       const bucket = buckets.get(h);
       if (bucket !== undefined) {
@@ -294,7 +441,11 @@ export function createIndexedBatchWriter(layout) {
         let sOff = 0;
         for (let i = 0; i < specs.length; i++) {
           const s = specs[i];
-          s.bytes.set(scratch.subarray(sOff, sOff + s.itemBytes), uid * s.itemBytes);
+          const dstOff = uid * s.itemBytes;
+          const bytes = s.bytes;
+          for (let b = 0; b < s.itemBytes; b++) {
+            bytes[dstOff + b] = scratch[sOff + b];
+          }
           sOff += s.itemBytes;
         }
         if (bucket === undefined) buckets.set(h, uid);

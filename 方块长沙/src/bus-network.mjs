@@ -1,5 +1,6 @@
 const EXCLUDE_KEYWORDS = Object.freeze(['橘子洲', '观光', '旅游服务', '景区', '机场大巴', '城际']);
 const INCLUDE_KEYWORDS = Object.freeze(['长沙公交', '大科城']);
+const LINE_REF_COLLATOR = new Intl.Collator('zh-CN', { numeric: true });
 
 export const BUS_TRANSIT_SCHEMA = 'changsha-transit/v1';
 export const BUS_FLAT_FARE_YUAN = 2;
@@ -58,40 +59,125 @@ export function isChangshaUrbanBusRoute(candidate) {
   return false;
 }
 
+const SPATIAL_GRID_CELL_METERS = 256;
+const SPATIAL_GRID_SAFE_RADIUS_SQ = (SPATIAL_GRID_CELL_METERS - 1e-6) * (SPATIAL_GRID_CELL_METERS - 1e-6);
+const GRID_COORD_LIMIT = 1048576;
+const GRID_COORD_STRIDE = 2097152;
+
+function buildPolylineSpatialGrid(cleanSegments) {
+  let edgeCount = 0;
+  for (let s = 0; s < cleanSegments.length; s++) {
+    edgeCount += cleanSegments[s].count - 1;
+  }
+  const cells = new Map();
+  let gridValid = true;
+  let edgeOrder = 0;
+
+  for (let segIdx = 0; segIdx < cleanSegments.length; segIdx++) {
+    const seg = cleanSegments[segIdx];
+    const xs = seg.xs;
+    const zs = seg.zs;
+    const edgeN = seg.count - 1;
+    for (let i = 0; i < edgeN; i++, edgeOrder++) {
+      const x0 = xs[i];
+      const z0 = zs[i];
+      const x1 = xs[i + 1];
+      const z1 = zs[i + 1];
+      const minCx = Math.floor((x0 < x1 ? x0 : x1) / SPATIAL_GRID_CELL_METERS);
+      const maxCx = Math.floor((x0 > x1 ? x0 : x1) / SPATIAL_GRID_CELL_METERS);
+      const minCz = Math.floor((z0 < z1 ? z0 : z1) / SPATIAL_GRID_CELL_METERS);
+      const maxCz = Math.floor((z0 > z1 ? z0 : z1) / SPATIAL_GRID_CELL_METERS);
+      if (minCx <= -GRID_COORD_LIMIT || maxCx >= GRID_COORD_LIMIT ||
+          minCz <= -GRID_COORD_LIMIT || maxCz >= GRID_COORD_LIMIT) {
+        gridValid = false;
+        break;
+      }
+      for (let gz = minCz; gz <= maxCz; gz++) {
+        const zBase = (gz + GRID_COORD_LIMIT) * GRID_COORD_STRIDE;
+        for (let gx = minCx; gx <= maxCx; gx++) {
+          const key = zBase + (gx + GRID_COORD_LIMIT);
+          let bucket = cells.get(key);
+          if (!bucket) {
+            bucket = [];
+            cells.set(key, bucket);
+          }
+          bucket.push(segIdx, i, edgeOrder);
+        }
+      }
+    }
+    if (!gridValid) break;
+  }
+
+  return gridValid ? { edgeCount, cells } : null;
+}
+
 function buildPolylineIndex(segments) {
   const cleanSegments = [];
   const segmentStarts = [];
   let cursor = 0;
 
   if (Array.isArray(segments)) {
-    for (const seg of segments) {
+    for (let s = 0; s < segments.length; s++) {
+      const seg = segments[s];
       if (!Array.isArray(seg) || seg.length < 2) continue;
-      const pts = [];
-      for (const pt of seg) {
+      const n = seg.length;
+      const xs = new Float64Array(n);
+      const zs = new Float64Array(n);
+      let cnt = 0;
+      let lastX = 0;
+      let lastZ = 0;
+      for (let k = 0; k < n; k++) {
+        const pt = seg[k];
         if (!Array.isArray(pt) || pt.length < 2) continue;
         const x = Number(pt[0]);
         const z = Number(pt[1]);
         if (!Number.isFinite(x) || !Number.isFinite(z)) continue;
-        if (!pts.length || Math.hypot(x - pts[pts.length - 1][0], z - pts[pts.length - 1][1]) > 1e-6) {
-          pts.push([x, z]);
+        if (cnt > 0) {
+          const ddx = x - lastX;
+          const ddz = z - lastZ;
+          if (ddx * ddx + ddz * ddz <= 1e-12) continue;
         }
+        xs[cnt] = x;
+        zs[cnt] = z;
+        lastX = x;
+        lastZ = z;
+        cnt++;
       }
-      if (pts.length < 2) continue;
+      if (cnt < 2) continue;
 
-      const cum = [0];
-      for (let i = 1; i < pts.length; i++) {
-        cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+      const cum = new Float64Array(cnt);
+      const edgeLen = new Float64Array(cnt - 1);
+      for (let i = 1; i < cnt; i++) {
+        const ddx = xs[i] - xs[i - 1];
+        const ddz = zs[i] - zs[i - 1];
+        const d = Math.sqrt(ddx * ddx + ddz * ddz);
+        edgeLen[i - 1] = d;
+        cum[i] = cum[i - 1] + d;
       }
-      const segLen = cum[cum.length - 1];
+      const segLen = cum[cnt - 1];
       if (segLen <= 0) continue;
 
       segmentStarts.push(cursor);
-      cleanSegments.push({ points: pts, cumulative: cum, length: segLen, startDistance: cursor, endDistance: cursor + segLen });
+      cleanSegments.push({
+        xs: cnt === n ? xs : xs.subarray(0, cnt),
+        zs: cnt === n ? zs : zs.subarray(0, cnt),
+        count: cnt,
+        cumulative: cum,
+        edgeLen,
+        length: segLen,
+        startDistance: cursor,
+        endDistance: cursor + segLen,
+      });
       cursor += segLen;
     }
   }
 
-  return { segments: cleanSegments, segmentStarts, totalLength: cursor };
+  return {
+    segments: cleanSegments,
+    segmentStarts,
+    totalLength: cursor,
+    spatialGrid: cleanSegments.length ? buildPolylineSpatialGrid(cleanSegments) : null,
+  };
 }
 
 function reversePolylineSegments(segments) {
@@ -106,31 +192,76 @@ function reversePolylineSegments(segments) {
 }
 
 function projectPointGlobal(index, x, z) {
-  if (!index.segments.length || !Number.isFinite(x) || !Number.isFinite(z)) {
+  const segs = index.segments;
+  if (!segs.length || !Number.isFinite(x) || !Number.isFinite(z)) {
     return { distance: 0, error: Infinity };
   }
   let fallbackDist = 0;
   let fallbackErrSq = Infinity;
+  let fallbackEdge = Infinity;
 
-  for (let segIdx = 0; segIdx < index.segments.length; segIdx++) {
-    const seg = index.segments[segIdx];
-    const pts = seg.points;
-    for (let i = 0; i < pts.length - 1; i++) {
-      const [ax, az] = pts[i];
-      const [bx, bz] = pts[i + 1];
-      const dx = bx - ax;
-      const dz = bz - az;
+  const grid = index.spatialGrid;
+  if (grid) {
+    const cx = Math.floor(x / SPATIAL_GRID_CELL_METERS);
+    const cz = Math.floor(z / SPATIAL_GRID_CELL_METERS);
+    if (cx > -GRID_COORD_LIMIT + 1 && cx < GRID_COORD_LIMIT - 1 &&
+        cz > -GRID_COORD_LIMIT + 1 && cz < GRID_COORD_LIMIT - 1) {
+      const cells = grid.cells;
+      for (let gz = cz - 1; gz <= cz + 1; gz++) {
+        const zBase = (gz + GRID_COORD_LIMIT) * GRID_COORD_STRIDE;
+        for (let gx = cx - 1; gx <= cx + 1; gx++) {
+          const bucket = cells.get(zBase + (gx + GRID_COORD_LIMIT));
+          if (!bucket) continue;
+          for (let k = 0; k < bucket.length; k += 3) {
+            const segIdx = bucket[k];
+            const i = bucket[k + 1];
+            const order = bucket[k + 2];
+            const seg = segs[segIdx];
+            const xs = seg.xs, zs = seg.zs;
+            const ax = xs[i], az = zs[i];
+            const dx = xs[i + 1] - ax, dz = zs[i + 1] - az;
+            const lenSq = dx * dx + dz * dz;
+            const t = lenSq > 1e-9 ? Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / lenSq)) : 0;
+            const ex = x - (ax + dx * t);
+            const ez = z - (az + dz * t);
+            const errSq = ex * ex + ez * ez;
+            if (errSq < fallbackErrSq || (errSq === fallbackErrSq && order < fallbackEdge)) {
+              const rawAlong = seg.startDistance + seg.cumulative[i] + seg.edgeLen[i] * t;
+              const along = segIdx > 0 && rawAlong <= seg.startDistance + 1e-6
+                ? Math.min(seg.endDistance, seg.startDistance + 1e-4)
+                : rawAlong;
+              fallbackErrSq = errSq;
+              fallbackDist = along;
+              fallbackEdge = order;
+            }
+          }
+        }
+      }
+      if (fallbackErrSq <= SPATIAL_GRID_SAFE_RADIUS_SQ) {
+        return { distance: fallbackDist, error: Math.sqrt(fallbackErrSq) };
+      }
+    }
+  }
+
+  fallbackDist = 0;
+  fallbackErrSq = Infinity;
+  for (let segIdx = 0; segIdx < segs.length; segIdx++) {
+    const seg = segs[segIdx];
+    const xs = seg.xs, zs = seg.zs, cum = seg.cumulative, edgeLen = seg.edgeLen;
+    const edgeN = seg.count - 1;
+    for (let i = 0; i < edgeN; i++) {
+      const ax = xs[i], az = zs[i];
+      const dx = xs[i + 1] - ax, dz = zs[i + 1] - az;
       const lenSq = dx * dx + dz * dz;
       const t = lenSq > 1e-9 ? Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / lenSq)) : 0;
-      const px = ax + dx * t;
-      const pz = az + dz * t;
-      const errSq = (x - px) * (x - px) + (z - pz) * (z - pz);
-      const rawAlong = seg.startDistance + seg.cumulative[i] + Math.sqrt(lenSq) * t;
-      const along = segIdx > 0 && rawAlong <= seg.startDistance + 1e-6
-        ? Math.min(seg.endDistance, seg.startDistance + 1e-4)
-        : rawAlong;
-
+      const ex = x - (ax + dx * t);
+      const ez = z - (az + dz * t);
+      const errSq = ex * ex + ez * ez;
       if (errSq < fallbackErrSq) {
+        const rawAlong = seg.startDistance + cum[i] + edgeLen[i] * t;
+        const along = segIdx > 0 && rawAlong <= seg.startDistance + 1e-6
+          ? Math.min(seg.endDistance, seg.startDistance + 1e-4)
+          : rawAlong;
         fallbackErrSq = errSq;
         fallbackDist = along;
       }
@@ -141,28 +272,94 @@ function projectPointGlobal(index, x, z) {
 }
 
 function projectPointOntoPolyline(index, x, z, minDistance = 0) {
-  if (!index.segments.length || !Number.isFinite(x) || !Number.isFinite(z)) {
+  const segs = index.segments;
+  if (!segs.length || !Number.isFinite(x) || !Number.isFinite(z)) {
     return { distance: Math.max(0, minDistance), error: Infinity };
   }
+  const maxMonoErrSq = MAX_MONOTONIC_PROJECTION_ERROR_METERS * MAX_MONOTONIC_PROJECTION_ERROR_METERS;
   let bestDist = Math.max(0, minDistance);
   let bestErrSq = Infinity;
+  let bestEdge = Infinity;
   let fallbackDist = 0;
   let fallbackErrSq = Infinity;
+  let fallbackEdge = Infinity;
 
-  for (let segIdx = 0; segIdx < index.segments.length; segIdx++) {
-    const seg = index.segments[segIdx];
-    const pts = seg.points;
-    for (let i = 0; i < pts.length - 1; i++) {
-      const [ax, az] = pts[i];
-      const [bx, bz] = pts[i + 1];
-      const dx = bx - ax;
-      const dz = bz - az;
+  const grid = index.spatialGrid;
+  if (grid) {
+    const cx = Math.floor(x / SPATIAL_GRID_CELL_METERS);
+    const cz = Math.floor(z / SPATIAL_GRID_CELL_METERS);
+    if (cx > -GRID_COORD_LIMIT + 1 && cx < GRID_COORD_LIMIT - 1 &&
+        cz > -GRID_COORD_LIMIT + 1 && cz < GRID_COORD_LIMIT - 1) {
+      const cells = grid.cells;
+      for (let gz = cz - 1; gz <= cz + 1; gz++) {
+        const zBase = (gz + GRID_COORD_LIMIT) * GRID_COORD_STRIDE;
+        for (let gx = cx - 1; gx <= cx + 1; gx++) {
+          const bucket = cells.get(zBase + (gx + GRID_COORD_LIMIT));
+          if (!bucket) continue;
+          for (let k = 0; k < bucket.length; k += 3) {
+            const segIdx = bucket[k];
+            const i = bucket[k + 1];
+            const order = bucket[k + 2];
+            const seg = segs[segIdx];
+            const xs = seg.xs, zs = seg.zs;
+            const ax = xs[i], az = zs[i];
+            const dx = xs[i + 1] - ax, dz = zs[i + 1] - az;
+            const lenSq = dx * dx + dz * dz;
+            const t = lenSq > 1e-9 ? Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / lenSq)) : 0;
+            const ex = x - (ax + dx * t);
+            const ez = z - (az + dz * t);
+            const errSq = ex * ex + ez * ez;
+            const rawAlong = seg.startDistance + seg.cumulative[i] + seg.edgeLen[i] * t;
+            const along = segIdx > 0 && rawAlong <= seg.startDistance + 1e-6
+              ? Math.min(seg.endDistance, seg.startDistance + 1e-4)
+              : rawAlong;
+
+            if (errSq < fallbackErrSq || (errSq === fallbackErrSq && order < fallbackEdge)) {
+              fallbackErrSq = errSq;
+              fallbackDist = along;
+              fallbackEdge = order;
+            }
+            if (along >= minDistance - 1 && (errSq < bestErrSq || (errSq === bestErrSq && order < bestEdge))) {
+              bestErrSq = errSq;
+              bestEdge = order;
+              bestDist = Math.max(minDistance, along);
+              if (segIdx > 0 && bestDist <= seg.startDistance + 1e-6) {
+                bestDist = Math.min(seg.endDistance, seg.startDistance + 1e-4);
+              }
+            }
+          }
+        }
+      }
+
+      if (fallbackErrSq <= SPATIAL_GRID_SAFE_RADIUS_SQ) {
+        const monoLimitSq = Math.min(maxMonoErrSq, fallbackErrSq * 4 + 2500);
+        if (bestErrSq <= SPATIAL_GRID_SAFE_RADIUS_SQ || monoLimitSq <= SPATIAL_GRID_SAFE_RADIUS_SQ) {
+          if (Number.isFinite(bestErrSq) && bestErrSq <= maxMonoErrSq && bestErrSq <= fallbackErrSq * 4 + 2500) {
+            return { distance: bestDist, error: Math.sqrt(bestErrSq) };
+          }
+          return { distance: fallbackDist, error: Math.sqrt(fallbackErrSq) };
+        }
+      }
+    }
+  }
+
+  bestDist = Math.max(0, minDistance);
+  bestErrSq = Infinity;
+  fallbackDist = 0;
+  fallbackErrSq = Infinity;
+  for (let segIdx = 0; segIdx < segs.length; segIdx++) {
+    const seg = segs[segIdx];
+    const xs = seg.xs, zs = seg.zs, cum = seg.cumulative, edgeLen = seg.edgeLen;
+    const edgeN = seg.count - 1;
+    for (let i = 0; i < edgeN; i++) {
+      const ax = xs[i], az = zs[i];
+      const dx = xs[i + 1] - ax, dz = zs[i + 1] - az;
       const lenSq = dx * dx + dz * dz;
       const t = lenSq > 1e-9 ? Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / lenSq)) : 0;
-      const px = ax + dx * t;
-      const pz = az + dz * t;
-      const errSq = (x - px) * (x - px) + (z - pz) * (z - pz);
-      const rawAlong = seg.startDistance + seg.cumulative[i] + Math.sqrt(lenSq) * t;
+      const ex = x - (ax + dx * t);
+      const ez = z - (az + dz * t);
+      const errSq = ex * ex + ez * ez;
+      const rawAlong = seg.startDistance + cum[i] + edgeLen[i] * t;
       const along = segIdx > 0 && rawAlong <= seg.startDistance + 1e-6
         ? Math.min(seg.endDistance, seg.startDistance + 1e-4)
         : rawAlong;
@@ -181,7 +378,6 @@ function projectPointOntoPolyline(index, x, z, minDistance = 0) {
     }
   }
 
-  const maxMonoErrSq = MAX_MONOTONIC_PROJECTION_ERROR_METERS * MAX_MONOTONIC_PROJECTION_ERROR_METERS;
   if (Number.isFinite(bestErrSq) && bestErrSq <= maxMonoErrSq && bestErrSq <= fallbackErrSq * 4 + 2500) {
     return { distance: bestDist, error: Math.sqrt(bestErrSq) };
   }
@@ -368,7 +564,7 @@ export function loadBusNetwork(json) {
   }
 
   for (const list of routesByStopId.values()) {
-    list.sort((a, b) => a.lineRef.localeCompare(b.lineRef, 'zh-CN', { numeric: true }) || a.id.localeCompare(b.id));
+    list.sort((a, b) => LINE_REF_COLLATOR.compare(a.lineRef, b.lineRef) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   }
 
   function getStop(stopId) {
@@ -471,10 +667,11 @@ export function loadBusNetwork(json) {
 
     const seg = index.segments[segIdx];
     const localDist = Math.max(0, Math.min(seg.length, clamped - seg.startDistance));
-    const pts = seg.points;
+    const xs = seg.xs;
+    const zs = seg.zs;
     const cum = seg.cumulative;
 
-    let ptIdx = pts.length - 2;
+    let ptIdx = seg.count - 2;
     for (let i = 0; i < cum.length - 1; i++) {
       if (localDist <= cum[i + 1] + 1e-9) {
         ptIdx = i;
@@ -484,8 +681,10 @@ export function loadBusNetwork(json) {
 
     const segSpan = cum[ptIdx + 1] - cum[ptIdx];
     const frac = segSpan > 1e-9 ? Math.max(0, Math.min(1, (localDist - cum[ptIdx]) / segSpan)) : 0;
-    const [ax, az] = pts[ptIdx];
-    const [bx, bz] = pts[ptIdx + 1];
+    const ax = xs[ptIdx];
+    const az = zs[ptIdx];
+    const bx = xs[ptIdx + 1];
+    const bz = zs[ptIdx + 1];
     const x = ax + (bx - ax) * frac;
     const z = az + (bz - az) * frac;
     const yaw = yawBetween(ax, az, bx, bz);
