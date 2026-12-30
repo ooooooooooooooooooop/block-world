@@ -199,9 +199,17 @@ function normalizeState(state) {
   };
 }
 
+function countOwnKeys(record) {
+  let count = 0;
+  for (const key in record) {
+    if (Object.hasOwn(record, key)) count++;
+  }
+  return count;
+}
+
 function recordMovement(state, kind, amount, label, meta, at = Date.now()) {
   // Operation and settlement receipts are append-only, even after the ledger rolls over.
-  const sequence = Object.keys(state.operations).length + Object.keys(state.settlements).length;
+  const sequence = countOwnKeys(state.operations) + countOwnKeys(state.settlements);
   const entry = normalizeLedgerEntry({
     id: `ledger:${sequence}`, at, kind, amount, balanceAfter: state.balance, label, meta,
   });

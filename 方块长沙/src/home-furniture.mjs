@@ -168,34 +168,43 @@ export function defaultFurnitureInteractions(specOrId) {
 
 function orientedBox({ x, z, width, depth, yaw }) {
   const cos = Math.cos(yaw), sin = Math.sin(yaw);
-  const halfW = width / 2, halfD = depth / 2;
-  const corners = [[-halfW, -halfD], [halfW, -halfD], [halfW, halfD], [-halfW, halfD]]
-    .map(([lx, lz]) => [x + lx * cos + lz * sin, z - lx * sin + lz * cos]);
+  const halfW = width * 0.5, halfD = depth * 0.5;
+  const wx = halfW * cos, wz = -halfW * sin;
+  const dx = halfD * sin, dz = halfD * cos;
   return {
-    corners,
+    corners: [
+      [x - wx - dx, z - wz - dz],
+      [x + wx - dx, z + wz - dz],
+      [x + wx + dx, z + wz + dz],
+      [x - wx + dx, z - wz + dz],
+    ],
     axes: [[cos, -sin], [sin, cos]],
+    aabbHalfX: Math.abs(wx) + Math.abs(dx),
+    aabbHalfZ: Math.abs(wz) + Math.abs(dz),
   };
 }
 
 function separatedOnAxis(a, b, ax, az) {
   let minA = Infinity, maxA = -Infinity, minB = Infinity, maxB = -Infinity;
-  for (const [x, z] of a) {
-    const projection = x * ax + z * az;
-    if (projection < minA) minA = projection;
-    if (projection > maxA) maxA = projection;
+  for (let i = 0; i < 4; i++) {
+    const p = a[i][0] * ax + a[i][1] * az;
+    if (p < minA) minA = p;
+    if (p > maxA) maxA = p;
   }
-  for (const [x, z] of b) {
-    const projection = x * ax + z * az;
-    if (projection < minB) minB = projection;
-    if (projection > maxB) maxB = projection;
+  for (let i = 0; i < 4; i++) {
+    const p = b[i][0] * ax + b[i][1] * az;
+    if (p < minB) minB = p;
+    if (p > maxB) maxB = p;
   }
   return maxA <= minB + 1e-9 || maxB <= minA + 1e-9;
 }
 
 function boxesOverlap(a, b) {
-  for (const [ax, az] of [...a.axes, ...b.axes]) {
-    if (separatedOnAxis(a.corners, b.corners, ax, az)) return false;
-  }
+  const a0 = a.axes[0], a1 = a.axes[1], b0 = b.axes[0], b1 = b.axes[1];
+  if (separatedOnAxis(a.corners, b.corners, a0[0], a0[1])) return false;
+  if (separatedOnAxis(a.corners, b.corners, a1[0], a1[1])) return false;
+  if (separatedOnAxis(a.corners, b.corners, b0[0], b0[1])) return false;
+  if (separatedOnAxis(a.corners, b.corners, b1[0], b1[1])) return false;
   return true;
 }
 
@@ -221,21 +230,37 @@ export function validateFurniturePlacement(input = {}) {
   const box = orientedBox({ x, z, width: spec.dimensions.width, depth: spec.dimensions.depth, yaw });
   const halfW = slot.width / 2 - FURNITURE_PLACEMENT_MARGIN;
   const halfL = slot.length / 2 - FURNITURE_PLACEMENT_MARGIN;
-  for (const [cornerX, cornerZ] of box.corners) {
-    if (Math.abs(cornerX) > halfW + 1e-9 || Math.abs(cornerZ) > halfL + 1e-9) {
+  for (let i = 0; i < 4; i++) {
+    const corner = box.corners[i];
+    if (Math.abs(corner[0]) > halfW + 1e-9 || Math.abs(corner[1]) > halfL + 1e-9) {
       return { ok: false, code: 'out-of-bounds', error: 'out-of-bounds' };
     }
   }
-  for (const other of Array.isArray(placements) ? placements : []) {
-    if (!isPlainObject(other) || (ignoreInstanceId !== null && other.instanceId === ignoreInstanceId)) continue;
-    if (other.slotId !== undefined && other.slotId !== slotId) continue;
-    const otherSpec = furnitureSpec(other.furnitureId);
-    if (!otherSpec || !Number.isFinite(other.x) || !Number.isFinite(other.z) || !Number.isFinite(other.yaw)) continue;
-    const otherBox = orientedBox({
-      x: other.x, z: other.z, width: otherSpec.dimensions.width, depth: otherSpec.dimensions.depth, yaw: other.yaw,
-    });
-    if (boxesOverlap(box, otherBox)) {
-      return { ok: false, code: 'overlap', error: 'overlap', conflictId: other.instanceId ?? null };
+  if (Array.isArray(placements)) {
+    for (let i = 0; i < placements.length; i++) {
+      const other = placements[i];
+      if (!isPlainObject(other) || (ignoreInstanceId !== null && other.instanceId === ignoreInstanceId)) continue;
+      if (other.slotId !== undefined && other.slotId !== slotId) continue;
+      const otherSpec = furnitureSpec(other.furnitureId);
+      if (!otherSpec || !Number.isFinite(other.x) || !Number.isFinite(other.z) || !Number.isFinite(other.yaw)) continue;
+      const ow = otherSpec.dimensions.width, od = otherSpec.dimensions.depth;
+      let otherHalfX, otherHalfZ;
+      if (other.yaw === 0) {
+        otherHalfX = ow * 0.5;
+        otherHalfZ = od * 0.5;
+      } else {
+        const oc = Math.abs(Math.cos(other.yaw)), os = Math.abs(Math.sin(other.yaw));
+        otherHalfX = (oc * ow + os * od) * 0.5;
+        otherHalfZ = (os * ow + oc * od) * 0.5;
+      }
+      if (Math.abs(x - other.x) > box.aabbHalfX + otherHalfX + 1e-6 ||
+          Math.abs(z - other.z) > box.aabbHalfZ + otherHalfZ + 1e-6) continue;
+      const otherBox = orientedBox({
+        x: other.x, z: other.z, width: ow, depth: od, yaw: other.yaw,
+      });
+      if (boxesOverlap(box, otherBox)) {
+        return { ok: false, code: 'overlap', error: 'overlap', conflictId: other.instanceId ?? null };
+      }
     }
   }
   return { ok: true, code: 'ok', corners: box.corners };
@@ -267,44 +292,35 @@ function hasHomeAccess(state, homeId) {
   return observed.canOccupy;
 }
 
-function placementsInSlot(placements, homeId, slotId) {
-  const homePlacements = placements[homeId] ?? {};
-  const list = [];
-  for (const [instanceId, record] of Object.entries(homePlacements)) {
-    if (record.slotId !== slotId) continue;
-    list.push({ instanceId, ...record });
-  }
-  return list;
-}
-
-function countPlaced(placements, furnitureId) {
-  let total = 0;
-  for (const homePlacements of Object.values(placements)) {
-    for (const record of Object.values(homePlacements ?? {})) {
-      if (record?.furnitureId === furnitureId) total++;
-    }
-  }
-  return total;
-}
-
-function findPlacement(placements, instanceId) {
-  for (const [homeId, homePlacements] of Object.entries(placements)) {
-    if (isPlainObject(homePlacements) && Object.hasOwn(homePlacements, instanceId)) {
-      return { homeId, record: homePlacements[instanceId] };
-    }
-  }
-  return null;
-}
-
-export function validateFurnitureLedger(state) {
+function validateLedgerBase(state) {
   if (!isPlainObject(state)) return false;
   if (!Number.isSafeInteger(state.balance) || state.balance < 0) return false;
   if (state.housingOwnership !== undefined && !isPlainObject(state.housingOwnership)) return false;
   if (state.housingLeases !== undefined && !isPlainObject(state.housingLeases)) return false;
+  if (state.furnitureOwned !== undefined && !isPlainObject(state.furnitureOwned)) return false;
+  if (state.furniturePlacements !== undefined && !isPlainObject(state.furniturePlacements)) return false;
+  if (state.furnitureOperations !== undefined && !isPlainObject(state.furnitureOperations)) return false;
+  return true;
+}
+
+function validatePlacementRecord(record, spec) {
+  if (!isPlainObject(record) || !spec) return false;
+  if (!Number.isFinite(record.x) || !Number.isFinite(record.z) || !Number.isFinite(record.yaw)) return false;
+  if (!isPlainObject(record.interactions)) return false;
+  if (Object.keys(record.interactions).length !== spec.interactions.length) return false;
+  for (let i = 0; i < spec.interactions.length; i++) {
+    const entry = spec.interactions[i];
+    if (!Object.hasOwn(record.interactions, entry.type) ||
+        !entry.states.includes(record.interactions[entry.type])) return false;
+  }
+  return true;
+}
+
+export function validateFurnitureLedger(state) {
+  if (!validateLedgerBase(state)) return false;
   const owned = state.furnitureOwned ?? {};
   const placements = state.furniturePlacements ?? {};
   const operations = state.furnitureOperations ?? {};
-  if (!isPlainObject(owned) || !isPlainObject(placements) || !isPlainObject(operations)) return false;
   const ownedCounts = new Map();
   for (const [id, count] of Object.entries(owned)) {
     if (!furnitureSpec(id) || !Number.isSafeInteger(count) || count <= 0) return false;
@@ -318,17 +334,16 @@ export function validateFurnitureLedger(state) {
   for (const [homeId, homePlacements] of Object.entries(placements)) {
     const home = housingSpec(homeId);
     if (!home || !isPlainObject(homePlacements)) return false;
-    const prior = [];
+    const priorBySlot = new Map();
     for (const [instanceId, record] of Object.entries(homePlacements)) {
       if (!isId(instanceId) || seenInstances.has(instanceId) || !isPlainObject(record)) return false;
       const spec = furnitureSpec(record.furnitureId);
       const slot = home.slots.find(candidate => candidate.id === record.slotId);
-      if (!spec || !slot || !Number.isFinite(record.x) || !Number.isFinite(record.z) ||
-          !Number.isFinite(record.yaw) || !isPlainObject(record.interactions)) return false;
-      if (Object.keys(record.interactions).length !== spec.interactions.length) return false;
-      for (const entry of spec.interactions) {
-        if (!Object.hasOwn(record.interactions, entry.type) ||
-            !entry.states.includes(record.interactions[entry.type])) return false;
+      if (!spec || !slot || !validatePlacementRecord(record, spec)) return false;
+      let prior = priorBySlot.get(record.slotId);
+      if (!prior) {
+        prior = [];
+        priorBySlot.set(record.slotId, prior);
       }
       const check = validateFurniturePlacement({
         homeId, slotId: record.slotId, furnitureId: record.furnitureId,
@@ -359,35 +374,35 @@ function operationBlocked(state, operationId) {
   return null;
 }
 
-function baseSnapshot(state) {
-  return {
-    ...state,
-    furnitureOwned: { ...(state.furnitureOwned ?? {}) },
-    furniturePlacements: { ...(state.furniturePlacements ?? {}) },
-    furnitureOperations: { ...(state.furnitureOperations ?? {}) },
-  };
-}
-
 export function buyFurniture(state, input = {}) {
-  if (!validateFurnitureLedger(state)) return fail(state, 'invalid-ledger');
+  if (!validateLedgerBase(state)) return fail(state, 'invalid-ledger');
   if (!isPlainObject(input)) return fail(state, 'invalid-input');
   const { furnitureId, operationId } = input;
   const blocked = operationBlocked(state, operationId);
   if (blocked) return fail(state, blocked);
   const spec = furnitureSpec(furnitureId);
   if (!spec) return fail(state, 'unknown-furniture');
+  const owned = state.furnitureOwned ?? {};
+  const currentOwned = own(owned, furnitureId);
+  if (currentOwned !== undefined && (!Number.isSafeInteger(currentOwned) || currentOwned <= 0)) {
+    return fail(state, 'invalid-ledger');
+  }
   if (state.balance < spec.price) return fail(state, 'insufficient-balance');
-  const next = baseSnapshot(state);
-  next.balance = state.balance - spec.price;
-  next.furnitureOwned[furnitureId] = (next.furnitureOwned[furnitureId] ?? 0) + 1;
-  next.furnitureOperations[operationId] = { action: 'buy', furnitureId };
+  const nextOwned = { ...owned, [furnitureId]: (currentOwned ?? 0) + 1 };
+  const next = {
+    ...state,
+    balance: state.balance - spec.price,
+    furnitureOwned: nextOwned,
+    furniturePlacements: state.furniturePlacements ? { ...state.furniturePlacements } : {},
+    furnitureOperations: { ...(state.furnitureOperations ?? {}), [operationId]: { action: 'buy', furnitureId } },
+  };
   return succeed(next, {
-    furnitureId, price: spec.price, owned: next.furnitureOwned[furnitureId], remainingBalance: next.balance,
+    furnitureId, price: spec.price, owned: nextOwned[furnitureId], remainingBalance: next.balance,
   });
 }
 
 export function placeFurniture(state, input = {}) {
-  if (!validateFurnitureLedger(state)) return fail(state, 'invalid-ledger');
+  if (!validateLedgerBase(state)) return fail(state, 'invalid-ledger');
   if (!isPlainObject(input)) return fail(state, 'invalid-input');
   const {
     homeId, slotId, furnitureId, instanceId, x, z, yaw = 0, operationId,
@@ -401,28 +416,56 @@ export function placeFurniture(state, input = {}) {
   const spec = furnitureSpec(furnitureId);
   if (!spec) return fail(state, 'unknown-furniture');
   if (!isId(instanceId)) return fail(state, 'invalid-instance');
+  const ownedCount = own(state.furnitureOwned, furnitureId);
+  if (ownedCount !== undefined && (!Number.isSafeInteger(ownedCount) || ownedCount <= 0)) {
+    return fail(state, 'invalid-ledger');
+  }
   const placements = state.furniturePlacements ?? {};
-  if (findPlacement(placements, instanceId)) return fail(state, 'instance-exists');
-  if ((state.furnitureOwned?.[furnitureId] ?? 0) <= countPlaced(placements, furnitureId)) {
+  let placedOfKind = 0;
+  const slotPlacements = [];
+  for (const hId in placements) {
+    if (!Object.hasOwn(placements, hId)) continue;
+    const hp = placements[hId];
+    if (!isPlainObject(hp)) return fail(state, 'invalid-ledger');
+    if (Object.hasOwn(hp, instanceId)) return fail(state, 'instance-exists');
+    const isTargetHome = hId === homeId;
+    for (const id in hp) {
+      if (!Object.hasOwn(hp, id)) continue;
+      const rec = hp[id];
+      if (!isPlainObject(rec)) return fail(state, 'invalid-ledger');
+      if (rec.furnitureId === furnitureId) placedOfKind++;
+      if (isTargetHome && rec.slotId === slotId) slotPlacements.push({ instanceId: id, ...rec });
+    }
+  }
+  if ((ownedCount ?? 0) <= placedOfKind) {
     return fail(state, 'furniture-not-owned');
   }
   const check = validateFurniturePlacement({
     homeId, slotId, furnitureId, x, z, yaw,
-    placements: placementsInSlot(placements, homeId, slotId),
+    placements: slotPlacements,
   });
   if (!check.ok) return fail(state, check.code, check.conflictId !== undefined ? { conflictId: check.conflictId } : {});
   const record = {
     furnitureId, slotId, x, z, yaw: normalizeYaw(yaw),
     interactions: defaultFurnitureInteractions(spec),
   };
-  const next = baseSnapshot(state);
-  next.furniturePlacements[homeId] = { ...(placements[homeId] ?? {}), [instanceId]: record };
-  next.furnitureOperations[operationId] = { action: 'place', homeId, instanceId, furnitureId };
+  const next = {
+    ...state,
+    furnitureOwned: { ...(state.furnitureOwned ?? {}) },
+    furniturePlacements: {
+      ...placements,
+      [homeId]: { ...(placements[homeId] ?? {}), [instanceId]: record },
+    },
+    furnitureOperations: {
+      ...(state.furnitureOperations ?? {}),
+      [operationId]: { action: 'place', homeId, instanceId, furnitureId },
+    },
+  };
   return succeed(next, { instanceId, placement: record });
 }
 
 export function moveFurniture(state, input = {}) {
-  if (!validateFurnitureLedger(state)) return fail(state, 'invalid-ledger');
+  if (!validateLedgerBase(state)) return fail(state, 'invalid-ledger');
   if (!isPlainObject(input)) return fail(state, 'invalid-input');
   const {
     homeId, instanceId, slotId, x, z, yaw = 0, operationId,
@@ -433,32 +476,44 @@ export function moveFurniture(state, input = {}) {
   if (!home) return fail(state, 'unknown-home');
   if (!hasHomeAccess(state, homeId)) return fail(state, 'home-access-required');
   const placements = state.furniturePlacements ?? {};
-  const homePlacements = placements[homeId] ?? {};
+  const rawHomePlacements = own(placements, homeId);
+  if (rawHomePlacements !== undefined && !isPlainObject(rawHomePlacements)) {
+    return fail(state, 'invalid-ledger');
+  }
+  const homePlacements = rawHomePlacements ?? {};
   if (!isId(instanceId) || !Object.hasOwn(homePlacements, instanceId)) {
     return fail(state, 'unknown-instance');
   }
   const record = homePlacements[instanceId];
+  const spec = furnitureSpec(record?.furnitureId);
+  if (!validatePlacementRecord(record, spec)) return fail(state, 'invalid-ledger');
   const targetSlotId = slotId ?? record.slotId;
   if (!home.slots.some(slot => slot.id === targetSlotId)) return fail(state, 'unknown-slot');
   const others = [];
-  for (const [otherId, other] of Object.entries(homePlacements)) {
-    if (otherId !== instanceId && other.slotId === targetSlotId) others.push(other);
+  for (const otherId in homePlacements) {
+    if (!Object.hasOwn(homePlacements, otherId) || otherId === instanceId) continue;
+    const other = homePlacements[otherId];
+    if (other?.slotId === targetSlotId) others.push({ instanceId: otherId, ...other });
   }
   const check = validateFurniturePlacement({
     homeId, slotId: targetSlotId, furnitureId: record.furnitureId, x, z, yaw, placements: others,
   });
   if (!check.ok) return fail(state, check.code, check.conflictId !== undefined ? { conflictId: check.conflictId } : {});
   const moved = { ...record, slotId: targetSlotId, x, z, yaw: normalizeYaw(yaw) };
-  const next = baseSnapshot(state);
-  next.furniturePlacements[homeId] = { ...homePlacements, [instanceId]: moved };
-  next.furnitureOperations[operationId] = {
-    action: 'move', homeId, instanceId, slotId: targetSlotId,
+  const next = {
+    ...state,
+    furnitureOwned: { ...(state.furnitureOwned ?? {}) },
+    furniturePlacements: { ...placements, [homeId]: { ...homePlacements, [instanceId]: moved } },
+    furnitureOperations: {
+      ...(state.furnitureOperations ?? {}),
+      [operationId]: { action: 'move', homeId, instanceId, slotId: targetSlotId },
+    },
   };
   return succeed(next, { instanceId, placement: moved });
 }
 
 export function interactWithFurniture(state, input = {}) {
-  if (!validateFurnitureLedger(state)) return fail(state, 'invalid-ledger');
+  if (!validateLedgerBase(state)) return fail(state, 'invalid-ledger');
   if (!isPlainObject(input)) return fail(state, 'invalid-input');
   const {
     homeId, instanceId, type, value, operationId,
@@ -469,12 +524,17 @@ export function interactWithFurniture(state, input = {}) {
   if (!home) return fail(state, 'unknown-home');
   if (!hasHomeAccess(state, homeId)) return fail(state, 'home-access-required');
   const placements = state.furniturePlacements ?? {};
-  const homePlacements = placements[homeId] ?? {};
+  const rawHomePlacements = own(placements, homeId);
+  if (rawHomePlacements !== undefined && !isPlainObject(rawHomePlacements)) {
+    return fail(state, 'invalid-ledger');
+  }
+  const homePlacements = rawHomePlacements ?? {};
   if (!isId(instanceId) || !Object.hasOwn(homePlacements, instanceId)) {
     return fail(state, 'unknown-instance');
   }
   const record = homePlacements[instanceId];
-  const spec = furnitureSpec(record.furnitureId);
+  const spec = furnitureSpec(record?.furnitureId);
+  if (!validatePlacementRecord(record, spec)) return fail(state, 'invalid-ledger');
   const entry = getFurnitureInteraction(spec, type);
   if (!entry) return fail(state, 'unknown-interaction');
   const current = record.interactions[entry.type];
@@ -488,10 +548,14 @@ export function interactWithFurniture(state, input = {}) {
     ...record,
     interactions: { ...record.interactions, [entry.type]: nextValue },
   };
-  const next = baseSnapshot(state);
-  next.furniturePlacements[homeId] = { ...homePlacements, [instanceId]: updated };
-  next.furnitureOperations[operationId] = {
-    action: 'interact', homeId, instanceId, type: entry.type, value: nextValue,
+  const next = {
+    ...state,
+    furnitureOwned: { ...(state.furnitureOwned ?? {}) },
+    furniturePlacements: { ...placements, [homeId]: { ...homePlacements, [instanceId]: updated } },
+    furnitureOperations: {
+      ...(state.furnitureOperations ?? {}),
+      [operationId]: { action: 'interact', homeId, instanceId, type: entry.type, value: nextValue },
+    },
   };
   return succeed(next, {
     instanceId, placement: updated, interaction: { type: entry.type, value: nextValue },

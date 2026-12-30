@@ -13,7 +13,6 @@ import {
   interactWithFurniture as interactWithFurnitureCore,
   moveFurniture as moveFurnitureCore,
   placeFurniture as placeFurnitureCore,
-  validateFurnitureLedger,
 } from './home-furniture.mjs';
 import { evaluateLeaseStatus, housingSpec } from './housing-catalog.mjs';
 // Keep the established storage address so existing profiles open in place.
@@ -28,9 +27,17 @@ const isPlainObject = value => value !== null && typeof value === 'object' && !A
 const isFurnitureId = value => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(value);
 
 function clonePlain(value) {
-  if (Array.isArray(value)) return value.map(clonePlain);
+  if (Array.isArray(value)) {
+    const out = new Array(value.length);
+    for (let i = 0; i < value.length; i++) out[i] = clonePlain(value[i]);
+    return out;
+  }
   if (!isPlainObject(value)) return value;
-  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, clonePlain(item)]));
+  const out = {};
+  for (const key in value) {
+    if (Object.hasOwn(value, key)) out[key] = clonePlain(value[key]);
+  }
+  return out;
 }
 
 function hasHomeAccess(ledger, homeId) {
@@ -47,31 +54,33 @@ function toFurnitureLedger(state, nowMs) {
   const housingOwnership = {};
   const housingLeases = {};
   const furniturePlacements = {};
-  for (const [homeId, home] of Object.entries(homes)) {
+  for (const homeId in homes) {
+    if (!Object.hasOwn(homes, homeId)) continue;
+    const home = homes[homeId];
     if (!isPlainObject(home)) continue;
     if (home.owned === true) housingOwnership[homeId] = true;
     if (isPlainObject(home.lease)) housingLeases[homeId] = home.lease;
-    if (isPlainObject(home.furniturePlacements) && Object.keys(home.furniturePlacements).length > 0) {
-      furniturePlacements[homeId] = clonePlain(home.furniturePlacements);
+    if (isPlainObject(home.furniturePlacements)) {
+      for (const key in home.furniturePlacements) {
+        if (Object.hasOwn(home.furniturePlacements, key)) {
+          furniturePlacements[homeId] = home.furniturePlacements;
+          break;
+        }
+      }
     }
   }
   const furnitureOwned = {};
   if (isPlainObject(state.inventory)) {
-    for (const [id, count] of Object.entries(state.inventory)) {
+    for (const id in state.inventory) {
+      if (!Object.hasOwn(state.inventory, id)) continue;
+      const count = state.inventory[id];
       if (furnitureSpec(id) && Number.isSafeInteger(count) && count > 0) {
         furnitureOwned[id] = count;
       }
     }
   }
-  const furnitureOperations = {};
-  const receiptOps = state.receipts?.operations;
-  if (isPlainObject(receiptOps)) {
-    for (const [opId, entry] of Object.entries(receiptOps)) {
-      if (isFurnitureId(opId) && isPlainObject(entry) && FURNITURE_ACTIONS.has(entry.action)) {
-        furnitureOperations[opId] = clonePlain(entry);
-      }
-    }
-  }
+  // Duplicate operationId is already checked against normalized.operations and
+  // normalized.receipts.operations in runFurnitureUpdate before building this view.
   const ledger = {
     balance: state.balance,
     housingOwnership,
@@ -79,42 +88,58 @@ function toFurnitureLedger(state, nowMs) {
     nowMs: Number.isSafeInteger(nowMs) ? nowMs : (state.lastSeenMs ?? Date.now()),
     furnitureOwned,
     furniturePlacements,
-    furnitureOperations,
+    furnitureOperations: {},
   };
   if (state.lastSeenMs !== undefined) ledger.lastSeenMs = state.lastSeenMs;
   return ledger;
 }
 
-function applyFurnitureLedger(state, ledger) {
-  const nextHomes = { ...(isPlainObject(state.homes) ? state.homes : {}) };
-  const homeIds = new Set([
-    ...Object.keys(nextHomes),
-    ...Object.keys(ledger.furniturePlacements ?? {}),
-  ]);
-  for (const homeId of homeIds) {
-    const currentHome = nextHomes[homeId];
+function applyFurnitureLedger(state, ledger, initialLedger) {
+  const baseHomes = isPlainObject(state.homes) ? state.homes : {};
+  const prevPlacements = initialLedger.furniturePlacements;
+  const nextPlacementsMap = ledger.furniturePlacements ?? {};
+  let nextHomes = baseHomes;
+  for (const homeId in baseHomes) {
+    if (!Object.hasOwn(baseHomes, homeId)) continue;
+    const currentHome = baseHomes[homeId];
     if (!isPlainObject(currentHome)) continue;
-    const placements = ledger.furniturePlacements?.[homeId];
-    if (isPlainObject(placements) && Object.keys(placements).length > 0) {
-      nextHomes[homeId] = { ...currentHome, furniturePlacements: clonePlain(placements) };
+    const nextPlacements = nextPlacementsMap[homeId];
+    if (nextPlacements === prevPlacements[homeId]) continue;
+    if (nextHomes === baseHomes) nextHomes = { ...baseHomes };
+    let hasEntries = false;
+    if (isPlainObject(nextPlacements)) {
+      for (const key in nextPlacements) {
+        if (Object.hasOwn(nextPlacements, key)) { hasEntries = true; break; }
+      }
+    }
+    if (hasEntries) {
+      nextHomes[homeId] = { ...currentHome, furniturePlacements: nextPlacements };
     } else if (Object.hasOwn(currentHome, 'furniturePlacements')) {
       const { furniturePlacements: _removed, ...restHome } = currentHome;
       nextHomes[homeId] = restHome;
     }
   }
 
-  const nextInventory = { ...(isPlainObject(state.inventory) ? state.inventory : {}) };
-  for (const [id, count] of Object.entries(ledger.furnitureOwned ?? {})) {
-    if (furnitureSpec(id) && Number.isSafeInteger(count) && count > 0) {
+  let nextInventory = isPlainObject(state.inventory) ? state.inventory : {};
+  const prevOwned = initialLedger.furnitureOwned;
+  const nextOwned = ledger.furnitureOwned ?? {};
+  for (const id in nextOwned) {
+    if (!Object.hasOwn(nextOwned, id)) continue;
+    const count = nextOwned[id];
+    if (count !== prevOwned[id] && furnitureSpec(id) && Number.isSafeInteger(count) && count > 0) {
+      if (nextInventory === state.inventory) nextInventory = { ...state.inventory };
       nextInventory[id] = count;
     }
   }
 
   const nextReceiptOps = { ...(isPlainObject(state.receipts?.operations) ? state.receipts.operations : {}) };
   const nextOperations = { ...(isPlainObject(state.operations) ? state.operations : {}) };
-  for (const [opId, record] of Object.entries(ledger.furnitureOperations ?? {})) {
+  const newOps = ledger.furnitureOperations ?? {};
+  for (const opId in newOps) {
+    if (!Object.hasOwn(newOps, opId)) continue;
+    const record = newOps[opId];
     if (isFurnitureId(opId) && isPlainObject(record) && FURNITURE_ACTIONS.has(record.action)) {
-      nextReceiptOps[opId] = clonePlain(record);
+      nextReceiptOps[opId] = record;
       if (!Object.hasOwn(nextOperations, opId)) nextOperations[opId] = 'furniture';
     }
   }
@@ -133,7 +158,12 @@ function applyFurnitureLedger(state, ledger) {
 }
 
 function removeFurnitureCore(state, input = {}) {
-  if (!validateFurnitureLedger(state)) {
+  if (!isPlainObject(state) || !Number.isSafeInteger(state.balance) || state.balance < 0 ||
+      (state.housingOwnership !== undefined && !isPlainObject(state.housingOwnership)) ||
+      (state.housingLeases !== undefined && !isPlainObject(state.housingLeases)) ||
+      (state.furnitureOwned !== undefined && !isPlainObject(state.furnitureOwned)) ||
+      (state.furniturePlacements !== undefined && !isPlainObject(state.furniturePlacements)) ||
+      (state.furnitureOperations !== undefined && !isPlainObject(state.furnitureOperations))) {
     return { ok: false, code: 'invalid-ledger', error: 'invalid-ledger', snapshot: state };
   }
   if (!isPlainObject(input)) {
@@ -155,15 +185,27 @@ function removeFurnitureCore(state, input = {}) {
     return { ok: false, code: 'home-access-required', error: 'home-access-required', snapshot: state };
   }
   const placements = state.furniturePlacements ?? {};
-  const homePlacements = placements[homeId] ?? {};
+  const rawHomePlacements = Object.hasOwn(placements, homeId) ? placements[homeId] : undefined;
+  if (rawHomePlacements !== undefined && !isPlainObject(rawHomePlacements)) {
+    return { ok: false, code: 'invalid-ledger', error: 'invalid-ledger', snapshot: state };
+  }
+  const homePlacements = rawHomePlacements ?? {};
   if (!isFurnitureId(instanceId) || !Object.hasOwn(homePlacements, instanceId)) {
     return { ok: false, code: 'unknown-instance', error: 'unknown-instance', snapshot: state };
   }
-  const removed = clonePlain(homePlacements[instanceId]);
+  const target = homePlacements[instanceId];
+  if (!isPlainObject(target) || !furnitureSpec(target.furnitureId)) {
+    return { ok: false, code: 'invalid-ledger', error: 'invalid-ledger', snapshot: state };
+  }
+  const removed = clonePlain(target);
   const nextHomePlacements = { ...homePlacements };
   delete nextHomePlacements[instanceId];
   const nextPlacements = { ...placements };
-  if (Object.keys(nextHomePlacements).length > 0) nextPlacements[homeId] = nextHomePlacements;
+  let remaining = false;
+  for (const key in nextHomePlacements) {
+    if (Object.hasOwn(nextHomePlacements, key)) { remaining = true; break; }
+  }
+  if (remaining) nextPlacements[homeId] = nextHomePlacements;
   else delete nextPlacements[homeId];
   const next = {
     ...state,
@@ -208,7 +250,7 @@ function runFurnitureUpdate(state, effectType, coreFn, input) {
       ...(res.conflictId !== undefined ? { conflictId: res.conflictId } : {}),
     };
   }
-  const nextState = applyFurnitureLedger(normalized, res.snapshot);
+  const nextState = applyFurnitureLedger(normalized, res.snapshot, ledger);
   const { ok: _ok, code: _code, snapshot: _snap, ...details } = res;
   const effect = { type: effectType, ...(input?.homeId ? { homeId: input.homeId } : {}), ...details };
   return {

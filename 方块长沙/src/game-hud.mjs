@@ -4579,7 +4579,10 @@ export function createStreetDiscoveryHud({
     }
     if (state?.isReturningSave === true) return false;
     if (initialHasStoredSave) return false;
-    const journeySnap = getJourney?.()?.snapshot?.() ?? null;
+    const journeyRef = getJourney?.();
+    const journeySnap = typeof journeyRef?.readonlySnapshot === 'function'
+      ? journeyRef.readonlySnapshot()
+      : (journeyRef?.snapshot?.() ?? null);
     if (journeySnap && hasJourneyHistory(journeySnap)) return false;
     return true;
   }
@@ -4813,6 +4816,9 @@ export function createStreetDiscoveryHud({
 export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,onPostcard=()=>{},narratives=null,narrativesEn=null,audioGuides=null,audioGuidesV2=null,audioGuidesEn=null,pack6Art:initialPack6Art=null,onGuide=()=>{},onVoiceClip=()=>{},getGuideState=()=>({status:'idle'}),getRoute=()=>null,getTrail=()=>null,getTravelState,getDeliveryState,onDeliveryAction,getRideChallenge,onRideChallengeAction,getNavigationFocus=null,audio=null,audioStorage=undefined,getStreetSnapshot=null,openStreetDetail=null,getStreetMiniPlaces=null,isNewCharacter=null,streetDiscoveryOptions=null}) {
   let taskListSig=null,taskSummarySig=null,stampsSig=null,encountersSig=null,subjectsSig=null,postcardsSig=null,placesSig=null;
   let statsSignature='',poiVisuals=null,pack6Art=initialPack6Art,lastTime='day';
+  let cachedJourneyRef=null,cachedJourneyContentRev=-1;
+  let cachedDiscoveriesSig='',cachedPhotoStampsSig='',cachedEncountersKeysSig='',cachedSubjectsKeysSig='',cachedPhotosKeysSig='';
+  let cachedPhotoCount=0,cachedDiscoveryCount=0,cachedEncounterCount=0;
   let poiVisualsVersion=0,pack6ArtVersion=0,guideContentVersion=0;
   let outdoorMinimapDisplay=null;
   let buildingPlateSignature=null,buildingPlateMounted=false,buildingPlateNode=null;
@@ -5054,7 +5060,8 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
     });
     const journey=getJourney();
     if(!journey)return;
-    journey.observeDistance(state.distanceWalked);const data=journey.snapshot();
+    journey.observeDistance(state.distanceWalked);
+    const data=typeof journey.readonlySnapshot==='function'?journey.readonlySnapshot():journey.snapshot();
     const narrativeById=localizedPack(narratives,narrativesEn)?.byId??narratives;
     const nearest=pois.find(p=>p.id===state.nearestPoi?.id);
     write($('place-name'),formatDistrictAndBuildingLabel({
@@ -5086,10 +5093,42 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
     if(timeMode!==lastTime){lastTime=timeMode;selectedChapters.clear();}
     const guideState=getGuideState();
     const locale=getLocale();
-    const discoveriesSig=keysSig(data.discoveries);
-    const photoStampsSig=data.photoStamps?.join('\x1f')??'';
+    const hasContentRev=typeof journey.contentRevision==='number';
+    let discoveriesSig,photoStampsSig,encountersKeysSig,subjectsKeysSig,photosKeysSig;
+    let photoCount,discoveryCount,encounterCount;
+    if(hasContentRev&&journey===cachedJourneyRef&&journey.contentRevision===cachedJourneyContentRev){
+      discoveriesSig=cachedDiscoveriesSig;
+      photoStampsSig=cachedPhotoStampsSig;
+      encountersKeysSig=cachedEncountersKeysSig;
+      subjectsKeysSig=cachedSubjectsKeysSig;
+      photosKeysSig=cachedPhotosKeysSig;
+      photoCount=cachedPhotoCount;
+      discoveryCount=cachedDiscoveryCount;
+      encounterCount=cachedEncounterCount;
+    }else{
+      discoveriesSig=keysSig(data.discoveries);
+      photoStampsSig=data.photoStamps?.join('\x1f')??'';
+      encountersKeysSig=keysSig(data.encounters);
+      subjectsKeysSig=keysSig(data.subjects);
+      photosKeysSig=keysSig(data.photos);
+      photoCount=Object.keys(data.photos).length;
+      discoveryCount=Object.keys(data.discoveries).length;
+      encounterCount=Object.keys(data.encounters).length;
+      if(hasContentRev){
+        cachedJourneyRef=journey;
+        cachedJourneyContentRev=journey.contentRevision;
+        cachedDiscoveriesSig=discoveriesSig;
+        cachedPhotoStampsSig=photoStampsSig;
+        cachedEncountersKeysSig=encountersKeysSig;
+        cachedSubjectsKeysSig=subjectsKeysSig;
+        cachedPhotosKeysSig=photosKeysSig;
+        cachedPhotoCount=photoCount;
+        cachedDiscoveryCount=discoveryCount;
+        cachedEncounterCount=encounterCount;
+      }
+    }
     const poiVisualsSig=`${poiVisualsVersion}\x1f${poiVisuals?.stamps?.length??0}\x1f${poiVisuals?.silhouettes?.length??0}\x1f${poiVisuals?.postcards?.length??0}\x1f${keysSig(poiVisuals?.aliases)}`;
-    const stats=html`<div><strong>${formatDistance(data.distance)}</strong><span>步行里程</span></div><div><strong>${formatDistance(data.distanceRidden??0)}</strong><span>骑行里程</span></div><div><strong>${message`${Object.keys(data.photos).length} 张`}</strong><span>留下的照片</span></div><div><strong>${message`${Object.keys(data.discoveries).length} 处`}</strong><span>到访地点</span></div><div><strong>${message`${Object.keys(data.encounters).length} 位`}</strong><span>街角相遇</span></div>`;
+    const stats=html`<div><strong>${formatDistance(data.distance)}</strong><span>步行里程</span></div><div><strong>${formatDistance(data.distanceRidden??0)}</strong><span>骑行里程</span></div><div><strong>${message`${photoCount} 张`}</strong><span>留下的照片</span></div><div><strong>${message`${discoveryCount} 处`}</strong><span>到访地点</span></div><div><strong>${message`${encounterCount} 位`}</strong><span>街角相遇</span></div>`;
     if(stats!==statsSignature){statsSignature=stats;$('journey-stats').innerHTML=stats;}
     let nearbySig='';
     for(let i=0;i<nearby.length;i++){
@@ -5145,7 +5184,7 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
         }
       }
     }
-    const nextEncountersSig=`${locale}\x1d${keysSig(data.encounters)}\x1d${pack6ArtVersion}\x1d${pack6Art?1:0}`;
+    const nextEncountersSig=`${locale}\x1d${encountersKeysSig}\x1d${pack6ArtVersion}\x1d${pack6Art?1:0}`;
     if(nextEncountersSig!==encountersSig){
       encountersSig=nextEncountersSig;
       $('encounter-list').innerHTML=Object.values(data.encounters).map(e=>{
@@ -5153,7 +5192,7 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
         return `<article class="field-card encounter-card">${portrait?html`<div class="npc-portrait-frame"><img src="/${escape(portrait.path)}" alt="${escape(message`${portrait.name||e.name}立绘`)}" width="58" height="58" loading="lazy" decoding="async"></div>`:''}<div class="encounter-body"><small>${escape(t(e.place))}</small><h3>${escape(t(e.name))}</h3><p>${escape(e.message)}</p>${e.greetingAudioPath?html`<button type="button" class="secondary encounter-voice-button" data-voice-path="${escape(e.greetingAudioPath)}">重听市民语音</button>`:''}</div></article>`;
       }).join('')||html`<p class="empty-note">路上遇见人时，可以聊聊、问方向，或邀请合影。</p>`;
     }
-    const nextSubjectsSig=`${locale}\x1d${keysSig(data.subjects)}\x1d${keysSig(data.photos)}\x1d${discoveriesSig}`;
+    const nextSubjectsSig=`${locale}\x1d${subjectsKeysSig}\x1d${photosKeysSig}\x1d${discoveriesSig}`;
     if(nextSubjectsSig!==subjectsSig){
       subjectsSig=nextSubjectsSig;
       const subjects=guideSubjects(data),discoveryCount=Object.keys(data.discoveries??{}).length;
@@ -5236,9 +5275,9 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
       minimap.style.display=outdoorMinimapDisplay;
       outdoorMinimapDisplay=null;
     }
-    if (!inside&&!document.hidden&&!minimap.hidden) drawMinimap(state,data,navigation);
+    if (!inside&&!document.hidden&&!minimap.hidden) drawMinimap(state,data,navigation,discoveriesSig);
   }
-  function drawMinimap(state, data, {deliveryTarget,goal,arrived}) {
+  function drawMinimap(state, data, {deliveryTarget,goal,arrived}, discoveriesSig = keysSig(data.discoveries)) {
     const canvas = $('mini-map'), size = canvas.clientWidth||196, dpr = Math.min(devicePixelRatio || 1, 2);
     const underground=typeof world.getWuyiUndergroundMap==='function'?world.getWuyiUndergroundMap():null;
     const undergroundActive=isUndergroundMapActive(underground);
@@ -5292,7 +5331,7 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
     const layerSig=undergroundActive
       ?`u:${underground.level??''}\x1f${underground.spaceId??''}\x1f${undergroundBadge}\x1f${underground.passages.length}\x1f${underground.exits?.length??0}`
       :`s:${streetMiniVersion}`;
-    const frameKey=`${baseKey}\x1d${viewCx}\x1d${viewCz}\x1d${state.x}\x1d${state.z}\x1d${state.yaw}\x1d${trail?.revision??''}\x1d${goalSig}\x1d${keysSig(data.discoveries)}\x1d${markerSig}\x1d${deliveryMarkerSig}\x1d${deliveryCheckpointSig}\x1d${nextTurnSig}\x1d${layerSig}`;
+    const frameKey=`${baseKey}\x1d${viewCx}\x1d${viewCz}\x1d${state.x}\x1d${state.z}\x1d${state.yaw}\x1d${trail?.revision??''}\x1d${goalSig}\x1d${discoveriesSig}\x1d${markerSig}\x1d${deliveryMarkerSig}\x1d${deliveryCheckpointSig}\x1d${nextTurnSig}\x1d${layerSig}`;
     if(frameKey===miniFrameKey && miniSegmentsKey[0]===routePoints)return;
     miniFrameKey=frameKey;
     if(!miniBase||miniBaseKey!==baseKey){
@@ -5412,6 +5451,7 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
       rideHud.dispose();
       listeners.abort();miniBase=null;miniRoute=[];miniTrail=[];
       cachedStreetRaw=null;cachedMergedMini=null;
+      cachedJourneyRef=null;cachedJourneyContentRev=-1;
       clearBuildingPlateFadeTimer();
       if(buildingPlateMounted&&buildingPlateNode){
         buildingPlateNode.remove?.();
