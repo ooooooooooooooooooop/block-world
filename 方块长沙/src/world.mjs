@@ -9013,12 +9013,14 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   const wetReflectionSight=new WeakMap();
   const wetReflectionMovingSight=new Map();
   const WET_MOVING_SIGHT_TTL_MS=200;
-  const WET_MOVING_MAX_RAYS_PER_FRAME=6;
+  const WET_MAX_RAYS_PER_FRAME=4;
+  const wetRayOptions={staticSnapshot:true,anyHit:true};
   let wetReflectionOccludersCache=null;
   function getWetStaticOccluders(cameraWorld,range){
     if(wetReflectionOccludersCache&&
       wetReflectionOccludersCache.revision===spatialRevision&&
       wetReflectionOccludersCache.range===range&&
+      wetReflectionOccludersCache.originX===renderOriginX&&wetReflectionOccludersCache.originZ===renderOriginZ&&
       (wetReflectionOccludersCache.x-cameraWorld.x)**2+
       (wetReflectionOccludersCache.y-cameraWorld.y)**2+
       (wetReflectionOccludersCache.z-cameraWorld.z)**2<=1.5**2){
@@ -9026,7 +9028,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     }
     const occluders=cameraOccludersAt(cameraWorld,range,{includeVehicles:false});
     wetReflectionOccludersCache={
-      revision:spatialRevision,range,
+      revision:spatialRevision,range,originX:renderOriginX,originZ:renderOriginZ,
       x:cameraWorld.x,y:cameraWorld.y,z:cameraWorld.z,
       occluders,
     };
@@ -9062,7 +9064,9 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       }
     }
     let occluders;
-    let movingRaysUsed=0;
+    // Spread visibility refreshes over frames. Never invent a clear line of
+    // sight for an untested light or reuse visibility across spatial revisions.
+    let raysUsed=0;
     road.syncEmitters(cameraWorld,supportY,night,nearbyEmitters(),emitter=>{
       if(emitter.moving){
         const key=emitter.movingKey;
@@ -9072,21 +9076,19 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
           (cached.x-cameraWorld.x)**2+(cached.y-cameraWorld.y)**2+(cached.z-cameraWorld.z)**2<1.5**2){
           return cached.visible;
         }
-        if(movingRaysUsed>=WET_MOVING_MAX_RAYS_PER_FRAME){
-          return cached?cached.visible:true;
-        }
+        if(raysUsed>=WET_MAX_RAYS_PER_FRAME)return cached?.revision===spatialRevision&&cached.visible;
         const direction=wetReflectionVector.set(emitter.x-cameraWorld.x,emitter.y-cameraWorld.y,emitter.z-cameraWorld.z);
         const distance=direction.length();
         if(distance<.2){
           if(key!=null)wetReflectionMovingSight.set(key,{x:cameraWorld.x,y:cameraWorld.y,z:cameraWorld.z,revision:spatialRevision,checkedAtMs:nowMs,visible:true});
           return true;
         }
-        movingRaysUsed++;
+        raysUsed++;
         wetReflectionRay.set(camera.position,direction.divideScalar(distance));
         wetReflectionRay.near=.05;
         wetReflectionRay.far=distance-.10;
         occluders??=getWetStaticOccluders(cameraWorld,range);
-        const visible=!findFirstOpaqueHit(wetReflectionRay,occluders);
+        const visible=!findFirstOpaqueHit(wetReflectionRay,occluders,wetRayOptions);
         if(key!=null)wetReflectionMovingSight.set(key,{x:cameraWorld.x,y:cameraWorld.y,z:cameraWorld.z,revision:spatialRevision,checkedAtMs:nowMs,visible});
         return visible;
       }
@@ -9095,14 +9097,16 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         (cached.x-cameraWorld.x)**2+(cached.y-cameraWorld.y)**2+(cached.z-cameraWorld.z)**2<.65**2){
         return cached.visible;
       }
+      if(raysUsed>=WET_MAX_RAYS_PER_FRAME)return cached?.revision===spatialRevision&&cached.visible;
       const direction=wetReflectionVector.set(emitter.x-cameraWorld.x,emitter.y-cameraWorld.y,emitter.z-cameraWorld.z);
       const distance=direction.length();
       if(distance<.2)return true;
+      raysUsed++;
       wetReflectionRay.set(camera.position,direction.divideScalar(distance));
       wetReflectionRay.near=.05;
       wetReflectionRay.far=distance-.10;
       occluders??=getWetStaticOccluders(cameraWorld,range);
-      const visible=!findFirstOpaqueHit(wetReflectionRay,occluders);
+      const visible=!findFirstOpaqueHit(wetReflectionRay,occluders,wetRayOptions);
       wetReflectionSight.set(emitter,{...cameraWorld,revision:spatialRevision,visible});
       return visible;
     });

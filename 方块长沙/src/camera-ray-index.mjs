@@ -18,6 +18,7 @@ const nowMs = () => (typeof performance !== 'undefined' && typeof performance.no
 
 let bvhCache = new WeakMap();
 let instancedCache = new WeakMap();
+let staticRayBounds = new WeakMap();
 const pendingBvhGeometries = new Set();
 
 function createFallbackBucket() {
@@ -267,6 +268,7 @@ export function getCameraRayIndexStats() {
 export function clearCameraRayIndexCache() {
   bvhCache = new WeakMap();
   instancedCache = new WeakMap();
+  staticRayBounds = new WeakMap();
   pendingBvhGeometries.clear();
 }
 
@@ -412,13 +414,22 @@ function isSignatureValid(sig, geometry, isArrayMat) {
   return true;
 }
 
+function hasMorphAttributes(geometry) {
+  // No temporary key arrays. Morph dictionaries can be edited in place.
+  const attributes = geometry.morphAttributes;
+  for (const key in attributes) {
+    if (Object.hasOwn(attributes, key)) return true;
+  }
+  return false;
+}
+
 export function canUseInstancedFastIndex(mesh) {
   if (!mesh || !mesh.isInstancedMesh || mesh.isSkinnedMesh) return false;
   if (mesh.raycast !== THREE.InstancedMesh.prototype.raycast) return false;
   if (mesh.getVertexPosition !== THREE.Mesh.prototype.getVertexPosition) return false;
   const geometry = mesh.geometry;
   if (!geometry || !geometry.attributes?.position) return false;
-  if (geometry.morphAttributes && Object.keys(geometry.morphAttributes).length > 0) {
+  if (hasMorphAttributes(geometry)) {
     return false;
   }
   if (!mesh.instanceMatrix || !mesh.instanceMatrix.array) return false;
@@ -434,7 +445,7 @@ export function canUseFastIndex(mesh) {
   if (mesh.getVertexPosition !== THREE.Mesh.prototype.getVertexPosition) return false;
   const geometry = mesh.geometry;
   if (!geometry || !geometry.attributes?.position) return false;
-  if (geometry.morphAttributes && Object.keys(geometry.morphAttributes).length > 0) {
+  if (hasMorphAttributes(geometry)) {
     return false;
   }
   return true;
@@ -1758,6 +1769,30 @@ function raycastInstancedMeshFast(
   return bestInstHit;
 }
 
+// Only opt in with an immutable camera-occluder snapshot. A new list is
+// required after a rebase, spatial edit or transform change. General camera
+// queries keep their live transforms and the existing exact fallback paths.
+function snapshotRayBounds(list) {
+  let bounds = staticRayBounds.get(list);
+  if (bounds) return bounds;
+  bounds = new Float64Array(list.length * 6);
+  const worldBox = new THREE.Box3();
+  for (let i = 0; i < list.length; i++) {
+    const mesh = list[i], offset = i * 6;
+    const box = mesh?.geometry?.boundingBox;
+    // A geometry box does not include instance transforms or custom vertices.
+    if (!box || box.isEmpty() || mesh.isInstancedMesh || !canUseFastIndex(mesh)) {
+      bounds[offset] = NaN;
+      continue;
+    }
+    worldBox.copy(box).applyMatrix4(mesh.matrixWorld);
+    worldBox.min.toArray(bounds, offset);
+    worldBox.max.toArray(bounds, offset + 3);
+  }
+  staticRayBounds.set(list, bounds);
+  return bounds;
+}
+
 /**
  * Accelerated replacement for:
  *   ray.intersectObjects(meshes, false).find(hit => opaque)
@@ -1771,6 +1806,8 @@ export function findFirstOpaqueHit(ray, meshes, options = {}) {
   ensureFrameWindow();
   stats.rayQueries++;
   const list = meshes || [];
+  const bounds = options.staticSnapshot ? snapshotRayBounds(list) : null;
+  const { origin, direction } = ray.ray;
   const buildBudget = options.buildBudget ?? DEFAULT_BUILD_BUDGET;
   const frameBuildBudgetMs = options.frameBuildBudgetMs ?? DEFAULT_FRAME_BUILD_BUDGET_MS;
   const doubleSided = Boolean(options.doubleSided);
@@ -1779,6 +1816,14 @@ export function findFirstOpaqueHit(ray, meshes, options = {}) {
   let bestDistance = ray.far;
 
   for (let i = 0; i < list.length; i++) {
+    // Existence-only callers do not need global nearest-hit ordering.
+    if (bestHit && options.anyHit) return bestHit;
+    const offset = i * 6;
+    if (bounds && !Number.isNaN(bounds[offset]) && segmentIntersectsAabbNear(
+      origin.x, origin.y, origin.z, direction.x, direction.y, direction.z,
+      ray.near, bestDistance, bounds[offset], bounds[offset + 1], bounds[offset + 2],
+      bounds[offset + 3], bounds[offset + 4], bounds[offset + 5],
+    ) === Infinity) continue;
     const mesh = list[i];
     if (!mesh) continue;
     if (!mesh.layers.test(ray.layers)) continue;
