@@ -5,6 +5,7 @@ export const CELL_WIDTH = 64;
 export const ENTER_RADIUS = 80;
 export const LEAVE_RADIUS = 100;
 const SEARCH_CELLS = Math.ceil(LEAVE_RADIUS / CELL_WIDTH);
+const SAFE_RADIUS_EPS = 1e-6;
 const UNCHANGED = Object.freeze({changed: false, posChanged: false, cellChanged: false});
 const CHANGED_POS = Object.freeze({changed: true, posChanged: true, cellChanged: false});
 const CHANGED_STATE = Object.freeze({changed: true, posChanged: false, cellChanged: false});
@@ -98,10 +99,10 @@ function cloneState(state) {
 function withinRadius(observerState, actorState, radius, pinned) {
   if (pinned) return true;
   const dx = observerState.x - actorState.x;
-  if (Math.abs(dx) > radius) return false;
+  if (dx > radius || dx < -radius) return false;
   const dz = observerState.z - actorState.z;
-  if (Math.abs(dz) > radius) return false;
-  return Math.hypot(dx, dz) <= radius;
+  if (dz > radius || dz < -radius) return false;
+  return dx * dx + dz * dz <= radius * radius;
 }
 
 export function createAoiGrid({lineEpoch = randomUUID()} = {}) {
@@ -195,11 +196,10 @@ export function createAoiGrid({lineEpoch = randomUUID()} = {}) {
     return withinRadius(observer.state, actor.state, radius, pinned);
   }
 
-  function collectAffectedObservers(actorId) {
-    const affected = new Set();
+  function forEachAffectedObserver(actorId, callback) {
     const rev = reverseVisible.get(actorId);
     if (rev) {
-      for (const observerId of rev) affected.add(observerId);
+      for (const observerId of rev) callback(observerId);
     }
     const actor = actors.get(actorId);
     if (actor) {
@@ -210,23 +210,62 @@ export function createAoiGrid({lineEpoch = randomUUID()} = {}) {
           const cell = col.get(actor.z + dz);
           if (!cell) continue;
           for (const id of cell) {
-            if (id !== actorId) affected.add(id);
+            if (id !== actorId && (!rev || !rev.has(id))) callback(id);
           }
         }
       }
     }
+  }
+
+  function collectAffectedObservers(actorId) {
+    const affected = new Set();
+    forEachAffectedObserver(actorId, id => affected.add(id));
     return affected;
   }
 
   function computeSubscriberDiff(observerId, {pinnedIds = [], clone = true} = {}) {
     let subscription = subscribers.get(observerId);
     if (!subscription) {
-      subscription = {visible: new Map(), seq: 0, needsFullSync: true};
+      subscription = {visible: new Map(), seq: 0, needsFullSync: true, refX: NaN, refZ: NaN, safeRadius: 0};
       subscribers.set(observerId, subscription);
     }
-    const pinned = pinnedIds instanceof Set ? pinnedIds : new Set(pinnedIds);
-    const candidates = new Set(pinned);
+    const pinned = pinnedIds instanceof Set ? pinnedIds : (pinnedIds.length ? new Set(pinnedIds) : null);
+    const hasPinned = Boolean(pinned && pinned.size);
     const observer = actors.get(observerId);
+    const enter = [], delta = [], leave = [];
+    const prevVisible = subscription.visible;
+    const visible = new Map();
+    let safeRadius = Infinity;
+
+    function visitCandidate(actorId, isPinned) {
+      if (actorId === observerId) return;
+      const actor = actors.get(actorId);
+      if (!observer || !actor) return;
+      const last = prevVisible.get(actorId);
+      if (!isPinned) {
+        const dx = observer.state.x - actor.state.x;
+        const dz = observer.state.z - actor.state.z;
+        const distSq = dx * dx + dz * dz;
+        const radius = last !== undefined ? LEAVE_RADIUS : ENTER_RADIUS;
+        if (distSq > radius * radius) {
+          const enterSlack = Math.sqrt(distSq) - ENTER_RADIUS;
+          if (enterSlack < safeRadius) safeRadius = enterSlack;
+          return;
+        }
+        const leaveSlack = LEAVE_RADIUS - Math.sqrt(distSq);
+        if (leaveSlack < safeRadius) safeRadius = leaveSlack;
+      }
+      const {state} = actor;
+      visible.set(actorId, state);
+      if (last === undefined) addReverse(actorId, observerId);
+      if (last === state || (last && statesEqual(last, state))) return;
+      const update = {actorId, state: clone ? cloneState(state) : state};
+      (last ? delta : enter).push(update);
+    }
+
+    if (hasPinned) {
+      for (const actorId of pinned) visitCandidate(actorId, true);
+    }
     if (observer) {
       for (let dx = -SEARCH_CELLS; dx <= SEARCH_CELLS; dx++) {
         const col = cells.get(observer.x + dx);
@@ -234,26 +273,12 @@ export function createAoiGrid({lineEpoch = randomUUID()} = {}) {
         for (let dz = -SEARCH_CELLS; dz <= SEARCH_CELLS; dz++) {
           const cell = col.get(observer.z + dz);
           if (!cell) continue;
-          for (const id of cell) candidates.add(id);
+          for (const id of cell) {
+            if (hasPinned && pinned.has(id)) continue;
+            visitCandidate(id, false);
+          }
         }
       }
-    }
-    const enter = [], delta = [], leave = [];
-    const prevVisible = subscription.visible;
-    const visible = new Map();
-    for (const actorId of candidates) {
-      if (actorId === observerId) continue;
-      const actor = actors.get(actorId);
-      if (!observer || !actor) continue;
-      const last = prevVisible.get(actorId);
-      const radius = last !== undefined ? LEAVE_RADIUS : ENTER_RADIUS;
-      if (!withinRadius(observer.state, actor.state, radius, pinned.has(actorId))) continue;
-      const {state} = actor;
-      visible.set(actorId, state);
-      if (last === undefined) addReverse(actorId, observerId);
-      if (last === state || (last && statesEqual(last, state))) continue;
-      const update = {actorId, state: clone ? cloneState(state) : state};
-      (last ? delta : enter).push(update);
     }
     for (const id of prevVisible.keys()) {
       if (!visible.has(id)) {
@@ -263,6 +288,15 @@ export function createAoiGrid({lineEpoch = randomUUID()} = {}) {
     }
     subscription.visible = visible;
     subscription.needsFullSync = false;
+    if (observer) {
+      subscription.refX = observer.state.x;
+      subscription.refZ = observer.state.z;
+      subscription.safeRadius = safeRadius - SAFE_RADIUS_EPS;
+    } else {
+      subscription.refX = NaN;
+      subscription.refZ = NaN;
+      subscription.safeRadius = 0;
+    }
     if (enter.length || delta.length || leave.length) subscription.seq++;
     return {lineEpoch, seq: subscription.seq, enter, delta, leave};
   }
@@ -277,16 +311,23 @@ export function createAoiGrid({lineEpoch = randomUUID()} = {}) {
       return {lineEpoch, seq: subscription.seq, enter: [], delta: [], leave: []};
     }
     const observer = actors.get(observerId);
-    const pinned = pinnedIds instanceof Set ? pinnedIds : new Set(pinnedIds);
+    const pinned = pinnedIds instanceof Set ? pinnedIds : (pinnedIds.length ? new Set(pinnedIds) : null);
     const visible = subscription.visible;
     const last = visible.get(actorId);
     const actor = actors.get(actorId);
+    const isPinned = Boolean(pinned && pinned.has(actorId));
     const radius = last !== undefined ? LEAVE_RADIUS : ENTER_RADIUS;
     const inRange = Boolean(observer && actor) &&
-      withinRadius(observer.state, actor.state, radius, pinned.has(actorId));
+      withinRadius(observer.state, actor.state, radius, isPinned);
     if (inRange) {
       if (last === undefined) {
         return computeSubscriberDiff(observerId, {pinnedIds, clone});
+      }
+      if (!isPinned && subscription.safeRadius > 0) {
+        const dx = subscription.refX - actor.state.x;
+        const dz = subscription.refZ - actor.state.z;
+        const leaveSlack = LEAVE_RADIUS - Math.sqrt(dx * dx + dz * dz) - SAFE_RADIUS_EPS;
+        if (leaveSlack < subscription.safeRadius) subscription.safeRadius = leaveSlack;
       }
       const {state} = actor;
       if (last !== state && !statesEqual(last, state)) {
@@ -299,10 +340,32 @@ export function createAoiGrid({lineEpoch = randomUUID()} = {}) {
     if (last !== undefined) {
       visible.delete(actorId);
       removeReverse(actorId, observerId);
+      if (actor && observer && subscription.safeRadius > 0) {
+        const dx = subscription.refX - actor.state.x;
+        const dz = subscription.refZ - actor.state.z;
+        const enterSlack = Math.sqrt(dx * dx + dz * dz) - ENTER_RADIUS - SAFE_RADIUS_EPS;
+        if (enterSlack < subscription.safeRadius) subscription.safeRadius = enterSlack;
+      }
       subscription.seq++;
       return {lineEpoch, seq: subscription.seq, enter: [], delta: [], leave: [actorId]};
     }
+    if (actor && observer && subscription.safeRadius > 0) {
+      const dx = subscription.refX - actor.state.x;
+      const dz = subscription.refZ - actor.state.z;
+      const enterSlack = Math.sqrt(dx * dx + dz * dz) - ENTER_RADIUS - SAFE_RADIUS_EPS;
+      if (enterSlack < subscription.safeRadius) subscription.safeRadius = enterSlack;
+    }
     return {lineEpoch, seq: subscription.seq, enter: [], delta: [], leave: []};
+  }
+
+  function canSkipSelfDiff(observerId) {
+    const subscription = subscribers.get(observerId);
+    if (!subscription || subscription.needsFullSync || !(subscription.safeRadius > 0)) return false;
+    const observer = actors.get(observerId);
+    if (!observer) return false;
+    const dx = observer.state.x - subscription.refX;
+    const dz = observer.state.z - subscription.refZ;
+    return dx * dx + dz * dz < subscription.safeRadius * subscription.safeRadius;
   }
 
   function forgetSubscriber(id) {
@@ -318,10 +381,12 @@ export function createAoiGrid({lineEpoch = randomUUID()} = {}) {
     clearObserverReverse(id, subscription.visible);
     subscription.visible.clear();
     subscription.needsFullSync = true;
+    subscription.safeRadius = 0;
   }
 
   return Object.freeze({
     upsertActor, removeActor, computeSubscriberDiff, computeActorDiff,
-    collectAffectedObservers, isSubscribed, forgetSubscriber, resetBaseline,
+    forEachAffectedObserver, collectAffectedObservers, canSkipSelfDiff,
+    isSubscribed, forgetSubscriber, resetBaseline,
   });
 }

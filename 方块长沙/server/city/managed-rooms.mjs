@@ -18,8 +18,15 @@ export function createManagedRooms({
   }
   const secret = randomBytes(32);
   const derive = (...parts) => createHmac('sha256', secret).update(JSON.stringify(parts)).digest('base64url');
-  const rooms = new Map(), requests = new Map(), invites = new Map(), passcodes = new Map(), grants = new Map();
+  const rooms = new Map(), requests = new Map(), removedRequests = new Map();
+  const invites = new Map(), passcodes = new Map(), grants = new Map();
   const budgets = new Map();
+  const recentlyRemoved = [];
+  const PERIODIC_SWEEP_MS = 5_000;
+  let lastSweepAt = now();
+  let grantsOrdered = true, lastGrantExpiry = -Infinity;
+  let budgetsOrdered = true, lastBudgetAt = -Infinity;
+  let removedOrdered = true, lastRemovedAt = -Infinity;
 
   function session(cookie, cookieName) {
     const pairs = (cookie ?? '').split(';').map(part => part.trim()).filter(part => part.startsWith(cookieName + '='));
@@ -36,38 +43,108 @@ export function createManagedRooms({
     return [subject, expiry, derive('session', subject, expiry)].join('.');
   }
 
-  function takeBudget(key, limit) {
-    const at = now();
-    const times = budgets.get(key) ?? [];
-    while (times.length && at - times[0] >= minute) times.shift();
-    if (times.length >= limit || (!budgets.has(key) && budgets.size >= 4096)) return false;
-    times.push(at);
-    budgets.set(key, times);
+  function sweepBudgets(at) {
+    if (budgetsOrdered) {
+      for (const [k, times] of budgets) {
+        if (at - times[times.length - 1] < minute) break;
+        budgets.delete(k);
+      }
+    } else {
+      for (const [k, times] of budgets) if (at - times[times.length - 1] >= minute) budgets.delete(k);
+      if (!budgets.size) { budgetsOrdered = true; lastBudgetAt = -Infinity; }
+    }
+  }
+
+  function takeBudget(key, limit, at = now()) {
+    const times = budgets.get(key);
+    if (times) {
+      while (times.length && at - times[0] >= minute) times.shift();
+      if (times.length >= limit) return false;
+      times.push(at);
+      if (budgetsOrdered && at < lastBudgetAt) budgetsOrdered = false;
+      else lastBudgetAt = at;
+      budgets.delete(key);
+      budgets.set(key, times);
+      return true;
+    }
+    if (budgets.size >= 4096) {
+      sweepBudgets(at);
+      if (budgets.size >= 4096) return false;
+    }
+    if (budgetsOrdered && at < lastBudgetAt) budgetsOrdered = false;
+    else lastBudgetAt = at;
+    budgets.set(key, [at]);
     return true;
   }
 
-  function remove(room) {
+  function remove(room, at = now()) {
     rooms.delete(room.id);
-    requests.set(room.requestKey, {removedAt: now()});
+    requests.delete(room.requestKey);
+    if (removedOrdered && at < lastRemovedAt) removedOrdered = false;
+    else lastRemovedAt = at;
+    removedRequests.delete(room.requestKey);
+    removedRequests.set(room.requestKey, at);
     invites.delete(room.inviteHash);
     passcodes.delete(room.passcodeHash);
     for (const grant of room.grants.values()) grants.delete(grant.key);
+    recentlyRemoved.push(room.id);
+  }
+
+  function checkRoom(room, at) {
+    if (!room) return null;
+    const {active} = occupancy(room.id, {needSubjects: false});
+    if (at >= room.expiresAt || (!active && at >= room.idleSince + idleMs)) {
+      remove(room, at);
+      return null;
+    }
+    if (active) room.idleSince = at;
+    return room;
+  }
+
+  function checkGrant(grant, at) {
+    if (!grant) return null;
+    if (at >= grant.expiresAt) {
+      grants.delete(grant.key);
+      rooms.get(grant.roomId)?.grants.delete(grant.requestKey);
+      return null;
+    }
+    return grant;
   }
 
   function sweep(at = now()) {
+    lastSweepAt = at;
     for (const room of rooms.values()) {
-      const {active} = occupancy(room.id);
-      if (at >= room.expiresAt || (!active && at >= room.idleSince + idleMs)) remove(room);
+      const {active} = occupancy(room.id, {needSubjects: false});
+      if (at >= room.expiresAt || (!active && at >= room.idleSince + idleMs)) remove(room, at);
       else if (active) room.idleSince = at;
     }
-    for (const [key, grant] of grants) {
-      if (at >= grant.expiresAt) {
+    if (grantsOrdered) {
+      for (const [key, grant] of grants) {
+        if (grant.expiresAt > at) break;
         grants.delete(key);
         rooms.get(grant.roomId)?.grants.delete(grant.requestKey);
       }
+    } else {
+      for (const [key, grant] of grants) {
+        if (at >= grant.expiresAt) {
+          grants.delete(key);
+          rooms.get(grant.roomId)?.grants.delete(grant.requestKey);
+        }
+      }
+      if (!grants.size) { grantsOrdered = true; lastGrantExpiry = -Infinity; }
     }
-    for (const [key, times] of budgets) if (at - times.at(-1) >= minute) budgets.delete(key);
-    for (const [key, room] of requests) if (at - room.removedAt >= 20 * minute) requests.delete(key);
+    sweepBudgets(at);
+    if (removedOrdered) {
+      for (const [key, removedAt] of removedRequests) {
+        if (at - removedAt < 20 * minute) break;
+        removedRequests.delete(key);
+      }
+    } else {
+      for (const [key, removedAt] of removedRequests) {
+        if (at - removedAt >= 20 * minute) removedRequests.delete(key);
+      }
+      if (!removedRequests.size) { removedOrdered = true; lastRemovedAt = -Infinity; }
+    }
   }
 
   function inviteValue(room) {
@@ -101,12 +178,12 @@ export function createManagedRooms({
   }
 
   function status(room) {
-    const {active, total} = occupancy(room.id);
+    const {active, total} = occupancy(room.id, {needSubjects: false});
     return {roomId: room.id, cityId: room.cityId, packVersion: room.packVersion, networkHash: room.networkHash,
       spawnChoice: room.spawnChoice, count: active, capacity, full: total >= capacity, expiresAt: room.expiresAt};
   }
 
-  function create(body, subject) {
+  function create(body, subject, at) {
     const {requestId, cityId, packVersion, networkHash, spawnChoice = null} = body;
     if (typeof requestId !== 'string' || !idPattern.test(requestId) ||
         (spawnChoice !== null && (typeof spawnChoice !== 'string' || !/^[a-z0-9-]{1,64}$/.test(spawnChoice)))) {
@@ -118,21 +195,29 @@ export function createManagedRooms({
     subject ??= derive('create-session', requestId);
     const owner = hash(subject);
     const requestKey = hash(JSON.stringify([owner, requestId]));
+    const removedAt = removedRequests.get(requestKey);
+    if (removedAt !== undefined) {
+      if (at - removedAt < 20 * minute) return result(404, 'ROOM_EXPIRED');
+      removedRequests.delete(requestKey);
+    }
     let room = requests.get(requestKey);
+    if (room) {
+      room = checkRoom(room, at);
+      if (!room) return result(404, 'ROOM_EXPIRED');
+    }
     const ownerTokenFor = id => derive('owner', id, subject);
     if (room) {
-      if (room.removedAt !== undefined) return result(404, 'ROOM_EXPIRED');
       if ([cityId, packVersion, networkHash, spawnChoice].some((value, index) =>
         value !== [room.cityId, room.packVersion, room.networkHash, room.spawnChoice][index])) {
         return result(409, 'ROOM_REQUEST_CONFLICT');
       }
     } else {
       if (!createEnabled) return result(503, 'ROOM_UNAVAILABLE');
-      if (rooms.size >= maxRooms || requests.size >= maxRooms + 4096 || !takeBudget('create:' + owner, 8)) {
+      if (rooms.size >= maxRooms || requests.size + removedRequests.size >= maxRooms + 4096) sweep(at);
+      if (rooms.size >= maxRooms || requests.size + removedRequests.size >= maxRooms + 4096 || !takeBudget('create:' + owner, 8, at)) {
         return result(429, 'ROOM_LIMIT');
       }
       const id = randomBytes(16).toString('base64url');
-      const at = now();
       room = {id, owner, ownerHash: hash(ownerTokenFor(id)), requestKey, cityId, packVersion, networkHash,
         spawnChoice, expiresAt: at + maxAgeMs, idleSince: at, inviteVersion: 0, generation: 0, grants: new Map()};
       rotate(room, 'both');
@@ -143,29 +228,43 @@ export function createManagedRooms({
       ownerToken: ownerTokenFor(room.id)}, 201), subject};
   }
 
-  function redeem(body, subject) {
+  function redeem(body, subject, at) {
     const {inviteId, passcode, requestId} = body;
     if (typeof requestId !== 'string' || !idPattern.test(requestId) || (inviteId === undefined) === (passcode === undefined) ||
         (inviteId !== undefined ? !isInviteId(inviteId) : !isRoomPasscode(passcode))) {
       return result(400, 'INVALID_ROOM_INVITATION');
     }
     subject ??= derive('redeem-session', requestId);
-    const room = inviteId !== undefined ? invites.get(hash(inviteId)) : passcodes.get(hash(passcode));
+    const room = checkRoom(inviteId !== undefined ? invites.get(hash(inviteId)) : passcodes.get(hash(passcode)), at);
     if (!room) return result(404, 'ROOM_EXPIRED');
     const owner = hash(subject);
     const requestKey = hash(JSON.stringify([owner, requestId]));
-    let grant = room.grants.get(requestKey);
+    let grant = checkGrant(room.grants.get(requestKey), at);
     if (grant?.used) return result(409, 'ADMISSION_USED');
     const {total, subjects} = occupancy(room.id);
     if (total >= capacity && !subjects?.has(owner)) return result(409, 'ROOM_FULL');
+    let isNewGrant = false;
     if (!grant) {
-      if (room.grants.size >= 128 || !takeBudget('redeem:' + owner, 16)) return result(429, 'ROOM_LIMIT');
+      if (room.grants.size >= 128) {
+        for (const [rk, candidate] of room.grants) {
+          if (at >= candidate.expiresAt) {
+            room.grants.delete(rk);
+            grants.delete(candidate.key);
+          }
+        }
+      }
+      if (room.grants.size >= 128 || !takeBudget('redeem:' + owner, 16, at)) return result(429, 'ROOM_LIMIT');
       grant = {roomId: room.id, generation: room.generation, owner, requestKey,
-        nonce: randomBytes(16).toString('base64url'), expiresAt: now() + minute, used: false};
+        nonce: randomBytes(16).toString('base64url'), expiresAt: at + minute, used: false};
       room.grants.set(requestKey, grant);
+      isNewGrant = true;
     }
     const admission = derive('admission', audience, room.id, grant.generation, subject, requestId, grant.nonce);
     grant.key = hash(admission);
+    if (isNewGrant) {
+      if (grantsOrdered && grant.expiresAt < lastGrantExpiry) grantsOrdered = false;
+      else lastGrantExpiry = grant.expiresAt;
+    }
     grants.set(grant.key, grant);
     return {...success({...status(room), admission, admissionExpiresAt: grant.expiresAt}), subject};
   }
@@ -174,15 +273,19 @@ export function createManagedRooms({
     cookieSubject: session,
     issueSession,
     sweep,
+    drainRemoved() {
+      if (!recentlyRemoved.length) return [];
+      return recentlyRemoved.splice(0, recentlyRemoved.length);
+    },
     isOpen: id => rooms.has(id),
     touch(id) {
       const room = rooms.get(id);
       if (room) room.idleSince = now();
     },
     inspect({admission, cityId, packVersion, networkHash}, subject) {
-      sweep();
-      const grant = typeof admission === 'string' && idPattern.test(admission) ? grants.get(hash(admission)) : null;
-      const room = grant && rooms.get(grant.roomId);
+      const at = now();
+      const grant = typeof admission === 'string' && idPattern.test(admission) ? checkGrant(grants.get(hash(admission)), at) : null;
+      const room = grant && checkRoom(rooms.get(grant.roomId), at);
       if (!subject || !room || grant.owner !== hash(subject) || grant.generation !== room.generation) {
         return {code: 'ROOM_EXPIRED'};
       }
@@ -193,16 +296,17 @@ export function createManagedRooms({
       return {roomId: room.id, owner: grant.owner, capacity, consume: () => { grant.used = true; }};
     },
     handle({method, path, body, subject, peer, authorization}) {
-      sweep();
-      if (!takeBudget('peer:' + peer, 60)) return result(429, 'ROOM_LIMIT');
+      const at = now();
+      if (at - lastSweepAt >= PERIODIC_SWEEP_MS) sweep(at);
+      if (!takeBudget('peer:' + peer, 60, at)) return result(429, 'ROOM_LIMIT');
       if (method === 'POST' && (!body || Object.getPrototypeOf(body) !== Object.prototype)) {
         return result(400, 'INVALID_ROOM_REQUEST');
       }
-      if (method === 'POST' && path === '/api/rooms') return create(body, subject);
-      if (method === 'POST' && path === '/api/rooms/redeem') return redeem(body, subject);
+      if (method === 'POST' && path === '/api/rooms') return create(body, subject, at);
+      if (method === 'POST' && path === '/api/rooms/redeem') return redeem(body, subject, at);
       const match = roomPath.exec(path);
       if (!match) return result(404, 'ROOM_NOT_FOUND');
-      const room = rooms.get(match[1]);
+      const room = checkRoom(rooms.get(match[1]), at);
       if (!room) return result(404, 'ROOM_EXPIRED');
       if (!subject || room.owner !== hash(subject) || !/^Bearer [\w-]{43}$/.test(authorization ?? '') ||
           !timingSafeEqual(Buffer.from(room.ownerHash), Buffer.from(hash(authorization.slice(7))))) {
@@ -210,7 +314,7 @@ export function createManagedRooms({
       }
       if (!match[2] && method === 'GET') return success(status(room));
       if (!match[2] && method === 'DELETE') {
-        remove(room);
+        remove(room, at);
         return success({ok: true});
       }
       if (match[2] && method === 'POST') {

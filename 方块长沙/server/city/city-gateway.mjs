@@ -1,5 +1,7 @@
 import {createHash, createHmac, createPublicKey, randomBytes, randomUUID, timingSafeEqual, verify} from 'node:crypto';
-import {readFileSync, renameSync, writeFileSync} from 'node:fs';
+import {accessSync, constants as fsConstants, readFileSync, renameSync, writeFileSync} from 'node:fs';
+import {rename, unlink, writeFile} from 'node:fs/promises';
+import {dirname} from 'node:path';
 import {parseEnabledCities, validateCityId} from '../../src/city-context.mjs';
 import {CARPOOL_BOARD_RANGE, peerIdOK} from '../../src/room-protocol.mjs';
 import {createNoodleShopShift, isNearNoodleShop, NOODLE_SHOPS, NOODLE_STATIONS} from '../../src/noodle-shop.mjs';
@@ -21,6 +23,7 @@ const MAX_TICKETS = 65_536;
 const MAX_AUDIT_EVENTS = 1024;
 const DIRTY_ACTOR_LIMIT = 8;
 const EMPTY_PINS = Object.freeze(new Set());
+const EMPTY_OCCUPANCY = Object.freeze({active: 0, total: 0, subjects: EMPTY_PINS});
 const aoiBaseBytesCache = new Map();
 const TICKET_LIFETIME_SECONDS = 60;
 const decoder = new TextDecoder('utf-8', {fatal: true});
@@ -32,7 +35,49 @@ const versionOK = value => typeof value === 'string' && /^\d+\.\d+\.\d+(?:-[0-9a
 const hashOK = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 const encoded = value => typeof value === 'string' && /^[\w-]+$/.test(value);
 const publicActor = value => createHash('sha256').update(value).digest('hex').slice(0, 20);
-const standaloneTickets = new Map();
+
+function createTicketStore() {
+  const entries = new Map();
+  const buckets = new Map();
+  let minExpiry = Infinity;
+  return {
+    get size() { return entries.size; },
+    get(jti) { return entries.get(jti); },
+    set(jti, expiresAt) {
+      const prev = entries.get(jti);
+      if (prev !== undefined) {
+        const prevBucket = buckets.get(prev);
+        if (prevBucket) {
+          prevBucket.delete(jti);
+          if (!prevBucket.size) buckets.delete(prev);
+        }
+      }
+      entries.set(jti, expiresAt);
+      let bucket = buckets.get(expiresAt);
+      if (!bucket) {
+        bucket = new Set();
+        buckets.set(expiresAt, bucket);
+      }
+      bucket.add(jti);
+      if (expiresAt < minExpiry) minExpiry = expiresAt;
+    },
+    sweep(at) {
+      if (!entries.size || at < minExpiry) return;
+      let nextMin = Infinity;
+      for (const [expiresAt, bucket] of buckets) {
+        if (expiresAt <= at) {
+          for (const jti of bucket) entries.delete(jti);
+          buckets.delete(expiresAt);
+        } else if (expiresAt < nextMin) {
+          nextMin = expiresAt;
+        }
+      }
+      minExpiry = nextMin;
+    },
+  };
+}
+
+const standaloneTickets = createTicketStore();
 
 function decodePart(value) {
   if (!encoded(value)) throw new Error('Invalid ticket encoding');
@@ -75,7 +120,7 @@ export function verifyCityTicket(ticket, {publicKeyPem, expectedAudience, expect
     let replayKey = claims.jti;
     if (!consumedJtis) {
       consumedJtis = standaloneTickets;
-      for (const [id, expiry] of consumedJtis) if (expiry <= nowMs) consumedJtis.delete(id);
+      consumedJtis.sweep(nowMs);
       const fingerprint = createHash('sha256').update(key.export({type: 'spki', format: 'der'})).digest('hex');
       replayKey = JSON.stringify([fingerprint, expectedAudience, claims.jti]);
     }
@@ -134,32 +179,74 @@ function aoiEmptyBytes(lineEpoch, seq) {
   return base + String(seq).length;
 }
 
-function makeAoiFrames({enter, delta, leave, lineEpoch, seq}) {
+function serializeActorUpdate(update, cache) {
+  if (cache) {
+    const cached = cache.get(update.actorId);
+    if (cached && cached.state === update.state) return cached;
+    const json = JSON.stringify(update);
+    const bytes = Buffer.byteLength(json);
+    const entry = {state: update.state, json, bytes};
+    cache.set(update.actorId, entry);
+    return entry;
+  }
+  const json = JSON.stringify(update);
+  return {json, bytes: Buffer.byteLength(json)};
+}
+
+function makeAoiFrames({enter, delta, leave, lineEpoch, seq}, serializedActors, lineEpochJson = JSON.stringify(lineEpoch)) {
   if (!enter.length && !delta.length && !leave.length) return [];
-  const base = {v: CITY_PROTOCOL_VERSION, type: 'aoi', lineEpoch, seq};
   const newPart = () => ({enter: [], delta: [], leave: []});
   const parts = [];
   let part = newPart();
   // The reserved header space covers the part number, part count and JSON punctuation.
   const emptyBytes = aoiEmptyBytes(lineEpoch, seq);
   let bytes = emptyBytes;
-  const kinds = [['leave', leave], ['enter', enter], ['delta', delta]];
-  for (let k = 0; k < kinds.length; k++) {
-    const [kind, updates] = kinds[k];
-    for (let i = 0; i < updates.length; i++) {
-      const update = updates[i];
-      const size = Buffer.byteLength(JSON.stringify(update)) + 1;
-      if (bytes + size > OUTBOUND_BYTES) {
-        parts.push(part);
-        part = newPart();
-        bytes = emptyBytes;
-      }
-      part[kind].push(update);
-      bytes += size;
+  for (let i = 0; i < leave.length; i++) {
+    const json = JSON.stringify(leave[i]);
+    const size = Buffer.byteLength(json) + 1;
+    if (bytes + size > OUTBOUND_BYTES) {
+      parts.push(part);
+      part = newPart();
+      bytes = emptyBytes;
     }
+    part.leave.push(json);
+    bytes += size;
+  }
+  for (let i = 0; i < enter.length; i++) {
+    const entry = serializeActorUpdate(enter[i], serializedActors);
+    const size = entry.bytes + 1;
+    if (bytes + size > OUTBOUND_BYTES) {
+      parts.push(part);
+      part = newPart();
+      bytes = emptyBytes;
+    }
+    part.enter.push(entry.json);
+    bytes += size;
+  }
+  for (let i = 0; i < delta.length; i++) {
+    const entry = serializeActorUpdate(delta[i], serializedActors);
+    const size = entry.bytes + 1;
+    if (bytes + size > OUTBOUND_BYTES) {
+      parts.push(part);
+      part = newPart();
+      bytes = emptyBytes;
+    }
+    part.delta.push(entry.json);
+    bytes += size;
   }
   if (bytes !== emptyBytes) parts.push(part);
-  return parts.map((fields, index) => JSON.stringify({...base, part: index + 1, parts: parts.length, ...fields}));
+  const partCount = parts.length;
+  const prefix = `{"v":${CITY_PROTOCOL_VERSION},"type":"aoi","lineEpoch":${lineEpochJson},"seq":${seq},"part":`;
+  if (partCount === 1) {
+    const p = parts[0];
+    return [`${prefix}1,"parts":1,"enter":[${p.enter.join(',')}],"delta":[${p.delta.join(',')}],"leave":[${p.leave.join(',')}]}`];
+  }
+  const frames = new Array(partCount);
+  for (let index = 0; index < partCount; index++) {
+    const p = parts[index];
+    frames[index] = `${prefix}${index + 1},"parts":${partCount},"enter":[${p.enter.join(',')}],"delta":[${p.delta.join(',')}],"leave":[${p.leave.join(',')}]}`;
+  }
+  return frames;
 }
 
 function openOutbox(path, audience) {
@@ -172,29 +259,183 @@ function openOutbox(path, audience) {
     }
     catch (error) { if (error.code !== 'ENOENT') throw error; }
   }
-  let pending = new Map(entries);
-  function commit(next) {
-    if (path) {
-      const staging = path + '.next';
-      writeFileSync(staging, JSON.stringify({audience, entries: [...next]}), {mode: 0o600, flush: true});
-      renameSync(staging, path);
+  // Ensure loaded entries are in ascending expiresAt order for O(1) FIFO sweep.
+  let loadedSorted = true;
+  for (let i = 1; i < entries.length; i++) {
+    if (entries[i][1].expiresAt < entries[i - 1][1].expiresAt) {
+      loadedSorted = false;
+      break;
     }
-    pending = next;
   }
+  if (!loadedSorted) entries = [...entries].sort((a, b) => a[1].expiresAt - b[1].expiresAt);
+
+  const pending = new Map();
+  const byOwner = new Map();
+  let ordered = true;
+  let maxExpiresAt = -Infinity;
+  const dir = path ? dirname(path) : null;
+  let dirReady = false;
+  let lastWriteError = null;
+  let dirty = false;
+  let closed = false;
+  let version = 0;
+  let flushedVersion = 0;
+  let writeSeq = 0;
+  let flushTimer = null;
+  let flushing = null;
+
+  function indexAdd(id, item) {
+    if (pending.has(id)) indexDelete(id);
+    if (ordered && item.expiresAt < maxExpiresAt) ordered = false;
+    else maxExpiresAt = item.expiresAt;
+    pending.set(id, item);
+    let set = byOwner.get(item.owner);
+    if (!set) {
+      set = new Set();
+      byOwner.set(item.owner, set);
+    }
+    set.add(id);
+  }
+
+  function indexDelete(id) {
+    const item = pending.get(id);
+    if (!item) return false;
+    pending.delete(id);
+    const set = byOwner.get(item.owner);
+    if (set) {
+      set.delete(id);
+      if (!set.size) byOwner.delete(item.owner);
+    }
+    return true;
+  }
+
+  for (let i = 0; i < entries.length; i++) {
+    const [id, item] = entries[i];
+    indexAdd(id, item);
+  }
+
+  function ensureWritable() {
+    if (!path) return;
+    if (dirReady && !lastWriteError) return;
+    accessSync(dir, fsConstants.W_OK);
+    dirReady = true;
+    lastWriteError = null;
+  }
+
+  function startAsyncFlush() {
+    flushTimer = null;
+    if (!path || closed || !dirty || flushing) return;
+    flushing = (async () => {
+      try {
+        while (!closed && dirty) {
+          dirty = false;
+          const targetVersion = version;
+          const tmpPath = `${path}.next.${process.pid}.${++writeSeq}`;
+          const payload = JSON.stringify({audience, entries: [...pending]});
+          try {
+            await writeFile(tmpPath, payload, {mode: 0o600, flush: true});
+            if (closed || targetVersion <= flushedVersion) {
+              await unlink(tmpPath).catch(() => {});
+              break;
+            }
+            await rename(tmpPath, path);
+            flushedVersion = targetVersion;
+            dirReady = true;
+            lastWriteError = null;
+          } catch (error) {
+            await unlink(tmpPath).catch(() => {});
+            dirReady = false;
+            lastWriteError = error;
+            dirty = true;
+            break;
+          }
+        }
+      } finally {
+        flushing = null;
+      }
+    })();
+  }
+
+  function scheduleFlush() {
+    if (!path || closed) return;
+    dirty = true;
+    version++;
+    if (flushing || flushTimer !== null) return;
+    flushTimer = setImmediate(startAsyncFlush);
+    flushTimer.unref?.();
+  }
+
   return {
     get size() { return pending.size; },
-    add(items) { commit(new Map([...pending, ...items.map(item => [item.receipt.id, item])])); },
-    forOwner: owner => [...pending.values()].filter(item => item.owner === owner),
+    add(items) {
+      ensureWritable();
+      for (let i = 0; i < items.length; i++) indexAdd(items[i].receipt.id, items[i]);
+      scheduleFlush();
+    },
+    forOwner(owner) {
+      const ids = byOwner.get(owner);
+      if (!ids || !ids.size) return [];
+      const out = [];
+      for (const id of ids) out.push(pending.get(id));
+      return out;
+    },
     get: id => pending.get(id),
     ack(owner, id) {
       if (pending.get(id)?.owner !== owner) return;
-      const next = new Map(pending);
-      next.delete(id);
-      commit(next);
+      ensureWritable();
+      indexDelete(id);
+      scheduleFlush();
     },
     sweep(at) {
-      const next = new Map([...pending].filter(([, item]) => item.expiresAt > at));
-      if (next.size !== pending.size) commit(next);
+      let changed = false;
+      if (pending.size) {
+        if (ordered) {
+          for (const [id, item] of pending) {
+            if (item.expiresAt > at) break;
+            indexDelete(id);
+            changed = true;
+          }
+        } else {
+          for (const [id, item] of pending) {
+            if (item.expiresAt <= at) {
+              indexDelete(id);
+              changed = true;
+            }
+          }
+          if (!pending.size) { ordered = true; maxExpiresAt = -Infinity; }
+        }
+      }
+      if (changed) scheduleFlush();
+      else if (dirty && !flushing && flushTimer === null && !closed && path) {
+        flushTimer = setImmediate(startAsyncFlush);
+        flushTimer.unref?.();
+      }
+    },
+    async drain() {
+      if (flushTimer !== null) {
+        clearImmediate(flushTimer);
+        startAsyncFlush();
+      }
+      if (flushing) await flushing;
+    },
+    close() {
+      if (closed) return;
+      closed = true;
+      if (flushTimer !== null) {
+        clearImmediate(flushTimer);
+        flushTimer = null;
+      }
+      if (path && (dirty || flushedVersion < version)) {
+        const finalTmp = `${path}.close.${process.pid}.${++writeSeq}`;
+        try {
+          writeFileSync(finalTmp, JSON.stringify({audience, entries: [...pending]}), {mode: 0o600, flush: true});
+          renameSync(finalTmp, path);
+          flushedVersion = version;
+          dirty = false;
+        } catch {
+          /* Best-effort sync flush on shutdown if storage path is unavailable. */
+        }
+      }
     },
   };
 }
@@ -205,31 +446,46 @@ function openOutbox(path, audience) {
 export function createCityGateway({
   directory, enabledCities, expectedAudience, expectedIssuer, publicKeyPem, allowGuests = false,
   lineCap = 30, maxConnections = 180, now = Date.now, outboxPath, guestResumeKey = randomBytes(32),
-  audit = () => {}, sweepIntervalMs = 250, managedRooms: roomOptions,
+  audit = () => {}, sweepIntervalMs = 250, aoiFlushIntervalMs = 0, managedRooms: roomOptions,
 } = {}) {
   if (!endpointOK(expectedAudience) || !Number.isSafeInteger(lineCap) || lineCap < 1 ||
       !Number.isSafeInteger(maxConnections) || maxConnections < 1 ||
-      !Number.isSafeInteger(sweepIntervalMs) || sweepIntervalMs < 0) throw new TypeError('Invalid gateway configuration');
+      !Number.isSafeInteger(sweepIntervalMs) || sweepIntervalMs < 0 ||
+      !Number.isSafeInteger(aoiFlushIntervalMs) || aoiFlushIntervalMs < 0) throw new TypeError('Invalid gateway configuration');
   const key = publicKeyPem == null || publicKeyPem.type === 'public' ? publicKeyPem : createPublicKey(publicKeyPem);
   if (key?.asymmetricKeyType !== 'ed25519' && (key || !allowGuests)) throw new TypeError('An Ed25519 public key is required');
   const catalog = loadCityCatalog(directory, enabledCities);
   if (allowGuests && (!(guestResumeKey instanceof Uint8Array) || guestResumeKey.length < 32)) throw new TypeError('Invalid guest resume key');
   const outbox = openOutbox(outboxPath, expectedAudience);
-  const tickets = new Map(), connections = new Set(), members = new Map();
+  const tickets = createTicketStore(), connections = new Set(), members = new Map();
   const partitions = new Map(), bans = new Set(), mutes = new Set();
   const auditEvents = [];
+  const pendingAoi = new Set();
+  let aoiTimer = null;
   let closed = false, admitted = 0, pendingOrder = null;
-  const managedKey = id => JSON.stringify(['managed', id]);
+  const managedKey = id => '["managed","' + id + '"]';
   const rooms = roomOptions ? createManagedRooms({
     capacity: Math.min(8, lineCap, maxConnections), ...(roomOptions === true ? {} : roomOptions),
     audience: expectedAudience, catalog, now,
-    occupancy(id) {
-      const line = partitions.get(managedKey(id))?.lines.values().next().value;
-      const subjects = new Set();
+    occupancy(id, {needSubjects = true} = {}) {
+      const partition = partitions.get(managedKey(id));
+      if (!partition) return EMPTY_OCCUPANCY;
+      const line = partition.lines.values().next().value;
+      if (!line) return EMPTY_OCCUPANCY;
+      const at = now();
       let active = 0;
-      for (const member of line?.members.values() ?? []) {
+      if (!needSubjects) {
+        let total = 0;
+        for (const member of line.members.values()) {
+          if (member.client) { active++; total++; }
+          else if (member.reservedUntil > at) total++;
+        }
+        return {active, total};
+      }
+      const subjects = new Set();
+      for (const member of line.members.values()) {
         if (member.client) active++;
-        if (member.client || member.reservedUntil > now()) subjects.add(member.roomSubject);
+        if (member.client || member.reservedUntil > at) subjects.add(member.roomSubject);
       }
       return {active, total: subjects.size, subjects};
     },
@@ -257,7 +513,7 @@ export function createCityGateway({
     } catch { disconnect(client, 'TRANSPORT_ERROR'); }
   }
 
-  function flush(client) {
+  function flush(client, flushAoi = aoiFlushIntervalMs === 0) {
     while (!client.closed && client.blockedAt === null) {
       if (client.frames.length) {
         write(client, client.frames.shift());
@@ -272,7 +528,7 @@ export function createCityGateway({
         if (item?.owner === client.member.owner && item.expiresAt > now()) {
           write(client, JSON.stringify({v: CITY_PROTOCOL_VERSION, type: 'noodle_receipt', receipt: item.receipt}));
         }
-      } else if (client.dirty && client.member) {
+      } else if (flushAoi && client.dirty && client.member) {
         const fullDirty = client.fullDirty;
         const dirtyActors = fullDirty || !client.dirtyActors.size ? null : [...client.dirtyActors];
         client.dirty = false;
@@ -282,8 +538,37 @@ export function createCityGateway({
         const diff = dirtyActors
           ? member.line.grid.computeActorDiff(member.id, dirtyActors, {pinnedIds: pins(member), clone: false})
           : member.line.grid.computeSubscriberDiff(member.id, {pinnedIds: pins(member), clone: false});
-        client.frames = makeAoiFrames(diff);
+        client.frames = makeAoiFrames(diff, member.line.serializedActors, member.line.lineEpochJson);
       } else return;
+    }
+  }
+
+  function flushPendingAoi() {
+    if (aoiTimer !== null) {
+      clearTimeout(aoiTimer);
+      aoiTimer = null;
+    }
+    if (!pendingAoi.size) return;
+    const batch = [...pendingAoi];
+    pendingAoi.clear();
+    for (let i = 0; i < batch.length; i++) {
+      const client = batch[i];
+      if (!client.closed && client.blockedAt === null && client.dirty && client.member) {
+        flush(client, true);
+      }
+    }
+  }
+
+  function queueAoi(client) {
+    if (closed || client.closed) return;
+    if (aoiFlushIntervalMs === 0) {
+      flush(client, true);
+      return;
+    }
+    pendingAoi.add(client);
+    if (aoiTimer === null) {
+      aoiTimer = setTimeout(flushPendingAoi, aoiFlushIntervalMs);
+      aoiTimer.unref?.();
     }
   }
 
@@ -297,7 +582,7 @@ export function createCityGateway({
     }
     client.reliable.push({text, bytes});
     client.queuedBytes += bytes;
-    flush(client);
+    flush(client, false);
   }
 
   function markFullDirty(client) {
@@ -331,7 +616,7 @@ export function createCityGateway({
     for (const member of line.members.values()) {
       if (!member.client) continue;
       markFullDirty(member.client);
-      flush(member.client);
+      queueAoi(member.client);
     }
   }
 
@@ -387,6 +672,7 @@ export function createCityGateway({
     clearCarpool(member);
     line.grid.removeActor(id);
     line.grid.forgetSubscriber(id);
+    line.serializedActors.delete(id);
     line.members.delete(id);
     members.delete(owner);
     if (!line.members.size && !line.shops.size) pruneLine(line);
@@ -401,6 +687,7 @@ export function createCityGateway({
   function disconnect(client, code, reserve = true) {
     if (client.closed) return;
     client.closed = true;
+    pendingAoi.delete(client);
     client.reliable.length = 0;
     client.frames.length = 0;
     client.receipts.clear();
@@ -415,6 +702,7 @@ export function createCityGateway({
       member.client = null;
       member.line.grid.forgetSubscriber(member.id);
       member.line.grid.removeActor(member.id);
+      member.line.serializedActors.delete(member.id);
       if (reserve) {
         member.reservedUntil = now() + RESERVE_MS;
         refresh(member.line);
@@ -440,7 +728,8 @@ export function createCityGateway({
     if (preferred || available.length) return {ok: true, line: preferred ?? available[0]};
     const id = partition.nextLine++;
     const lineEpoch = randomUUID();
-    const line = {id, lineEpoch, partition, grid: createAoiGrid({lineEpoch}), members: new Map(),
+    const line = {id, lineEpoch, lineEpochJson: JSON.stringify(lineEpoch), partition,
+      grid: createAoiGrid({lineEpoch}), serializedActors: new Map(), members: new Map(),
       seats: new Map(), invites: new Map(), shops: new Map()};
     partition.lines.set(id, line);
     partitions.set(partition.key, partition);
@@ -470,10 +759,14 @@ export function createCityGateway({
     if (Object.hasOwn(message, 'admission')) {
       if (!rooms) return fail('ROOM_UNSUPPORTED');
       managed = rooms.inspect(message, client.roomSubject);
-      if (managed.code) return fail(managed.code);
+      if (managed.code) {
+        closeExpiredRooms();
+        return fail(managed.code);
+      }
       owner = 'room:' + managed.roomId + ':' + managed.owner;
     } else if (Object.hasOwn(message, 'ticket')) {
       if (!key) return fail('INVALID_TICKET');
+      if (tickets.size >= MAX_TICKETS) tickets.sweep(at);
       const result = verifyCityTicket(message.ticket, {publicKeyPem: key, expectedAudience, expectedIssuer,
         expectedCity: cityId, nowMs: at, consumedJtis: tickets});
       if (!result.ok) return result;
@@ -537,6 +830,7 @@ export function createCityGateway({
         if (occupied.driverId === id) send(client, {type: 'carpool_state', actorId: passenger, seat: occupied});
       }
       for (const item of outbox.forOwner(owner)) if (item.expiresAt > at) client.receipts.add(item.receipt.id);
+      if (client.receipts.size) flush(client, false);
       refresh(line);
     }
     return {...ok, actorId: id, lineId: line.id, lineEpoch: line.lineEpoch};
@@ -578,37 +872,42 @@ export function createCityGateway({
       return ok;
     }
     if (!updates.length) return ok;
-    const dirtyClients = new Set();
+    const immediate = aoiFlushIntervalMs === 0;
+    const dirtyClients = immediate ? new Set() : null;
     for (let i = 0; i < updates.length; i++) {
       const {member: updated, posChanged, cellChanged} = updates[i];
-      if (posChanged && updated.client) {
+      if (posChanged && updated.client && (cellChanged || !line.grid.canSkipSelfDiff(updated.id))) {
         markFullDirty(updated.client);
-        dirtyClients.add(updated.client);
+        if (immediate) dirtyClients.add(updated.client);
+        else queueAoi(updated.client);
       }
-      const affected = line.grid.collectAffectedObservers(updated.id);
-      for (const observerId of affected) {
+      line.grid.forEachAffectedObserver(updated.id, observerId => {
         const obs = line.members.get(observerId);
         if (obs?.client) {
           if (cellChanged) markFullDirty(obs.client);
           else markActorDirty(obs.client, updated.id);
-          dirtyClients.add(obs.client);
+          if (immediate) dirtyClients.add(obs.client);
+          else queueAoi(obs.client);
         }
-      }
+      });
       for (const pinnedId of pins(updated)) {
         if (pinnedId === updated.id) continue;
         const obs = line.members.get(pinnedId);
         if (obs?.client) {
           if (cellChanged) markFullDirty(obs.client);
           else markActorDirty(obs.client, updated.id);
-          dirtyClients.add(obs.client);
+          if (immediate) dirtyClients.add(obs.client);
+          else queueAoi(obs.client);
         }
       }
     }
-    if (dirtyClients.size === 1) {
-      for (const c of dirtyClients) flush(c);
-    } else if (dirtyClients.size > 1) {
-      for (const m of line.members.values()) {
-        if (m.client && dirtyClients.has(m.client)) flush(m.client);
+    if (immediate) {
+      if (dirtyClients.size === 1) {
+        for (const c of dirtyClients) flush(c, true);
+      } else if (dirtyClients.size > 1) {
+        for (const m of line.members.values()) {
+          if (m.client && dirtyClients.has(m.client)) flush(m.client, true);
+        }
       }
     }
     return ok;
@@ -686,7 +985,7 @@ export function createCityGateway({
       const client = members.get(item.owner)?.client;
       if (!client) continue;
       client.receipts.add(item.receipt.id);
-      flush(client);
+      flush(client, false);
     }
     publishShop(shop, line);
     if (!shop.participants.size) line.shops.delete(shop.id);
@@ -764,7 +1063,7 @@ export function createCityGateway({
         send(client, {type: 'aoi_reset', lineEpoch: member.line.lineEpoch});
         member.line.grid.resetBaseline(member.id);
         markFullDirty(client);
-        flush(client);
+        flush(client, true);
         return ok;
       case 'carpool_board':
       case 'carpool_reply':
@@ -815,7 +1114,7 @@ export function createCityGateway({
       else if (client.blockedAt !== null && at - client.blockedAt >= STALL_MS) disconnect(client, 'SLOW_CONSUMER');
     }
     for (const member of members.values()) if (!member.client && at >= member.reservedUntil) release(member);
-    for (const [jti, expiry] of tickets) if (at >= expiry) tickets.delete(jti);
+    tickets.sweep(at);
     try { outbox.sweep(at); } catch { /* Keep the saved snapshot and retry on the next sweep. */ }
     if (pendingOrder) finishOrder(pendingOrder.shop, pendingOrder.line);
     for (const partition of partitions.values()) {
@@ -828,13 +1127,18 @@ export function createCityGateway({
 
   function closeExpiredRooms() {
     if (!rooms) return;
-    for (const member of members.values()) {
-      const {roomId} = member.line.partition;
-      if (roomId && !rooms.isOpen(roomId)) {
-        if (member.client) {
-          send(member.client, {type: 'error', code: 'ROOM_EXPIRED'});
-          disconnect(member.client, 'ROOM_EXPIRED', false);
-        } else release(member);
+    const removed = rooms.drainRemoved();
+    if (!removed.length) return;
+    for (let i = 0; i < removed.length; i++) {
+      const partition = partitions.get(managedKey(removed[i]));
+      if (!partition) continue;
+      for (const line of [...partition.lines.values()]) {
+        for (const member of [...line.members.values()]) {
+          if (member.client) {
+            send(member.client, {type: 'error', code: 'ROOM_EXPIRED'});
+            disconnect(member.client, 'ROOM_EXPIRED', false);
+          } else release(member);
+        }
       }
     }
   }
@@ -864,7 +1168,11 @@ export function createCityGateway({
         drain() {
           if (client.closed) return;
           client.blockedAt = null;
-          flush(client);
+          if (aoiFlushIntervalMs === 0) flush(client, true);
+          else {
+            flush(client, false);
+            if (!client.closed && client.blockedAt === null && client.dirty) queueAoi(client);
+          }
         },
         leaveRoom() {
           if (client.member?.line.partition.roomId) disconnect(client, 'ROOM_LEFT', false);
@@ -894,16 +1202,25 @@ export function createCityGateway({
     },
     readAudit: () => [...auditEvents],
     sweep,
+    flushPendingAoi,
+    drainOutbox: () => outbox.drain(),
     stats: () => ({connections: connections.size, admitted, reserved: members.size - admitted,
       lines: [...partitions.values()].flatMap(partition => [...partition.lines.values()].map(line => ({
         cityId: partition.cityId, networkHash: partition.networkHash, lineId: line.id, members: line.members.size,
       }))), pendingReceipts: outbox.size}),
     close() {
       if (closed) return;
+      flushPendingAoi();
       closed = true;
       clearInterval(timer);
+      if (aoiTimer !== null) {
+        clearTimeout(aoiTimer);
+        aoiTimer = null;
+      }
+      pendingAoi.clear();
       for (const client of connections) disconnect(client, 'GATEWAY_CLOSED', false);
       for (const member of members.values()) release(member);
+      outbox.close();
     },
   });
 }
