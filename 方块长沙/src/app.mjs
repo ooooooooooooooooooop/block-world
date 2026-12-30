@@ -68,7 +68,7 @@ import {createChunkedBuildingExteriorResolver} from './building-exteriors.mjs';
 // lazy-loaded via dynamic import(): social-emotes.mjs
 import {buildTaxiRoadGraph,createWorld,planTaxiRoadTrip} from './world.mjs';
 import {runActorFrame} from './actor-motion.mjs';
-import {buildGraphAsync,routeProjections} from './routes.mjs';
+import {buildGraphAsync,loadGraphViaWorker,routeProjections} from './routes.mjs';
 
 import {createJourney} from './journey.mjs';
 // lazy-loaded via gameplay-runtime-loader.mjs: story-quests.mjs
@@ -5094,6 +5094,10 @@ function exitPhoto(){
 async function ensureGraph(){
   if(!graphPromise){
     graphPromise=(async()=>{
+      if(typeof loadGraphViaWorker==='function'){
+        const workerGraph=await loadGraphViaWorker('./data/graph.json').catch(()=>null);
+        if(workerGraph){graph=workerGraph;return workerGraph;}
+      }
       const data=await loadJson('./data/graph.json');
       // Idle callbacks give scheduler.yield() background priority. Keep the
       // 12ms slices on ordinary tasks so continuous rendering cannot starve
