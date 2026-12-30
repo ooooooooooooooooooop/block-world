@@ -13108,21 +13108,16 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     renderer.setSize(width, height, false);selectiveBloom.resize();
     g4ContactShadows.resize(Math.max(1, Math.round(width * pixelRatio)), Math.max(1, Math.round(height * pixelRatio)));
     if (g4TaaTiltShift.wantsMsaaDisabled() || g4TaaTiltShift.evidence().tiltShiftEnabled) {
-      if (typeof renderer.getDrawingBufferSize === 'function') {
-        if (typeof renderer.getDrawingBufferSize === 'function') {
-      renderer.getDrawingBufferSize(g4DrawSize);
-    } else if (typeof renderer.getSize === 'function') {
-      renderer.getSize(g4DrawSize);
-    } else {
-      g4DrawSize.set(
-        Math.max(1, Number(renderer.domElement?.width) || 1280),
-        Math.max(1, Number(renderer.domElement?.height) || 720),
-      );
-    }
-      } else {
-        g4DrawSize.set(Math.max(1, Math.round(width * pixelRatio)), Math.max(1, Math.round(height * pixelRatio)));
-      }
-      g4TaaTiltShift.resize(g4DrawSize.x, g4DrawSize.y);
+      // Keep both axes from one source and discard any stale render-pass dimensions.
+      const validSize = () => Number.isFinite(g4DrawSize.x) && g4DrawSize.x > 0
+        && Number.isFinite(g4DrawSize.y) && g4DrawSize.y > 0;
+      g4DrawSize.set(0, 0);
+      if (typeof renderer.getDrawingBufferSize === 'function') renderer.getDrawingBufferSize(g4DrawSize);
+      if (!validSize() && typeof renderer.getSize === 'function') renderer.getSize(g4DrawSize.set(0, 0));
+      if (!validSize()) g4DrawSize.set(renderer.domElement?.width, renderer.domElement?.height);
+      if (!validSize()) g4DrawSize.set(width * pixelRatio, height * pixelRatio);
+      const pixels = value => Number.isFinite(value) ? Math.max(1, Math.round(value)) : 1;
+      g4TaaTiltShift.resize(pixels(g4DrawSize.x), pixels(g4DrawSize.y));
     }
     camera.aspect = width / height; camera.updateProjectionMatrix();
     if(!manualPitchTouched&&!photoMode&&!passengerView&&!welcomePreview&&camera.aspect<0.75){

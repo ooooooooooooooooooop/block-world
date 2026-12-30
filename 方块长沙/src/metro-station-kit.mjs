@@ -242,7 +242,7 @@ export function buildArrivalDisplayScreen(options = {}) {
   const disposables = [];
   const housingMat = new THREE.MeshStandardMaterial({ color: 0x1d232a, roughness: 0.4, metalness: 0.5 });
   const barMat = new THREE.MeshBasicMaterial({ color: lineColour });
-  const screenMat = new THREE.MeshBasicMaterial({ color: 0xffc857 });
+  const screenMat = new THREE.MeshBasicMaterial();
   disposables.push(housingMat, barMat, screenMat);
 
   for (const sx of [-0.65, 0.65]) {
@@ -264,20 +264,25 @@ export function buildArrivalDisplayScreen(options = {}) {
     statusText: typeof opts.statusText === 'string' ? opts.statusText : '即将进站',
   };
   let disposed = false;
+  let brightness = 1;
+
+  function refreshColor() {
+    screenMat.color.setHex(state.etaSeconds <= 15 ? 0x6ee7b7 : 0xffc857).multiplyScalar(brightness);
+  }
+  refreshColor();
 
   function update(patch = {}) {
     if (disposed || !patch || typeof patch !== 'object') return;
     if (typeof patch.destination === 'string') state.destination = patch.destination;
     if (Number.isFinite(patch.etaSeconds)) state.etaSeconds = Math.max(0, patch.etaSeconds);
     if (typeof patch.statusText === 'string') state.statusText = patch.statusText;
-    // Highlight screen amber/green when arriving (<15s)
-    screenMat.color.setHex(state.etaSeconds <= 15 ? 0x6ee7b7 : 0xffc857);
+    refreshColor();
   }
 
   function setNightWeight(weight) {
     if (disposed || !Number.isFinite(weight)) return;
-    const scalar = 0.65 + 0.35 * Math.max(0, Math.min(1, weight));
-    screenMat.color.multiplyScalar(1).setScalar(scalar);
+    brightness = 0.65 + 0.35 * Math.max(0, Math.min(1, weight));
+    refreshColor();
   }
 
   function dispose() {
