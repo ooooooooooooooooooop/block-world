@@ -2221,4 +2221,13 @@ export const EN = Object.freeze({
   "{}约 {} 米有「{}」柜台，走近即可查看商品并点单。": "The “{2}” counter is about {1} m {0}. Walk closer to browse and order.",
   "{}约 {} 米有街头摊位，走近即可按 E 互动。": "A street stall is about {1} m {0}. Walk closer and press E to interact.",
   "{}约 {} 米有街头摊位，走近即可互动。": "A street stall is about {1} m {0}. Walk closer to interact.",
+  "定位最近取货点": "Locate nearest pickup",
+  "已定位最近取货点": "Nearest pickup marked",
+  "直线 {}": "{0} as the crow flies",
+  "五一广场街口短单": "Wuyi Square short run",
+  "坡子街巷口短单": "Pozi Street short run",
+  "杜甫江阁沿江步道短单": "Du Fu Pavilion riverside run",
+  "橘子洲南端步道短单": "Orange Isle south trail run",
+  "岳麓山脚步道短单": "Mount Yuelu foothill run",
+  "后湖湖畔步道短单": "Houhu lakeside run",
 });
