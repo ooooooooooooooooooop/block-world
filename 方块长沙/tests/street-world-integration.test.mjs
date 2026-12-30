@@ -6,6 +6,7 @@ import {PRODUCTS} from '../src/economy-catalog.mjs';
 import {createEconomyState,purchase,use} from '../src/economy-core.mjs';
 import {createSourceModelKit} from '../src/source-model-sites.mjs';
 import {createWorld} from '../src/world.mjs';
+import {ensureWorldGameplayModules} from '../src/world-gameplay-loader.mjs';
 
 function confirmed(sku){
   return {ok:true,effects:[{...PRODUCTS[sku].effect,sku,target:'self'}]};
@@ -37,8 +38,10 @@ async function fixture(t){
   const sourceModelFactory=options=>createSourceModelKit({...options,loadModels:async()=>({catalog:{models:[],sites:[]},dispose(){}})});
   const canvas={style:{},ownerDocument:{defaultView:{innerWidth:800,innerHeight:600}},width:800,height:600};
   const completed=[],sounds=[];
+  await ensureWorldGameplayModules();
   const world=await createWorld({canvas,manifest,streetLifeCatalog,rendererFactory,sourceModelFactory,
     onStreetActivityComplete:event=>completed.push(event),onStreetToySound:sound=>sounds.push(sound)});
+  await world.restore({x:47,z:124,yaw:0});
   t.after(world.dispose);
   const tick=seconds=>{
     const steps=Math.ceil(seconds/.075);

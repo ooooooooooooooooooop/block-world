@@ -45,6 +45,7 @@ test('desktop welcome director tracks 3 target chunks and distinguishes required
     mode: 'welcome',
     requiredReady: false,
     neighborhoodReady: false,
+    canRevealLiveScene: false,
     pendingRequired: 1,
     failedRequired: [],
     generation: 0,

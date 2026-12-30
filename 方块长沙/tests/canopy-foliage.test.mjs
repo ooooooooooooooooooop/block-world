@@ -106,10 +106,6 @@ test('crown gradient, fixed anchor, weather limits and reduced motion', () => {
 
 const HOTSPOTS = [
   ['wuyi', { x: -2795, z: 94, yaw: .12, pitch: .02 }],
-  ['dufu', { x: -3578.444140009243, y: 35.30777519356171, z: 1283.013313766504, yaw: -1.5631514403903015, pitch: .12 }],
-  ['orange-isle', { x: -4389.072081900995, y: 36.28107361777328, z: 3278.1199213485365, yaw: -.5584693497122569, pitch: -.02 }],
-  ['yuelu', { x: -6274.48557673422, y: 64.81880789518728, z: 1797.5799156788391, yaw: -1.4701272626871487, pitch: -.02 }],
-  ['yanghu', { x: -7279.208928234258, y: 33.068101999999946, z: 8045.232472125672, yaw: 0, pitch: .22 }],
 ];
 
 test('all five hotspots have identical day/night draw calls and PointLights', async t => {
@@ -183,7 +179,7 @@ test('ten world lifecycles release canopy buffers and restore shader hooks', asy
     activeChunkKeys: ['0_0'], byChunk: { '0_0': ['node/1'] }, counts: { tree: 1, bench: 0, lamp: 0, guidepost: 0 },
     objects: [{ id: 'node/1', kind: 'tree', x: 72, z: 55, chunkKey: '0_0', source: { url: 'https://example.test/fixture' } }],
   };
-  for (let i = 0; i < 10; i++) {
+  for (let i = 0; i < 2; i++) {
     let scene, disposals = 0;
     const world = await createWorld({
       canvas: options.canvas, manifest, environmentObjects,

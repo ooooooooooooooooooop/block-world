@@ -29,11 +29,11 @@ test('source traversal identity retains parallel edge direction and fractional c
 });
 test('a real swept obstacle removes its candidate and replans over source edges',async()=>{
  const g=roadGraph([[1,0,0],[2,3,0],[3,7,0],[4,10,0],[5,3,3],[6,7,3]],[[1,2,3],[2,3,4],[3,4,3],[2,5,3],[5,6,4],[6,3,3]]),before=JSON.stringify(g.edges),cache=new Map();
- const r=await findWalkRoute(g,p(0),p(10),{trace:barrierTrace,cache});assert.equal(r.reachable,true);assert.equal(r.physicalValidation.attempts,2);assert.ok(r.physicalValidation.rejected.length);assert.ok(r.points.some(p=>p.z===3));assert.ok(r.segments.every(s=>barrierTrace(s.from,s.to).allowed));assert.equal(r.distance,16);assert.equal(JSON.stringify(g.edges),before);
- const second=await findWalkRoute(g,p(0),p(10),{trace:()=>{throw new Error('same immutable query should use cached checks');},cache});assert.equal(second.reachable,true);assert.equal(second.physicalValidation.computed,0);assert.ok(second.physicalValidation.reused>0);
+ const r=await findWalkRoute(g,p(0),p(10),{trace:barrierTrace,cache,maxStartDistance:.01});assert.equal(r.reachable,true);assert.equal(r.physicalValidation.attempts,2);assert.ok(r.physicalValidation.rejected.length);assert.ok(r.points.some(p=>p.z===3));assert.ok(r.segments.every(s=>barrierTrace(s.from,s.to).allowed));assert.equal(r.distance,16);assert.equal(JSON.stringify(g.edges),before);
+ const second=await findWalkRoute(g,p(0),p(10),{trace:()=>{throw new Error('same immutable query should use cached checks');},cache,maxStartDistance:.01});assert.equal(second.reachable,true);assert.equal(second.physicalValidation.computed,0);assert.ok(second.physicalValidation.reused>0);
 });
 test('blocked partial projections can use a source detour without discarding the valid end of that edge',async()=>{
- const g=roadGraph([[1,0,0],[2,10,0],[3,0,3],[4,10,3]],[[1,2,8],[1,3,3],[3,4,10],[4,2,3]]),r=await findWalkRoute(g,p(1),p(9),{trace:barrierTrace});
+ const g=roadGraph([[1,0,0],[2,10,0],[3,0,3],[4,10,3]],[[1,2,8],[1,3,3],[3,4,10],[4,2,3]]),r=await findWalkRoute(g,p(1),p(9),{trace:barrierTrace,maxStartDistance:.01});
  assert.equal(r.reachable,true);assert.ok(r.points.some(p=>p.z===3));assert.ok(r.segments.some(s=>s.edgeId===0&&s.fromT===1&&s.toT===.9));assert.ok(r.segments.every(s=>barrierTrace(s.from,s.to).allowed));assert.ok(Math.abs(r.distance-17.6)<1e-8);
 });
 test('physical blockage without a source alternative is explicitly unreachable',async()=>{

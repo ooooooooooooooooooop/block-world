@@ -301,7 +301,7 @@ for(const started of [false,true])test('settings/account lazy and direct transit
     startup:false,closeToolsMenu:t=>t,release:noop,economyPanels:{},parentModal:null,welcomePanel:null,
     panelRevision:0,panelReturnFocus:null,audioEventBridge:null,syncPhotoFilter:noop,input:null,
     focusModal:(el,trigger)=>{focus=trigger??el;},onlinePanelsLoader:{run:fn=>{pending=fn;}},
-    quickTravelRequest:null,economyUi:null,activeNightMarketStallId:null,stopMapDrawing:noop,restoreModalFocus:noop};
+    quickTravelRequest:null,economyUi:null,activeNightMarketStallId:null,expansionPanels:null,stopMapDrawing:noop,restoreModalFocus:noop};
   runInNewContext(slice('function syncModalOverlay()', 'const panelOpen=')+
     slice('function closePanels(', 'function syncClockControls(')+
     slice("for(const id of ['welcome-account','home-signin','settings-account'",'if(requireBetaSession||authReturn)'),ctx);
