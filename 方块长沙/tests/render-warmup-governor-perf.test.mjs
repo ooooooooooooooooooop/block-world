@@ -605,3 +605,308 @@ test('world wires qualityGovernor auto-downgrade, getState().effectiveTier in ge
   }
   assert.equal(world.getRenderStats().activeQuality, 'high', 'manual quality lock must block auto-downgrade');
 });
+
+test('color-grading bindScene catches deeply nested dynamic runtime additions, in-place material swaps, and cleans up listeners on remove/release', () => {
+  const f = makePipelineFixture();
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera();
+  const worldRoot = new THREE.Group();
+  const avatarRoot = new THREE.Group();
+  const handGroup = new THREE.Group();
+  const existingMesh = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial());
+  avatarRoot.add(handGroup);
+  worldRoot.add(avatarRoot, existingMesh);
+  scene.add(worldRoot);
+
+  let fullSceneTraversals = 0;
+  const origTraverse = scene.traverse.bind(scene);
+  scene.traverse = (cb) => { fullSceneTraversals++; return origTraverse(cb); };
+
+  try {
+    // 1. Initial direct() frame at rev=10 traverses scene once and installs subtree observers
+    f.pipeline.render(scene, camera, { quality: 'low', toneMapping: 'agx', lutEnabled: true, sceneRevision: 10 });
+    assert.equal(fullSceneTraversals, 1);
+
+    // 2. Dynamic nested avatar decoration (custom onBeforeCompile preserved!) added WITHOUT bumping sceneRevision
+    let customHookCalls = 0;
+    const cupMat = new THREE.MeshStandardMaterial({ color: 0xffaa66 });
+    cupMat.onBeforeCompile = () => { customHookCalls++; };
+    const cupGroup = new THREE.Group();
+    const cupMesh = new THREE.Mesh(new THREE.BoxGeometry(), cupMat);
+    cupGroup.add(cupMesh);
+    handGroup.add(cupGroup);
+
+    // 3. Dynamic fireworks mesh & furniture subtree added WITHOUT bumping sceneRevision
+    const fireworkMat = new THREE.MeshStandardMaterial({ color: 0xff3344 });
+    const fireworkMesh = new THREE.Mesh(new THREE.BoxGeometry(), fireworkMat);
+    worldRoot.add(fireworkMesh);
+
+    const furnitureGroup = new THREE.Group();
+    const sofaMat = new THREE.MeshStandardMaterial({ color: 0x6688aa });
+    furnitureGroup.add(new THREE.Mesh(new THREE.BoxGeometry(), sofaMat));
+    scene.add(furnitureGroup);
+
+    // Steady-state direct() frame at SAME sceneRevision=10 does ZERO full-scene traversals!
+    f.pipeline.render(scene, camera, { quality: 'low', toneMapping: 'agx', lutEnabled: true, sceneRevision: 10 });
+    assert.equal(fullSceneTraversals, 1, 'dynamic child additions must not trigger full-scene traversal');
+
+    // Every dynamically added material is ALREADY bound with grading uniforms & preserves custom hooks
+    for (const [label, mat] of [['avatar cup', cupMat], ['firework', fireworkMat], ['furniture', sofaMat]]) {
+      const shader = { uniforms: {} };
+      mat.onBeforeCompile(shader, f.renderer);
+      assert.ok(shader.uniforms.cityToneCurve, `${label} must receive cityToneCurve uniform`);
+      assert.equal(shader.uniforms.cityToneCurve.value, 0, `${label} must receive AgX curve`);
+      assert.equal(shader.uniforms.cityLutEnabled.value, true, `${label} must receive LUT enabled flag`);
+    }
+    assert.equal(customHookCalls, 1, 'custom onBeforeCompile hook on dynamic mesh must be preserved');
+
+    // 4. In-place mesh.material swap (e.g. fishing fish/rod swap) without childadded or sceneRevision bump
+    const swappedFishMat = new THREE.MeshStandardMaterial({ color: 0x33ccaa });
+    existingMesh.material = swappedFishMat;
+    const prevTone = f.renderer.toneMapping;
+    f.renderer.toneMapping = THREE.CustomToneMapping;
+    try {
+      const swappedShader = { uniforms: {} };
+      swappedFishMat.onBeforeCompile(swappedShader, f.renderer);
+      assert.ok(swappedShader.uniforms.cityToneCurve, 'in-place swapped material must receive grading uniforms under CustomToneMapping');
+      assert.equal(swappedShader.uniforms.cityToneCurve.value, 0);
+      assert.equal(swappedShader.uniforms.cityLutEnabled.value, true);
+    } finally {
+      f.renderer.toneMapping = prevTone;
+    }
+
+    // 5. Removing a subtree detaches its childadded/childremoved listeners cleanly (no leak)
+    scene.remove(furnitureGroup);
+    const orphanMat = new THREE.MeshStandardMaterial();
+    furnitureGroup.add(new THREE.Mesh(new THREE.BoxGeometry(), orphanMat));
+    const orphanShader = { uniforms: {} };
+    // Compile with non-CustomToneMapping renderer mock to prove listener was detached (not bound)
+    orphanMat.onBeforeCompile(orphanShader, f.renderer);
+    assert.equal(orphanShader.uniforms.cityToneCurve, undefined, 'removed subtree must have childadded listener detached');
+
+    // 6. release() detaches all remaining listeners on the scene
+    f.pipeline.release();
+    const afterReleaseMat = new THREE.MeshStandardMaterial();
+    worldRoot.add(new THREE.Mesh(new THREE.BoxGeometry(), afterReleaseMat));
+    const afterReleaseShader = { uniforms: {} };
+    afterReleaseMat.onBeforeCompile(afterReleaseShader, f.renderer);
+    assert.equal(afterReleaseShader.uniforms.cityToneCurve, undefined, 'release() must detach all subtree listeners');
+
+    for (const m of [existingMesh.material, cupMat, fireworkMat, sofaMat, swappedFishMat, orphanMat, afterReleaseMat]) {
+      m.dispose();
+    }
+  } finally {
+    f.pipeline.dispose();
+  }
+});
+
+test('qualityGovernor hysteresis prevents high <-> medium oscillation under noisy 30-50ms and alternating jitter frames', () => {
+  // 1. Noisy 30-50ms sustained frames: strictly monotonic downgrade high -> medium -> low, 0 oscillations
+  const transitionsNoisy = [];
+  const govNoisy = createQualityGovernor({
+    initialTier: 'high',
+    onTierChange: (ev) => transitionsNoisy.push(ev),
+  });
+  let t = 0;
+  for (let i = 0; i < 1500; i++) {
+    const ms = 30 + ((i * 7) % 21); // 30..50ms noisy
+    t += ms;
+    govNoisy.recordFrame(ms, { nowMs: t, dtMs: ms });
+  }
+  assert.equal(govNoisy.getTier(), 'low');
+  assert.deepEqual(transitionsNoisy.map(e => `${e.from}->${e.to}`), ['high->medium', 'medium->low']);
+  assert.equal(transitionsNoisy.filter(e => e.reason === 'auto-upgrade').length, 0);
+
+  // 2. Alternating fast/slow jitter bursts (8ms for 1.5s, 28ms for 1.5s over 60s): 0 ping-pong oscillations
+  const transitionsJitter = [];
+  const govJitter = createQualityGovernor({
+    initialTier: 'high',
+    onTierChange: (ev) => transitionsJitter.push(ev),
+  });
+  t = 0;
+  for (let step = 0; step < 3600; step++) {
+    const phaseMs = (step * 16.67) % 3000;
+    const ms = phaseMs < 1500 ? 8.5 : 28;
+    t += 16.67;
+    govJitter.recordFrame(ms, { nowMs: t, dtMs: 16.67 });
+  }
+  // Every transition (if any) must be monotonic — never upgrading immediately after downgrading
+  for (let i = 1; i < transitionsJitter.length; i++) {
+    assert.notEqual(
+      transitionsJitter[i].to,
+      transitionsJitter[i - 1].from,
+      `oscillation detected: ${transitionsJitter[i - 1].from}->${transitionsJitter[i - 1].to}->${transitionsJitter[i].to}`,
+    );
+  }
+});
+
+test('world qualityGovernor rejects isolated tab-resume/GC spikes & hidden frames, and honors explicit same-tier manual/artBench/photo locks', async (t) => {
+  const gradient = { addColorStop() {} };
+  const drawing = new Proxy({ measureText: (text) => ({ width: text.length * 10 }) }, {
+    get: (obj, key) => (key === 'getImageData' ? undefined : obj[key] ?? (() => gradient)),
+  });
+  t.mock.method(globalThis, 'fetch', async () => Response.json({
+    key: '0_0',
+    terrain: { resolution: 17, size: 128, heights: Array(289).fill(10) },
+  }));
+  const originalDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  globalThis.document = { createElement: () => ({ getContext: () => drawing }) };
+  t.after(() => {
+    if (originalDocument) Object.defineProperty(globalThis, 'document', originalDocument);
+    else delete globalThis.document;
+  });
+
+  const makeMockWorld = async (visualDetails = {}) => {
+    let activeTarget = null;
+    const renderInfo = { calls: 0, triangles: 0 };
+    const info = { render: renderInfo, autoReset: true, reset() { renderInfo.calls = 0; renderInfo.triangles = 0; } };
+    const gl = { FRAMEBUFFER: 1, FRAMEBUFFER_COMPLETE: 2, getExtension: () => null, getParameter: () => false, checkFramebufferStatus: () => 2 };
+    const canvas = {
+      style: {},
+      width: 640,
+      height: 360,
+      ownerDocument: { hidden: false, visibilityState: 'visible', defaultView: { innerWidth: 640, innerHeight: 360, devicePixelRatio: 1 } },
+    };
+    const world = await createWorld({
+      canvas,
+      manifest: { schemaVersion: 1, start: { x: 64, z: 64 }, chunkSize: 128, chunks: { '0_0': 'spawn.json' } },
+      pois: [],
+      rendererFactory: () => ({
+        shadowMap: {}, xr: { enabled: false }, autoClear: true,
+        toneMapping: THREE.AgXToneMapping, toneMappingExposure: 1, info,
+        capabilities: { getMaxAnisotropy: () => 1, maxSamples: 4 },
+        extensions: { has: (name) => name === 'EXT_color_buffer_float' },
+        state: { buffers: { depth: { getReversed: () => false } } },
+        getContext: () => gl,
+        getDrawingBufferSize: (size) => size.set(640, 360),
+        getRenderTarget: () => activeTarget,
+        setRenderTarget(target) { activeTarget = target; },
+        getActiveCubeFace: () => 0, getActiveMipmapLevel: () => 0,
+        getClearColor: (color) => color.setHex(0),
+        render() { if (info.autoReset) info.reset(); renderInfo.calls++; },
+        clearDepth() {}, setPixelRatio() {}, setSize() {}, dispose() {},
+      }),
+      sourceModelFactory: (options) => createSourceModelKit({
+        ...options,
+        loadModels: async () => ({ catalog: { models: [], sites: [] }, dispose() {} }),
+      }),
+      visualDetails: { canopyFoliage: false, streetPresence: false, ...visualDetails },
+    });
+    return { world, canvas };
+  };
+
+  // 1. Isolated GC / OS-sleep / tab-resume spikes (600ms, 1200ms, 4000ms) + hidden frames must NOT downgrade healthy desktop
+  const { world, canvas } = await makeMockWorld();
+  t.after(() => world.dispose());
+  let now = 1000;
+  world.render(now);
+  for (let burst = 0; burst < 6; burst++) {
+    // 15 healthy 16.7ms frames
+    for (let i = 0; i < 15; i++) {
+      now += 16.7;
+      world.render(now);
+    }
+    // Single isolated OS-sleep / GC pause frame (600ms..1800ms)
+    now += 600 + burst * 250;
+    world.render(now);
+  }
+  assert.equal(world.getRenderStats().activeQuality, 'high', 'isolated tab-resume/GC stalls must not trigger false downgrade');
+  assert.equal(world.debug.qualityGovernor.getState().transitionCount, 0);
+
+  // Hidden tab frames clear window & never downgrade
+  canvas.ownerDocument.hidden = true;
+  canvas.ownerDocument.visibilityState = 'hidden';
+  for (let i = 0; i < 20; i++) {
+    now += 500;
+    world.render(now);
+  }
+  assert.equal(world.getRenderStats().activeQuality, 'high');
+  canvas.ownerDocument.hidden = false;
+  canvas.ownerDocument.visibilityState = 'visible';
+
+  // 2. Explicit setQuality('high') when ALREADY on 'high' still permanently locks 'manual' & survives photoMode toggle
+  world.setQuality('high');
+  assert.equal(world.debug.qualityGovernor.getState().locked, true);
+  assert.ok(world.debug.qualityGovernor.getState().lockReasons.includes('manual'));
+  world.setPhotoMode(true);
+  assert.ok(world.debug.qualityGovernor.getState().lockReasons.includes('photo'));
+  world.setPhotoMode(false);
+  assert.equal(world.debug.qualityGovernor.getState().locked, true, 'exiting photoMode must preserve manual lock');
+  assert.deepEqual(world.debug.qualityGovernor.getState().lockReasons, ['manual']);
+  for (let i = 0; i < 15; i++) {
+    now += 500;
+    world.render(now);
+  }
+  assert.equal(world.getRenderStats().activeQuality, 'high', 'same-tier manual setQuality must block auto-downgrade');
+
+  // 3. artBench lock blocks auto-downgrade from startup
+  const { world: benchWorld } = await makeMockWorld({ artBench: true });
+  t.after(() => benchWorld.dispose());
+  assert.equal(benchWorld.debug.qualityGovernor.getState().locked, true);
+  assert.ok(benchWorld.debug.qualityGovernor.getState().lockReasons.includes('art-bench'));
+  let bt = 1000;
+  benchWorld.render(bt);
+  for (let i = 0; i < 15; i++) {
+    bt += 500;
+    benchWorld.render(bt);
+  }
+  assert.equal(benchWorld.getRenderStats().activeQuality, 'high', 'artBench lock must block auto-downgrade');
+
+  // 4. Rapid ultra -> high CSM resize (2048 -> 1536) forces immediate near-shadow re-init on frame 1 (zero null-shadow GL_INVALID_OPERATION)
+  benchWorld.setTime('day', true, false);
+  benchWorld.setWeather('clear');
+  benchWorld.setQuality('ultra');
+  benchWorld.render(bt + 16);
+  const roomScene = benchWorld.debug.getRoomTestContext().scene;
+  const sunLight = roomScene.children.find(c => c.isDirectionalLight && !c.name?.startsWith('city-sun-shadow'));
+  assert.equal(sunLight.shadow.mapSize.x, 2048);
+  // Simulate rendered shadow map from ultra, then switch ultra -> high within 16ms (< 260ms throttle interval)
+  sunLight.shadow.map = new THREE.WebGLRenderTarget(2048, 2048);
+  benchWorld.setQuality('high');
+  assert.equal(sunLight.shadow.mapSize.x, 1536);
+  assert.equal(sunLight.shadow.map, null, 'cascades.setQuality must release stale 2048 shadow map');
+  benchWorld.render(bt + 32);
+  assert.equal(sunLight.shadow.needsUpdate, true, 'must bypass 260ms shadow throttle when sun.shadow.map is null');
+});
+
+test('withWarmupTarget and warmupScreenPasses handle null options, absent compileAsync, synchronous throws, and async rejections gracefully', async () => {
+  // 1. Absent compileAsync -> warmupScreenPasses returns null safely; null options in withWarmupTarget never throw
+  const noAsync = makePipelineFixture({ parallelCompile: false });
+  try {
+    assert.equal(noAsync.pipeline.warmupScreenPasses({ quality: 'high', hour: 20 }), null);
+    let ran = false;
+    noAsync.pipeline.withWarmupTarget(null, (usedHdr) => {
+      ran = true;
+      assert.equal(usedHdr, true);
+      assert.equal(noAsync.renderer.toneMapping, THREE.NoToneMapping);
+    });
+    assert.equal(ran, true);
+    assert.equal(noAsync.renderer.toneMapping, THREE.AgXToneMapping);
+  } finally {
+    noAsync.pipeline.dispose();
+  }
+
+  // 2. Synchronously throwing compileAsync -> warmupScreenPasses does not throw & restores toneMapping/target
+  const syncThrow = makePipelineFixture({ parallelCompile: true });
+  syncThrow.renderer.compileAsync = () => { throw new Error('driver-sync-error'); };
+  try {
+    const p = syncThrow.pipeline.warmupScreenPasses({ quality: 'high', hour: 20, toneMapping: 'agx' });
+    await assert.doesNotReject(() => Promise.resolve(p));
+    assert.equal(syncThrow.renderer.getRenderTarget(), null);
+    assert.equal(syncThrow.renderer.toneMapping, THREE.AgXToneMapping);
+  } finally {
+    syncThrow.pipeline.dispose();
+  }
+
+  // 3. Asynchronously rejecting compileAsync -> warmupScreenPasses resolves cleanly with zero unhandled rejection & restores state
+  const asyncReject = makePipelineFixture({ parallelCompile: true });
+  asyncReject.renderer.compileAsync = () => Promise.reject(new Error('driver-async-reject'));
+  try {
+    const p = asyncReject.pipeline.warmupScreenPasses({ quality: 'high', hour: 20, toneMapping: 'agx', lutEnabled: true });
+    await assert.doesNotReject(() => Promise.resolve(p));
+    assert.equal(asyncReject.renderer.getRenderTarget(), null);
+    assert.equal(asyncReject.renderer.toneMapping, THREE.AgXToneMapping);
+  } finally {
+    asyncReject.pipeline.dispose();
+  }
+});

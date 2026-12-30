@@ -629,31 +629,32 @@ export function createRenderPipeline(renderer) {
 
   function withWarmupTarget(options={},fn) {
     if (typeof fn!=='function') return undefined;
+    const opts=options && typeof options==='object' ? options : {};
     const previous=renderer.getRenderTarget?.() ?? null;
     const previousTone=renderer.toneMapping;
-    const curveName=Object.hasOwn(TONE_MAPPINGS,options.toneMapping) ? options.toneMapping : toneMapping;
-    const lut=Boolean(options.lutEnabled);
+    const curveName=Object.hasOwn(TONE_MAPPINGS,opts.toneMapping) ? opts.toneMapping : toneMapping;
+    const lut=Boolean(opts.lutEnabled);
     const runDirectWarmup=()=>{
-      grading.sync({toneMapping:curveName,lutEnabled:lut,sample:options.sample,artProfileConfig:options.artProfileConfig ?? null});
+      grading.sync({toneMapping:curveName,lutEnabled:lut,sample:opts.sample,artProfileConfig:opts.artProfileConfig ?? null});
       const curve=outputCurve(lut,curveName);
       if (curve===THREE.CustomToneMapping) {
-        if (options.material) {
-          if (Array.isArray(options.material)) options.material.forEach(grading.bindMaterial);
-          else grading.bindMaterial(options.material);
-        } else if (options.scene) {
-          grading.bindScene(options.scene,options.sceneRevision);
+        if (opts.material) {
+          if (Array.isArray(opts.material)) opts.material.forEach(grading.bindMaterial);
+          else grading.bindMaterial(opts.material);
+        } else if (opts.scene) {
+          grading.bindScene(opts.scene,opts.sceneRevision);
         }
       }
       renderer.toneMapping=curve;
       return fn(false);
     };
     try {
-      if (!willUseHdrTarget(options)) return runDirectWarmup();
+      if (!willUseHdrTarget(opts)) return runDirectWarmup();
       const gl=renderer.getContext?.();
-      const bloom=useBloom(options);
-      const bloomMipCount=bloom ? resolveBloomMipCount(options) : 0;
-      const taaActive=resolveTaaActive(options);
-      let samples=taaActive ? 0 : Math.min(hdrSamples(options),renderer.capabilities?.maxSamples??4);
+      const bloom=useBloom(opts);
+      const bloomMipCount=bloom ? resolveBloomMipCount(opts) : 0;
+      const taaActive=resolveTaaActive(opts);
+      let samples=taaActive ? 0 : Math.min(hdrSamples(opts),renderer.capabilities?.maxSamples??4);
       if (msaaFailed) samples=0;
       try {
         ensureTargets(samples,bloomMipCount,gl);
@@ -743,15 +744,16 @@ export function createRenderPipeline(renderer) {
   }
 
   function warmupScreenPasses(options={}) {
-    if (screenWarmupStarted || !willUseHdrTarget(options)) return null;
+    const opts=options && typeof options==='object' ? options : {};
+    if (screenWarmupStarted || !willUseHdrTarget(opts)) return null;
     if (typeof renderer.compileAsync!=='function' || !renderer.extensions?.has?.('KHR_parallel_shader_compile')) return null;
     const previous=renderer.getRenderTarget?.() ?? null;
     const previousTone=renderer.toneMapping;
     const gl=renderer.getContext?.();
-    const bloom=useBloom(options);
-    const bloomMipCount=bloom ? resolveBloomMipCount(options) : 0;
-    const taaActive=resolveTaaActive(options);
-    let samples=taaActive ? 0 : Math.min(hdrSamples(options),renderer.capabilities?.maxSamples??4);
+    const bloom=useBloom(opts);
+    const bloomMipCount=bloom ? resolveBloomMipCount(opts) : 0;
+    const taaActive=resolveTaaActive(opts);
+    let samples=taaActive ? 0 : Math.min(hdrSamples(opts),renderer.capabilities?.maxSamples??4);
     if (msaaFailed) samples=0;
     try {
       ensureTargets(samples,bloomMipCount,gl);
@@ -762,21 +764,28 @@ export function createRenderPipeline(renderer) {
     screenWarmupStarted=true;
     screen ??= screenPasses(grading);
     const promises=[];
+    const safeCompileAsync=()=>{
+      try {
+        return Promise.resolve(renderer.compileAsync(screen.scene,screen.camera)).catch(()=>{});
+      } catch {
+        return Promise.resolve();
+      }
+    };
     try {
       if (mips.length) {
         renderer.setRenderTarget?.(mips[0]);
         screen.mesh.material=screen.down;
-        promises.push(Promise.resolve(renderer.compileAsync(screen.scene,screen.camera)).catch(()=>{}));
+        promises.push(safeCompileAsync());
         screen.mesh.material=screen.up;
-        promises.push(Promise.resolve(renderer.compileAsync(screen.scene,screen.camera)).catch(()=>{}));
+        promises.push(safeCompileAsync());
       }
-      const curveName=Object.hasOwn(TONE_MAPPINGS,options.toneMapping) ? options.toneMapping : toneMapping;
-      const lut=Boolean(options.lutEnabled);
-      grading.sync({toneMapping:curveName,lutEnabled:lut,sample:options.sample,artProfileConfig:options.artProfileConfig ?? null});
+      const curveName=Object.hasOwn(TONE_MAPPINGS,opts.toneMapping) ? opts.toneMapping : toneMapping;
+      const lut=Boolean(opts.lutEnabled);
+      grading.sync({toneMapping:curveName,lutEnabled:lut,sample:opts.sample,artProfileConfig:opts.artProfileConfig ?? null});
       renderer.setRenderTarget?.(null);
       renderer.toneMapping=outputCurve(lut,curveName);
       screen.mesh.material=screen.output;
-      promises.push(Promise.resolve(renderer.compileAsync(screen.scene,screen.camera)).catch(()=>{}));
+      promises.push(safeCompileAsync());
     } finally {
       renderer.setRenderTarget?.(previous);
       renderer.toneMapping=previousTone;

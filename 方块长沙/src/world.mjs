@@ -1892,7 +1892,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   if (renderer.debug) renderer.debug.checkShaderErrors = false;
   let pixelRatio = Math.min(win.devicePixelRatio || 1,mobileProfile.maxDpr??QUALITY_PRESETS[qualityMode].maxDpr);
   let lastMobileRender, lastGovernorFrame, appliedMobileDprCap, lastTextureSample=-Infinity, fixedTextureBytes=0;
-  let sceneMountRevision=0, applyingGovernorTier=false, governorWarmupUntilMs=0, wasWelcomePreview=Boolean(initialWelcomePreview);
+  let sceneMountRevision=0, applyingGovernorTier=false, governorWarmupUntilMs=0, wasWelcomePreview=Boolean(initialWelcomePreview), consecutiveSlowFrames=0;
   const ownedTextureBytes=new Map();
   renderer.setPixelRatio(pixelRatio);
   const toneCurves=['agx','aces','neutral'];
@@ -5830,14 +5830,22 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       const sample=Object.assign(Object.create(mesh),{material,children:[]});
       const previousSide=material.side;
       let pendingPromise=null;
+      let compiledOk=false;
       try{
         material.side=side;
         if(typeof renderer.compileAsync==='function'&&renderer.extensions?.has?.('KHR_parallel_shader_compile')){
-          pendingPromise=Promise.resolve(renderer.compileAsync(sample,camera,targetScene)).catch(()=>{});
-        }else{
+          pendingPromise=Promise.resolve(renderer.compileAsync(sample,camera,targetScene)).catch(()=>{
+            compiledMaterials.get(material)?.delete(variant);
+          });
+          compiledOk=true;
+        }else if(typeof renderer.compile==='function'){
           renderer.compile(sample,camera,targetScene);
+          compiledOk=true;
         }
+      }catch{
+        compiledOk=false;
       }finally{material.side=previousSide;}
+      if(!compiledOk)return false;
       if(!compiledMaterials.has(material))compiledMaterials.set(material,new Set());
       compiledMaterials.get(material).add(variant);
       if(trackPending&&pendingPromise){
@@ -5884,13 +5892,21 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
                 seen.get(material).add(variant);
                 const sample=Object.assign(Object.create(node),{material,children:[]});
                 const previousSide=material.side;
+                let compiledOk=false;
                 try{
                   material.side=side;
-                  void Promise.resolve(renderer.compileAsync(sample,camera,root)).catch(()=>{});
+                  void Promise.resolve(renderer.compileAsync(sample,camera,root)).catch(()=>{
+                    compiledMaterials.get(material)?.delete(variant);
+                  });
+                  compiledOk=true;
+                }catch{
+                  compiledOk=false;
                 }finally{material.side=previousSide;}
-                if(!compiledMaterials.has(material))compiledMaterials.set(material,new Set());
-                compiledMaterials.get(material).add(variant);
-                submitted++;
+                if(compiledOk){
+                  if(!compiledMaterials.has(material))compiledMaterials.set(material,new Set());
+                  compiledMaterials.get(material).add(variant);
+                  submitted++;
+                }
               }
             }
           }
@@ -13003,7 +13019,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     const farUpdated = cascades.syncFar(shadowPageVersion);
     if (farUpdated) renderer.shadowMap.needsUpdate=true;
     const movingNow = (moveVelocity.x * moveVelocity.x + moveVelocity.z * moveVelocity.z) >= 0.04;
-    if ((force || !farUpdated || !sun.shadow.map) && shadowMode==='full'&&shouldRefreshShadow({force,dirty:shadowDirty,interval:preset.shadowIntervalMs,
+    const mustInitNearShadow = Boolean(shadowDirty && !sun.shadow.map);
+    if ((force || !farUpdated || mustInitNearShadow) && shadowMode==='full'&&shouldRefreshShadow({force:force||mustInitNearShadow,dirty:shadowDirty,interval:preset.shadowIntervalMs,
       now:performance.now(),sun,eye:camera.position,castersChanged:movingNow?false:npcShadowDirty})) {
       sun.shadow.needsUpdate = true;
       renderer.shadowMap.needsUpdate = true;
@@ -13718,6 +13735,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     if(memoryGovernor&&restorePins.size){
       lastMobileRender=undefined;
       lastGovernorFrame=undefined;
+      consecutiveSlowFrames=0;
       return;
     }
     if(memoryGovernor&&Number.isFinite(frame)){
@@ -13733,12 +13751,14 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     }
     if(venues.instance){
       lastGovernorFrame=undefined;
+      consecutiveSlowFrames=0;
       selectiveBloom.release();
       renderer.render(venues.instance.scene,venueCamera);
       return;
     }
     if(welcomePreview&&!welcomeCoverRevealed){
       lastGovernorFrame=undefined;
+      consecutiveSlowFrames=0;
       const nowMs=Number.isFinite(frame)?frame:performance.now();
       let prewarmReady=false;
       try{
@@ -13761,12 +13781,14 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     prepareFrame();renderOutdoor();
     renderFrameCount+=1;
     if(Number.isFinite(frame)){
-      const hidden=Boolean(canvas.ownerDocument?.hidden);
+      const hidden=Boolean(canvas.ownerDocument?.hidden||canvas.ownerDocument?.visibilityState==='hidden');
       if(welcomePreview||hidden||performance.now()<governorWarmupUntilMs){
         lastGovernorFrame=undefined;
+        consecutiveSlowFrames=0;
         qualityGovernor.recordFrame(0,{active:false});
       }else if(lastGovernorFrame===undefined){
         lastGovernorFrame=frame;
+        consecutiveSlowFrames=0;
       }else{
         const interval=frame-lastGovernorFrame;
         lastGovernorFrame=frame;
@@ -13779,16 +13801,26 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
           }
         }
         const workMs=Math.max(renderCpuMs,gpuTotalMs);
-        const isActiveFrame=interval>0&&(interval<5000||workMs>=500)&&interval<30000;
-        if(isActiveFrame){
+        if(interval<=0||interval>=30000){
+          consecutiveSlowFrames=0;
+          qualityGovernor.recordFrame(0,{active:false});
+        }else if(interval>250){
+          consecutiveSlowFrames++;
+          // Reject isolated single-frame tab-resume / OS-sleep / GC stalls AND throttled idle windows
+          // so a healthy desktop never gets a false downgrade; still admit sustained weak-GPU slowdowns.
+          const throttledIdleWindow=gpuTotalMs>0&&workMs<50;
+          if(!throttledIdleWindow&&(consecutiveSlowFrames>=2||gpuTotalMs>=100)){
+            const sampleMs=gpuTotalMs>0?(workMs>18.5?workMs:Math.min(interval,18.5)):interval;
+            qualityGovernor.recordFrame(sampleMs,{nowMs:frame,dtMs:interval,active:true});
+          }
+        }else{
+          consecutiveSlowFrames=0;
           // When hardware GPU timer queries are available, prevent 60Hz VSync quantization slips
           // or intentionally panel-throttled 30Hz frames from falsely downgrading a fast GPU.
           const sampleMs=gpuTotalMs>0
             ?(workMs>18.5?workMs:Math.min(interval,18.5))
             :interval;
           qualityGovernor.recordFrame(sampleMs,{nowMs:frame,dtMs:interval,active:true});
-        }else{
-          qualityGovernor.recordFrame(0,{active:false});
         }
       }
     }
