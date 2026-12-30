@@ -32,9 +32,9 @@ function parseArgs(argv) {
   return { opts, passthrough };
 }
 
-function loadSlowFilesSet() {
+function loadSlowFiles() {
   const source = readFileSync(TIMING_SCRIPT, 'utf8');
-  const match = source.match(/const\s+slowFiles\s*=\s*new\s+Set\(\s*\[([\s\S]*?)\]\s*\.map/);
+  const match = source.match(/const\s+slowFiles\s*=\s*(?:new\s+Set\(\s*)?\[([\s\S]*?)\]\s*\.map/);
   if (!match) {
     throw new Error(`Unable to parse slowFiles definition from ${TIMING_SCRIPT}`);
   }
@@ -42,7 +42,8 @@ function loadSlowFilesSet() {
   if (names.length === 0) {
     throw new Error(`Parsed empty slowFiles list from ${TIMING_SCRIPT}`);
   }
-  return new Set(names.map(name => `tests/${name}.test.mjs`));
+  const list = names.map(name => `tests/${name}.test.mjs`);
+  return { list, set: new Set(list), rank: new Map(list.map((f, i) => [f, i])) };
 }
 
 function runNodeTestBuffered(label, args) {
@@ -83,7 +84,7 @@ if (totalShards < 1 || shardIndex < 1 || shardIndex > totalShards) {
   throw new Error(`Out-of-range --shard=${opts.shard}`);
 }
 
-const slowFiles = loadSlowFilesSet();
+const { set: slowFiles, rank: slowRank } = loadSlowFiles();
 const isSlow = file => file.startsWith('tests/itineraries-') || slowFiles.has(file);
 
 const allFiles = globSync('*.test.mjs', { cwd: resolve(PROJECT_ROOT, 'tests') })
@@ -94,6 +95,15 @@ const tierFiles =
   opts.tier === 'all'
     ? allFiles
     : allFiles.filter(file => isSlow(file) === (opts.tier === 'slow'));
+
+if (opts.tier === 'slow') {
+  // Keep LPT slow-first order from test-timing.mjs so round-robin balances heaviest files across shards.
+  tierFiles.sort((a, b) => {
+    const ra = slowRank.has(a) ? slowRank.get(a) : Number.MAX_SAFE_INTEGER;
+    const rb = slowRank.has(b) ? slowRank.get(b) : Number.MAX_SAFE_INTEGER;
+    return ra - rb || a.localeCompare(b);
+  });
+}
 
 if (tierFiles.length === 0) {
   throw new Error(`Empty test tier: ${opts.tier}`);
@@ -106,7 +116,9 @@ const selected = tierFiles.filter((_, idx) => idx % totalShards === shardIndex -
 const cpus = availableParallelism();
 const totalGiB = totalmem() / 1024 ** 3;
 const freeGiB = freemem() / 1024 ** 3;
-const memorySlots = Math.floor(freemem() / (4 * 1024 ** 3)) - 1;
+const hasItineraries = allFiles.some(file => file.startsWith('tests/itineraries-'));
+const memPerSlotGiB = hasItineraries ? 4 : 1.5;
+const memorySlots = Math.floor(freemem() / (memPerSlotGiB * 1024 ** 3)) - 1;
 const defaultConcurrency = Math.max(1, Math.min(cpus - 1, memorySlots, 23));
 const concurrency =
   Number.isSafeInteger(opts.concurrency) && opts.concurrency >= 1

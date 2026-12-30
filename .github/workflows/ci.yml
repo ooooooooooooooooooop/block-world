@@ -27,6 +27,10 @@ jobs:
     outputs:
       app: ${{ steps.filter.outputs.app }}
       python: ${{ steps.filter.outputs.python }}
+      fast_shards: ${{ steps.filter.outputs.fast_shards }}
+      fast_total: ${{ steps.filter.outputs.fast_total }}
+      slow_shards: ${{ steps.filter.outputs.slow_shards }}
+      slow_total: ${{ steps.filter.outputs.slow_total }}
     steps:
       - name: Sparse checkout metadata for path diff
         uses: actions/checkout@v7
@@ -40,6 +44,22 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # Adapt shard matrix automatically: full 4+12 shards when heavy multi-GiB
+          # itineraries-* suites exist, slim 2+2 shards once purged (PR #23).
+          ITIN_COUNT="$(git -c core.quotepath=false ls-tree --name-only HEAD -- 方块长沙/tests/ | grep -c '^方块长沙/tests/itineraries-' || true)"
+          if [ "${ITIN_COUNT}" -gt 0 ]; then
+            echo "fast_shards=[1,2,3,4]" >> "$GITHUB_OUTPUT"
+            echo "fast_total=4" >> "$GITHUB_OUTPUT"
+            echo "slow_shards=[1,2,3,4,5,6,7,8,9,10,11,12]" >> "$GITHUB_OUTPUT"
+            echo "slow_total=12" >> "$GITHUB_OUTPUT"
+          else
+            echo "fast_shards=[1,2]" >> "$GITHUB_OUTPUT"
+            echo "fast_total=2" >> "$GITHUB_OUTPUT"
+            echo "slow_shards=[1,2]" >> "$GITHUB_OUTPUT"
+            echo "slow_total=2" >> "$GITHUB_OUTPUT"
+          fi
+          echo "Itinerary suites in HEAD: ${ITIN_COUNT}"
+
           if [ "${{ github.event_name }}" != "pull_request" ]; then
             echo "Non-PR event (${{ github.event_name }}): running full verification suite."
             echo "app=true" >> "$GITHUB_OUTPUT"
@@ -193,7 +213,7 @@ jobs:
         run: npm run perf:contract
 
   test-fast:
-    name: Unit Tests (Fast ${{ matrix.shard }}/4)
+    name: Unit Tests (Fast ${{ matrix.shard }}/${{ needs.changes.outputs.fast_total }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
     needs: changes
@@ -201,7 +221,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: ${{ fromJSON(needs.changes.outputs.fast_shards) }}
     steps:
       - name: Match Windows git line-ending policy for catalog SHA-256 parity
         run: git config --global core.autocrlf true
@@ -234,12 +254,12 @@ jobs:
           wait "$PID_NPM"
           wait "$PID_PIP"
 
-      - name: Run fast Node test shard ${{ matrix.shard }}/4
+      - name: Run fast Node test shard ${{ matrix.shard }}/${{ needs.changes.outputs.fast_total }}
         working-directory: 方块长沙
-        run: node ../.github/scripts/shard-tests.mjs --tier=fast --shard=${{ matrix.shard }}/4 --concurrency=3
+        run: node ../.github/scripts/shard-tests.mjs --tier=fast --shard=${{ matrix.shard }}/${{ needs.changes.outputs.fast_total }} --concurrency=3
 
   test-slow:
-    name: Integration Tests (Slow ${{ matrix.shard }}/12)
+    name: Integration Tests (Slow ${{ matrix.shard }}/${{ needs.changes.outputs.slow_total }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
     needs: changes
@@ -247,7 +267,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+        shard: ${{ fromJSON(needs.changes.outputs.slow_shards) }}
     steps:
       - name: Match Windows git line-ending policy for catalog SHA-256 parity
         run: git config --global core.autocrlf true
@@ -270,9 +290,9 @@ jobs:
         working-directory: 方块长沙
         run: npm ci
 
-      - name: Run slow Node test shard ${{ matrix.shard }}/12
+      - name: Run slow Node test shard ${{ matrix.shard }}/${{ needs.changes.outputs.slow_total }}
         working-directory: 方块长沙
-        run: node ../.github/scripts/shard-tests.mjs --tier=slow --shard=${{ matrix.shard }}/12
+        run: node ../.github/scripts/shard-tests.mjs --tier=slow --shard=${{ matrix.shard }}/${{ needs.changes.outputs.slow_total }}
 
   test-python:
     name: Python Pipeline Tests
