@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RENDER_CELL_METRES } from './render-batches.mjs';
 import { SCENIC_QUERY_LAYER } from './scenic-static-batches.mjs';
 
@@ -115,35 +114,267 @@ function pageMatrix(item, x, z) {
 
 function* groupByGeometryFormat(items) {
   const byFormat = new Map();
+  let work = 0;
   for (const item of items) {
     const geometry = item.geometry;
-    const attrs = Object.entries(geometry.attributes).sort(([a], [b]) => a.localeCompare(b));
-    // Already uploaded draws, GPU-only, interleaved and packed attributes
-    // keep their original buffer. Identical geometry can still be instanced.
-    const format = item.keepGeometry || attrs.some(([name, attr]) => !attr.isBufferAttribute || attr.isFloat16BufferAttribute ||
-      (['position', 'normal', 'tangent'].includes(name) && !(attr.array instanceof Float32Array)))
-      ? item : JSON.stringify([Boolean(geometry.index), attrs.map(([name, attr]) =>
-        [name, attr.itemSize, attr.normalized, attr.array.constructor.name, attr.gpuType])]);
-    if (!byFormat.has(format)) byFormat.set(format, []);
-    byFormat.get(format).push(item);
-    yield;
+    let format = item;
+    if (!item.keepGeometry) {
+      const attrs = geometry.attributes;
+      const names = Object.keys(attrs).sort();
+      let valid = true;
+      let key = geometry.index ? '1' : '0';
+      for (let i = 0; i < names.length; i++) {
+        const name = names[i];
+        const attr = attrs[name];
+        if (!attr?.isBufferAttribute || attr.isFloat16BufferAttribute ||
+            ((name === 'position' || name === 'normal' || name === 'tangent') && !(attr.array instanceof Float32Array))) {
+          valid = false;
+          break;
+        }
+        key += `|${name}:${attr.itemSize}:${attr.normalized ? 1 : 0}:${attr.array.constructor.name}:${attr.gpuType ?? ''}`;
+      }
+      if (valid) format = key;
+    }
+    let bucket = byFormat.get(format);
+    if (!bucket) { bucket = []; byFormat.set(format, bucket); }
+    bucket.push(item);
+    if (++work >= 64) { work = 0; yield; }
   }
   return byFormat;
 }
 
-function* mergePageBatch(items, x, z) {
-  const copies = [];
-  try {
-    for (const item of items) {
-      const copy = item.geometry.clone();
-      copies.push(copy);
-      copy.applyMatrix4(pageMatrix(item, x, z));
+const _mergeNormalMatrix = new THREE.Matrix3();
+
+export function* mergePageBatch(items, x, z) {
+  const itemCount = items.length;
+  if (!itemCount) return null;
+  const firstGeom = items[0].geometry;
+  const isIndexed = firstGeom.index !== null;
+  const firstAttrs = firstGeom.attributes;
+  const attrNames = Object.keys(firstAttrs);
+  const attrCount = attrNames.length;
+  const attrSpecs = [];
+  let posSpecIndex = -1;
+  let normSpecIndex = -1;
+  let tanSpecIndex = -1;
+  const copySpecIndices = [];
+  for (let a = 0; a < attrCount; a++) {
+    const name = attrNames[a];
+    const attr = firstAttrs[name];
+    if (!attr?.isBufferAttribute || attr.isFloat16BufferAttribute) return null;
+    if ((name === 'position' || name === 'normal' || name === 'tangent') &&
+        !(attr.array instanceof Float32Array)) {
+      return null;
+    }
+    attrSpecs.push({
+      name,
+      itemSize: attr.itemSize,
+      normalized: attr.normalized,
+      ArrayCtor: attr.array.constructor,
+      gpuType: attr.gpuType,
+    });
+    if (name === 'position' && attr.itemSize === 3) posSpecIndex = a;
+    else if (name === 'normal' && attr.itemSize === 3) normSpecIndex = a;
+    else if (name === 'tangent' && (attr.itemSize === 3 || attr.itemSize === 4)) tanSpecIndex = a;
+    else copySpecIndices.push(a);
+  }
+  if (posSpecIndex === -1) return null;
+
+  let totalVertices = 0;
+  let totalIndices = 0;
+  for (let idx = 0; idx < itemCount; idx++) {
+    const geom = items[idx].geometry;
+    if ((geom.index !== null) !== isIndexed) return null;
+    const gAttrs = geom.attributes;
+    let keyCount = 0;
+    for (const _ in gAttrs) keyCount++;
+    if (keyCount !== attrCount) return null;
+    const pos = gAttrs.position;
+    if (!pos) return null;
+    const vCount = pos.count;
+    for (let a = 0; a < attrCount; a++) {
+      const spec = attrSpecs[a];
+      const attr = gAttrs[spec.name];
+      if (!attr || !attr.isBufferAttribute || attr.isFloat16BufferAttribute ||
+          attr.count !== vCount || attr.itemSize !== spec.itemSize ||
+          attr.normalized !== spec.normalized || attr.array.constructor !== spec.ArrayCtor ||
+          attr.gpuType !== spec.gpuType) {
+        return null;
+      }
+    }
+    totalVertices += vCount;
+    if (isIndexed) totalIndices += geom.index.count;
+  }
+
+  const outArrays = attrSpecs.map(spec => new spec.ArrayCtor(totalVertices * spec.itemSize));
+  const outPos = outArrays[posSpecIndex];
+  const outNorm = normSpecIndex >= 0 ? outArrays[normSpecIndex] : null;
+  const outTan = tanSpecIndex >= 0 ? outArrays[tanSpecIndex] : null;
+  const tanItemSize = tanSpecIndex >= 0 ? attrSpecs[tanSpecIndex].itemSize : 0;
+  const outIndex = isIndexed ? new (totalVertices > 65535 ? Uint32Array : Uint16Array)(totalIndices) : null;
+  const copyCount = copySpecIndices.length;
+
+  let vertexCursor = 0;
+  let indexCursor = 0;
+  let yieldWork = 0;
+  for (let idx = 0; idx < itemCount; idx++) {
+    const item = items[idx];
+    const geom = item.geometry;
+    const gAttrs = geom.attributes;
+    const vCount = gAttrs.position.count;
+    const e = item.transform.elements;
+    const m0 = e[0], m1 = e[1], m2 = e[2], m3 = e[3];
+    const m4 = e[4], m5 = e[5], m6 = e[6], m7 = e[7];
+    const m8 = e[8], m9 = e[9], m10 = e[10], m11 = e[11];
+    const tx = e[12] - x, ty = e[13], tz = e[14] - z, m15 = e[15];
+    const isAffine = m3 === 0 && m7 === 0 && m11 === 0 && m15 === 1;
+    const isTranslationOnly = isAffine &&
+      m0 === 1 && m1 === 0 && m2 === 0 &&
+      m4 === 0 && m5 === 1 && m6 === 0 &&
+      m8 === 0 && m9 === 0 && m10 === 1;
+
+    // 1. Position (Float32Array, itemSize 3)
+    {
+      const src = gAttrs.position.array;
+      const outOff = vertexCursor * 3;
+      const len = vCount * 3;
+      if (isTranslationOnly) {
+        for (let i = 0; i < len; i += 3) {
+          outPos[outOff + i] = src[i] + tx;
+          outPos[outOff + i + 1] = src[i + 1] + ty;
+          outPos[outOff + i + 2] = src[i + 2] + tz;
+        }
+      } else if (isAffine) {
+        for (let i = 0; i < len; i += 3) {
+          const px = src[i], py = src[i + 1], pz = src[i + 2];
+          outPos[outOff + i] = m0 * px + m4 * py + m8 * pz + tx;
+          outPos[outOff + i + 1] = m1 * px + m5 * py + m9 * pz + ty;
+          outPos[outOff + i + 2] = m2 * px + m6 * py + m10 * pz + tz;
+        }
+      } else {
+        for (let i = 0; i < len; i += 3) {
+          const px = src[i], py = src[i + 1], pz = src[i + 2];
+          const w = 1 / (m3 * px + m7 * py + m11 * pz + m15);
+          outPos[outOff + i] = (m0 * px + m4 * py + m8 * pz + tx) * w;
+          outPos[outOff + i + 1] = (m1 * px + m5 * py + m9 * pz + ty) * w;
+          outPos[outOff + i + 2] = (m2 * px + m6 * py + m10 * pz + tz) * w;
+        }
+      }
+    }
+
+    // 2. Normal (Float32Array, itemSize 3)
+    if (outNorm) {
+      const src = gAttrs.normal.array;
+      const outOff = vertexCursor * 3;
+      const len = vCount * 3;
+      if (isTranslationOnly) {
+        for (let i = 0; i < len; i += 3) {
+          const vx = src[i], vy = src[i + 1], vz = src[i + 2];
+          const lenSq = vx * vx + vy * vy + vz * vz;
+          if (Math.abs(lenSq - 1) <= 1e-6) {
+            outNorm[outOff + i] = vx;
+            outNorm[outOff + i + 1] = vy;
+            outNorm[outOff + i + 2] = vz;
+          } else if (lenSq > 0) {
+            const inv = 1 / Math.sqrt(lenSq);
+            outNorm[outOff + i] = vx * inv;
+            outNorm[outOff + i + 1] = vy * inv;
+            outNorm[outOff + i + 2] = vz * inv;
+          } else {
+            outNorm[outOff + i] = 0;
+            outNorm[outOff + i + 1] = 0;
+            outNorm[outOff + i + 2] = 0;
+          }
+        }
+      } else {
+        const ne = _mergeNormalMatrix.getNormalMatrix(item.transform).elements;
+        const n0 = ne[0], n1 = ne[1], n2 = ne[2];
+        const n3 = ne[3], n4 = ne[4], n5 = ne[5];
+        const n6 = ne[6], n7 = ne[7], n8 = ne[8];
+        for (let i = 0; i < len; i += 3) {
+          const vx = src[i], vy = src[i + 1], vz = src[i + 2];
+          const nx = n0 * vx + n3 * vy + n6 * vz;
+          const ny = n1 * vx + n4 * vy + n7 * vz;
+          const nz = n2 * vx + n5 * vy + n8 * vz;
+          const lenSq = nx * nx + ny * ny + nz * nz;
+          if (lenSq > 0) {
+            const inv = 1 / Math.sqrt(lenSq);
+            outNorm[outOff + i] = nx * inv;
+            outNorm[outOff + i + 1] = ny * inv;
+            outNorm[outOff + i + 2] = nz * inv;
+          } else {
+            outNorm[outOff + i] = 0;
+            outNorm[outOff + i + 1] = 0;
+            outNorm[outOff + i + 2] = 0;
+          }
+        }
+      }
+    }
+
+    // 3. Tangent (Float32Array, itemSize 3 or 4)
+    if (outTan) {
+      const src = gAttrs.tangent.array;
+      const outOff = vertexCursor * tanItemSize;
+      const len = vCount * tanItemSize;
+      for (let i = 0; i < len; i += tanItemSize) {
+        const vx = src[i], vy = src[i + 1], vz = src[i + 2];
+        const dx = m0 * vx + m4 * vy + m8 * vz;
+        const dy = m1 * vx + m5 * vy + m9 * vz;
+        const dz = m2 * vx + m6 * vy + m10 * vz;
+        const lenSq = dx * dx + dy * dy + dz * dz;
+        if (lenSq > 0) {
+          const inv = 1 / Math.sqrt(lenSq);
+          outTan[outOff + i] = dx * inv;
+          outTan[outOff + i + 1] = dy * inv;
+          outTan[outOff + i + 2] = dz * inv;
+        } else {
+          outTan[outOff + i] = 0;
+          outTan[outOff + i + 1] = 0;
+          outTan[outOff + i + 2] = 0;
+        }
+        if (tanItemSize === 4) outTan[outOff + i + 3] = src[i + 3];
+      }
+    }
+
+    // 4. All other attributes (bulk typed-array copy)
+    for (let c = 0; c < copyCount; c++) {
+      const a = copySpecIndices[c];
+      const spec = attrSpecs[a];
+      const src = gAttrs[spec.name].array;
+      const elemCount = vCount * spec.itemSize;
+      const outOff = vertexCursor * spec.itemSize;
+      if (src.length === elemCount) outArrays[a].set(src, outOff);
+      else outArrays[a].set(src.subarray(0, elemCount), outOff);
+    }
+
+    if (isIndexed) {
+      const srcIdx = geom.index.array;
+      const idxCount = geom.index.count;
+      for (let j = 0; j < idxCount; j++) {
+        outIndex[indexCursor + j] = srcIdx[j] + vertexCursor;
+      }
+      indexCursor += idxCount;
+    }
+
+    vertexCursor += vCount;
+    yieldWork += vCount;
+    if (yieldWork >= 2048) {
+      yieldWork = 0;
       yield;
     }
-    return mergeGeometries(copies);
-  } finally {
-    copies.forEach(copy => copy.dispose());
   }
+
+  const merged = new THREE.BufferGeometry();
+  for (let a = 0; a < attrCount; a++) {
+    const spec = attrSpecs[a];
+    const attr = new THREE.BufferAttribute(outArrays[a], spec.itemSize, spec.normalized);
+    if (spec.gpuType !== undefined) attr.gpuType = spec.gpuType;
+    merged.setAttribute(spec.name, attr);
+  }
+  if (isIndexed) {
+    merged.setIndex(new THREE.BufferAttribute(outIndex, 1));
+  }
+  return merged;
 }
 
 // Prepare the geometry the owner will draw while the shared page is pending.
@@ -241,6 +472,7 @@ export function createRenderPages({ enabled = true, scheduler, maxPagesPerFrame 
   root.add(independent);
   const pages = new Map();
   const dirty = new Set();
+  const emptyDirty = new Set();
   const owners = new Map();
   const attachedObjects = new Map();
   let ox = 0;
@@ -249,6 +481,23 @@ export function createRenderPages({ enabled = true, scheduler, maxPagesPerFrame 
   const pageTask = Symbol('render page rebuild');
   let scheduled = false, frameId, frameCount = 0;
   const retiringOwners = new Map();
+
+  function drainEmptyDirtyPages(deadline = Infinity, now = () => 0) {
+    if (!emptyDirty.size) return 0;
+    let emptied = 0;
+    for (const key of emptyDirty) {
+      emptyDirty.delete(key);
+      dirty.delete(key);
+      const page = pages.get(key);
+      if (!page || page.owners.size) continue;
+      page.candidate = page.uploads = null;
+      swapPage(key, page, undefined, true);
+      emptied++;
+      if (Number.isFinite(deadline) && now() >= deadline) break;
+    }
+    if (emptied) onSwap?.();
+    return emptied;
+  }
 
   function schedule() {
     if (!scheduler || scheduled || !dirty.size) return;
@@ -267,11 +516,25 @@ export function createRenderPages({ enabled = true, scheduler, maxPagesPerFrame 
           swapPage(key, page);
         }
         dirty.delete(key);
+        emptyDirty.delete(key);
         console.warn('Render page preparation failed', key, error);
         schedule();
       },
       step(ctx) {
         if (frameId !== ctx.frameId) { frameId = ctx.frameId; frameCount = 0; }
+        if (ctx.now() >= ctx.deadline) {
+          ctx.defer();
+          return 'continue';
+        }
+        // Empty-page teardowns do zero geometry merging or GPU upload; drain
+        // them within a tight time slice without consuming maxPagesPerFrame.
+        if (emptyDirty.size) {
+          drainEmptyDirtyPages(Math.min(ctx.deadline, ctx.now() + 1.5), ctx.now);
+          if (!dirty.size) {
+            scheduled = false;
+            return 'done';
+          }
+        }
         if (frameCount >= maxPagesPerFrame || ctx.now() >= ctx.deadline) {
           ctx.defer();
           return 'continue';
@@ -319,8 +582,13 @@ export function createRenderPages({ enabled = true, scheduler, maxPagesPerFrame 
       }
       const page = pages.get(key);
       abandonCandidate(page);
-      if (after) page.owners.set(ownerId, after);
-      else page.owners.delete(ownerId);
+      if (after) {
+        page.owners.set(ownerId, after);
+        emptyDirty.delete(key);
+      } else {
+        page.owners.delete(ownerId);
+        if (!page.owners.size) emptyDirty.add(key);
+      }
       dirty.add(key);
     }
     for (const { anchor, object, external } of previous?.handles.values() ?? []) {
@@ -375,12 +643,23 @@ export function createRenderPages({ enabled = true, scheduler, maxPagesPerFrame 
     if (maxPagesPerFrame !== Infinity && (!Number.isInteger(maxPagesPerFrame) || maxPagesPerFrame < 0)) {
       throw new RangeError('Invalid page commit budget');
     }
+    if (maxPagesPerFrame === 0) return 0;
+    if (!ctx && emptyDirty.size) {
+      drainEmptyDirtyPages(deadline, now);
+    }
     let committed = 0;
     for (const key of dirty) {
       if (committed >= maxPagesPerFrame) break;
       const page = pages.get(key);
+      if (!page.owners.size) {
+        emptyDirty.delete(key);
+        dirty.delete(key);
+        page.candidate = page.uploads = null;
+        swapPage(key, page, undefined);
+        continue;
+      }
       let next = page.candidate;
-      if (page.owners.size && !next) {
+      if (!next) {
         page.build ??= buildPage(page);
         let result;
         do { result = page.build.next(); } while (!result.done && now() < deadline);
@@ -408,7 +687,7 @@ export function createRenderPages({ enabled = true, scheduler, maxPagesPerFrame 
     return committed;
   }
 
-  function swapPage(key, page, next) {
+  function swapPage(key, page, next, deferOnSwap = false) {
     const previous = page.rendered;
     if (next) {
       next.group.position.set(page.x - ox, 0, page.z - oz);
@@ -430,11 +709,12 @@ export function createRenderPages({ enabled = true, scheduler, maxPagesPerFrame 
         retiring.release();
       }
     }
-    onSwap?.();
+    if (!deferOnSwap) onSwap?.();
   }
 
   return {
     root, upsertOwner, commitDirtyPages,
+    flushEmptyPages: ({ deadline = Infinity, now = () => 0 } = {}) => drainEmptyDirtyPages(deadline, now),
     prepareStaticOwner(items, onIndependent, mountMerged) {
       const next = { pages: new Map(), handles: new Map(), mutable: false };
       return (function* () {

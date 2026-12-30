@@ -602,14 +602,18 @@ export function rebaseCameraPosition(camera,oldX,oldZ,newX,newZ){
   camera.position.z+=oldZ-newZ;
 }
 
+function makeDisposer(resource) {
+  return () => resource.dispose?.();
+}
+
 function resourceVisitor(visitResource) {
   const disposedMaterials = new Set(), disposedTextures = new Set(), disposedGeometries = new Set();
   return obj => {
-    if(obj.isInstancedMesh && typeof obj.dispose === 'function') visitResource('geometry',obj,()=>obj.dispose());
+    if(obj.isInstancedMesh && typeof obj.dispose === 'function') visitResource('geometry',obj,makeDisposer(obj));
     if(obj.geometry&&!obj.userData?.sharedGeometry&&!disposedGeometries.has(obj.geometry)){
       disposedGeometries.add(obj.geometry);
       const geometry=obj.geometry;
-      visitResource('geometry',geometry,()=>geometry.dispose?.());
+      visitResource('geometry',geometry,makeDisposer(geometry));
     }
     const materials = Array.isArray(obj.material) ? obj.material : [obj.material];
     for (const material of materials) {
@@ -618,15 +622,15 @@ function resourceVisitor(visitResource) {
       for (const texture of Object.values(material)) {
         if (!texture?.isTexture || texture.userData.sharedSurface || texture.userData.worldShared || disposedTextures.has(texture)) continue;
         disposedTextures.add(texture);
-        visitResource('texture',texture,()=>texture.dispose());
+        visitResource('texture',texture,makeDisposer(texture));
       }
       for (const uniform of Object.values(material.uniforms ?? {})) {
         const texture = uniform?.value;
         if (!texture?.isTexture || texture.userData?.sharedSurface || texture.userData?.worldShared || disposedTextures.has(texture)) continue;
         disposedTextures.add(texture);
-        visitResource('texture',texture,()=>texture.dispose());
+        visitResource('texture',texture,makeDisposer(texture));
       }
-      visitResource('material',material,()=>material.dispose());
+      visitResource('material',material,makeDisposer(material));
     }
   };
 }
@@ -2944,6 +2948,20 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   const riverBoats=createRiverBoatSystem({worldRoot,routePlan:RIVER_BOAT_ROUTE_PLAN,quality:qualityMode,enabled:visualDetails.riverBoats!==false});
   const riverBoatHulls=worldRoot.getObjectByName('Xiangjiang estimated river boats')?.getObjectByName('hulls');
   const surfaceMaterials=new Map();
+  const roadOffsetMaterials=new Map();
+  function offsetRoadMaterial(base,factor,units){
+    const key=`${base.uuid}:${factor}:${units}`;
+    let mat=roadOffsetMaterials.get(key);
+    if(!mat){
+      mat=base.clone();
+      mat.polygonOffset=true;
+      mat.polygonOffsetFactor=factor;
+      mat.polygonOffsetUnits=units;
+      mat.userData.worldShared=true;
+      roadOffsetMaterials.set(key,mat);
+    }
+    return mat;
+  }
   const materialGrain = createMaterialGrain({ quality: qualityMode });
   function grainKindForProfile(profile) {
     if (!profile) return null;
@@ -3445,6 +3463,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       return entry;
     },
     onDetach:(_key,entry)=>detachChunk(entry),
+    onReset:()=>renderPages.flushEmptyPages(),
     onRollback(_key,{entry,build,preparation}){
       if(!entry)return;
       build?.return();
@@ -4944,19 +4963,6 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       }
     }
     if (trafficEnabled) entry.trafficRoads = [];
-    const roadOffsetMaterials=new Map();
-    const offsetRoadMaterial=(base,factor,units)=>{
-      const key=`${base.uuid}:${factor}:${units}`;
-      let mat=roadOffsetMaterials.get(key);
-      if(!mat){
-        mat=base.clone();
-        mat.polygonOffset=true;
-        mat.polygonOffsetFactor=factor;
-        mat.polygonOffsetUnits=units;
-        roadOffsetMaterials.set(key,mat);
-      }
-      return mat;
-    };
     for(const sectionRoad of entry.roads){
       if(sliced)yield;
       const road=sectionRoad;if(road.areaSpine)continue;
@@ -5550,10 +5556,19 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     disposeTree(entry.group,(_kind,id,release)=>{
       if(!entry.pipelineResources?.has(id)&&!entry.pooledGeometries?.has(id))release();
     });
+    entry.group.clear();
+    entry.pipelineResources?.clear();
+    entry.pipelineResources=null;
+    if(!entries.has(entry.key)){
+      exteriorResolver?.evictChunk?.(entry.key);
+      heightEvidenceResolver?.evictChunk?.(entry.key);
+    }
     entry.facadeRelief=entry.facadeReliefPlans=null;
     entry.neonTrim=null;
     for(const id of entry.pooledGeometries??[])resourcePool.release('geometry',id.uuid,{owner:entry});
     if(entry.pooledGeometries?.size)queuePoolEvictions();
+    entry.pooledGeometries?.clear();
+    entry.pageSourceGeometries?.clear();
   }
   function startChunkBuild({key,staged,decoded,trackResource,setKind}){
     if(!canCommitChunk(key))return 'cancel';
@@ -5797,10 +5812,15 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   function queuePoolEvictions(){
     if(!frameScheduler||poolEvictionQueued||disposed)return;
     frameScheduler.enqueueTask({
-      id:poolEvictionTask,kind:'chunk-pool-eviction',priority:'dispose',estimatedMs:.15,
+      id:poolEvictionTask,kind:'chunk-pool-eviction',priority:'dispose',estimatedMs:.25,
       onCancel(){poolEvictionQueued=false;},
-      step(){
-        resourcePool.drainEvictions(1);
+      step(ctx){
+        const now=ctx?.now??(()=>performance.now());
+        const budgetEnd=Math.min(ctx?.deadline??Infinity,now()+1.5);
+        for(let i=0;i<32;i++){
+          if(!resourcePool.drainEvictions(1))break;
+          if(now()>=budgetEnd)break;
+        }
         const {coldCount,pendingCount}=resourcePool.getStats();
         if(coldCount||pendingCount)return 'continue';
         poolEvictionQueued=false;
@@ -6606,12 +6626,18 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     renderPages.afterLastPage(entry,()=>{
       for(const geometry of entry.pooledGeometries??[])resourcePool.release('geometry',geometry.uuid,{owner:entry});
       if(entry.pooledGeometries?.size)queuePoolEvictions();
+      entry.pooledGeometries?.clear();
+      entry.pageSourceGeometries?.clear();
+      entry.renderPageItems=null;
+      entry.separateCasters=null;
+      entry.showPages=null;
       pagesReleased=true;
     });
     residentGeometryBytes-=entry.geometryBytes??0;
     if(isCurrent){
       ownedTextureBytes.delete(entry.key);
       entries.delete(entry.key);if(entry.key===spawnCameraWarmupKey)cancelSpawnCameraWarmup();atmosphereController.removeChunkWaterBounds(entry.key);spatialRevision++;invalidateCorridorsNear(entry);walkingGraphCache=null;lightEmittersDirty=true;shadowDirty=true;
+      if(gradingModels.get(entry.key)===entry.siteGrading){gradingModels.delete(entry.key);gradingRevision++;}
       if(entry.key===welcomeDirectorConfig.mobileSkylineChunk&&!disposed&&mobileWelcomeSkylineState.status==='loaded'){
         mobileWelcomeSkylineState.status='idle';
         mobileWelcomeSkylineState.nextRetryAt=0;
@@ -6621,7 +6647,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     disposePreMergeWalkSurfaces(entry);
     entry.ambienceRegions?.dispose();entry.walkSurfaceIndex?.dispose();
     if(isCurrent){
-      buildingDirectory.evictChunk(entry.key);placeBindings.release(entry.key);wuyiKit.releaseEntry(entry);sourceModelKit.releaseEntry(entry);nonGeoPropKit.releaseEntry(entry);
+      buildingDirectory.evictChunk(entry.key);exteriorResolver?.evictChunk?.(entry.key);heightEvidenceResolver?.evictChunk?.(entry.key);placeBindings.release(entry.key);wuyiKit.releaseEntry(entry);sourceModelKit.releaseEntry(entry);nonGeoPropKit.releaseEntry(entry);
     }
     squareForegroundKit.releaseEntry(entry);
     disposeChunkOsmSigns(entry);
@@ -6635,8 +6661,15 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     entry.furnitureIndex=null;entry.furniture.length=0;entry.streetscape=null;
     entry.retailRenderLevels?.splice(0);
     entry.cameraOccluders?.splice(0);
-    if(!frameScheduler)entry.group.clear();
+    entry.group.clear();
+    entry.pipelineResources?.clear();entry.pipelineResources=null;
     entry.siteGrading?.clearSamples();
+    entry.roads.length=0;entry.water.length=0;entry.buildings.length=0;entry.surfaceEvidence.length=0;
+    entry.buildingBases?.clear?.();entry.buildingBases=null;
+    entry.staticContacts=null;entry.trafficRoads=null;entry.dryGroundRegions=null;
+    entry.groundCover=null;entry.groundOpenings=null;entry.heritageSites=null;
+    entry.heritageRoots=null;entry.elevatedPublicAreas=null;entry.refinedLandmarks=null;
+    entry.streetCorners=null;entry.ownedTextures?.clear?.();
     if(isCurrent)for(let i=npcs.length-1;i>=0;i--)if(npcs[i].entryKey===entry.key)parkNpc(i);
     return ()=>pagesReleased;
   }
@@ -15032,6 +15065,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     cityWeather.dispose();cityWater.dispose();environmentKit.dispose();streetLighting.dispose();streetscapeKit.dispose();cityClouds.dispose();coverArray.dispose();
     farSkyline?.dispose();farAtmosphere.dispose();
     for (const material of surfaceMaterials.values())material.dispose();
+    for (const material of roadOffsetMaterials.values())material.dispose();
+    roadOffsetMaterials.clear();
     materialGrain.dispose();
     reliefUnitBox?.dispose();reliefUnitBox=null;
     worldRoot.remove(peopleBatch.root);peopleBatch.dispose();cityBuildingKit.dispose();heritageKit.dispose();sourceModelKit.dispose();nonGeoPropKit.dispose();wuyiKit.dispose();squareForegroundKit.dispose();surfaces.dispose();materials.dispose();lighting.dispose();heightRiverFog.dispose();

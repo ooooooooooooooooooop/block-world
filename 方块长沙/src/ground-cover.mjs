@@ -65,9 +65,15 @@ export function naturalGroundMargins(entry, greens, waters) {
 
 export function featherGreenSurface(material, entry, margins) {
  const repeat=material.map.userData.repeatMetres/material.map.repeat.x;
+ const chunkSize=entry.terrain.size, originX=entry.originX, originZ=entry.originZ;
+ let liveMargins=margins;
+ material.addEventListener('dispose',()=>{
+  liveMargins=null;
+  material.onBeforeCompile=THREE.Material.prototype.onBeforeCompile;
+ });
  material.onBeforeCompile=shader=>{
-  Object.assign(shader.uniforms,{greenMargins:{value:margins},greenRepeat:{value:repeat},
-   greenChunk:{value:entry.terrain.size},greenOrigin:{value:new THREE.Vector2(entry.originX,entry.originZ)}});
+  Object.assign(shader.uniforms,{greenMargins:{value:liveMargins},greenRepeat:{value:repeat},
+   greenChunk:{value:chunkSize},greenOrigin:{value:new THREE.Vector2(originX,originZ)}});
   shader.fragmentShader=`uniform sampler2D greenMargins;
    uniform float greenRepeat, greenChunk;
    uniform vec2 greenOrigin;
@@ -191,12 +197,18 @@ export function refreshCoverArrayTexture(arrayTexture,getPixels){
 // extra attributes. World metres keep texture continuity across chunks.
 export function coverMaterial(arrayTexture,cover,entry,{createMaterial=createCityMaterial,margins=null}={}){
  const index=coverIndexTexture(cover),material=createMaterial(0xffffff);
+ const originX=entry.originX,originZ=entry.originZ,chunkSize=cover.size*cover.cell,cellSize=cover.cell,hasMargins=Boolean(margins);
+ let liveArray=arrayTexture,liveIndex=index,liveMargins=margins;
  material.userData.groundCover=true;
- material.userData.groundCoverAppearance={version:3,state:'coarse-class-default-estimate',observedYear:2021,sourceResolutionMetres:10,runtimeCellMetres:cover.cell,documentation:'https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/docs/WorldCover_PUM_V2.0.pdf',built:{class:'buildings-roads-and-other-artificial-cover',surfaceMaterial:null,detailedLayoutObserved:false,inferredVegetation:false,appearance:'authored-neutral-mineral-base'},crop:{class:'cropland',sourceClassRetained:true,fieldRowsInferred:false,rowSpacingMetres:null,rowDirection:null,appearance:'authored-neutral-herbaceous-base'},override:'explicit mapped surface or source-bound assembled finish'};
- material.addEventListener('dispose',()=>{index.dispose();margins?.dispose();});
+ material.userData.groundCoverAppearance={version:3,state:'coarse-class-default-estimate',observedYear:2021,sourceResolutionMetres:10,runtimeCellMetres:cellSize,documentation:'https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/docs/WorldCover_PUM_V2.0.pdf',built:{class:'buildings-roads-and-other-artificial-cover',surfaceMaterial:null,detailedLayoutObserved:false,inferredVegetation:false,appearance:'authored-neutral-mineral-base'},crop:{class:'cropland',sourceClassRetained:true,fieldRowsInferred:false,rowSpacingMetres:null,rowDirection:null,appearance:'authored-neutral-herbaceous-base'},override:'explicit mapped surface or source-bound assembled finish'};
+ material.addEventListener('dispose',()=>{
+  liveIndex?.dispose();liveMargins?.dispose();
+  liveIndex=null;liveMargins=null;liveArray=null;
+  material.onBeforeCompile=THREE.Material.prototype.onBeforeCompile;
+ });
  material.onBeforeCompile=shader=>{
-  Object.assign(shader.uniforms,{coverArray:{value:arrayTexture},coverIndex:{value:index},coverRepeat:{value:arrayTexture.userData.repeatMetres},
-   coverChunk:{value:cover.size*cover.cell},coverCell:{value:cover.cell},coverOrigin:{value:new THREE.Vector2(entry.originX,entry.originZ)},coverMargins:{value:margins}});
+  Object.assign(shader.uniforms,{coverArray:{value:liveArray},coverIndex:{value:liveIndex},coverRepeat:{value:liveArray?.userData.repeatMetres},
+   coverChunk:{value:chunkSize},coverCell:{value:cellSize},coverOrigin:{value:new THREE.Vector2(originX,originZ)},coverMargins:{value:liveMargins}});
   shader.vertexShader='varying vec2 vCoverXZ;\nvarying float vCoverNormalY;\n'+shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nvCoverXZ=position.xz;\nvCoverNormalY=normal.y;');
   shader.fragmentShader=`uniform sampler2DArray coverArray;
    uniform sampler2D coverIndex, coverMargins;
@@ -232,9 +244,9 @@ export function coverMaterial(arrayTexture,cover,entry,{createMaterial=createCit
       vec3 slopeTint=mix(vec3(1.0),vec3(.88,.85,.81),bareSlope*.45);
       ground*=mix(vec3(1.0),slopeTint*(1.0+.024*earthUndulate),earthMask);
     }
-    ${margins?'float shore=texture2D(coverMargins,vCoverXZ/coverChunk).g; ground=mix(ground,vec3(.235,.206,.146),smoothstep(.06,.72,shore*(.96+.12*coverPatch))*.65);':''}
+    ${hasMargins?'float shore=texture2D(coverMargins,vCoverXZ/coverChunk).g; ground=mix(ground,vec3(.235,.206,.146),smoothstep(.06,.72,shore*(.96+.12*coverPatch))*.65);':''}
     diffuseColor.rgb*=ground*(1.0+.024*coverPatch+.016*crossPatch);`);
  };
- material.customProgramCacheKey=()=>margins?'ground-cover-margins-v2':'ground-cover-v2';
+ material.customProgramCacheKey=()=>hasMargins?'ground-cover-margins-v2':'ground-cover-v2';
  return material;
 }

@@ -58,7 +58,8 @@ function validateEnvironment(texture) {
 
 export function createCityMaterialLibrary({pool=null}={}){
  const materials=new Set();let environment=null;
- const trackedReleases=[];
+ const ownedMaterials=new Set();
+ const immutableReleases=new Map();
  const ownedPool=!pool;
  const renderPool=pool??createImmutableRenderPool();
  const managed=m=>m.userData.cityMaterial.environmentManaged;
@@ -93,11 +94,11 @@ export function createCityMaterialLibrary({pool=null}={}){
   const createFn=()=>{
    const m=createCityMaterial(color,rest);m.userData.cityMaterial.environmentManaged=m.isMeshStandardMaterial&&!rest.envMap;
    if(managed(m)){m.envMap=environment;bindShaderHooks(m);}materials.add(m);
-   m.addEventListener('dispose',()=>materials.delete(m));return m;
+   m.addEventListener('dispose',()=>{materials.delete(m);ownedMaterials.delete(m);});return m;
   };
   if(!immutable){
    const m=createFn();
-   trackedReleases.push(()=>{if(materials.has(m))m.dispose();});
+   ownedMaterials.add(m);
    return m;
   }
   const entry=renderPool.acquireMaterial({
@@ -108,7 +109,9 @@ export function createCityMaterialLibrary({pool=null}={}){
    bloomRole:rest.bloomRole??null,
   },createFn,{immutable:true});
   materials.add(entry.material);
-  trackedReleases.push(entry.release);
+  const existing=immutableReleases.get(entry.key);
+  if(existing)existing.count+=1;
+  else immutableReleases.set(entry.key,{release:entry.release,count:1});
   return entry.material;
  }
  return {create,prepareContinuous(){
@@ -139,7 +142,12 @@ export function createCityMaterialLibrary({pool=null}={}){
    for(const m of materials){const c=m.userData.cityMaterial;counts[c.model]++;if(m.isMeshStandardMaterial)physical.push({name:m.name,baseColour:c.baseColour,roughness:m.roughness,metalness:m.metalness,opacity:m.opacity,environmentManaged:c.environmentManaged,environmentBound:Boolean(m.envMap),colourSource:c.colourSource});}
    return{version:CITY_MATERIAL_VERSION,counts,physical,environment:'shared authored sky; no building reflection capture'};
   },poolStats:()=>renderPool.stats(),dispose(){
-   for(const release of trackedReleases.splice(0))release();
+   for(const m of [...ownedMaterials])m.dispose();
+   ownedMaterials.clear();
+   for(const {release,count} of immutableReleases.values()){
+    for(let i=0;i<count;i++)release();
+   }
+   immutableReleases.clear();
    materials.clear();
    if(ownedPool)renderPool.dispose();
    environment=null;

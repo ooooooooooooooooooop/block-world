@@ -191,9 +191,9 @@ export function createChunkedBuildingExteriorResolver(config={},options={}){
  if(!index){
   if(fallbackCatalog){
    const fallback=createBuildingExteriorResolver(fallbackCatalog,{resolveDimensions,resolveBase,baseRevision,excludedSourceKeys});
-   return{forBuilding:b=>fallback.forBuilding(b),ensureChunk:async()=>false,hasChunk:()=>false,isChunkLoaded:()=>false};
+   return{forBuilding:b=>fallback.forBuilding(b),ensureChunk:async()=>false,evictChunk:()=>false,hasChunk:()=>false,isChunkLoaded:()=>false};
   }
-  return{forBuilding:()=>null,ensureChunk:async()=>false,hasChunk:()=>false,isChunkLoaded:()=>false};
+  return{forBuilding:()=>null,ensureChunk:async()=>false,evictChunk:()=>false,hasChunk:()=>false,isChunkLoaded:()=>false};
  }
  if(typeof index!=='object'||index.schemaVersion!==1||index.units!=='metres'||index.method!=='exposed-source-surfaces'||
     !Number.isFinite(index.coordinateStepMeters)||index.coordinateStepMeters<=0||index.coordinateStepMeters>.1||
@@ -210,38 +210,60 @@ export function createChunkedBuildingExteriorResolver(config={},options={}){
  const fallbackResolver=fallbackCatalog
   ?createBuildingExteriorResolver(validateBuildingExteriors(fallbackCatalog,index.sourceSha256),{resolveDimensions,resolveBase,baseRevision,excludedSourceKeys})
   :null;
- const knownChunks=new Set(index.chunkKeys),loadedChunks=new Set(),inflight=new Map(),bySource=new Map();
- const mergeShard=shard=>{
+ const knownChunks=new Set(index.chunkKeys),loadedChunks=new Set(),inflight=new Map(),bySource=new Map(),chunkAssetKeys=new Map();
+ const mergeShard=(chunkKey,shard)=>{
   const chunkResolver=createBuildingExteriorResolver(shard,{resolveDimensions,resolveBase,baseRevision,excludedSourceKeys});
+  const keys=new Set();
   for(const r of shard.records){
    if(r.peerOnly)continue;
    const assetKey=r.source.assetSource.key;
+   keys.add(assetKey);
    let list=bySource.get(assetKey);
    if(!list){list=[];bySource.set(assetKey,list);}
-   list.push({resolver:chunkResolver,neighbourCount:r.neighbours.length,source:r.source,key:null});
+   list.push({chunkKey,resolver:chunkResolver,neighbourCount:r.neighbours.length,source:r.source,key:null});
   }
+  chunkAssetKeys.set(chunkKey,keys);
  };
  return{
   index:Object.freeze({...index,chunkKeys:Object.freeze([...index.chunkKeys])}),
   hasChunk:chunkKey=>knownChunks.has(chunkKey),
   isChunkLoaded:chunkKey=>loadedChunks.has(chunkKey),
+  evictChunk(chunkKey){
+   inflight.delete(chunkKey);
+   if(!loadedChunks.delete(chunkKey))return false;
+   const keys=chunkAssetKeys.get(chunkKey);
+   chunkAssetKeys.delete(chunkKey);
+   if(keys){
+    for(const assetKey of keys){
+     const list=bySource.get(assetKey);
+     if(!list)continue;
+     const remaining=list.filter(m=>m.chunkKey!==chunkKey);
+     if(remaining.length)bySource.set(assetKey,remaining);
+     else bySource.delete(assetKey);
+    }
+   }
+   return true;
+  },
   async ensureChunk(chunkKey){
    if(!knownChunks.has(chunkKey))return false;
    if(loadedChunks.has(chunkKey))return true;
    if(inflight.has(chunkKey))return inflight.get(chunkKey);
-   const promise=(async()=>{
+   let promise;
+   promise=(async()=>{
     const shard=await loadChunkExteriors(chunkKey);
+    if(inflight.get(chunkKey)!==promise)return false;
     if(!shard||typeof shard!=='object')throw new TypeError(`Invalid exterior chunk payload for ${chunkKey}`);
     if(typeof shard.chunkKey!=='string'||shard.chunkKey!==chunkKey)throw new TypeError(`Exterior chunk key mismatch: expected ${chunkKey}, got ${shard.chunkKey}`);
     if(index.chunksSha256!==undefined&&shard.chunksSha256!==index.chunksSha256)throw new TypeError(`Exterior chunk chunksSha256 mismatch for ${chunkKey}`);
     validateBuildingExteriors(shard,index.sourceSha256);
-    mergeShard(shard);
+    if(inflight.get(chunkKey)!==promise)return false;
+    mergeShard(chunkKey,shard);
     loadedChunks.add(chunkKey);
     return true;
    })();
    inflight.set(chunkKey,promise);
    try{return await promise;}
-   finally{inflight.delete(chunkKey);}
+   finally{if(inflight.get(chunkKey)===promise)inflight.delete(chunkKey);}
   },
   forBuilding(building){
    const matches=bySource.get(building?.assetSource?.key);
