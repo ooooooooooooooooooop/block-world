@@ -296,7 +296,10 @@ function makeLazyEdgesProxy(totalEdges, getEdgeObj, onCacheInsert) {
     return materialized;
   };
   const arrayMethods = new Set([
-    'filter', 'map', 'find', 'findIndex', 'some', 'every', 'forEach', 'reduce', 'reduceRight', 'slice', 'concat', 'includes', 'indexOf', 'flatMap', 'at',
+    'filter', 'map', 'find', 'findIndex', 'findLast', 'findLastIndex', 'some', 'every', 'forEach', 'reduce', 'reduceRight', 'slice', 'concat', 'includes', 'indexOf', 'lastIndexOf', 'flatMap', 'at', 'entries', 'keys', 'values', 'toReversed', 'toSorted',
+  ]);
+  const mutatingMethods = new Set([
+    'push', 'pop', 'shift', 'unshift', 'splice', 'reverse', 'sort', 'fill', 'copyWithin',
   ]);
   const proxy = new Proxy(target, {
     get(t, prop, receiver) {
@@ -308,6 +311,10 @@ function makeLazyEdgesProxy(totalEdges, getEdgeObj, onCacheInsert) {
           return getAt(idx);
         }
         if (prop === 'toJSON') return () => materialize();
+        if (mutatingMethods.has(prop)) {
+          materialize();
+          return Reflect.get(materialized, prop, materialized);
+        }
         if (arrayMethods.has(prop)) {
           return (...args) => Array.prototype[prop].apply(proxy, args);
         }
@@ -2842,7 +2849,15 @@ export function createRouteWorkerClient({
       }
     };
     worker.onerror = (event) => {
+      try { event?.preventDefault?.(); } catch {}
       const err = new Error(event?.message || 'Route worker error');
+      const w = worker;
+      worker = null;
+      try { w?.terminate?.(); } catch {}
+      rejectAll(err);
+    };
+    worker.onmessageerror = () => {
+      const err = new Error('Route worker message deserialization error');
       const w = worker;
       worker = null;
       try { w?.terminate?.(); } catch {}
@@ -2950,7 +2965,12 @@ export function createRouteWorkerClient({
  * Returns null if Web Workers are unavailable so callers fall back cleanly to main thread.
  */
 export async function loadGraphViaWorker(url, { createWorker = null, timeoutMs = 30000 } = {}) {
-  if (typeof createWorker !== 'function' && typeof Worker !== 'function') return null;
+  if (typeof createWorker !== 'function') {
+    if (typeof Worker !== 'function') return null;
+    // Public esbuild bundles (scripts/lib/public-esm.mjs) strip src/ and only emit chunk-worker.
+    // Skip a guaranteed-404 worker request and let ensureGraph fall back directly to cooperative CSR build.
+    if (globalThis.__BLOCK_CHANGSHA_BUILD__?.bundled === true) return null;
+  }
   const client = createRouteWorkerClient({ createWorker, timeoutMs });
   try {
     const req = client.loadUrl(url, { keepInWorker: false });

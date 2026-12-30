@@ -376,3 +376,255 @@ test('route-worker.mjs: off-thread loadUrl zero-copy CSR transfer, findRoute, mu
     if (prevWorker !== undefined) globalThis.Worker = prevWorker;
   }
 });
+
+test('differential fuzz (100 seeded queries): CSR + A* + ring fallback match independent plain Dijkstra across one-way, non-admissible edgeCost, segmentAccept, and multi-candidate', async () => {
+  // Deterministic Mulberry32 PRNG
+  let seed = 0x517cc1b7;
+  const rng = () => {
+    seed = (seed + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+
+  // Build 24x24 grid (576 nodes > 512 ring threshold) with random one-way streets, diagonal shortcuts, and embedded disconnected stubs
+  const cols = 24, rows = 24, step = 20;
+  const rawNodes = [];
+  const rawEdges = [];
+  const idOf = (gx, gz) => 20000000000 + gz * cols + gx;
+  for (let gz = 0; gz < rows; gz++) {
+    for (let gx = 0; gx < cols; gx++) {
+      rawNodes.push([idOf(gx, gz), gx * step, 0, gz * step]);
+    }
+  }
+  for (let gz = 0; gz < rows; gz++) {
+    for (let gx = 0; gx < cols; gx++) {
+      if (gx + 1 < cols) {
+        const oneWay = rng() < 0.18;
+        const w = step * (1 + rng() * 0.35);
+        rawEdges.push([idOf(gx, gz), idOf(gx + 1, gz), w, oneWay]);
+      }
+      if (gz + 1 < rows) {
+        const oneWay = rng() < 0.18;
+        const w = step * (1 + rng() * 0.35);
+        rawEdges.push([idOf(gx, gz), idOf(gx, gz + 1), w, oneWay]);
+      }
+      if (gx + 1 < cols && gz + 1 < rows && rng() < 0.12) {
+        const w = Math.hypot(step, step) * (1 + rng() * 0.15);
+        rawEdges.push([idOf(gx, gz), idOf(gx + 1, gz + 1), w, false]);
+      }
+    }
+  }
+  // 3 embedded disconnected stubs (poisoned targets inside main grid) + 1 far disjoint island
+  for (let s = 0; s < 3; s++) {
+    const sx = 65 + s * 130, sz = 75 + s * 110;
+    const a = 88000000000 + s * 2, b = a + 1;
+    rawNodes.push([a, sx, 0, sz], [b, sx + 6, 0, sz]);
+    rawEdges.push([a, b, 6, false]);
+  }
+  rawNodes.push([89000000001, 900, 0, 220], [89000000002, 920, 0, 220]);
+  rawEdges.push([89000000001, 89000000002, 20, false]);
+
+  const g = buildGraph({ nodes: rawNodes, edges: rawEdges, snapRadius: 60 });
+  assert.equal(g.isEuclideanAdmissible, true);
+
+  // Reference oracle: force full Dijkstra without A* or ring fallback by passing a plain edgeCost wrapper
+  const randPt = () => {
+    const u = rng();
+    if (u < 0.08) return { x: 905 + rng() * 10, y: 0, z: 220 }; // far disjoint island
+    if (u < 0.18) {
+      const s = Math.floor(rng() * 3);
+      return { x: 65 + s * 130 + rng() * 6, y: 0, z: 75 + s * 110 }; // embedded stub
+    }
+    return { x: rng() * (cols - 1) * step, y: 0, z: rng() * (rows - 1) * step };
+  };
+
+  for (let i = 0; i < 100; i++) {
+    const start = randPt();
+    const target = randPt();
+    const mode = i % 5;
+
+    if (mode === 0) {
+      // Standard A* (canSettle=true) vs exact full Dijkstra
+      const got = findRoute(g, start, target, { [stableWalkPolicy]: true });
+      const ref = findRoute(g, start, target, { edgeCost: (_e, d) => d });
+      assert.equal(got.reachable, ref.reachable, `case ${i} reachable`);
+      assert.equal(got.reason, ref.reason, `case ${i} reason`);
+      assert.ok(Math.abs((got.distance ?? 0) - (ref.distance ?? 0)) < 1e-8, `case ${i} dist ${got.distance} vs ${ref.distance}`);
+      assert.ok(Math.abs((got.targetSnapDistance ?? 0) - (ref.targetSnapDistance ?? 0)) < 1e-8, `case ${i} snap`);
+      if (!got.reachable && ref.lastReachableDistance != null) {
+        assert.ok(Math.abs(got.lastReachableDistance - ref.lastReachableDistance) < 1e-8, `case ${i} lastReachable`);
+      }
+    } else if (mode === 1) {
+      // Non-admissible edgeCost (< dist!) must NEVER over-prune via A*
+      const nonAdmissibleCost = (e, d) => (e.id % 3 === 0 ? d * 0.35 : d * 1.4);
+      const got = findRoute(g, start, target, { [stableWalkPolicy]: true, edgeCost: nonAdmissibleCost });
+      const ref = findRoute(g, start, target, { edgeCost: nonAdmissibleCost });
+      assert.equal(got.reachable, ref.reachable, `case ${i} non-admissible reachable`);
+      assert.ok(Math.abs((got.distance ?? 0) - (ref.distance ?? 0)) < 1e-8, `case ${i} non-admissible dist`);
+    } else if (mode === 2) {
+      // segmentAccept + compareByTotalDistance + targetEndTrace
+      const segmentAccept = (e) => (e.id % 4) !== 0;
+      const got = findRoute(g, start, target, { [stableWalkPolicy]: true, segmentAccept, compareByTotalDistance: true });
+      const ref = findRoute(g, start, target, { edgeCost: (_e, d) => d, segmentAccept, compareByTotalDistance: true });
+      assert.equal(got.reachable, ref.reachable, `case ${i} segAccept reachable`);
+      assert.ok(Math.abs((got.distance ?? 0) - (ref.distance ?? 0)) < 1e-8, `case ${i} segAccept dist`);
+      if (got.reachable) assert.ok(got.segments.every((s) => (s.edgeId % 4) !== 0));
+    } else if (mode === 3) {
+      // Async findRouteAsync with cooperative yield parity
+      let ticks = 0;
+      const got = await findRouteAsync(g, start, target, {
+        [stableWalkPolicy]: true,
+        checkpoint: async () => { if (++ticks % 4 === 0) await Promise.resolve(); },
+      });
+      const ref = findRoute(g, start, target, { edgeCost: (_e, d) => d });
+      assert.equal(got.reachable, ref.reachable, `case ${i} async reachable`);
+      assert.ok(Math.abs((got.distance ?? 0) - (ref.distance ?? 0)) < 1e-8, `case ${i} async dist`);
+    } else {
+      // Multi-candidate (5 mixed candidates) parity
+      const cands = Array.from({ length: 5 }, (_, k) => ({ id: `c${k}`, ...randPt() }));
+      const got = findMultiCandidateRoute(g, start, cands, { [stableWalkPolicy]: true });
+      const ref = findMultiCandidateRoute(g, start, cands, { edgeCost: (_e, d) => d });
+      assert.equal(got.reachable, ref.reachable, `case ${i} multi reachable`);
+      assert.equal(got.selectedCandidate?.id, ref.selectedCandidate?.id, `case ${i} multi winner`);
+      assert.ok(Math.abs((got.distance ?? 0) - (ref.distance ?? 0)) < 1e-8, `case ${i} multi dist`);
+    }
+  }
+});
+
+test('compatibility views (graph.nodes, graph.adjacency, graph.edges ES2023 methods, graph.edgeGrid) work identically on base CSR and overlay', async () => {
+  const base = buildGraph({
+    nodes: [[10, 0, 0, 0], [20, 30, 0, 0], [30, 60, 0, 0]],
+    edges: [[10, 20, 30], [20, 30, 30]],
+    snapRadius: 20,
+  });
+  const overlay = (await buildWalkNetwork(base, [{
+    id: 'local-spur',
+    spaceId: 's',
+    kind: 'walkway',
+    owner: '0_0',
+    source: 'test',
+    width: 3,
+    points: [{ x: 15, y: 0, z: 1, roadAccess: true }, { x: 15, y: 0, z: 12 }],
+  }], {
+    roadHeight: () => 0,
+    standingAt: () => ({ y: 0 }),
+    trace: (_a, b) => ({ allowed: true, last: b }),
+    joinRadius: 0,
+  })).graph;
+
+  for (const g of [base, overlay]) {
+    // nodes Map-like interface
+    assert.equal(g.nodes.size, [...g.nodes.keys()].length);
+    assert.equal(g.nodes.size, [...g.nodes.values()].length);
+    assert.equal(g.nodes.size, [...g.nodes.entries()].length);
+    assert.equal(new Map(g.nodes).size, g.nodes.size);
+    let visitedNodes = 0;
+    g.nodes.forEach((n, id) => {
+      assert.equal(g.nodes.has(id), true);
+      assert.equal(n.id, id);
+      visitedNodes++;
+    });
+    assert.equal(visitedNodes, g.nodes.size);
+
+    // adjacency Map-like interface
+    assert.equal(g.adjacency.size, g.nodes.size);
+    assert.ok(Array.isArray(g.adjacency.get(10)));
+    assert.ok(g.adjacency.get(10).length >= 1);
+
+    // edges Array Proxy including ES2023 methods & serialization
+    assert.equal(Array.isArray(g.edges), true);
+    assert.equal(g.edges.at(-1).id, g.edges.length - 1);
+    assert.equal(g.edges.findLast(() => true).id, g.edges.length - 1);
+    assert.equal(g.edges.findLastIndex(() => true), g.edges.length - 1);
+    assert.equal([...g.edges.keys()].length, g.edges.length);
+    assert.equal([...g.edges.values()].length, g.edges.length);
+    assert.equal([...g.edges.entries()].length, g.edges.length);
+    assert.equal(g.edges.toReversed()[0].id, g.edges.length - 1);
+    assert.equal(g.edges.toSorted((a, b) => b.id - a.id)[0].id, g.edges.length - 1);
+    const jsonParsed = JSON.parse(JSON.stringify(g.edges));
+    assert.equal(jsonParsed.length, g.edges.length);
+    assert.equal(jsonParsed[0].id, 0);
+
+    // edgeGrid lazy legacy Map of cellKey -> Set
+    assert.ok(g.edgeGrid instanceof Map);
+    assert.ok(g.edgeGrid.size > 0);
+    for (const bucket of g.edgeGrid.values()) {
+      assert.ok(bucket instanceof Set);
+    }
+  }
+});
+
+test('route worker client resilience: CSP sync SecurityError, async onerror (with preventDefault), onmessageerror, and public bundled skip', async () => {
+  // 1. Sync CSP SecurityError from new Worker()
+  await assert.rejects(
+    loadGraphViaWorker('http://127.0.0.1/graph.json', {
+      createWorker: () => {
+        const err = new Error('Blocked by Content-Security-Policy');
+        err.name = 'SecurityError';
+        throw err;
+      },
+    }),
+    /Content-Security-Policy/,
+  );
+
+  // 2. Async worker.onerror calls preventDefault(), terminates worker, and rejects immediately
+  let prevented = false;
+  let terminatedOnError = false;
+  const errClient = createRouteWorkerClient({
+    createWorker: () => {
+      const w = {
+        onmessage: null,
+        onerror: null,
+        onmessageerror: null,
+        postMessage() {
+          queueMicrotask(() => w.onerror?.({ message: '404 script load failure', preventDefault() { prevented = true; } }));
+        },
+        terminate() { terminatedOnError = true; },
+      };
+      return w;
+    },
+  });
+  await assert.rejects(errClient.loadUrl('http://127.0.0.1/graph.json').promise, /404 script load failure/);
+  assert.equal(prevented, true);
+  assert.equal(terminatedOnError, true);
+
+  // 3. Async worker.onmessageerror terminates worker and rejects immediately (no hang until timeout)
+  let terminatedOnMsgErr = false;
+  const msgErrClient = createRouteWorkerClient({
+    createWorker: () => {
+      const w = {
+        onmessage: null,
+        onerror: null,
+        onmessageerror: null,
+        postMessage() {
+          queueMicrotask(() => w.onmessageerror?.({}));
+        },
+        terminate() { terminatedOnMsgErr = true; },
+      };
+      return w;
+    },
+  });
+  await assert.rejects(msgErrClient.loadUrl('http://127.0.0.1/graph.json').promise, /deserialization error/);
+  assert.equal(terminatedOnMsgErr, true);
+
+  // 4. Public esbuild bundle flag (__BLOCK_CHANGSHA_BUILD__.bundled === true) skips worker spawn cleanly (0 requests)
+  const prevBuild = globalThis.__BLOCK_CHANGSHA_BUILD__;
+  const prevWorker = globalThis.Worker;
+  let workerConstructed = 0;
+  try {
+    globalThis.__BLOCK_CHANGSHA_BUILD__ = { bundled: true };
+    globalThis.Worker = function MockWorker() {
+      workerConstructed++;
+      throw new Error('should not spawn worker in bundled public build');
+    };
+    const skipped = await loadGraphViaWorker('http://127.0.0.1/graph.json');
+    assert.equal(skipped, null);
+    assert.equal(workerConstructed, 0);
+  } finally {
+    if (prevBuild === undefined) delete globalThis.__BLOCK_CHANGSHA_BUILD__;
+    else globalThis.__BLOCK_CHANGSHA_BUILD__ = prevBuild;
+    if (prevWorker === undefined) delete globalThis.Worker;
+    else globalThis.Worker = prevWorker;
+  }
+});
