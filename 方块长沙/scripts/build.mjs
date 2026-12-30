@@ -5,7 +5,7 @@ import {execFileSync} from 'node:child_process';
 import {parseArgs} from 'node:util';
 import {createCityContext,loadCityPack,parseEnabledCities} from '../src/city-context.mjs';
 import {accountApiUrl,cityServerUrl} from '../src/online-client.mjs';
-import {copyFileIsolated,copyDirIsolated} from './lib/isolated-copy.mjs';
+import {copyFileIsolated,copyDirIsolated,areFilesIsolated} from './lib/isolated-copy.mjs';
 const {values}=parseArgs({options:{
  target:{type:'string',default:'local'},cities:{type:'string'},out:{type:'string'},
  'api-base-url':{type:'string'},'official-city-wss':{type:'string'},
@@ -92,23 +92,168 @@ for(const family of ['city-kit','landmarks']){
  }
 }
 const manifest=JSON.parse(await readFile(resolve(root,'data/world-manifest.json'),'utf8'));
-const {auditRiverBoatRoutes}=await import('./lib/river-boat-route-audit.mjs');
-const {RIVER_BOAT_ROUTE_PLAN}=await import('../src/river-boat-routes.mjs');
-const boatAudit=await auditRiverBoatRoutes({manifest,routePlan:RIVER_BOAT_ROUTE_PLAN,async readChunk(path,key){
- if(path!=='data/chunks/'+key+'.json')throw new Error('Unsafe chunk path: '+path);
- return JSON.parse(await readFile(resolve(root,path),'utf8'));
-}});
-if(!boatAudit.ok)throw new Error('Xiangjiang boat route audit failed: '+JSON.stringify(boatAudit.failures));
-console.log('Xiangjiang boat route audit passed for '+boatAudit.routes.map(r=>r.id).join(', '));
-await mkdir(out,{recursive:true});
-await Promise.all(['index.html','styles.css','manifest.webmanifest','sw.js','src'].map(item=>cp(resolve(root,item),resolve(out,item),{recursive:true})));
-await copyDirIsolated(resolve(root,'assets'),resolve(out,'assets'));
-for(const {directory,context} of cityPacks){
- await copyDirIsolated(directory,resolve(out,'cities',context.id),{filter:srcPath=>!srcPath.endsWith('README.md')});
+const BUILD_CACHE_VERSION=1;
+const BUILD_CACHE_PATH=resolve(root,'build/.build-cache.json');
+const useBuildCache=!values.out&&process.env.BLOCK_CHANGSHA_NO_BUILD_CACHE!=='1';
+const REUSABLE_ASSET_SUBDIRS=['assets/audio','assets/fonts','assets/textures','assets/ui'];
+async function fingerprintTree(baseDir,relRoot){
+ const absRoot=resolve(baseDir,relRoot);
+ if(!(await existingDirectory(absRoot)))return null;
+ const files=[];
+ async function walk(rel){
+  const entries=await readdir(resolve(baseDir,rel),{withFileTypes:true});
+  for(const item of entries){
+   const next=rel+'/'+item.name;
+   if(item.isDirectory())await walk(next);
+   else if(item.isFile())files.push(next);
+  }
+ }
+ await walk(relRoot);
+ files.sort();
+ const stats=new Array(files.length);
+ await runPool(files,64,async(rel,idx)=>{
+  const st=await stat(resolve(baseDir,rel));
+  stats[idx]=`${rel}:${st.size}:${st.mtimeMs}\n`;
+ });
+ const h=createHash('sha256').update(`v${BUILD_CACHE_VERSION}\n`);
+ for(const line of stats)h.update(line);
+ return {fp:h.digest('hex'),count:files.length,sampleRel:files[0]??null};
 }
-await copyDirIsolated(resolve(root,'shared-assets'),resolve(out,'shared-assets'));
+async function fingerprintFiles(baseDir,relPaths){
+ const sorted=[...new Set(relPaths)].sort();
+ const lines=new Array(sorted.length);
+ await runPool(sorted,64,async(rel,idx)=>{
+  try{
+   const st=await stat(resolve(baseDir,rel));
+   lines[idx]=`${rel}:${st.size}:${st.mtimeMs}\n`;
+  }catch(error){
+   if(error.code==='ENOENT')lines[idx]=`${rel}:ENOENT\n`;
+   else throw error;
+  }
+ });
+ const h=createHash('sha256').update(`v${BUILD_CACHE_VERSION}\n`);
+ for(const line of lines)h.update(line);
+ return h.digest('hex');
+}
+let buildCacheStore={version:BUILD_CACHE_VERSION,versions:{}};
+let prevCacheEntry=null;
+if(useBuildCache&&await existingDirectory(previous)){
+ try{
+  const parsed=JSON.parse(await readFile(BUILD_CACHE_PATH,'utf8'));
+  if(parsed?.version===BUILD_CACHE_VERSION&&parsed.versions&&typeof parsed.versions==='object'){
+   buildCacheStore=parsed;
+   const prevInfo=JSON.parse(await readFile(resolve(previous,'build-info.json'),'utf8'));
+   if(prevInfo?.cacheVersion&&parsed.versions[prevInfo.cacheVersion]){
+    prevCacheEntry=parsed.versions[prevInfo.cacheVersion];
+   }
+  }
+ }catch{
+  // Cache miss or incomplete previous build: fall back to full isolated copy.
+ }
+}
+const currentSubtrees={};
+async function tryReuseSubtreeFromPrev(relSubDir,currentMeta){
+ if(!prevCacheEntry||!currentMeta)return false;
+ const cached=prevCacheEntry.subtrees?.[relSubDir];
+ if(!cached||cached.fp!==currentMeta.fp||cached.count!==currentMeta.count)return false;
+ const prevPath=resolve(previous,relSubDir);
+ if(!(await existingDirectory(prevPath)))return false;
+ if(currentMeta.sampleRel){
+  try{
+   const isolated=await areFilesIsolated(resolve(root,currentMeta.sampleRel),resolve(previous,currentMeta.sampleRel));
+   if(!isolated)return false;
+  }catch{
+   return false;
+  }
+ }
+ const destPath=resolve(out,relSubDir);
+ await mkdir(resolve(destPath,'..'),{recursive:true});
+ try{
+  await rename(prevPath,destPath);
+  return true;
+ }catch{
+  return false;
+ }
+}
+const chunkEntries=Object.entries(manifest.chunks);
+for(const [key,path] of chunkEntries){
+  if(!/^-?\d+_-?\d+$/.test(key)||path!==`data/chunks/${key}.json`)throw new Error('Unsafe chunk path: '+path);
+}
+const activeChunkPaths=chunkEntries.map(([,p])=>p).sort();
+const activeChunksFp=useBuildCache?await fingerprintFiles(root,activeChunkPaths):null;
+const activeChunksMeta=activeChunksFp?{fp:activeChunksFp,count:activeChunkPaths.length,sampleRel:activeChunkPaths[0]??null}:null;
+if(activeChunksMeta)currentSubtrees['data/chunks']=activeChunksMeta;
+
+const boatAuditFp=useBuildCache
+ ?await fingerprintFiles(root,[
+  'data/world-manifest.json',
+  'src/river-boat-routes.mjs',
+  'scripts/lib/river-boat-route-audit.mjs',
+ ])+':'+activeChunksFp
+ :null;
+if(boatAuditFp&&prevCacheEntry?.subtrees?.['boat-audit']?.fp===boatAuditFp&&typeof prevCacheEntry.subtrees['boat-audit'].log==='string'){
+ console.log(prevCacheEntry.subtrees['boat-audit'].log);
+ currentSubtrees['boat-audit']=prevCacheEntry.subtrees['boat-audit'];
+}else{
+ const {auditRiverBoatRoutes}=await import('./lib/river-boat-route-audit.mjs');
+ const {RIVER_BOAT_ROUTE_PLAN}=await import('../src/river-boat-routes.mjs');
+ const boatAudit=await auditRiverBoatRoutes({manifest,routePlan:RIVER_BOAT_ROUTE_PLAN,async readChunk(path,key){
+  if(path!=='data/chunks/'+key+'.json')throw new Error('Unsafe chunk path: '+path);
+  return JSON.parse(await readFile(resolve(root,path),'utf8'));
+ }});
+ if(!boatAudit.ok)throw new Error('Xiangjiang boat route audit failed: '+JSON.stringify(boatAudit.failures));
+ const boatLog='Xiangjiang boat route audit passed for '+boatAudit.routes.map(r=>r.id).join(', ');
+ console.log(boatLog);
+ if(boatAuditFp)currentSubtrees['boat-audit']={fp:boatAuditFp,log:boatLog};
+}
+await mkdir(out,{recursive:true});
+await mkdir(resolve(out,'assets'),{recursive:true});
+const assetEntries=await readdir(resolve(root,'assets'),{withFileTypes:true});
+const reusableAssetSet=new Set(REUSABLE_ASSET_SUBDIRS.map(s=>s.slice('assets/'.length)));
+await Promise.all([
+ ...['index.html','styles.css','manifest.webmanifest','sw.js','src'].map(item=>cp(resolve(root,item),resolve(out,item),{recursive:true})),
+ ...assetEntries.map(async entry=>{
+  const rel=`assets/${entry.name}`;
+  if(entry.isDirectory()&&reusableAssetSet.has(entry.name)){
+   const meta=useBuildCache?await fingerprintTree(root,rel):null;
+   if(meta)currentSubtrees[rel]=meta;
+   const reused=meta?await tryReuseSubtreeFromPrev(rel,meta):false;
+   if(!reused){
+    await copyDirIsolated(resolve(root,rel),resolve(out,rel),{freshDest:true});
+   }
+  }else if(entry.isDirectory()){
+   await copyDirIsolated(resolve(root,rel),resolve(out,rel),{freshDest:true});
+  }else if(entry.isFile()){
+   await copyFileIsolated(resolve(root,rel),resolve(out,rel),{freshDest:true});
+  }
+ }),
+ ...cityPacks.map(({directory,context})=>
+  copyDirIsolated(directory,resolve(out,'cities',context.id),{filter:srcPath=>!srcPath.endsWith('README.md'),freshDest:true})
+ ),
+ copyDirIsolated(resolve(root,'shared-assets'),resolve(out,'shared-assets'),{freshDest:true}),
+]);
 await mkdir(resolve(out,'data'),{recursive:true});
-await (await import('./build-far-skyline.mjs')).buildFarSkyline(root,resolve(out,'data/far-skyline.json'));
+const farSkylineFp=useBuildCache
+ ?await fingerprintFiles(root,['data/world-manifest.json','data/building-height-evidence.json','scripts/build-far-skyline.mjs'])+':'+activeChunksFp
+ :null;
+let reusedFarSkyline=false;
+if(farSkylineFp&&prevCacheEntry?.subtrees?.['data/far-skyline']?.fp===farSkylineFp){
+ try{
+  await rename(resolve(previous,'data/far-skyline.json'),resolve(out,'data/far-skyline.json'));
+  if(typeof prevCacheEntry.subtrees['data/far-skyline'].log==='string')console.log(prevCacheEntry.subtrees['data/far-skyline'].log);
+  currentSubtrees['data/far-skyline']=prevCacheEntry.subtrees['data/far-skyline'];
+  reusedFarSkyline=true;
+ }catch{
+  reusedFarSkyline=false;
+ }
+}
+if(!reusedFarSkyline){
+ const skyRes=await (await import('./build-far-skyline.mjs')).buildFarSkyline(root,resolve(out,'data/far-skyline.json'));
+ if(farSkylineFp){
+  const skyLog=skyRes&&typeof skyRes.boxes==='number'?`Far skyline: ${skyRes.boxes} boxes, 1 draw call, ${skyRes.triangles} triangles, ${skyRes.bytes} bytes / ${skyRes.gzipBytes} gzip bytes`:null;
+  currentSubtrees['data/far-skyline']={fp:farSkylineFp,log:skyLog};
+ }
+}
 await runPool(['pois.json','pois.csv','sources.json','world-manifest.json','graph.json','map.json','data-report.json','building-assets.json','building-height-evidence.json','building-exteriors.json','urban-boundary.geojson','district-boundaries.geojson','urban-scope-source.json','road-profiles.json','road-dimensions.json','water-bodies.json','public-areas.json','street-life.json'],32,item=>
  copyFileIsolated(resolve(root,'data',item),resolve(out,'data',item))
 );
@@ -325,51 +470,92 @@ try {
 if(sourceSha256!==null&&sourceSha256!==evidenceData.sourceSha256)throw new Error('Building height evidence OSM SHA mismatch');
 evidenceData._validated = true;
 await writeFile(resolve(out, 'data/building-height-evidence.json'), JSON.stringify(evidenceData));
-const chunkAssetKeys=new Set();
-const chunkAssetKeysByChunk=new Map();
-await runPool(Object.entries(manifest.chunks),32,async([key,path])=>{
- if(!/^-?\d+_-?\d+$/.test(key)||path!==`data/chunks/${key}.json`)throw new Error('Unsafe chunk path: '+path);
- const text=await readFile(resolve(root,path),'utf8');
- const re=/"key"\s*:\s*"((?:way|relation)\/\d+)"/g;
- const perChunk=new Set();
- for(let m;(m=re.exec(text))!==null;){chunkAssetKeys.add(m[1]);perChunk.add(m[1]);}
- chunkAssetKeysByChunk.set(key,perChunk);
-});
-const runtimeEntries={};
-for(const [key,entry] of Object.entries(evidenceData.entries)){
- if(chunkAssetKeys.size>0&&!chunkAssetKeys.has(key))continue;
- runtimeEntries[key]=entry.footprintIoU===1
-  ?[entry.heightMeters,entry.varianceMeters2]
-  :[entry.heightMeters,entry.varianceMeters2,entry.footprintIoU];
+const derivedChunksFp=useBuildCache
+ ?await fingerprintFiles(root,[
+  'data/world-manifest.json',
+  'data/building-height-evidence.json',
+  'data/building-exteriors.json',
+  'data/raw/changsha-world.osm.json',
+  'src/building-dimensions.mjs',
+  'src/building-exteriors.mjs',
+ ])+':'+activeChunksFp
+ :null;
+if(derivedChunksFp){
+ currentSubtrees['data/building-derived']={fp:derivedChunksFp,count:activeChunkPaths.length,sampleRel:null};
 }
-await writeFile(resolve(out,'data/building-height-evidence.runtime.json'),JSON.stringify({
- schemaVersion:evidenceData.schemaVersion,
- units:evidenceData.units,
- method:evidenceData.method,
- sourceSha256:evidenceData.sourceSha256,
- provider:evidenceData.provider,
- _validated:true,
- _runtimeCompact:1,
- entries:runtimeEntries,
-}));
-const {partitionBuildingHeightEvidenceByChunk}=await import('../src/building-dimensions.mjs');
-const {index:heightEvidenceIndex,chunks:heightEvidenceChunks}=partitionBuildingHeightEvidenceByChunk(evidenceData,chunkAssetKeysByChunk);
-await writeFile(resolve(out,'data/building-height-evidence-index.json'),JSON.stringify(heightEvidenceIndex));
-const heightEvidenceChunksOut=resolve(out,'data/building-height-evidence-chunks');
-await mkdir(heightEvidenceChunksOut,{recursive:true});
-await runPool(Object.entries(heightEvidenceChunks),32,([key,chunkData])=>
- writeFile(resolve(heightEvidenceChunksOut,`${key}.json`),JSON.stringify(chunkData))
-);
-const exteriorCatalogData=JSON.parse(await readFile(resolve(root,'data/building-exteriors.json'),'utf8'));
-const {slimBuildingExteriorsCatalog,partitionBuildingExteriorsByChunk}=await import('../src/building-exteriors.mjs');
-await writeFile(resolve(out,'data/building-exteriors.runtime.json'),JSON.stringify(slimBuildingExteriorsCatalog(exteriorCatalogData)));
-const {index:exteriorIndex,chunks:exteriorChunks}=partitionBuildingExteriorsByChunk(exteriorCatalogData,chunkAssetKeysByChunk);
-await writeFile(resolve(out,'data/building-exteriors-index.json'),JSON.stringify(exteriorIndex));
-const exteriorChunksOut=resolve(out,'data/building-exteriors-chunks');
-await mkdir(exteriorChunksOut,{recursive:true});
-await runPool(Object.entries(exteriorChunks),32,([key,chunkData])=>
- writeFile(resolve(exteriorChunksOut,`${key}.json`),JSON.stringify(chunkData))
-);
+let reusedDerivedBuildingChunks=false;
+if(
+ derivedChunksFp&&
+ prevCacheEntry?.subtrees?.['data/building-derived']?.fp===derivedChunksFp&&
+ await existingDirectory(resolve(previous,'data/building-height-evidence-chunks'))&&
+ await existingDirectory(resolve(previous,'data/building-exteriors-chunks'))
+){
+ try{
+  const derivedFiles=[
+   'data/building-height-evidence.runtime.json',
+   'data/building-height-evidence-index.json',
+   'data/building-exteriors.runtime.json',
+   'data/building-exteriors-index.json',
+  ];
+  for(const rel of derivedFiles){
+   await stat(resolve(previous,rel));
+  }
+  await rename(resolve(previous,'data/building-height-evidence-chunks'),resolve(out,'data/building-height-evidence-chunks'));
+  await rename(resolve(previous,'data/building-exteriors-chunks'),resolve(out,'data/building-exteriors-chunks'));
+  for(const rel of derivedFiles){
+   await rename(resolve(previous,rel),resolve(out,rel));
+  }
+  reusedDerivedBuildingChunks=true;
+ }catch{
+  reusedDerivedBuildingChunks=false;
+ }
+}
+if(!reusedDerivedBuildingChunks){
+ const chunkAssetKeys=new Set();
+ const chunkAssetKeysByChunk=new Map();
+ await runPool(chunkEntries,32,async([key,path])=>{
+  const text=await readFile(resolve(root,path),'utf8');
+  const re=/"key"\s*:\s*"((?:way|relation)\/\d+)"/g;
+  const perChunk=new Set();
+  for(let m;(m=re.exec(text))!==null;){chunkAssetKeys.add(m[1]);perChunk.add(m[1]);}
+  chunkAssetKeysByChunk.set(key,perChunk);
+ });
+ const runtimeEntries={};
+ for(const [key,entry] of Object.entries(evidenceData.entries)){
+  if(chunkAssetKeys.size>0&&!chunkAssetKeys.has(key))continue;
+  runtimeEntries[key]=entry.footprintIoU===1
+   ?[entry.heightMeters,entry.varianceMeters2]
+   :[entry.heightMeters,entry.varianceMeters2,entry.footprintIoU];
+ }
+ await writeFile(resolve(out,'data/building-height-evidence.runtime.json'),JSON.stringify({
+  schemaVersion:evidenceData.schemaVersion,
+  units:evidenceData.units,
+  method:evidenceData.method,
+  sourceSha256:evidenceData.sourceSha256,
+  provider:evidenceData.provider,
+  _validated:true,
+  _runtimeCompact:1,
+  entries:runtimeEntries,
+ }));
+ const {partitionBuildingHeightEvidenceByChunk}=await import('../src/building-dimensions.mjs');
+ const {index:heightEvidenceIndex,chunks:heightEvidenceChunks}=partitionBuildingHeightEvidenceByChunk(evidenceData,chunkAssetKeysByChunk);
+ await writeFile(resolve(out,'data/building-height-evidence-index.json'),JSON.stringify(heightEvidenceIndex));
+ const heightEvidenceChunksOut=resolve(out,'data/building-height-evidence-chunks');
+ await mkdir(heightEvidenceChunksOut,{recursive:true});
+ await runPool(Object.entries(heightEvidenceChunks),32,([key,chunkData])=>
+  writeFile(resolve(heightEvidenceChunksOut,`${key}.json`),JSON.stringify(chunkData))
+ );
+ const exteriorCatalogData=JSON.parse(await readFile(resolve(root,'data/building-exteriors.json'),'utf8'));
+ const {slimBuildingExteriorsCatalog,partitionBuildingExteriorsByChunk}=await import('../src/building-exteriors.mjs');
+ await writeFile(resolve(out,'data/building-exteriors.runtime.json'),JSON.stringify(slimBuildingExteriorsCatalog(exteriorCatalogData)));
+ const {index:exteriorIndex,chunks:exteriorChunks}=partitionBuildingExteriorsByChunk(exteriorCatalogData,chunkAssetKeysByChunk);
+ await writeFile(resolve(out,'data/building-exteriors-index.json'),JSON.stringify(exteriorIndex));
+ const exteriorChunksOut=resolve(out,'data/building-exteriors-chunks');
+ await mkdir(exteriorChunksOut,{recursive:true});
+ await runPool(Object.entries(exteriorChunks),32,([key,chunkData])=>
+  writeFile(resolve(exteriorChunksOut,`${key}.json`),JSON.stringify(chunkData))
+ );
+}
 const {packRuntimePois}=await import('../src/pois-slim.mjs');
 const rawPoisData=JSON.parse(await readFile(resolve(root,'data/pois.json'),'utf8'));
 await writeFile(resolve(out,'data/pois.runtime.json'),JSON.stringify(packRuntimePois(rawPoisData)));
@@ -392,12 +578,12 @@ if(manifest.roadSections?.elevationsFile){
   await copyFileIsolated(resolve(root,binding.elevationsFile),resolve(out,binding.elevationsFile));
 }
 if(createHash('sha256').update(await readFile(resolve(root,'data/water-bodies.json'))).digest('hex')!==manifest.waterBodies?.catalogSha256)throw new Error('Water definitions changed: regenerate urban data before building.');
-const chunksOut=resolve(out,'data/chunks');await mkdir(chunksOut,{recursive:true});
-const chunkEntries=Object.entries(manifest.chunks);
-for(const [key,path] of chunkEntries){
-  if(!/^-?\d+_-?\d+$/.test(key)||path!==`data/chunks/${key}.json`)throw new Error('Unsafe chunk path: '+path);
+const chunksOut=resolve(out,'data/chunks');
+const reusedChunksDir=activeChunksMeta?await tryReuseSubtreeFromPrev('data/chunks',activeChunksMeta):false;
+if(!reusedChunksDir){
+ await mkdir(chunksOut,{recursive:true});
+ await runPool(chunkEntries,32,([,path])=>copyFileIsolated(resolve(root,path),resolve(out,path),{freshDest:true}));
 }
-await runPool(chunkEntries,32,([,path])=>copyFileIsolated(resolve(root,path),resolve(out,path)));
 // Remove only obsolete, strictly named generated JSON files in this exact build directory.
 const obsoleteChunks=(await readdir(chunksOut)).filter(name=>/^-?\d+_-?\d+\.json$/.test(name)&&!manifest.chunks[name.slice(0,-5)]);
 await runPool(obsoleteChunks,32,name=>rm(resolve(chunksOut,name)));
@@ -475,7 +661,7 @@ const buildIdentity={version:releaseVersion,commit:git('rev-parse','HEAD'),
 const buildInfo={...buildIdentity,builtAt:new Date().toISOString(),schemaVersion:1,sourceSha256,
  chunks:Object.keys(manifest.chunks).length};
 // Include only deployed content; timestamps and previous worker output are excluded.
-async function workerFingerprint(base,template,identity){
+async function workerFingerprint(base,template,identity,cacheOpts=null){
  const hash=createHash('sha256').update(template).update(JSON.stringify(identity));
  const modules=[];
  const files=[];
@@ -490,12 +676,30 @@ async function workerFingerprint(base,template,identity){
  }
  await scan('');
  const digests=new Array(files.length);
+ const statFn=cacheOpts?.stat??null;
+ const prevDigests=cacheOpts?.prevDigests??null;
+ const nextDigests=statFn?{}:null;
  let next=0;
  const workers=Math.min(16,files.length);
  await Promise.all(Array.from({length:workers},async()=>{
   while(next<files.length){
    const index=next++;
-   digests[index]=createHash('sha256').update(await readFile(resolve(base,files[index]))).digest();
+   const rel=files[index];
+   const full=resolve(base,rel);
+   if(statFn){
+    const st=await statFn(full);
+    const cached=prevDigests?.[rel];
+    if(cached&&cached[0]===st.size&&cached[1]===st.mtimeMs&&typeof cached[2]==='string'){
+     digests[index]=cacheOpts.fromHex(cached[2]);
+     nextDigests[rel]=cached;
+     continue;
+    }
+    const buf=createHash('sha256').update(await readFile(full)).digest();
+    digests[index]=buf;
+    nextDigests[rel]=[st.size,st.mtimeMs,buf.toString('hex')];
+   }else{
+    digests[index]=createHash('sha256').update(await readFile(full)).digest();
+   }
   }
  }));
  for(let i=0;i<files.length;i++){
@@ -503,10 +707,15 @@ async function workerFingerprint(base,template,identity){
   if(/^(src|vendor)\/.*\.m?js$/.test(path))modules.push('./'+path);
   hash.update(JSON.stringify(path)).update(digests[i]);
  }
- return {version:hash.digest('hex').slice(0,20),modules};
+ return {version:hash.digest('hex').slice(0,20),modules,fileDigests:nextDigests};
 }
 const template=await readFile(resolve(root,'sw.js'),'utf8');
-const {version,modules}=await workerFingerprint(out,template,buildIdentity);
+const {version,modules,fileDigests}=await workerFingerprint(
+ out,
+ template,
+ buildIdentity,
+ useBuildCache?{prevDigests:prevCacheEntry?.fileDigests??null,stat,fromHex:hex=>Buffer.from(hex,'hex')}:null
+);
 if(!bundles)for(const module of [
  './src/chunk-worker.mjs','./src/chunk-pipeline.mjs','./src/frame-budget.mjs','./src/frame-metrics.mjs',
  './src/spatial-grid.mjs','./src/frame-context.mjs',
@@ -552,16 +761,48 @@ if(!html.includes('</head>'))throw Error('Missing build metadata injection point
 await writeFile(indexFile,html.replace('</head>',()=>
  `  <script>window.__BLOCK_CHANGSHA_BUILD__ = ${JSON.stringify(buildInfo).replaceAll('<','\\u003c')};</script>\n</head>`));
 // Windows cannot replace a populated directory in one rename. Publish only
-// after validation and restore the old tree if the second rename fails.
+// after validation, restore the old tree if the second rename fails, and clean
+// up the rotated old snapshot afterwards so stale dist archives never pile up.
+let trashDir=null;
 if(values.out){
  await rename(out,live);
 }else if(await existingDirectory(live)){
  if(await existingDirectory(previous)){
-  const archive=await mkdtemp(resolve(root,'build/dist.archive-'));
-  await rename(previous,resolve(archive,'dist'));
+  trashDir=await mkdtemp(resolve(root,'build/dist.trash-'));
+  await rename(previous,resolve(trashDir,'dist'));
  }
  await rename(live,previous);
  try{await rename(out,live);}
  catch(error){await rename(previous,live);throw error;}
 }else await rename(out,live);
+if(useBuildCache){
+ try{
+  const nextVersions={};
+  // Keep previous live's cache entry (now in build/dist.prev) plus the newly published version.
+  if(await existingDirectory(previous)){
+   try{
+    const rotatedInfo=JSON.parse(await readFile(resolve(previous,'build-info.json'),'utf8'));
+    if(rotatedInfo?.cacheVersion&&buildCacheStore.versions[rotatedInfo.cacheVersion]){
+     nextVersions[rotatedInfo.cacheVersion]=buildCacheStore.versions[rotatedInfo.cacheVersion];
+    }
+   }catch{
+    // Ignore unreadable previous build-info.json.
+   }
+  }
+  nextVersions[version]={subtrees:currentSubtrees,fileDigests};
+  await writeFile(BUILD_CACHE_PATH,JSON.stringify({version:BUILD_CACHE_VERSION,versions:nextVersions}));
+ }catch{
+  // Non-fatal cache write error.
+ }
+}
+if(trashDir){
+ await rm(trashDir,{recursive:true,force:true,maxRetries:10,retryDelay:100}).catch(()=>{});
+}
+try{
+ const buildEntries=await readdir(resolve(root,'build'),{withFileTypes:true});
+ const staleTrash=buildEntries.filter(e=>e.isDirectory()&&e.name.startsWith('dist.trash-'));
+ await runPool(staleTrash,4,e=>rm(resolve(root,'build',e.name),{recursive:true,force:true,maxRetries:5,retryDelay:100}).catch(()=>{}));
+}catch{
+ // Non-fatal cleanup error.
+}
 console.log(`Built ${live}; ${Object.keys(manifest.chunks).length} geographical chunks`);
