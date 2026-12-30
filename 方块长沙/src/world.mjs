@@ -8119,7 +8119,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     return true;
   }
 
-  function exitVenue({explicit=false}={}){
+  function exitVenue({explicit=false,natural=false}={}){
     if(venues.state!=='inside')return false;
     const landing=venues.exit({active:true,explicit:Boolean(explicit)});
     if(!landing){
@@ -8150,7 +8150,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     const {x:nx,z:nz}=door?.normal??{};
     const normalLength=Number.isFinite(nx)&&Number.isFinite(nz)?Math.hypot(nx,nz):0;
     const hasNormal=Number.isFinite(normalLength)&&normalLength>1e-4;
-    const walkOut=!explicit&&exitingVenue?.portalId?.startsWith('venue:osm-');
+    const walkOut=natural&&exitingVenue?.portalId?.startsWith('venue:osm-');
     let exitLanding=landing,exitYaw;
     if(walkOut&&(hasNormal||Number.isFinite(door?.yaw))){
       // Positive s in doorCoordinates points from the threshold toward the street.
@@ -12829,7 +12829,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       if(venues.instance?.entrance){
         const nextExitState=evaluateThresholdExit(venueThresholdState,venues.instance.entrance,venues.position,moveDelta);
         venueThresholdState={armed:nextExitState.armed};
-        if(nextExitState.shouldExit&&exitVenue({explicit:true}))return;
+        if(nextExitState.shouldExit&&exitVenue({explicit:true,natural:true}))return;
       }
       syncVenueCamera();
       return;
