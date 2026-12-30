@@ -121,10 +121,11 @@ function createPanelHarness(t, {
       return createFakeElement(selector);
     },
     addEventListener() {},
+    removeEventListener() {},
     createElement: tag => createFakeElement(tag),
   };
 
-  bindOnlinePanels({
+  const panel = bindOnlinePanels({
     document,
     openPanel() {},
     client,
@@ -140,8 +141,9 @@ function createPanelHarness(t, {
     networkReady: () => true,
     profileReady: () => true,
   });
+  t.after(() => panel.dispose());
 
-  return { document, getEl, form, fields: form.elements };
+  return { document, getEl, form, fields: form.elements, panel };
 }
 
 async function flush(times = 8) {
