@@ -183,7 +183,10 @@ export function bindOnlinePanels({ document, openPanel, client, onlineEnabled, r
     const seconds = Math.max(0, Math.ceil(((deadlines.get(cooldownKey()) || 0) - Date.now()) / 1000));
     button.disabled = working || seconds > 0 || !capabilities?.emailCodeEnabled;
     button.textContent = seconds ? message`请在 ${seconds} 秒后重试` : t('发送验证码');
-    if (seconds && !button.hidden) cooldownTimer = setTimeout(renderCooldown, 1000);
+    if (seconds && !button.hidden) {
+      cooldownTimer = setTimeout(renderCooldown, 1000);
+      cooldownTimer?.unref?.();
+    }
     if (!seconds) deadlines.delete(cooldownKey());
   }
   document.addEventListener('visibilitychange', renderCooldown);
@@ -676,6 +679,7 @@ export function bindOnlinePanels({ document, openPanel, client, onlineEnabled, r
         });
       }).catch(error => { if (generation === sessionGeneration) errorNotice(error); });
     }, 2000);
+    syncTimer?.unref?.();
   }
 
   function cityControls() {
@@ -850,7 +854,14 @@ export function bindOnlinePanels({ document, openPanel, client, onlineEnabled, r
     renderAccount();
     renderReview();
   }
+  function dispose() {
+    clearTimeout(cooldownTimer);
+    clearTimeout(syncTimer);
+    cooldownTimer = undefined;
+    syncTimer = undefined;
+    document.removeEventListener?.('visibilitychange', renderCooldown);
+  }
   locale();
   cityControls();
-  return { locale, scheduleSync, disconnect, requireAccount, requestSignIn };
+  return { locale, scheduleSync, disconnect, requireAccount, requestSignIn, dispose };
 }
