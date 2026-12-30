@@ -435,10 +435,11 @@ export function crossedStaticDoor(doorSource, state, nowSec, prevS, {s, u}, dt) 
 
 export function outdoorVenueInteraction(venue, doorSource, state, nowSec, {s, u}, passable) {
   const sourceKind = doorSource === true ? 'osm-dynamic' : doorSource;
-  // Stable OSM facade doors with passable=true share the static threshold rules;
-  // unanchored / non-passable OSM doors keep the explicit manual fallback button.
-  const thresholdManaged = sourceKind === 'static-authored' || sourceKind === 'osm-dynamic';
-  const autoPortalReason = !thresholdManaged || (sourceKind === 'osm-dynamic' && !passable) ? 'non-static-source'
+  // true identifies a stable OSM anchor even while passage is blocked.
+  // Legacy string callers only establish a physical OSM door when passable.
+  const thresholdManaged = isCrossableDoorSource(doorSource)
+    || (sourceKind === 'osm-dynamic' && Boolean(passable));
+  const autoPortalReason = !thresholdManaged ? 'non-static-source'
     : !passable ? 'portal-blocked'
     : nowSec < state.cooldownUntilSec ? 'cooldown'
     : !state.armed ? 'not-armed'
@@ -447,6 +448,7 @@ export function outdoorVenueInteraction(venue, doorSource, state, nowSec, {s, u}
     : s <= .25 ? 'neutral' : 'approach';
   const autoPortalEligible = autoPortalReason === 'neutral' || autoPortalReason === 'approach';
   // A physical door stays button-free even when this step cannot trigger entry.
-  const visible = !thresholdManaged || !passable;
-  return {venue, inside: false, doorSource: sourceKind, autoPortalEligible, autoPortalReason, visible};
+  const visible = !thresholdManaged;
+  const blockedReason = !thresholdManaged || !passable ? autoPortalReason : null;
+  return {venue, inside: false, doorSource: sourceKind, autoPortalEligible, autoPortalReason, blockedReason, visible};
 }

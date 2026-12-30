@@ -1623,7 +1623,7 @@ export function resolveThirdPersonCameraAvoidance({
 
 export function pruneDynamicBlockedZones(zones, nowSec = 0) {
   const entries = zones instanceof Map ? [...zones.values()] : (Array.isArray(zones) ? zones : []);
-  return entries.filter(e => e && Number.isFinite(e.expiresAt) && e.expiresAt > nowSec);
+  return entries.filter(e => e && (e.expiresAt === Infinity || (Number.isFinite(e.expiresAt) && e.expiresAt > nowSec)));
 }
 
 /**
@@ -7673,7 +7673,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     if(osm.stableAnchor){
       if(osmCoords.s<-.9||osmCoords.s>3.4||Math.abs(osmCoords.u)>1.5)return null;
       const passable=canUseVenuePortal(osm.venue,at);
-      return {...outdoorVenueInteraction(osm.venue,'osm-dynamic',outdoorDoor,performance.now()/1000,osmCoords,passable),building:osm.building};
+      return {...outdoorVenueInteraction(osm.venue,true,outdoorDoor,performance.now()/1000,osmCoords,passable),building:osm.building};
     }
     if(venueOpts?.buildDynamicVenueSpec||venueOpts?.queryNearbyBuildings){
       return {...outdoorVenueInteraction(osm.venue,'osm-dynamic',outdoorDoor,performance.now()/1000,osmCoords,false),building:osm.building};
@@ -8146,6 +8146,57 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       return false;
     }
     const exitingVenue=activeVenueSpec;
+    const door=exitingVenue?.door;
+    const {x:nx,z:nz}=door?.normal??{};
+    const normalLength=Number.isFinite(nx)&&Number.isFinite(nz)?Math.hypot(nx,nz):0;
+    const hasNormal=Number.isFinite(normalLength)&&normalLength>1e-4;
+    const hasDirection=hasNormal||Number.isFinite(door?.yaw);
+    let exitLanding=landing,exitYaw;
+    if(hasDirection){
+      // Positive s in doorCoordinates points from the threshold toward the street.
+      const ux=hasNormal?nx/normalLength:Math.sin(door.yaw);
+      const uz=hasNormal?nz/normalLength:Math.cos(door.yaw);
+      // Leave room for the camera only where the entire step out is walkable.
+      let fallbackLanding,probeCamera,probeRig,probePassage;
+      exitYaw=Math.atan2(ux,-uz);
+      for(const distance of [1.6,2.0,2.5,3.0,3.5,4.0,1.2,.8,.4]){
+        const target={x:landing.x+ux*distance,z:landing.z+uz*distance};
+        const path=bodyWalk(landing,target,{countProbes:false,checkVehicles:true});
+        if(!path.allowed||!standingSupport(path.last,{endpointClear:true}))continue;
+        if(nearestRoadSurface(findEntry(target.x,target.z),target.x,target.z,path.last.y)?.role==='carriageway')continue;
+        const candidate={...landing,x:target.x,y:path.last.y,z:target.z};
+        fallbackLanding??=candidate;
+        exitLanding=fallbackLanding;
+        if(cameraMode!=='third')break;
+
+        // Probe a fresh outdoor frame without moving the live camera or its children.
+        probeCamera??=new THREE.PerspectiveCamera();
+        probeCamera.copy(camera,false);
+        probeRig??=createThirdPersonRig(probeCamera);
+        probeRig.reset();
+        probePassage??=createPassageCameraClearance(probeCamera);
+        const {eyeY,shoulderY}=playerMade.getBodyAnchors?.()??CHARACTER_BODY;
+        const occluders=cameraOccludersAt({...target,y:candidate.y+eyeY},orbitDistance+4);
+        const x=target.x-renderOriginX,z=target.z-renderOriginZ;
+        const support=inWuyi(target.x,target.z)?authoredSurface(target.x,target.z,candidate.y):null;
+        const passage=isCameraPassage(support);
+        const passageEyeY=passage?probePassage.eyeY({x,z,supportY:support.y,feetY:candidate.y,
+          eyeOffset:eyeY-WALKING_EYE_HEIGHT,occluders}):null;
+        probePassage.setNear(0,passage?{thirdPerson:true,occluders}:undefined);
+        const view=probeRig.update({
+          x,y:candidate.y,z,yaw:exitYaw,passageEyeY,
+          pitch:clampCameraPitch(candidate.pitch??player.pitch),dt:0,occluders,portalTransition:true,
+          orbitMeters:orbitDistance,anchorHeight:eyeY,eyeHeight:eyeY,targetHeight:shoulderY,
+          portraitAdaptive:!passage,cinematicShoulder:passage||(camera.aspect>0&&camera.aspect<.75)?0:.26,
+          livingFeel:resolveCameraLivingFeel(0).params,baseFov,
+          groundAt:(x,z)=>sampleAt(x+renderOriginX,z+renderOriginZ),
+        });
+        if(view.planarDistance>=1.8&&view.hideAvatar===false&&view.finalCornerHits===0){
+          exitLanding=candidate;
+          break;
+        }
+      }
+    }
     Object.assign(outdoorDoor,{armed:false,cooldownUntilSec:performance.now()/1000+1.2,lastDoor:exitingVenue?.door??outdoorDoor.lastDoor});
     venueAvatarMoving=false;
     activeVenueSpec=null;
@@ -8156,17 +8207,22 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       if(disposed)return;
       const st=venueSession.getSnapshot().state;
       if(st==='entering')venueSession.cancel();
-      else if(st==='inside')await venueSession.exit({venue:exitingVenue,landing});
+      else if(st==='inside')await venueSession.exit({venue:exitingVenue,landing:exitLanding});
     }).catch(()=>{});
     activeVenueLease?.release();
     activeVenueLease=null;
     clockSuspended=false;
     blocked=null;
     renderer.renderLists?.dispose();
-    Object.assign(player,{...landing,groundY:landing.y,safe:{...landing}});
-    if(finite(venueEntryYaw))player.yaw=venueEntryYaw;
+    Object.assign(player,{...exitLanding,groundY:exitLanding.y,safe:{...exitLanding}});
+    if(hasDirection){
+      player.yaw=exitYaw;
+    }else if(finite(venueEntryYaw)){
+      player.yaw=Math.atan2(-Math.sin(venueEntryYaw),-Math.cos(venueEntryYaw));
+    }
+    playerMade.root.rotation.y=-player.yaw;
     venueEntryYaw=null;
-    playerMade.root.position.set(landing.x,landing.y,landing.z);
+    playerMade.root.position.set(exitLanding.x,exitLanding.y,exitLanding.z);
     stopMovement();
     stride.reset();
     cameraRig.reset();
@@ -11112,6 +11168,13 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     };
   }
 
+  function isCameraPassage(support) {
+    return support && (support.id==='wuyi-court-lower'||support.id==='wuyi-court-gallery'||
+      support.id==='south-grand-stair'||support.id==='north-commercial-stair'||
+      support.kind==='stairs'||support.acoustics?.enclosure==='interior'||
+      support.spaceId==='wuyi-station-ne'||support.spaceId==='wuyi-portal-6C'||support.spaceId==='wuyi-portal-6D');
+  }
+
   function updateCamera(dt=0,forceShelter=true) {
     if (welcomePreview && typeof applyWelcomeDirectorCamera === 'function') {
       if (!welcomeCoverRevealed) {
@@ -11151,10 +11214,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     syncStreetEffects(mode==='first'&&!photoMode,dt);
     const fx=Math.sin(aim.yaw),fz=-Math.cos(aim.yaw);
     const support=inWuyi(player.x,player.z)?authoredSurface(player.x,player.z,player.groundY):null;
-    const passage=support && (support.id==='wuyi-court-lower'||support.id==='wuyi-court-gallery'||
-      support.id==='south-grand-stair'||support.id==='north-commercial-stair'||
-      support.kind==='stairs'||support.acoustics?.enclosure==='interior'||
-      support.spaceId==='wuyi-station-ne'||support.spaceId==='wuyi-portal-6C'||support.spaceId==='wuyi-portal-6D');
+    const passage=isCameraPassage(support);
     const blend=dt>0?1-Math.exp(-dt/.25):1;
     if(dt>0&&!photoMode)orbitDistance+=(orbitTarget-orbitDistance)*(1-Math.exp(-12*dt));
     bikeView+=((riding()?1:0)-bikeView)*blend;
@@ -15700,7 +15760,17 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     getThirdPersonCameraEvidence:{value:()=>{
       const rig=cameraRig.getEvidence();
       if(!rig||cameraMode!=='third'||venues.instance||photoMode)return null;
-      return {...structuredClone(rig),...thirdPersonCameraEvidence,
+      // Passage cameras bypass street avoidance. Measure framing after the final arm sweep.
+      const evidence={...structuredClone(rig),...thirdPersonCameraEvidence};
+      if(passageCameraEvidence){
+        camera.updateWorldMatrix(true,false);
+        const crownY=playerMade.getBodyAnchors?.().crownY??CHARACTER_BODY.crownY;
+        evidence.headAndFeetVisible=playerMade.root.visible&&[0,crownY].every(height=>{
+          const p=new THREE.Vector3(player.x-renderOriginX,player.y+height,player.z-renderOriginZ).project(camera);
+          return Math.max(Math.abs(p.x),Math.abs(p.y),Math.abs(p.z))<=1;
+        });
+      }
+      return {...evidence,
         matrixWorld:camera.matrixWorld.toArray(),projectionMatrix:camera.projectionMatrix.toArray()};
     }},
     getAutoWalkDiagnostics:{value:()=>({trace:autoWalkTrace.slice(),recoveryAttempts:autoRecoveryAttempts,stallTime,noProgressSec:Number(autoNoProgressSec.toFixed(2)),vehicleYieldSec:Number(autoVehicleYieldSec.toFixed(2))})},
