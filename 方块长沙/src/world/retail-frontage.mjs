@@ -28,6 +28,11 @@ const DEFAULT_INSIDE_INSET_M = 1.2;
 const DEFAULT_MAX_ROAD_DIST_M = 160;
 const NON_WALKABLE_ROAD_KINDS = new Set(['motorway', 'trunk', 'motorway_link', 'trunk_link']);
 
+const PEDESTRIAN_ONLY_ROAD_KINDS = new Set([
+  'footway', 'pedestrian', 'path', 'steps', 'cycleway', 'sidewalk', 'walkway', 'corridor', 'bridleway',
+]);
+const EXIT_OFFSETS_M = [1.8, 2.2, 2.6, 3, 3.5, 4, 4.5, 5];
+
 function finite(value) {
   const n = Number(value);
   return Number.isFinite(n) ? n : null;
@@ -140,7 +145,7 @@ function nextGridStamp(grid) {
 function normalizeRoads(roads) {
   const segments = [];
   const list = Array.isArray(roads) ? roads : [];
-  let hasWalkable = false;
+  let hasWalkable = false, maxCarriagewayHalfWidth = 0;
   for (let r = 0; r < list.length; r++) {
     const road = list[r];
     if (!road || typeof road !== 'object') continue;
@@ -148,11 +153,13 @@ function normalizeRoads(roads) {
     if (pts.length < 2) continue;
     const highway = String(road.sourceTags?.highway ?? road.kind ?? '').toLowerCase();
     const walkable = road.walkable !== false && !NON_WALKABLE_ROAD_KINDS.has(highway);
+    const isCarriageway = !PEDESTRIAN_ONLY_ROAD_KINDS.has(highway);
     if (walkable) hasWalkable = true;
     const width = Number.isFinite(Number(road.width)) ? Number(road.width) : 6;
     for (let i = 0; i < pts.length - 1; i++) {
       const a = pts[i], b = pts[i + 1];
       if (Math.hypot(b.x - a.x, b.z - a.z) < 1e-6) continue;
+      if (isCarriageway) maxCarriagewayHalfWidth = Math.max(maxCarriagewayHalfWidth, width * 0.5);
       segments.push({
         ax: a.x, az: a.z, bx: b.x, bz: b.z,
         minX: a.x < b.x ? a.x : b.x,
@@ -161,12 +168,12 @@ function normalizeRoads(roads) {
         maxZ: a.z > b.z ? a.z : b.z,
         roadId: road.id != null ? String(road.id) : null,
         kind: road.kind ?? highway ?? null,
-        walkable,
+        walkable, isCarriageway,
         halfWidth: width * 0.5,
       });
     }
   }
-  return { segments, hasWalkable };
+  return { segments, hasWalkable, maxCarriagewayHalfWidth };
 }
 
 function getRoadIndex(roads) {
@@ -175,13 +182,13 @@ function getRoadIndex(roads) {
   if (cached && cached.length === roads.length && cached.first === roads[0] && cached.last === roads[roads.length - 1]) {
     return cached;
   }
-  const { segments, hasWalkable } = normalizeRoads(roads);
+  const { segments, hasWalkable, maxCarriagewayHalfWidth } = normalizeRoads(roads);
   const entry = {
     length: roads.length,
     first: roads[0],
     last: roads[roads.length - 1],
     segments,
-    hasWalkable,
+    hasWalkable, maxCarriagewayHalfWidth,
     grid: segments.length > 0 ? buildSpatialGrid(segments, SPATIAL_CELL_M) : null,
   };
   ROAD_INDEX_CACHE.set(roads, entry);
@@ -228,6 +235,46 @@ function getBuildingIndex(buildings) {
   };
   BUILDING_INDEX_CACHE.set(buildings, entry);
   return entry;
+}
+
+// Query the whole corridor once. Different carriageways can cover different samples.
+function isExitCorridorBlockedByCarriageway(wx, wz, nx, nz, roadIndex) {
+  if (!roadIndex?.grid) return false;
+  const { grid, segments, maxCarriagewayHalfWidth: pad } = roadIndex;
+  const { rows, cellSize, seenStamp } = grid;
+  const first = EXIT_OFFSETS_M[0], last = EXIT_OFFSETS_M.at(-1);
+  const x0 = wx + nx * first, x1 = wx + nx * last;
+  const z0 = wz + nz * first, z1 = wz + nz * last;
+  const left = Math.floor((Math.min(x0, x1) - pad) / cellSize);
+  const right = Math.floor((Math.max(x0, x1) + pad) / cellSize);
+  const top = Math.floor((Math.min(z0, z1) - pad) / cellSize);
+  const bottom = Math.floor((Math.max(z0, z1) + pad) / cellSize);
+  const stamp = nextGridStamp(grid);
+  let remaining = (1 << EXIT_OFFSETS_M.length) - 1;
+  for (let gz = top; gz <= bottom; gz++) {
+    const row = rows.get(gz);
+    if (!row) continue;
+    for (let gx = left; gx <= right; gx++) {
+      const cell = row.get(gx);
+      if (!cell) continue;
+      for (const idx of cell) {
+        if (seenStamp[idx] === stamp) continue;
+        seenStamp[idx] = stamp;
+        const s = segments[idx];
+        if (!s.isCarriageway || s.maxX + s.halfWidth < Math.min(x0, x1) ||
+            s.minX - s.halfWidth > Math.max(x0, x1) || s.maxZ + s.halfWidth < Math.min(z0, z1) ||
+            s.minZ - s.halfWidth > Math.max(z0, z1)) continue;
+        for (let i = 0; i < EXIT_OFFSETS_M.length; i++) {
+          if (!(remaining & (1 << i))) continue;
+          const x = wx + nx * EXIT_OFFSETS_M[i], z = wz + nz * EXIT_OFFSETS_M[i];
+          const c = closestPointOnSegment(x, z, s.ax, s.az, s.bx, s.bz);
+          if (Math.hypot(x - c.x, z - c.z) <= s.halfWidth) remaining &= ~(1 << i);
+        }
+        if (!remaining) return true;
+      }
+    }
+  }
+  return false;
 }
 
 function nearestRoadInRadius(px, pz, roadIndex, radius, preferWalkable) {
@@ -590,12 +637,15 @@ export function computeBuildingEntrance(buildingOrOptions = {}, maybeOptions = {
 
   const area2 = signedArea2(poly);
   const outSign = area2 >= 0 ? 1 : -1;
+  const beats = (score, key, other) => !other || score < other.score - 1e-5 ||
+    (Math.abs(score - other.score) <= 1e-5 && key < other.tieKey);
   const hasWalkableRoad = Boolean(roadIndex?.hasWalkable);
   let best = null;
 
   for (let pass = 0; pass < 2; pass++) {
     const preferWalkable = hasWalkableRoad && pass === 0;
     best = null;
+    let original = null, facing = null;
     for (let i = 0; i < poly.length; i++) {
       const a = poly[i], b = poly[(i + 1) % poly.length];
       const dx = b.x - a.x, dz = b.z - a.z;
@@ -607,6 +657,9 @@ export function computeBuildingEntrance(buildingOrOptions = {}, maybeOptions = {
       const mx = (a.x + b.x) * 0.5, mz = (a.z + b.z) * 0.5;
       if (isPointInNormalizedPolygon2D(mx + nx * 1.2, mz + nz * 1.2, poly)) { nx = -nx; nz = -nz; }
 
+      // Avoid a winding-dependent +/- pi yaw from atan2(-0, -1).
+      if (nx === 0) nx = 0;
+      if (nz === 0) nz = 0;
       const roadInfo = nearestRoadInfo(mx, mz, roadIndex, preferWalkable, maxRoadDistM);
       const roadDist = roadInfo ? roadInfo.distanceM : Infinity;
       if (roadDist > maxRoadDistM) continue;
@@ -637,10 +690,15 @@ export function computeBuildingEntrance(buildingOrOptions = {}, maybeOptions = {
       }
       const roundedScore = Math.round(score * 1e6) / 1e6;
       const tieKey = `${Math.round(mx * 1000)}:${Math.round(mz * 1000)}`;
-      if (!best || roundedScore < best.score - 1e-5 || (Math.abs(roundedScore - best.score) <= 1e-5 && tieKey < best.tieKey)) {
-        best = { score: roundedScore, tieKey, wx, wz, nx, nz, a, b, len, ratio, roadInfo: roadInfo && Number.isFinite(roadDist) ? roadInfo : null };
-      }
+      const covered = isExitCorridorBlockedByCarriageway(wx, wz, nx, nz, roadIndex);
+      const candidate = { score: roundedScore, tieKey, wx, wz, nx, nz, a, b, len, ratio, roadInfo, covered };
+      if (beats(roundedScore, tieKey, original)) original = candidate;
+      // Recess walls can be close to a street behind the building.
+      if (!covered && blockedPenalty === 0 && roadInfo &&
+          (roadInfo.pointX - wx) * nx + (roadInfo.pointZ - wz) * nz > 0 &&
+          beats(roundedScore, tieKey, facing)) facing = candidate;
     }
+    best = (original?.covered && facing && facing.score < original.score + 250) ? facing : original;
     if (best) break;
   }
 
