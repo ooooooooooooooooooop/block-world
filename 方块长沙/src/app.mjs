@@ -304,7 +304,7 @@ function hydrateGameplayRuntime(rt){
   _hudMotionA11yMod=rt.hudMotionA11y;
   _housingCatalogMod=rt.housingCatalog;HOUSING_CATALOG=rt.housingCatalog?.HOUSING_CATALOG??{};
   _deliveryRoutesMod=rt.deliveryRoutes;DELIVERY_INTERACTION_ROUTES=rt.deliveryRoutes?.DELIVERY_INTERACTION_ROUTES??[];
-  soloRideChallenge.setDeliveryRoutes(DELIVERY_INTERACTION_ROUTES);
+  soloRideChallenge?.setDeliveryRoutes(DELIVERY_INTERACTION_ROUTES);
   _storyQuestsMod=rt.storyQuests;
   _photoScoringMod=rt.photoScoring;
   _poiVisualsMod=rt.poiVisualsMod;
@@ -9135,7 +9135,8 @@ async function deliveryAction(action,value,{fromMap=false}={}){
   return result;
 }
 
-const soloRideChallenge=createSoloRideChallenge();
+// Legacy VM integrations strip static imports before evaluating the app.
+const soloRideChallenge=typeof createSoloRideChallenge==='function'?createSoloRideChallenge():null;
 let soloRideChallengeBar=null,soloRideChallengeText=null,soloRideChallengeRouteBtn=null,soloRideChallengeStartBtn=null;
 
 function isMultiplayerRideChallengeActive(){
@@ -9150,6 +9151,7 @@ function soloRideOverlayBlocked(){
 }
 
 function ensureSoloRideChallengeBar(){
+  if(!soloRideChallenge)return null;
   if(soloRideChallengeBar)return soloRideChallengeBar;
   if(typeof document==='undefined')return null;
   const host=document.querySelector('.ride-hud');
@@ -9252,6 +9254,7 @@ function syncSoloRideChallengeBar(travelState=world?.getTravelState?.()){
 }
 
 function startSoloRideChallenge(routeId=null){
+  if(!soloRideChallenge)return {ok:false,reason:'unavailable'};
   if(isMultiplayerRideChallengeActive())return {ok:false,reason:'multiplayer-active'};
   if(soloRideOverlayBlocked())return {ok:false,reason:'overlay-blocked'};
   if(DELIVERY_INTERACTION_ROUTES.length&&!soloRideChallenge.listRoutes().length){
@@ -9280,6 +9283,7 @@ function startSoloRideChallenge(routeId=null){
 }
 
 function stepSoloRideChallenge(nowMs){
+  if(!soloRideChallenge)return;
   const travelState=world?.getTravelState?.()??null;
   if(isMultiplayerRideChallengeActive()){
     if(soloRideChallenge.isActive())soloRideChallenge.leave();
@@ -9312,7 +9316,7 @@ function rideChallengeHudState(){
   if(!explorationVisible()||appSuspended||graphicsPaused)return null;
   const view=scooterSession?.view();
   if(view&&(view.challenge||view.inviting))return {...view.challenge,inviting:view.inviting,ride:scooterSession.ride()};
-  return soloRideOverlayBlocked()?null:soloRideChallenge.getHudChallenge();
+  return !soloRideChallenge||soloRideOverlayBlocked()?null:soloRideChallenge.getHudChallenge();
 }
 
 function formatRecoveryReason(reason){
@@ -9524,7 +9528,7 @@ function handleAction(action,value){
   }
   if(action==='ride-leave'){
     if(isMultiplayerRideChallengeActive())return scooterSession?.challengeAction('leave');
-    if(soloRideChallenge.isActive()){
+    if(soloRideChallenge?.isActive()){
       if(soloRideOverlayBlocked())return;
       soloRideChallenge.leave();
       syncSoloRideChallengeBar();
@@ -9535,7 +9539,7 @@ function handleAction(action,value){
   }
   if(action==='solo-ride-start')return startSoloRideChallenge(value);
   if(action==='solo-ride-route'){
-    if(isMultiplayerRideChallengeActive()||soloRideOverlayBlocked())return null;
+    if(!soloRideChallenge||isMultiplayerRideChallengeActive()||soloRideOverlayBlocked())return null;
     const next=soloRideChallenge.cycleRoute(1);
     syncSoloRideChallengeBar();
     return next;

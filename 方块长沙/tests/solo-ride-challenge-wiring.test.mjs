@@ -23,7 +23,7 @@ function makeTravelState({x = 0, y = 0, z = 0, mode = 'ride', vehicleKind = 'bik
 
 const appSource = readFileSync(new URL('../src/app.mjs', import.meta.url), 'utf8');
 
-function rideApp() {
+function rideApp({withSolo = true} = {}) {
   const slice = (start, end) => {
     const from = appSource.indexOf(start);
     const to = appSource.indexOf(end, from);
@@ -33,12 +33,14 @@ function rideApp() {
   const ui = {session: {started: true}, phone: {}, wheel: false, dialog: null, multiplayer: null};
   const host = {append(bar) { ui.bar = bar; }};
   const api = runInNewContext([
-    slice('const soloRideChallenge=createSoloRideChallenge()', 'function formatRecoveryReason('),
+    '"use strict"; let _deliveryRoutesMod, DELIVERY_INTERACTION_ROUTES;',
+    slice('const soloRideChallenge=', 'function formatRecoveryReason('),
     slice('function handleAction(action,value){', "if(action==='bike'||action==='bell')") + '}',
-    'soloRideChallenge.setDeliveryRoutes(DELIVERY_INTERACTION_ROUTES);',
+    slice('_deliveryRoutesMod=rt.deliveryRoutes;', '_storyQuestsMod=rt.storyQuests;'),
     '({solo:soloRideChallenge, dispatch:handleAction, tick:stepSoloRideChallenge, hud:rideChallengeHudState})',
   ].join('\n'), {
-    createSoloRideChallenge, formatSoloRideTelemetry, resolveSoloRideEligibility, DELIVERY_INTERACTION_ROUTES,
+    ...(withSolo ? {createSoloRideChallenge, formatSoloRideTelemetry, resolveSoloRideEligibility} : {}),
+    rt: {deliveryRoutes: {DELIVERY_INTERACTION_ROUTES}},
     session: ui.session, world: {getTravelState: () => ui.travel},
     document: {querySelector: () => host, createElement: () => ({append() {}, setAttribute() {}, addEventListener() {}})},
     $: id => id === 'smartphone-shell' ? ui.phone : null,
@@ -50,6 +52,21 @@ function rideApp() {
   });
   return {...api, ui};
 }
+
+test('import-stripped VM keeps solo UI absent and multiplayer controls working', () => {
+  const {solo, ui, dispatch, tick, hud} = rideApp({withSolo: false});
+  assert.equal(solo, null);
+  ui.travel = makeTravelState();
+  tick(1000);
+  assert.equal(dispatch('solo-ride-start').reason, 'unavailable');
+  assert.equal(dispatch('solo-ride-route'), null);
+  assert.equal(hud(), null);
+  ui.multiplayer = {challenge: {challengeId: 'mp-race'}};
+  tick(1100);
+  assert.equal(hud().challengeId, 'mp-race');
+  assert.equal(dispatch('ride-leave'), 'leave');
+  assert.equal(ui.bar, undefined);
+});
 
 for (const [name, toggle] of Object.entries({
   phone: (ui, open) => { ui.phone.open = open; },
@@ -78,7 +95,9 @@ for (const [name, toggle] of Object.entries({
     assert.equal(dispatch('solo-ride-start', route.id).startedImmediately, true);
     tick(1100);
     const elapsed = solo.getState().elapsedMs;
-    assert.ok(elapsed > 0);
+    assert.equal(elapsed, 100);
+    assert.equal(hud().solo, true);
+    assert.equal(hud().elapsedMs, elapsed);
     toggle(ui, true);
     ui.travel = makeTravelState(route.checkpoints[1]);
     tick(2100);
@@ -92,8 +111,11 @@ for (const [name, toggle] of Object.entries({
     assert.equal(ui.bar.hidden, false);
     assert.equal(solo.getState().elapsedMs, elapsed + 100);
     assert.equal(solo.getState().completedSplits, 1);
+    assert.equal(hud().completedSplits, 1);
+    assert.equal(hud().elapsedMs, elapsed + 100);
     assert.equal(dispatch('ride-leave'), true);
     assert.equal(solo.isActive(), false);
+    assert.equal(hud(), null);
 
     dispatch('solo-ride-start', route.id);
     assert.ok(solo.isActive());
@@ -417,7 +439,7 @@ test('formatSoloRideTelemetry outputs concise zh-CN and en strings and app.mjs w
   assert.match(racingEn, /Lap 1\/2/);
 
   const appSrc = readFileSync(new URL('../src/app.mjs', import.meta.url), 'utf8');
-  assert.match(appSrc, /from '\.\/solo-ride-challenge\.mjs'/);
+  assert.match(appSrc, /import\s*\{[^}]*\bcreateSoloRideChallenge\b[^}]*\}\s*from '\.\/solo-ride-challenge\.mjs'/);
   assert.match(appSrc, /stepSoloRideChallenge\(now\)/);
   assert.match(appSrc, /soloRideChallenge\.getHudChallenge\(\)/);
   assert.match(appSrc, /solo-ride-challenge-bar/);
