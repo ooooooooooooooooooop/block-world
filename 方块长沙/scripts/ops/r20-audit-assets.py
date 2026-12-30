@@ -30,7 +30,41 @@ def _load_json(path: Path) -> Any:
         return json.load(fh)
 
 
-def audit_chunks(data_dir: Path, manifest: dict[str, Any]) -> dict[str, Any]:
+def _scan_dir_sizes(root_dir: Path, rel_base: Path, *, skip_dir: Path | None = None) -> list[tuple[str, int, str]]:
+    """Fast recursive file size scan using os.scandir() (avoids extra NTFS stat syscalls).
+
+    Returns list of (rel_posix_from_rel_base, size_bytes, full_path_str).
+    """
+    results: list[tuple[str, int, str]] = []
+    skip_norm = os.path.normcase(os.path.abspath(str(skip_dir))) if skip_dir is not None else None
+    base_str = os.path.abspath(str(rel_base))
+    root_str = os.path.abspath(str(root_dir))
+    if root_str == base_str:
+        init_prefix = ""
+    else:
+        init_prefix = os.path.relpath(root_str, base_str).replace("\\", "/")
+
+    stack: list[tuple[str, str]] = [(root_str, init_prefix)]
+    while stack:
+        cur_dir, prefix = stack.pop()
+        if skip_norm is not None and os.path.normcase(cur_dir) == skip_norm:
+            continue
+        try:
+            with os.scandir(cur_dir) as it:
+                for entry in it:
+                    name = entry.name
+                    rel = f"{prefix}/{name}" if prefix else name
+                    if entry.is_dir(follow_symlinks=False):
+                        stack.append((entry.path, rel))
+                    else:
+                        size = entry.stat(follow_symlinks=True).st_size
+                        results.append((rel, size, entry.path))
+        except OSError:
+            continue
+    return results
+
+
+def audit_chunks(data_dir: Path, manifest: dict[str, Any]) -> tuple[dict[str, Any], list[tuple[str, int]]]:
     raw_chunks = manifest.get("chunks")
     if not isinstance(raw_chunks, dict):
         raise ValueError("world-manifest.json missing 'chunks' object")
@@ -42,13 +76,12 @@ def audit_chunks(data_dir: Path, manifest: dict[str, Any]) -> dict[str, Any]:
 
     chunks_dir = data_dir / "chunks"
     disk_files: dict[str, int] = {}
+    chunk_entries: list[tuple[str, int]] = []
     if chunks_dir.is_dir():
-        for root, _, files in os.walk(chunks_dir):
-            root_path = Path(root)
-            for fname in files:
-                fpath = root_path / fname
-                rel_from_game = fpath.relative_to(data_dir.parent).as_posix()
-                disk_files[rel_from_game] = fpath.stat().st_size
+        game_dir = data_dir.parent
+        for rel_from_game, size, _ in _scan_dir_sizes(chunks_dir, game_dir):
+            disk_files[rel_from_game] = size
+            chunk_entries.append((rel_from_game, size))
 
     declared_paths = set(declared_map.values())
     disk_paths = set(disk_files.keys())
@@ -69,23 +102,26 @@ def audit_chunks(data_dir: Path, manifest: dict[str, Any]) -> dict[str, Any]:
     disk_total_bytes = sum(disk_files.values())
     orphan_bytes = sum(disk_files[p] for p in orphan_paths)
 
-    return {
-        "manifest_path": "data/world-manifest.json",
-        "chunks_dir": "data/chunks",
-        "declared_count": len(declared_map),
-        "disk_count": len(disk_files),
-        "matched_count": len(matched_paths),
-        "missing_count": len(missing),
-        "orphan_count": len(orphan_paths),
-        "declared_matched_bytes": declared_matched_bytes,
-        "declared_matched_mib": _to_mib(declared_matched_bytes),
-        "disk_total_bytes": disk_total_bytes,
-        "disk_total_mib": _to_mib(disk_total_bytes),
-        "orphan_bytes": orphan_bytes,
-        "orphan_mib": _to_mib(orphan_bytes),
-        "missing_chunks": missing,
-        "orphan_chunks": orphan_paths,
-    }
+    return (
+        {
+            "manifest_path": "data/world-manifest.json",
+            "chunks_dir": "data/chunks",
+            "declared_count": len(declared_map),
+            "disk_count": len(disk_files),
+            "matched_count": len(matched_paths),
+            "missing_count": len(missing),
+            "orphan_count": len(orphan_paths),
+            "declared_matched_bytes": declared_matched_bytes,
+            "declared_matched_mib": _to_mib(declared_matched_bytes),
+            "disk_total_bytes": disk_total_bytes,
+            "disk_total_mib": _to_mib(disk_total_bytes),
+            "orphan_bytes": orphan_bytes,
+            "orphan_mib": _to_mib(orphan_bytes),
+            "missing_chunks": missing,
+            "orphan_chunks": orphan_paths,
+        },
+        chunk_entries,
+    )
 
 
 def audit_pois(pois_data: dict[str, Any], manifest: dict[str, Any]) -> dict[str, Any]:
@@ -206,18 +242,13 @@ def audit_dist(dist_dir: Path) -> dict[str, Any]:
     total_files = 0
     total_bytes = 0
 
-    for root, _, files in os.walk(dist_dir):
-        root_path = Path(root)
-        for fname in files:
-            fpath = root_path / fname
-            size = fpath.stat().st_size
-            rel = fpath.relative_to(dist_dir).as_posix()
-            domain = _classify_dist_domain(rel)
-            domains[domain]["file_count"] += 1
-            domains[domain]["total_bytes"] += size
-            total_files += 1
-            total_bytes += size
-            all_files.append((size, rel, domain))
+    for rel, size, _ in _scan_dir_sizes(dist_dir, dist_dir):
+        domain = _classify_dist_domain(rel)
+        domains[domain]["file_count"] += 1
+        domains[domain]["total_bytes"] += size
+        total_files += 1
+        total_bytes += size
+        all_files.append((size, rel, domain))
 
     all_files.sort(key=lambda item: (-item[0], item[1]))
     top_10 = [
@@ -250,32 +281,42 @@ def audit_dist(dist_dir: Path) -> dict[str, Any]:
     }
 
 
-def audit_repo_guard_warnings(repo_root: Path, data_dir: Path) -> dict[str, Any]:
+def audit_repo_guard_warnings(
+    repo_root: Path,
+    data_dir: Path,
+    chunk_entries: list[tuple[str, int]] | None = None,
+) -> dict[str, Any]:
     oversize_files: list[dict[str, Any]] = []
     raw_file_count = 0
     raw_total_bytes = 0
     raw_dir = data_dir / "raw"
+    raw_prefix = raw_dir.relative_to(repo_root).as_posix() + "/"
+    chunks_dir = data_dir / "chunks"
 
-    for root, _, files in os.walk(data_dir):
-        root_path = Path(root)
-        for fname in files:
-            fpath = root_path / fname
-            size = fpath.stat().st_size
-            rel_repo = fpath.relative_to(repo_root).as_posix()
-
-            try:
-                fpath.relative_to(raw_dir)
-                raw_file_count += 1
-                raw_total_bytes += size
-            except ValueError:
-                pass
-
+    if chunk_entries is not None:
+        game_rel = data_dir.parent.relative_to(repo_root).as_posix()
+        for rel_from_game, size in chunk_entries:
             if size > MAX_BLOB_BYTES:
                 oversize_files.append({
-                    "path": rel_repo,
+                    "path": f"{game_rel}/{rel_from_game}" if game_rel != "." else rel_from_game,
                     "bytes": size,
                     "mib": _to_mib(size),
                 })
+
+    for rel_repo, size, _ in _scan_dir_sizes(
+        data_dir,
+        repo_root,
+        skip_dir=chunks_dir if chunk_entries is not None else None,
+    ):
+        if rel_repo.startswith(raw_prefix):
+            raw_file_count += 1
+            raw_total_bytes += size
+        if size > MAX_BLOB_BYTES:
+            oversize_files.append({
+                "path": rel_repo,
+                "bytes": size,
+                "mib": _to_mib(size),
+            })
 
     oversize_files.sort(key=lambda item: (-item["bytes"], item["path"]))
 
@@ -325,10 +366,10 @@ def run_audit(repo_root: Path, dist_dir_arg: str | None) -> dict[str, Any]:
 
     resolved_dist = Path(dist_dir_arg).resolve() if dist_dir_arg else (game_dir / "dist")
 
-    chunks_res = audit_chunks(data_dir, manifest)
+    chunks_res, chunk_entries = audit_chunks(data_dir, manifest)
     pois_res = audit_pois(pois_data, manifest)
     dist_res = audit_dist(resolved_dist)
-    guard_res = audit_repo_guard_warnings(repo_root, data_dir)
+    guard_res = audit_repo_guard_warnings(repo_root, data_dir, chunk_entries=chunk_entries)
 
     duration_ms = round((time.perf_counter() - started) * 1000.0, 2)
 

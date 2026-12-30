@@ -251,6 +251,21 @@ def _regex_allowed(source: str, i: int) -> bool:
     return False
 
 
+_SCAN_CODE_SPECIAL_RE = re.compile(r'["\'`/{}]')
+_SCAN_TPL_SPECIAL_RE = re.compile(r"[`\\]|\$\{")
+_SQ_STR_RE = re.compile(r"'(?:\\[\s\S]|[^'\\\n])*'?")
+_DQ_STR_RE = re.compile(r'"(?:\\[\s\S]|[^"\\\n])*"?')
+
+
+_SCAN_NON_NL_RE = re.compile(r"[^\n]+")
+
+
+def _blank_span_nl(span: str) -> str:
+    if "\n" not in span:
+        return " " * len(span)
+    return _SCAN_NON_NL_RE.sub(lambda m: " " * (m.end() - m.start()), span)
+
+
 def scan_js(
     source: str,
     *,
@@ -258,106 +273,99 @@ def scan_js(
     keep_strings: bool = False,
     collect_templates: bool = False,
 ) -> tuple[str, str, list[str]]:
-    """Scan JS and return (code_masked, comments_masked, template_chunks).
-
-    - code_masked: comments, string/template/regex contents blanked with spaces
-      (newlines and offsets preserved).  Identifier/token structure survives.
-    - comments_masked: only comments blanked; string/template text preserved so
-      `setAttribute('data-x')` and markup attributes can be found.
-    - template_chunks: raw static chunks of template literals (between ${...}).
-
-    The scanner is a pragmatic lexer, not a full parser; it handles line/block
-    comments, single/double strings, nested template expressions and regex
-    literals (common JS heuristics).
-    """
+    """Scan JS and return (code_masked, comments_masked, template_chunks)."""
     n = len(source)
-    code = list(source) if mask_code else None
-    nc = list(source) if keep_strings else None
+    code_parts: list[str] = []
+    nc_parts: list[str] = []
+    code_seg = 0
+    nc_seg = 0
     templates: list[str] = []
     i = 0
     state = "code"
     tpl_stack: list[int] = []
     tpl_start = -1
 
-    def blank(buf: list[str], start: int, end: int) -> None:
-        for k in range(start, end):
-            if buf[k] != "\n":
-                buf[k] = " "
+    def blank_code(s: int, e: int) -> None:
+        nonlocal code_seg
+        if not mask_code or s >= e:
+            return
+        if s > code_seg:
+            code_parts.append(source[code_seg:s])
+        code_parts.append(_blank_span_nl(source[s:e]))
+        code_seg = e
+
+    def blank_nc(s: int, e: int) -> None:
+        nonlocal nc_seg
+        if not keep_strings or s >= e:
+            return
+        if s > nc_seg:
+            nc_parts.append(source[nc_seg:s])
+        nc_parts.append(_blank_span_nl(source[s:e]))
+        nc_seg = e
 
     while i < n:
-        ch = source[i]
         if state == "code":
-            nxt = source[i + 1] if i + 1 < n else ""
-            if ch == "/" and nxt == "/":
-                j = source.find("\n", i + 2)
-                if j < 0:
-                    j = n
-                if code is not None:
-                    blank(code, i, j)
-                if nc is not None:
-                    blank(nc, i, j)
-                i = j
-                continue
-            if ch == "/" and nxt == "*":
-                j = source.find("*/", i + 2)
-                j = n if j < 0 else j + 2
-                if code is not None:
-                    blank(code, i, j)
-                if nc is not None:
-                    blank(nc, i, j)
-                i = j
+            m = _SCAN_CODE_SPECIAL_RE.search(source, i)
+            if m is None:
+                break
+            pos = m.start()
+            ch = source[pos]
+            if ch == "/":
+                nxt = source[pos + 1] if pos + 1 < n else ""
+                if nxt == "/":
+                    j = source.find("\n", pos + 2)
+                    if j < 0:
+                        j = n
+                    blank_code(pos, j)
+                    blank_nc(pos, j)
+                    i = j
+                    continue
+                if nxt == "*":
+                    j = source.find("*/", pos + 2)
+                    j = n if j < 0 else j + 2
+                    blank_code(pos, j)
+                    blank_nc(pos, j)
+                    i = j
+                    continue
+                if _regex_allowed(source, pos):
+                    j = pos + 1
+                    in_class = False
+                    while j < n:
+                        c = source[j]
+                        if c == "\\":
+                            j += 2
+                            continue
+                        if c == "\n":
+                            break
+                        if c == "[":
+                            in_class = True
+                        elif c == "]":
+                            in_class = False
+                        elif c == "/" and not in_class:
+                            j += 1
+                            while j < n and source[j].isalpha():
+                                j += 1
+                            break
+                        j += 1
+                    blank_code(pos, j)
+                    blank_nc(pos, j)
+                    i = j
+                    continue
+                i = pos + 1
                 continue
             if ch in ("'", '"'):
-                q = ch
-                j = i + 1
-                while j < n:
-                    c = source[j]
-                    if c == "\\":
-                        j += 2
-                        continue
-                    if c == q:
-                        j += 1
-                        break
-                    if c == "\n":
-                        break
-                    j += 1
-                if code is not None:
-                    blank(code, i, j)
+                str_re = _SQ_STR_RE if ch == "'" else _DQ_STR_RE
+                sm = str_re.match(source, pos)
+                j = sm.end() if sm is not None else pos + 1
+                blank_code(pos, j)
                 i = j
                 continue
             if ch == "`":
-                if code is not None:
-                    code[i] = " "
+                blank_code(pos, pos + 1)
                 if collect_templates:
-                    tpl_start = i + 1
+                    tpl_start = pos + 1
                 state = "template"
-                i += 1
-                continue
-            if ch == "/" and _regex_allowed(source, i):
-                j = i + 1
-                in_class = False
-                while j < n:
-                    c = source[j]
-                    if c == "\\":
-                        j += 2
-                        continue
-                    if c == "\n":
-                        break
-                    if c == "[":
-                        in_class = True
-                    elif c == "]":
-                        in_class = False
-                    elif c == "/" and not in_class:
-                        j += 1
-                        while j < n and source[j].isalpha():
-                            j += 1
-                        break
-                    j += 1
-                if code is not None:
-                    blank(code, i, j)
-                if nc is not None:
-                    blank(nc, i, j)
-                i = j
+                i = pos + 1
                 continue
             if tpl_stack:
                 if ch == "{":
@@ -365,51 +373,63 @@ def scan_js(
                 elif ch == "}":
                     if tpl_stack[-1] == 0:
                         tpl_stack.pop()
-                        if code is not None:
-                            code[i] = " "
+                        blank_code(pos, pos + 1)
                         if collect_templates:
-                            tpl_start = i + 1
+                            tpl_start = pos + 1
                         state = "template"
-                        i += 1
+                        i = pos + 1
                         continue
                     tpl_stack[-1] -= 1
-            i += 1
-        elif state == "template":
-            if ch == "\\":
-                j = min(n, i + 2)
-                if code is not None:
-                    blank(code, i, j)
-                i = j
-                continue
-            if ch == "`":
+            i = pos + 1
+        else:
+            t_start = i
+            while i < n:
+                m = _SCAN_TPL_SPECIAL_RE.search(source, i)
+                if m is None:
+                    blank_code(t_start, n)
+                    if collect_templates and tpl_start >= 0 and tpl_start < n:
+                        templates.append(source[tpl_start:n])
+                        tpl_start = -1
+                    i = n
+                    break
+                tok = m.group(0)
+                if tok == "\\":
+                    i = min(n, m.start() + 2)
+                    continue
+                if tok == "`":
+                    if collect_templates and tpl_start >= 0:
+                        if tpl_start < m.start():
+                            templates.append(source[tpl_start:m.start()])
+                        tpl_start = -1
+                    blank_code(t_start, m.end())
+                    state = "code"
+                    i = m.end()
+                    break
+                # '${'
                 if collect_templates and tpl_start >= 0:
-                    if tpl_start < i:
-                        templates.append(source[tpl_start:i])
+                    if tpl_start < m.start():
+                        templates.append(source[tpl_start:m.start()])
                     tpl_start = -1
-                if code is not None:
-                    code[i] = " "
-                state = "code"
-                i += 1
-                continue
-            if ch == "$" and i + 1 < n and source[i + 1] == "{":
-                if collect_templates and tpl_start >= 0:
-                    if tpl_start < i:
-                        templates.append(source[tpl_start:i])
-                    tpl_start = -1
-                if code is not None:
-                    blank(code, i, i + 2)
+                blank_code(t_start, m.end())
                 tpl_stack.append(0)
                 state = "code"
-                i += 2
-                continue
-            if code is not None and ch != "\n":
-                code[i] = " "
-            i += 1
+                i = m.end()
+                break
 
-    if state == "template" and collect_templates and tpl_start >= 0 and tpl_start < n:
-        templates.append(source[tpl_start:n])
-    code_str = "".join(code) if code is not None else source
-    nc_str = "".join(nc) if nc is not None else source
+    if not mask_code or code_seg == 0:
+        code_str = source
+    else:
+        if code_seg < n:
+            code_parts.append(source[code_seg:])
+        code_str = "".join(code_parts)
+
+    if not keep_strings or nc_seg == 0:
+        nc_str = source
+    else:
+        if nc_seg < n:
+            nc_parts.append(source[nc_seg:])
+        nc_str = "".join(nc_parts)
+
     return code_str, nc_str, templates
 
 
@@ -502,7 +522,7 @@ def _const_declarator_names(decl: str) -> list[tuple[int, str]]:
 # ---------------------------------------------------------------------------
 
 
-def check_dead_css_data_attrs(project_root: Path) -> dict[str, Any]:
+def check_dead_css_data_attrs(project_root: Path, src_texts: dict[Path, str] | None = None) -> dict[str, Any]:
     styles_path = project_root / "styles.css"
     if not styles_path.is_file():
         return {
@@ -670,7 +690,13 @@ def check_dead_css_data_attrs(project_root: Path) -> dict[str, Any]:
         collect_from_text(html_path.read_text(encoding="utf-8"), "index.html", is_html=True)
 
     src_dir = project_root / "src"
-    if src_dir.is_dir():
+    if src_texts is not None:
+        for path, raw in src_texts.items():
+            if "dataset" not in raw and "setAttribute" not in raw and "data-" not in raw:
+                continue
+            rel = path.relative_to(project_root).as_posix()
+            collect_from_text(raw, rel, is_html=False)
+    elif src_dir.is_dir():
         for path in sorted(src_dir.rglob("*.mjs")):
             raw = path.read_text(encoding="utf-8")
             if "dataset" not in raw and "setAttribute" not in raw and "data-" not in raw:
@@ -778,37 +804,39 @@ def _find_audio_context_sites(source: str) -> list[dict[str, Any]]:
     return [dedup[k] for k in sorted(dedup)]
 
 
-def check_duplicate_audio_contexts(project_root: Path) -> dict[str, Any]:
+def check_duplicate_audio_contexts(project_root: Path, src_texts: dict[Path, str] | None = None) -> dict[str, Any]:
     src_dir = project_root / "src"
     findings: list[dict[str, Any]] = []
     allowed_main_sites: list[dict[str, Any]] = []
     scanned_files = 0
 
-    if src_dir.is_dir():
-        for path in sorted(src_dir.rglob("*.mjs")):
-            raw = path.read_text(encoding="utf-8")
-            if "AudioContext" not in raw:
-                continue
-            scanned_files += 1
-            rel = path.relative_to(project_root).as_posix()
-            sites = _find_audio_context_sites(raw)
-            if rel == MAIN_AUDIO_MODULE:
-                for site in sites:
-                    allowed_main_sites.append({"file": rel, **site})
-                continue
+    items = src_texts.items() if src_texts is not None else (
+        ((p, p.read_text(encoding="utf-8")) for p in sorted(src_dir.rglob("*.mjs")))
+        if src_dir.is_dir() else ()
+    )
+    for path, raw in items:
+        if "AudioContext" not in raw:
+            continue
+        scanned_files += 1
+        rel = path.relative_to(project_root).as_posix()
+        sites = _find_audio_context_sites(raw)
+        if rel == MAIN_AUDIO_MODULE:
             for site in sites:
-                findings.append(
-                    {
-                        "rule": "duplicate_audio_context",
-                        "file": rel,
-                        **site,
-                        "constructor": "AudioContext",
-                        "message": (
-                            f"{rel}:{site['line']} creates an independent AudioContext "
-                            f"({site['kind']}); only {MAIN_AUDIO_MODULE} may own an AudioContext"
-                        ),
-                    }
-                )
+                allowed_main_sites.append({"file": rel, **site})
+            continue
+        for site in sites:
+            findings.append(
+                {
+                    "rule": "duplicate_audio_context",
+                    "file": rel,
+                    **site,
+                    "constructor": "AudioContext",
+                    "message": (
+                        f"{rel}:{site['line']} creates an independent AudioContext "
+                        f"({site['kind']}); only {MAIN_AUDIO_MODULE} may own an AudioContext"
+                    ),
+                }
+            )
 
     findings.sort(key=lambda item: (item["file"], item["line"], item["column"]))
 
@@ -881,7 +909,7 @@ def _top_level_keywords(body: str) -> list[tuple[int, str]]:
     return out
 
 
-def check_unprotected_tick_loop(project_root: Path) -> dict[str, Any]:
+def check_unprotected_tick_loop(project_root: Path, src_texts: dict[Path, str] | None = None) -> dict[str, Any]:
     app_path = project_root / "src" / "app.mjs"
     if not app_path.is_file():
         return {
@@ -901,7 +929,7 @@ def check_unprotected_tick_loop(project_root: Path) -> dict[str, Any]:
             "evidence": {},
         }
 
-    raw = app_path.read_text(encoding="utf-8")
+    raw = src_texts[app_path] if (src_texts is not None and app_path in src_texts) else app_path.read_text(encoding="utf-8")
     code, _nc, _templates = scan_js(raw, mask_code=True, keep_strings=False)
     starts = _line_starts(raw)
     raw_lines = raw.splitlines()
@@ -1014,7 +1042,7 @@ def check_unprotected_tick_loop(project_root: Path) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-def check_unreferenced_src_exports(project_root: Path) -> dict[str, Any]:
+def check_unreferenced_src_exports(project_root: Path, src_texts: dict[Path, str] | None = None) -> dict[str, Any]:
     src_dir = project_root / "src"
     if not src_dir.is_dir():
         return {
@@ -1035,23 +1063,21 @@ def check_unreferenced_src_exports(project_root: Path) -> dict[str, Any]:
             "summary": {"modules_scanned": 0, "exports_scanned": 0, "unreferenced_exports": 1},
         }
 
-    all_files = sorted(src_dir.rglob("*.mjs"))
-    texts: dict[Path, str] = {}
-    per_file_counts: dict[Path, Counter[str]] = {}
-    global_counts: Counter[str] = Counter()
-    for path in all_files:
-        text = path.read_text(encoding="utf-8")
-        texts[path] = text
-        counter = Counter(TOKEN_RE.findall(text))
-        per_file_counts[path] = counter
-        global_counts.update(counter)
+    if src_texts is not None:
+        all_files = list(src_texts.keys())
+        texts = src_texts
+    else:
+        all_files = sorted(src_dir.rglob("*.mjs"))
+        texts = {path: path.read_text(encoding="utf-8") for path in all_files}
 
     definitions: list[tuple[Path, str, str, int, str]] = []
-    root_files = sorted(src_dir.glob("*.mjs"))
+    root_files = sorted(p for p in all_files if p.parent == src_dir)
     for path in root_files:
         if path.name in ENTRY_EXCLUDES:
             continue
         text = texts[path]
+        if "export" not in text:
+            continue
         raw_lines = text.splitlines()
         starts = _line_starts(text)
 
@@ -1072,6 +1098,24 @@ def check_unreferenced_src_exports(project_root: Path) -> dict[str, Any]:
                 line_no = _line_at(starts, abs_offset)
                 definitions.append((path, name, "const", line_no, _line_snippet(raw_lines, line_no)))
 
+    # An export in `path` has >=1 external reference iff its identifier appears
+    # in at least one file other than `path` (i.e. in >=2 files, or in 1 file != path).
+    needed_names: set[str] = {name for _p, name, _k, _l, _s in definitions}
+    first_seen_in: dict[str, Path | None] = {}  # None sentinel = seen in >=2 files
+    unresolved = set(needed_names)
+    for path in all_files:
+        if not unresolved:
+            break
+        tokens = set(TOKEN_RE.findall(texts[path]))
+        hits = tokens & unresolved
+        for tok in hits:
+            prev = first_seen_in.get(tok)
+            if prev is None and tok not in first_seen_in:
+                first_seen_in[tok] = path
+            elif prev is not None and prev != path:
+                first_seen_in[tok] = None
+                unresolved.discard(tok)
+
     # De-duplicate definitions (same file/name/line) while preserving order.
     seen_defs: set[tuple[str, str, int]] = set()
     findings: list[dict[str, Any]] = []
@@ -1084,8 +1128,9 @@ def check_unreferenced_src_exports(project_root: Path) -> dict[str, Any]:
         if key in seen_defs:
             continue
         seen_defs.add(key)
-        refs = global_counts[name] - per_file_counts[path][name]
-        if refs <= 0:
+        seen_owner = first_seen_in.get(name)
+        has_external_ref = (name in first_seen_in) and (seen_owner is None or seen_owner != path)
+        if not has_external_ref:
             findings.append(
                 {
                     "rule": "unreferenced_src_export",
@@ -1135,12 +1180,18 @@ def check_unreferenced_src_exports(project_root: Path) -> dict[str, Any]:
 def run_audit(repo_arg: str, strict: bool = False) -> tuple[dict[str, Any], int]:
     t0 = time.perf_counter()
     repo_root, project_root = resolve_project_root(repo_arg)
+    src_dir = project_root / "src"
+    src_texts: dict[Path, str] | None = (
+        {p: p.read_text(encoding="utf-8") for p in sorted(src_dir.rglob("*.mjs"))}
+        if src_dir.is_dir()
+        else None
+    )
 
     checks = {
-        "dead_css_data_attrs": check_dead_css_data_attrs(project_root),
-        "duplicate_audio_contexts": check_duplicate_audio_contexts(project_root),
-        "unprotected_tick_loop": check_unprotected_tick_loop(project_root),
-        "unreferenced_src_exports": check_unreferenced_src_exports(project_root),
+        "dead_css_data_attrs": check_dead_css_data_attrs(project_root, src_texts=src_texts),
+        "duplicate_audio_contexts": check_duplicate_audio_contexts(project_root, src_texts=src_texts),
+        "unprotected_tick_loop": check_unprotected_tick_loop(project_root, src_texts=src_texts),
+        "unreferenced_src_exports": check_unreferenced_src_exports(project_root, src_texts=src_texts),
     }
 
     for check in checks.values():
