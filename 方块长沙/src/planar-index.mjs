@@ -59,12 +59,15 @@ export function createPlanarIndex(items,boundsOf,{cellSize=16,packed=items.lengt
   return bounds[i+2]>=x0&&bounds[i]<=x1&&bounds[i+3]>=z0&&bounds[i+1]<=z1;
  };
  const firstX=b=>packed?bounds[b*8+4]:b.left,firstZ=b=>packed?bounds[b*8+6]:b.top;
+ const overlaps=(minX,minZ,maxX=minX,maxZ=minZ)=>
+  length>0&&minX-1e-7<=maxItemX&&maxX+1e-7>=minItemX&&minZ-1e-7<=maxItemZ&&maxZ+1e-7>=minItemZ;
  const query=(minX,minZ,maxX=minX,maxZ=minZ)=>{
   const found=[];
   if(!length)return found;
+  const e=1e-7,loX=minX-e,loZ=minZ-e,hiX=maxX+e,hiZ=maxZ+e;
+  if(loX>maxItemX||hiX<minItemX||loZ>maxItemZ||hiZ<minItemZ)return found;
   const left=Math.floor(minX/cellSize),right=Math.floor(maxX/cellSize);
   const top=Math.floor(minZ/cellSize),bottom=Math.floor(maxZ/cellSize);
-  const e=1e-7,loX=minX-e,loZ=minZ-e,hiX=maxX+e,hiZ=maxZ+e;
   if(top===bottom&&left===right){
    const row=rows.get(top);
    if(!row)return found;
@@ -142,7 +145,7 @@ export function createPlanarIndex(items,boundsOf,{cellSize=16,packed=items.lengt
    return found;
   }};
  }
- return {query,within,isCurrent,evidence:()=>({items:length,cells:cellCount,cellSize})};
+ return {query,overlaps,within,isCurrent,evidence:()=>({items:length,cells:cellCount,cellSize})};
 }
 export function furnitureBounds(a){
  if(a.triangle){const x=a.triangle.map(p=>p[0]),z=a.triangle.map(p=>p[1]);return{minX:Math.min(...x),maxX:Math.max(...x),minZ:Math.min(...z),maxZ:Math.max(...z)};}
