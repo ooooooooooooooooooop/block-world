@@ -318,7 +318,9 @@ test('water weather uses legacy GLSL and cache keys except for medium and high r
    assert.equal(material.customProgramCacheKey(),key);
    assert.equal(shader.fragmentShader,baseline.fragmentShader);
   }else{
-   assert.equal(material.customProgramCacheKey(),key+(quality==='medium'?'-r1':'-r2'));
+   assert.equal(material.version,version);
+   assert.equal(material.customProgramCacheKey(),key);
+   assert.ok(key.endsWith(quality==='medium'?'-r1':'-r2'));
    assert.match(shader.fragmentShader,/wSlope \+= uRainStrength/);
    assert.match(shader.fragmentShader,/fwidth\(grid\)/);
    assert.ok(shader.fragmentShader.indexOf('wSlope += uRainStrength')<shader.fragmentShader.indexOf('vec3 wN ='));
@@ -328,6 +330,7 @@ test('water weather uses legacy GLSL and cache keys except for medium and high r
    assert.ok(water.uniforms.uRainTime.value>=0&&water.uniforms.uRainTime.value<1);
   }
   water.setTime('day','clear');
+  assert.equal(water.uniforms.uRainStrength.value,0);
   assert.equal(material.customProgramCacheKey(),key);
   assert.equal(compileLambert(material).fragmentShader,baseline.fragmentShader);
   water.dispose();

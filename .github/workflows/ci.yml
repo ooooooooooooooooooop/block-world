@@ -1,0 +1,361 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Prevent git-remote-https from hanging indefinitely on stalled sockets during
+  # parallel checkouts of this ~575 MB repository so actions/checkout retries fast.
+  GIT_HTTP_LOW_SPEED_LIMIT: '1000'
+  GIT_HTTP_LOW_SPEED_TIME: '45'
+
+jobs:
+  changes:
+    name: Detect Changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      app: ${{ steps.filter.outputs.app }}
+      python: ${{ steps.filter.outputs.python }}
+      fast_shards: ${{ steps.filter.outputs.fast_shards }}
+      fast_total: ${{ steps.filter.outputs.fast_total }}
+      slow_shards: ${{ steps.filter.outputs.slow_shards }}
+      slow_total: ${{ steps.filter.outputs.slow_total }}
+    steps:
+      - name: Sparse checkout metadata for path diff
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          filter: blob:none
+          sparse-checkout: .github
+
+      - name: Classify changed paths
+        id: filter
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Adapt shard matrix automatically: full 4+12 shards when heavy multi-GiB
+          # itineraries-* suites exist, slim 2+2 shards once purged (PR #23).
+          ITIN_COUNT="$(git -c core.quotepath=false ls-tree --name-only HEAD -- 方块长沙/tests/ | grep -c '^方块长沙/tests/itineraries-' || true)"
+          if [ "${ITIN_COUNT}" -gt 0 ]; then
+            echo "fast_shards=[1,2,3,4]" >> "$GITHUB_OUTPUT"
+            echo "fast_total=4" >> "$GITHUB_OUTPUT"
+            echo "slow_shards=[1,2,3,4,5,6,7,8,9,10,11,12]" >> "$GITHUB_OUTPUT"
+            echo "slow_total=12" >> "$GITHUB_OUTPUT"
+          else
+            echo "fast_shards=[1,2]" >> "$GITHUB_OUTPUT"
+            echo "fast_total=2" >> "$GITHUB_OUTPUT"
+            echo "slow_shards=[1,2]" >> "$GITHUB_OUTPUT"
+            echo "slow_total=2" >> "$GITHUB_OUTPUT"
+          fi
+          echo "Itinerary suites in HEAD: ${ITIN_COUNT}"
+
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "Non-PR event (${{ github.event_name }}): running full verification suite."
+            echo "app=true" >> "$GITHUB_OUTPUT"
+            echo "python=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if ! git rev-parse --verify HEAD^1 >/dev/null 2>&1; then
+            echo "Base parent unavailable; failing open to full verification suite."
+            echo "app=true" >> "$GITHUB_OUTPUT"
+            echo "python=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          CHANGED="$(git -c core.quotepath=false diff --name-only HEAD^1 HEAD || true)"
+          echo "Changed files:"
+          echo "$CHANGED"
+
+          if [ -z "$CHANGED" ]; then
+            echo "No diff detected; failing open to full verification suite."
+            echo "app=true" >> "$GITHUB_OUTPUT"
+            echo "python=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          APP=false
+          PYTHON=false
+          if printf '%s\n' "$CHANGED" | grep -Eq '^(方块长沙/|\.github/|\.githooks/)'; then
+            APP=true
+          fi
+          if printf '%s\n' "$CHANGED" | grep -Eq '^(方块长沙/.*\.py$|方块长沙/requirements\.txt$|方块长沙/data/|\.github/)'; then
+            PYTHON=true
+          fi
+
+          echo "Classified outputs -> app=${APP}, python=${PYTHON}"
+          echo "app=${APP}" >> "$GITHUB_OUTPUT"
+          echo "python=${PYTHON}" >> "$GITHUB_OUTPUT"
+
+  guards-and-build:
+    name: Guards & Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: changes
+    if: needs.changes.outputs.app == 'true'
+    steps:
+      - name: Match Windows git line-ending policy for catalog SHA-256 parity
+        run: git config --global core.autocrlf true
+
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: 方块长沙/.nvmrc
+          cache: npm
+          cache-dependency-path: 方块长沙/package-lock.json
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Install Node dependencies
+        working-directory: 方块长沙
+        run: npm ci
+
+      - name: Run guards and production build in parallel
+        working-directory: 方块长沙
+        shell: bash
+        run: |
+          set -euo pipefail
+          LOG_DIR="$(mktemp -d)"
+          trap 'rm -rf "$LOG_DIR"' EXIT
+
+          declare -a PIDS=()
+          declare -a NAMES=()
+
+          start() {
+            local name="$1"
+            shift
+            NAMES+=("$name")
+            (
+              local t0 t1 rc
+              t0=$(date +%s%3N)
+              set +e
+              "$@" >"$LOG_DIR/${name}.log" 2>&1
+              rc=$?
+              set -e
+              t1=$(date +%s%3N)
+              echo "$((t1 - t0))" >"$LOG_DIR/${name}.ms"
+              exit "$rc"
+            ) &
+            PIDS+=("$!")
+          }
+
+          start architecture-guard node scripts/guard/architecture-guard.mjs
+          start repo-guard node scripts/guard/repo-guard.mjs --all
+          start ux-redline-guard node scripts/guard/ux-redline-guard.mjs
+          start build npm run build
+
+          FAILED=0
+          TOTAL_MS=0
+          for i in "${!PIDS[@]}"; do
+            name="${NAMES[$i]}"
+            set +e
+            wait "${PIDS[$i]}"
+            rc=$?
+            set -e
+            ms="$(cat "$LOG_DIR/${name}.ms" 2>/dev/null || echo 0)"
+            TOTAL_MS=$((TOTAL_MS + ms))
+            if [ "$rc" -eq 0 ]; then
+              echo "::group::[PASS] ${name} (${ms}ms)"
+              cat "$LOG_DIR/${name}.log"
+              echo "::endgroup::"
+            else
+              echo "::error::[FAIL] ${name} exited with code ${rc} (${ms}ms)"
+              cat "$LOG_DIR/${name}.log"
+              FAILED=1
+            fi
+          done
+
+          echo "Guards + build serial sum: ${TOTAL_MS}ms"
+          exit "$FAILED"
+
+  perf-contract:
+    name: Perf Contract
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: changes
+    if: needs.changes.outputs.app == 'true'
+    steps:
+      - name: Match Windows git line-ending policy for catalog SHA-256 parity
+        run: git config --global core.autocrlf true
+
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: 方块长沙/.nvmrc
+          cache: npm
+          cache-dependency-path: 方块长沙/package-lock.json
+
+      - name: Install Node dependencies
+        working-directory: 方块长沙
+        run: npm ci
+
+      - name: Run performance contract suite
+        working-directory: 方块长沙
+        run: npm run perf:contract
+
+  test-fast:
+    name: Unit Tests (Fast ${{ matrix.shard }}/${{ needs.changes.outputs.fast_total }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: changes
+    if: needs.changes.outputs.app == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.changes.outputs.fast_shards) }}
+    steps:
+      - name: Match Windows git line-ending policy for catalog SHA-256 parity
+        run: git config --global core.autocrlf true
+
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: 方块长沙/.nvmrc
+          cache: npm
+          cache-dependency-path: 方块长沙/package-lock.json
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: 方块长沙/requirements.txt
+
+      - name: Install Node and Python dependencies
+        working-directory: 方块长沙
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci &
+          PID_NPM=$!
+          pip install -q -r requirements.txt &
+          PID_PIP=$!
+          wait "$PID_NPM"
+          wait "$PID_PIP"
+
+      - name: Run fast Node test shard ${{ matrix.shard }}/${{ needs.changes.outputs.fast_total }}
+        working-directory: 方块长沙
+        run: node ../.github/scripts/shard-tests.mjs --tier=fast --shard=${{ matrix.shard }}/${{ needs.changes.outputs.fast_total }} --concurrency=3
+
+  test-slow:
+    name: Integration Tests (Slow ${{ matrix.shard }}/${{ needs.changes.outputs.slow_total }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    needs: changes
+    if: needs.changes.outputs.app == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.changes.outputs.slow_shards) }}
+    steps:
+      - name: Match Windows git line-ending policy for catalog SHA-256 parity
+        run: git config --global core.autocrlf true
+
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: 方块长沙/.nvmrc
+          cache: npm
+          cache-dependency-path: 方块长沙/package-lock.json
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Install Node dependencies
+        working-directory: 方块长沙
+        run: npm ci
+
+      - name: Run slow Node test shard ${{ matrix.shard }}/${{ needs.changes.outputs.slow_total }}
+        working-directory: 方块长沙
+        run: node ../.github/scripts/shard-tests.mjs --tier=slow --shard=${{ matrix.shard }}/${{ needs.changes.outputs.slow_total }}
+
+  test-python:
+    name: Python Pipeline Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: changes
+    if: needs.changes.outputs.python == 'true'
+    steps:
+      - name: Match Windows git line-ending policy for catalog SHA-256 parity
+        run: git config --global core.autocrlf true
+
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: 方块长沙/requirements.txt
+
+      - name: Install Python dependencies
+        working-directory: 方块长沙
+        run: pip install -q -r requirements.txt
+
+      - name: Run self-contained Python unit tests
+        working-directory: 方块长沙
+        run: python ../.github/scripts/run-py-tests.py
+
+  check:
+    name: Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: [changes, guards-and-build, perf-contract, test-python, test-fast, test-slow]
+    if: always()
+    steps:
+      - name: Verify all required checks succeeded
+        shell: bash
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          GUARDS_BUILD_RESULT: ${{ needs.guards-and-build.result }}
+          PERF_CONTRACT_RESULT: ${{ needs.perf-contract.result }}
+          TEST_PYTHON_RESULT: ${{ needs.test-python.result }}
+          TEST_FAST_RESULT: ${{ needs.test-fast.result }}
+          TEST_SLOW_RESULT: ${{ needs.test-slow.result }}
+        run: |
+          set -euo pipefail
+          if [ "${CHANGES_RESULT}" != "success" ]; then
+            echo "::error::Job 'changes' finished with status '${CHANGES_RESULT}'"
+            exit 1
+          fi
+          for pair in \
+            "guards-and-build:${GUARDS_BUILD_RESULT}" \
+            "perf-contract:${PERF_CONTRACT_RESULT}" \
+            "test-python:${TEST_PYTHON_RESULT}" \
+            "test-fast:${TEST_FAST_RESULT}" \
+            "test-slow:${TEST_SLOW_RESULT}"; do
+            job="${pair%%:*}"
+            result="${pair#*:}"
+            echo "  ${job}: ${result}"
+            if [ "${result}" != "success" ] && [ "${result}" != "skipped" ]; then
+              echo "::error::Job '${job}' finished with status '${result}'"
+              exit 1
+            fi
+          done
+          echo "All required CI checks passed."

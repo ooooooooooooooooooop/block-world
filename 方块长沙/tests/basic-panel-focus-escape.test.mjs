@@ -50,7 +50,7 @@ function fixture(){
     isCharacterCreatorOpen:()=>false,graphicsPaused:false,appSuspended:false};
   for(const key of ['world','welcomePanel','managedPanel','panelReturnFocus','toastText','_gameHudMod',
     'planningPoi','quickTravelRequest','audioEventBridge','parentModal','economyUi','startup','activities',
-    'scooterSession','emoteWheel','currentCompletion','confirmDialogPending'])ctx[key]=null;
+    'scooterSession','emoteWheel','currentCompletion','confirmDialogPending','expansionPanels'])ctx[key]=null;
   const api=runInNewContext([
     part('let wasModalOrShopOpen','const panelOpen='),
     part('function explorationVisible()', 'function release('),

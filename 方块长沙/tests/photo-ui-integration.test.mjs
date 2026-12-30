@@ -66,7 +66,7 @@ function fixture({omitConfirmDom=false}={}){
       },openAlbum,openPhotoById,openAlbumPhoto,closePanels,showPanel,exportCustomPostcard,suspendPhotoPage,resumePhotoPage,syncPhotoFilter,
       enterPhoto,exitPhoto,requestConfirm,handleAction,bindFriendsPanel,
       async preview(photo){previewMeta=photo;previewBlob=photo.blob;await showPreviewImage();showPanel('photo-preview');}});
-  `,{...i18n,document:{...document,body:{classList:{add(){},remove(){}}}},performance,createPlaySession:()=>session,createDialoguePicker:()=>null,createArrivalBannerTracker:()=>({update(){}}),
+  `,{...i18n,document:{...document,hasFocus:()=>true,body:{classList:{add(){},remove(){}}}},performance,createPlaySession:()=>session,createDialoguePicker:()=>null,createArrivalBannerTracker:()=>({update(){}}),
     formatClockHour:String,RENTAL_SHOPS,cityServerUrl,bindCarpoolControls:()=>({update(){}}),
     PHOTO_FILTERS,normalizePhotoFilter,ALBUM_TIMES,ALBUM_WEATHERS,getAlbumFacets,filterAlbumPhotos,URL:TestURL,URLSearchParams,
     location:{search:'',hostname:'localhost',protocol:'http:',host:'127.0.0.1:4173'},

@@ -858,10 +858,14 @@ test('production spawn -3_0 retains sliced construction and needs at most 30 upl
   const registry = createResourceRegistry();
   // The review probe uses the real clock and one drain per tick. Ignore
   // historical tails so machine-dependent warm-up cannot starve the probe.
-  const scheduler = createFrameBudgetScheduler({ metrics: {
-    beginFrame() {}, recordStage() {}, recordTaskAge() {}, recordChunkSlice() {},
-    recentP95: () => 0, renderP95: () => 0,
-  } });
+  let simNow = 0;
+  const scheduler = createFrameBudgetScheduler({
+    now: () => simNow,
+    metrics: {
+      beginFrame() {}, recordStage() {}, recordTaskAge() {}, recordChunkSlice() {},
+      recentP95: () => 0, renderP95: () => 0,
+    },
+  });
   const { gl, ledger, buffers, frame, writtenBytes } = recordingGL(scheduler, { copyBytes: false });
   let spawn, world;
   const manifest = JSON.parse(readFileSync(new URL('../data/world-manifest.json', import.meta.url)));
@@ -886,7 +890,8 @@ test('production spawn -3_0 retains sliced construction and needs at most 30 upl
   let count = 0;
   await new Promise(setImmediate);
   while (!world && count < 1000) {
-    scheduler.beginFrame(performance.now());
+    simNow += 16.6;
+    scheduler.beginFrame(simNow);
     scheduler.drainBudget();
     count++;
     await new Promise(setImmediate);
@@ -1235,7 +1240,13 @@ function stripJsComments(source) {
 // probes are also frozen here so none of these modules can add another frame driver.
 const LEGACY_RAF_ALLOWLIST = new Map([
   ['app-map.mjs', ["if(!ui.mapFrame&&!ui.appSuspended&&!document.hidden&&visible('map-panel'))ui.mapFrame=requestAnimationFrame(()=>{"]],
-  ['character-creator-v2.mjs', Array(2).fill('frame = previewWindow.requestAnimationFrame(animate);')],
+  ['character-creator-v2.mjs', [
+    'frame = previewWindow.requestAnimationFrame(animate);',
+    'frame = previewWindow.requestAnimationFrame(animate);',
+    "if(deferred&&typeof previewWindow?.requestAnimationFrame==='function'){",
+    'disposeFrame=previewWindow.requestAnimationFrame(runNextStage);',
+    'disposeFrame=previewWindow.requestAnimationFrame(runNextStage);',
+  ]],
   ['home-shell.mjs', [
     "if (typeof win?.requestAnimationFrame === 'function') {",
     'rafId = win.requestAnimationFrame(() => {',
@@ -1395,6 +1406,8 @@ test('WP-G4-INT unlocks ultra tier, wires G4 passes in order, keeps route-b/lega
   world.setClockHour(11);
   world.setClockSuspended(true);
   world.setWeather('clear');
+  world.update(0.05, {}, false);
+  world.render();
   const projBeforeStartup = capturedCamera.projectionMatrix.clone();
   world.update(0.05, {}, false);
   world.render();
