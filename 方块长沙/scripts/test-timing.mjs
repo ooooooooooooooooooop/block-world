@@ -55,6 +55,13 @@ export function resolveReporterArgs(extraArgs, env = process.env) {
   };
 }
 
+export function formatCompactSummary({ mode, files, exitCode, elapsedMs, signal = null }) {
+  const status = exitCode === 0 ? 'PASS' : 'FAIL';
+  const seconds = (Math.max(0, elapsedMs) / 1000).toFixed(2);
+  const suffix = signal ? ` signal=${signal}` : '';
+  return `[compact] ${status} tier=${mode} files=${files} exit=${exitCode}${suffix} elapsed=${seconds}s`;
+}
+
 export function computeConcurrency(mode, { cpus = availableParallelism(), freeBytes = freemem(), env = process.env } = {}) {
   const maxCpu = Math.max(1, cpus - 1);
   if (env.TEST_CONCURRENCY !== undefined && env.TEST_CONCURRENCY !== '') {
@@ -231,9 +238,20 @@ async function main() {
     if (!selected.length) throw new Error('Empty test tier: ' + mode);
     console.log(`Test tier ${mode}, concurrency ${concurrency}${compact ? ' (compact)' : ''}`);
     const args = ['--test', `--test-concurrency=${concurrency}`, ...reporterArgs, ...selected, ...filteredArgs];
+    const startedAt = performance.now();
     const child = spawnSync(process.execPath, args, { stdio: 'inherit' });
     if (child.error) throw child.error;
-    process.exitCode = child.status ?? 1;
+    const exitCode = child.status ?? 1;
+    if (compact && reporterArgs.length > 0) {
+      console.log(formatCompactSummary({
+        mode,
+        files: selected.length,
+        exitCode,
+        elapsedMs: performance.now() - startedAt,
+        signal: child.signal ?? null,
+      }));
+    }
+    process.exitCode = exitCode;
   } else if (mode === 'changed') {
     let baseRef = null;
     let dryRun = false;
@@ -258,9 +276,20 @@ async function main() {
     const effectiveConcurrency = Math.min(concurrency, selected.length);
     console.log(`Test tier changed, ${selected.length} file(s), concurrency ${effectiveConcurrency}${compact ? ' (compact)' : ''}`);
     const args = ['--test', `--test-concurrency=${effectiveConcurrency}`, ...reporterArgs, ...selected, ...passthrough];
+    const startedAt = performance.now();
     const child = spawnSync(process.execPath, args, { stdio: 'inherit' });
     if (child.error) throw child.error;
-    process.exitCode = child.status ?? 1;
+    const exitCode = child.status ?? 1;
+    if (compact && reporterArgs.length > 0) {
+      console.log(formatCompactSummary({
+        mode: 'changed',
+        files: selected.length,
+        exitCode,
+        elapsedMs: performance.now() - startedAt,
+        signal: child.signal ?? null,
+      }));
+    }
+    process.exitCode = exitCode;
   } else if (mode === 'timing') {
     if (!files.length) throw new Error('No test files found');
     const run = promisify(execFile);
