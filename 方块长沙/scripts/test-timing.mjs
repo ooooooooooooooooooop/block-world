@@ -9,21 +9,51 @@ import { promisify } from 'node:util';
 const files = globSync('*.test.mjs', { cwd: 'tests' })
   .map(name => 'tests/' + name)
   .sort();
-// Non-itinerary files taking at least one minute in the WP-04b timing run.
-// Keep the partition reproducible on clean clones without a local report.
+// Slow-tier files sorted in LPT (longest processing time first) order based on
+// full-suite timing measurements so both local runs and CI shards stay balanced.
 const slowFiles = [
-  'v093-traffic-poi-route-and-panels', 'r20-verify-patches', 'repo-guard',
-  'r20-street-g', 'city-water', 'account-api', 'account-email-oauth',
-  'account-register-login-flow', 'canopy-foliage',
-  'venue-natural-door-and-camera', 'v097-venue-portal', 'street-life',
-  'spawn-world-arrival', 'story-gameplay-integration', 'art-redlines',
-  'light-pool-decals', 'circulation-navigation', 'graph-compression',
-  'r18-probe', 'three-layer-arch', 'circulation', 'perf-contract',
-  'fishing-world-integration', 'building-facade-look', 'island-bridge-access',
-  'architecture-guard', 'probe-policy', 'river-boats', 'scooter-world',
+  'v093-traffic-poi-route-and-panels', 'r20-verify-patches', 'r20-street-g',
+  'repo-guard', 'canopy-foliage', 'v097-venue-portal',
+  'account-register-login-flow', 'venue-natural-door-and-camera', 'street-life',
+  'scooter-world', 'spawn-world-arrival', 'story-gameplay-integration',
+  'light-pool-decals', 'circulation-navigation', 'fishing-world-integration',
+  'perf-contract', 'shared-dock-mount', 'circulation', 'jump-buffer',
+  'island-bridge-access', 'river-boats', 'art-redlines', 'three-layer-arch',
+  'graph-compression', 'account-api', 'architecture-guard', 'r18-probe',
+  'city-water', 'building-facade-look', 'probe-policy',
+].map(name => 'tests/' + name + '.test.mjs');
+// Medium-duration fast-tier files ordered first within fast/all tiers to prevent
+// straggler tails without expanding CI's slow-tier critical path.
+const mediumFiles = [
+  'world-osm-venue-enter', 'arch-bridges', 'mobile-welcome-skyline-load',
+  'orange-mid-north', 'r17-h', 'academy-museum', 'account-auth',
+  'height-river-fog', 'lan-server', 'transit-fare-camera-wiring',
+  'basic-jump-gait', 'scenic-furniture', 'streetscape-details',
+  'public-esm-bundle',
 ].map(name => 'tests/' + name + '.test.mjs');
 const slowFileSet = new Set(slowFiles);
+const mediumFileSet = new Set(mediumFiles);
 const isSlow = file => slowFileSet.has(file);
+
+export function resolveReporterArgs(extraArgs, env = process.env) {
+  let compact = env.TEST_COMPACT === '1' || env.TEST_COMPACT === 'true';
+  const filteredArgs = [];
+  for (const arg of extraArgs) {
+    if (arg === '--compact') {
+      compact = true;
+    } else {
+      filteredArgs.push(arg);
+    }
+  }
+  const hasExplicitReporter = filteredArgs.some(
+    arg => arg === '--test-reporter' || arg.startsWith('--test-reporter='),
+  );
+  return {
+    compact,
+    filteredArgs,
+    reporterArgs: compact && !hasExplicitReporter ? ['--test-reporter=dot'] : [],
+  };
+}
 
 export function computeConcurrency(mode, { cpus = availableParallelism(), freeBytes = freemem(), env = process.env } = {}) {
   const maxCpu = Math.max(1, cpus - 1);
@@ -186,28 +216,33 @@ function collectGitChangedPaths(baseRef = null) {
 async function main() {
   const mode = process.argv[2];
   const concurrency = computeConcurrency(mode);
+  const { compact, filteredArgs, reporterArgs } = resolveReporterArgs(process.argv.slice(3));
 
   if (['all', 'fast', 'slow'].includes(mode)) {
     const fileSet = new Set(files);
+    const existingSlow = slowFiles.filter(f => fileSet.has(f));
+    const existingMedium = mediumFiles.filter(f => fileSet.has(f) && !slowFileSet.has(f));
+    const remainingFast = files.filter(f => !slowFileSet.has(f) && !mediumFileSet.has(f));
     const selected = mode === 'all'
-      ? [...slowFiles.filter(f => fileSet.has(f)), ...files.filter(f => !slowFileSet.has(f))]
-      : files.filter(file => isSlow(file) === (mode === 'slow'));
+      ? [...existingSlow, ...existingMedium, ...remainingFast]
+      : mode === 'slow'
+        ? existingSlow
+        : [...existingMedium, ...remainingFast];
     if (!selected.length) throw new Error('Empty test tier: ' + mode);
-    console.log(`Test tier ${mode}, concurrency ${concurrency}`);
-    const args = ['--test', `--test-concurrency=${concurrency}`, ...selected, ...process.argv.slice(3)];
+    console.log(`Test tier ${mode}, concurrency ${concurrency}${compact ? ' (compact)' : ''}`);
+    const args = ['--test', `--test-concurrency=${concurrency}`, ...reporterArgs, ...selected, ...filteredArgs];
     const child = spawnSync(process.execPath, args, { stdio: 'inherit' });
     if (child.error) throw child.error;
     process.exitCode = child.status ?? 1;
   } else if (mode === 'changed') {
-    const extra = process.argv.slice(3);
     let baseRef = null;
     let dryRun = false;
     const passthrough = [];
-    for (let i = 0; i < extra.length; i++) {
-      if (extra[i] === '--base' && i + 1 < extra.length) { baseRef = extra[++i]; continue; }
-      if (extra[i].startsWith('--base=')) { baseRef = extra[i].slice('--base='.length); continue; }
-      if (extra[i] === '--dry-run') { dryRun = true; continue; }
-      passthrough.push(extra[i]);
+    for (let i = 0; i < filteredArgs.length; i++) {
+      if (filteredArgs[i] === '--base' && i + 1 < filteredArgs.length) { baseRef = filteredArgs[++i]; continue; }
+      if (filteredArgs[i].startsWith('--base=')) { baseRef = filteredArgs[i].slice('--base='.length); continue; }
+      if (filteredArgs[i] === '--dry-run') { dryRun = true; continue; }
+      passthrough.push(filteredArgs[i]);
     }
     const changed = collectGitChangedPaths(baseRef);
     const selected = selectAffectedTests(changed);
@@ -221,8 +256,8 @@ async function main() {
       return;
     }
     const effectiveConcurrency = Math.min(concurrency, selected.length);
-    console.log(`Test tier changed, ${selected.length} file(s), concurrency ${effectiveConcurrency}`);
-    const args = ['--test', `--test-concurrency=${effectiveConcurrency}`, ...selected, ...passthrough];
+    console.log(`Test tier changed, ${selected.length} file(s), concurrency ${effectiveConcurrency}${compact ? ' (compact)' : ''}`);
+    const args = ['--test', `--test-concurrency=${effectiveConcurrency}`, ...reporterArgs, ...selected, ...passthrough];
     const child = spawnSync(process.execPath, args, { stdio: 'inherit' });
     if (child.error) throw child.error;
     process.exitCode = child.status ?? 1;
@@ -230,7 +265,11 @@ async function main() {
     if (!files.length) throw new Error('No test files found');
     const run = promisify(execFile);
     const fileSet = new Set(files);
-    const ordered = [...slowFiles.filter(f => fileSet.has(f)), ...files.filter(f => !slowFileSet.has(f))];
+    const ordered = [
+      ...slowFiles.filter(f => fileSet.has(f)),
+      ...mediumFiles.filter(f => fileSet.has(f) && !slowFileSet.has(f)),
+      ...files.filter(f => !slowFileSet.has(f) && !mediumFileSet.has(f)),
+    ];
     const queue = ordered.values();
     const results = [];
     async function measureFiles() {

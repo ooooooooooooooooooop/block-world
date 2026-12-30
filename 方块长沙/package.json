@@ -19,6 +19,8 @@
     "assets:inheritance": "node scripts/assets-inheritance.mjs",
     "export:public": "node scripts/export-public.mjs",
     "test": "node scripts/test-timing.mjs all",
+    "test:agent": "node scripts/test-timing.mjs all --compact",
+    "test:changed": "node scripts/test-timing.mjs changed",
     "test:fast": "node scripts/test-timing.mjs fast",
     "test:slow": "node scripts/test-timing.mjs slow",
     "test:timing": "node scripts/test-timing.mjs timing",
