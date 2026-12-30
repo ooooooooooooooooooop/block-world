@@ -5438,8 +5438,33 @@ export function completionReceiptText(receipt) {
   };
 }
 
-export function storyArchiveMarkup(data){
+function eggHeatText({labelZh,labelEn,remainingSec}){
+  const heat=localizedPack(labelZh,labelEn);
+  return remainingSec?heat+localizedPack(` · 约 ${remainingSec} 秒后放凉`,` · cools in ~${remainingSec}s`):heat;
+}
+
+// Cooling changes independently of the save. Keep the passport controls mounted.
+export function syncPassportEggHeat(journey,nowMs){
+  write($('passport-egg-heat'),eggHeatText(storyContent.getSteamedEggStatus(journey,nowMs)));
+}
+
+export function storyArchiveMarkup(data,{playerPos,nowMs}={}){
   const local=value=>escape(localizedText(value));
+  const located=Number.isFinite(playerPos?.x)&&Number.isFinite(playerPos?.z);
+  function distanceTo({anchor}){
+    if(!located)return '';
+    const {label,distance}=bearingTo(playerPos,anchor);
+    const metres=Math.round(distance);
+    const direction=metres?`${escape(t(label))} `:'';
+    return ` · ${direction}${local({zh:`直线约 ${metres} 米`,en:`~${metres} m straight-line`})}`;
+  }
+  let errand='';
+  if(located&&data.quests?.['steamed-egg']?.status==='carrying'){
+    const egg=storyContent.getSteamedEggStatus({getQuest:id=>data.quests[id]},nowMs);
+    const heat=`<span id="passport-egg-heat">${escape(eggHeatText(egg))}</span>`;
+    const destination=local({zh:'（6D 门厅）',en:' (6D foyer)'});
+    errand=`<p>${local(storyContent.STORY_QUESTS['steamed-egg'].title)} · ${heat} → ${local(NAMED_NPCS.chen.name)}${destination}${distanceTo(NAMED_NPCS.chen)}</p>`;
+  }
   const neighbours=Object.entries(NAMED_NPCS).map(([id,npc])=>{
     const memory=data.npcMemory?.[id]??{};
     const notes=[memory.met?'记得初次见面':'尚未相识'];
@@ -5447,7 +5472,7 @@ export function storyArchiveMarkup(data){
     if(memory.eggDelivered)notes.push('记得送达的蒸蛋');
     if(memory.photoTier)notes.push('记得收到的照片');
     if(memory.completed)notes.push('已收进画册');
-    return `<li><strong>${local(npc.name)}</strong> · ${notes.map(note=>escape(t(note))).join(' · ')}</li>`;
+    return `<li><strong>${local(npc.name)}</strong>${distanceTo(npc)} · ${notes.map(note=>escape(t(note))).join(' · ')}</li>`;
   }).join('');
   const archives=(storyContent.STORY_ARCHIVES??[]).filter(entry=>data.unlocks?.[entry.id]).map(entry=>
     `<article><h4>${local(entry.title)}</h4><small>${local(entry.era)}</small><svg viewBox="0 0 240 68" role="img" aria-label="${escape(t('档案插画：地下茶摊的收摊灯'))}"><rect width="240" height="68" fill="#3c4446"/><path d="M0 58h145v-7h16v-7h16v-7h16v-7h16v-7h31v45H0z" fill="#87877b"/><path d="M22 30h87v6H22zm8 15h67v8H30zm4 8h5v12h-5zm54 0h5v12h-5z" fill="#b78a66"/><path d="M65 0v17" stroke="#e2bc7c"/><path d="m57 23 5-7h7l5 7z" fill="#ffd997"/><path d="M51 28h29l12 16H39z" fill="#eab766" opacity=".35"/></svg><p>${local(entry.body)}</p><small>${local(entry.note)}</small></article>`).join('');
@@ -5457,10 +5482,10 @@ export function storyArchiveMarkup(data){
   const portfolio=goals?`<h4>${local(act.title)} · ${savedGoals.length}/${act.goals.length}</h4><ul>${goals}</ul>`:'';
   const earned=Boolean(data.unlocks?.['changsha-light-collector-badge']);
   const badge=earned?`<article id="changsha-light-collector-badge" class="collector-badge earned"><strong>${escape(t('长沙光影收藏家徽章'))}</strong><p>${escape(t('已获得'))}</p></article>`:'';
-  return `<h3>${escape(t('街坊记忆与老城档案'))}</h3><ul>${neighbours}</ul>${archives}${portfolio}${badge}`;
+  return `<h3>${escape(t('街坊记忆与老城档案'))}</h3>${errand}<ul>${neighbours}</ul>${archives}${portfolio}${badge}`;
 }
 
-export function renderPassport({ledger,progress,milestones,photoCollection,storyData}) {
+export function renderPassport({ledger,progress,milestones,photoCollection,storyData,playerPos}) {
   const button=(action,label,{value='',disabled=false}={}) =>
     `<button type="button" class="secondary" data-passport="${action}" data-value="${escape(value)}" ${disabled?'disabled':''}>${escape(label)}</button>`;
   const {active,completed}=progress;
@@ -5515,7 +5540,7 @@ export function renderPassport({ledger,progress,milestones,photoCollection,story
       section=document.createElement('section');section.id='passport-story-archive';
       $('passport-milestones').after(section);
     }
-    section.innerHTML=storyArchiveMarkup(storyData);
+    section.innerHTML=storyArchiveMarkup(storyData,{playerPos});
   }
   $('passport-milestones').innerHTML=milestones.map(goal=>
     `<li><strong>${escape(t(goal.title))}</strong> <span>${goal.done?'✓ ':''}${goal.progress}/${goal.target}</span><small>${escape(t(goal.detail))}</small></li>`).join('');
