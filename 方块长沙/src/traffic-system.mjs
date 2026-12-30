@@ -366,7 +366,12 @@ const SMI_CELL_BIAS = 16384;
 const SMI_CELL_STRIDE = 32768;
 const SMI_CELL_LIMIT = 16000;
 const ACTOR_CELL_SIZE = 24;
-const TRACKED_CELL_SIZE = 20;
+const MAX_VEHICLE_REACH = Math.max(
+  ...Object.values(VEHICLE_BOUNDS).map(b => Math.hypot(b.halfLength + b.height, b.halfWidth)),
+);
+const MAX_OVERLAP_DIST = 2 * MAX_VEHICLE_REACH + 2.5;
+const MAX_OVERLAP_DIST_SQ = MAX_OVERLAP_DIST * MAX_OVERLAP_DIST;
+const TRACKED_CELL_SIZE = Math.ceil(MAX_OVERLAP_DIST);
 
 export function computeBrakingDistance(speed, decel = 3.0) {
   const v = Number.isFinite(speed) ? Math.max(0, speed) : 0;
@@ -467,8 +472,9 @@ function checkPedestrianSample(a, b, dx, dz, lengthSquared, s, direction, halfLe
 function testActorAgainstPieces(actor, pieces, pieceCount, minX, maxX, minZ, maxZ, s, direction, halfLength, halfWidth, room) {
   const ax = actor.x, az = actor.z;
   const hasVel = actor.hasVel;
-  const velPad = hasVel ? 3.5 : 0;
-  if (ax < minX - velPad || ax > maxX + velPad || az < minZ - velPad || az > maxZ + velPad) return room;
+  const velX = hasVel ? Math.abs(actor.vx * 0.7) : 0;
+  const velZ = hasVel ? Math.abs(actor.vz * 0.7) : 0;
+  if (ax < minX - velX || ax > maxX + velX || az < minZ - velZ || az > maxZ + velZ) return room;
   for (let pi = 0; pi < pieceCount; pi++) {
     const piece = pieces[pi];
     const { start: a, end: b } = piece;
@@ -484,17 +490,9 @@ function testActorAgainstPieces(actor, pieces, pieceCount, minX, maxX, minZ, max
   return room;
 }
 
-function pedestrianRoom(lane, s, { halfLength, halfWidth }, actorState, carX = NaN, carZ = NaN) {
+function pedestrianRoom(lane, s, { halfLength, halfWidth }, actorState) {
   const actorCount = actorState.count;
   if (!actorCount) return Infinity;
-  // Fast global AABB reject using car's known position before touching lane pieces.
-  if (Number.isFinite(carX)) {
-    const maxReach = YIELD_LOOKAHEAD + halfLength + halfWidth + 8.0;
-    if (carX + maxReach < actorState.minX || carX - maxReach > actorState.maxX ||
-        carZ + maxReach < actorState.minZ || carZ - maxReach > actorState.maxZ) {
-      return Infinity;
-    }
-  }
   const { direction } = lane;
   const rear = s - direction * (halfLength + 2);
   const ahead = s + direction * YIELD_LOOKAHEAD;
@@ -513,9 +511,9 @@ function pedestrianRoom(lane, s, { halfLength, halfWidth }, actorState, carX = N
     if (b.z < minZ) minZ = b.z;
     if (b.z > maxZ) maxZ = b.z;
   }
-  const pad = halfWidth + 4.0;
+  const pad = halfWidth + actorState.maxRadius + 0.55;
   minX -= pad; maxX += pad; minZ -= pad; maxZ += pad;
-  const velExpand = actorState.anyHasVel ? 3.5 : 0;
+  const velExpand = actorState.maxVelReach;
   if (maxX + velExpand < actorState.minX || minX - velExpand > actorState.maxX ||
       maxZ + velExpand < actorState.minZ || minZ - velExpand > actorState.maxZ) {
     return Infinity;
@@ -888,6 +886,8 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
     active: false,
     count: 0,
     anyHasVel: false,
+    maxRadius: ACTOR_BODY.radius,
+    maxVelReach: 0,
     minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity,
     pool: [],
     cellMap: new Map(),
@@ -1038,6 +1038,18 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
     for (const mesh of batches) mesh.count = 0;
     counts = {};
   }
+  function compareGroups(a, b) {
+    const la = a.lane, lb = b.lane;
+    if (la !== lb) {
+      if (la.orderOwnerKey < lb.orderOwnerKey) return -1;
+      if (la.orderOwnerKey > lb.orderOwnerKey) return 1;
+      if (la.orderRoadIdx !== lb.orderRoadIdx) return la.orderRoadIdx - lb.orderRoadIdx;
+      if (la.orderLaneIdx !== lb.orderLaneIdx) return la.orderLaneIdx - lb.orderLaneIdx;
+      if (la.key < lb.key) return -1;
+      if (la.key > lb.key) return 1;
+    }
+    return a.first - b.first;
+  }
   function removeGroupsFromSpatialGrid(groups) {
     if (!groups) return;
     for (let gi = 0; gi < groups.length; gi++) {
@@ -1048,14 +1060,17 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
         for (let cx = group.left; cx <= group.right; cx++) {
           const cell = row.get(cx);
           if (!cell) continue;
-          cell.delete(group);
-          if (cell.size === 0) row.delete(cx);
+          const idx = cell.indexOf(group);
+          if (idx >= 0) {
+            cell.splice(idx, 1);
+            if (cell.length === 0) row.delete(cx);
+          }
         }
         if (row.size === 0) spatialRows.delete(cz);
       }
     }
   }
-  function addGroupsToSpatialGrid(groups) {
+  function addGroupsToSpatialGrid(groups, dirtyCells) {
     for (let gi = 0; gi < groups.length; gi++) {
       const group = groups[gi];
       for (let cz = group.top; cz <= group.bottom; cz++) {
@@ -1063,14 +1078,17 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
         if (!row) { row = new Map(); spatialRows.set(cz, row); }
         for (let cx = group.left; cx <= group.right; cx++) {
           let cell = row.get(cx);
-          if (!cell) { cell = new Set(); row.set(cx, cell); }
-          cell.add(group);
+          if (!cell) { cell = []; row.set(cx, cell); }
+          cell.push(group);
+          if (cell.length > 1) dirtyCells.add(cell);
         }
       }
     }
   }
   function detachJunctionFromSourceKeys(jId, junction, dirtySignalSourceKeys) {
-    for (const approach of junction.approaches) {
+    const approaches = junction?.approaches;
+    if (!approaches) return;
+    for (const approach of approaches) {
       const set = junctionsBySourceKey.get(approach.sourceKey);
       if (set) {
         set.delete(jId);
@@ -1080,12 +1098,25 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
     }
   }
   function attachJunctionToSourceKeys(jId, junction, dirtySignalSourceKeys) {
-    for (const approach of junction.approaches) {
+    const approaches = junction?.approaches;
+    if (!approaches) return;
+    for (const approach of approaches) {
       let set = junctionsBySourceKey.get(approach.sourceKey);
       if (!set) { set = new Set(); junctionsBySourceKey.set(approach.sourceKey, set); }
       set.add(jId);
       dirtySignalSourceKeys.add(approach.sourceKey);
     }
+  }
+  function selectDeterministicJunction(jOwners) {
+    let bestKey = null;
+    let bestJunction = null;
+    for (const [oKey, junction] of jOwners) {
+      if (bestKey === null || oKey > bestKey) {
+        bestKey = oKey;
+        bestJunction = junction;
+      }
+    }
+    return bestJunction;
   }
   function computeLaneStops(lane) {
     lane.stops = [];
@@ -1129,7 +1160,10 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
       for (const car of cars.values()) {
         car.lane = lane;
         car.pieceLane = null;
+        car.x = NaN;
+        car.z = NaN;
         car.cachedPoseValid = false;
+        car.cachedOverheadRev = -1;
       }
     }
   }
@@ -1187,8 +1221,7 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
                 junctionOwners.delete(jId);
                 activeJunctions.delete(jId);
               } else {
-                let replacement = null;
-                for (const j of jOwners.values()) replacement = j;
+                const replacement = selectDeterministicJunction(jOwners);
                 activeJunctions.set(jId, replacement);
                 attachJunctionToSourceKeys(jId, replacement, dirtySignalSourceKeys);
               }
@@ -1229,7 +1262,7 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
             const laneKey = lane.key;
             let contrib = perLanePieces.get(laneKey);
             if (!contrib) {
-              contrib = { meta: lane, sourceKey: road.sourceKey, pieces: [] };
+              contrib = { meta: lane, sourceKey: road.sourceKey, roadIdx: ri, laneIdx: li, pieces: [] };
               perLanePieces.set(laneKey, contrib);
               laneKeys.add(laneKey);
             }
@@ -1264,8 +1297,9 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
           let jOwners = junctionOwners.get(jId);
           if (!jOwners) { jOwners = new Map(); junctionOwners.set(jId, jOwners); }
           jOwners.set(ownerKey, signal.junction);
-          activeJunctions.set(jId, signal.junction);
-          attachJunctionToSourceKeys(jId, signal.junction, dirtySignalSourceKeys);
+          const chosen = selectDeterministicJunction(jOwners);
+          activeJunctions.set(jId, chosen);
+          attachJunctionToSourceKeys(jId, chosen, dirtySignalSourceKeys);
         }
 
         ownerState.set(ownerKey, { laneKeys, rejections: ownerRejections, junctionIds, hasOverhead });
@@ -1291,6 +1325,9 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
             }
           }
         }
+        if (list.length > 1) {
+          list.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+        }
         if (list.length) byRoad.set(sourceKey, list);
         else byRoad.delete(sourceKey);
       }
@@ -1303,6 +1340,7 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
     }
 
     // 4. Recompile ONLY affected lanes and update spatialGrid incrementally.
+    const dirtyCells = new Set();
     for (const laneKey of dirtyLaneKeys) {
       const oldLane = compiledLanes.get(laneKey);
       if (oldLane) {
@@ -1335,7 +1373,10 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
       let cursor = 0;
       let isSorted = true;
       let prevStartS = -Infinity, prevEndS = -Infinity;
-      for (const contrib of ownerMap.values()) {
+      const contribs = ownerMap.size === 1
+        ? ownerMap.values()
+        : [...ownerMap.keys()].sort().map(k => ownerMap.get(k));
+      for (const contrib of contribs) {
         const cp = contrib.pieces;
         for (let i = 0; i < cp.length; i++) {
           const piece = cp[i];
@@ -1361,6 +1402,9 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
       const lane = {
         ...baseContrib.meta,
         sourceKey: baseContrib.sourceKey,
+        orderOwnerKey: baseOwnerKey,
+        orderRoadIdx: baseContrib.roadIdx,
+        orderLaneIdx: baseContrib.laneIdx,
         pieces,
         spacing,
         phase,
@@ -1401,12 +1445,15 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
           groups.push(group);
         }
       }
-      addGroupsToSpatialGrid(groups);
+      addGroupsToSpatialGrid(groups, dirtyCells);
       compiledLanes.set(laneKey, lane);
       let sourceSet = lanesBySourceKey.get(lane.sourceKey);
       if (!sourceSet) { sourceSet = new Set(); lanesBySourceKey.set(lane.sourceKey, sourceSet); }
       sourceSet.add(laneKey);
       syncTrackedForLane(laneKey, lane);
+    }
+    for (const cell of dirtyCells) {
+      if (cell.length > 1) cell.sort(compareGroups);
     }
 
     // 5. Recompute stops only for existing lanes whose signal sourceKey changed.
@@ -1588,16 +1635,23 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
             for (let bi = 0; bi < bucket.length; bi++) {
               const other = bucket[bi];
               const dx = pose.x - other.x, dz = pose.z - other.z;
-              if (dx * dx + dz * dz > 324) continue;
+              if (dx * dx + dz * dz > MAX_OVERLAP_DIST_SQ) continue;
               const otherPose = resolveCarPose(other);
               if (otherPose && vehicleFootprintsOverlap(pose, otherPose, 0.5)) return true;
             }
           }
         }
+        for (let i = 0; i < trackedFallbackList.length; i++) {
+          const otherPose = resolveCarPose(trackedFallbackList[i]);
+          if (otherPose && vehicleFootprintsOverlap(pose, otherPose, 0.5)) return true;
+        }
+        return false;
       }
-      for (let i = 0; i < trackedFallbackList.length; i++) {
-        const otherPose = resolveCarPose(trackedFallbackList[i]);
-        if (otherPose && vehicleFootprintsOverlap(pose, otherPose, 0.5)) return true;
+      for (const cars of tracked.values()) {
+        for (const other of cars.values()) {
+          const otherPose = resolveCarPose(other);
+          if (otherPose && vehicleFootprintsOverlap(pose, otherPose, 0.5)) return true;
+        }
       }
       return false;
     }
@@ -1641,7 +1695,7 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
       if (tooCloseInLane || stoppedInLane >= MAX_STOPPED_QUEUE_PER_LANE) continue;
       const pose = vehiclePose(lane, piece, s, type);
       if (!pose || !hasOverheadRoom(overheadByChunk, pose)) continue;
-      if (hasYieldActors && pedestrianRoom(lane, s, envelope, actorState, pose.x, pose.z) < YIELD_CLEARANCE + 1.5) continue;
+      if (hasYieldActors && pedestrianRoom(lane, s, envelope, actorState) < YIELD_CLEARANCE + 1.5) continue;
       if (poseOverlapsTracked(pose)) continue;
       const newCar = {
         id, lane, s, speed: 9, halfLength, type, enteredAt: time,
@@ -1683,7 +1737,7 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
             if (redOrYellow || exitBlocked) room = Math.min(room, Math.max(0, gap));
           }
         }
-        const actorRoom = hasYieldActors ? pedestrianRoom(lane, car.s, VEHICLE_BOUNDS[car.type], actorState, car.x, car.z) : Infinity;
+        const actorRoom = hasYieldActors ? pedestrianRoom(lane, car.s, VEHICLE_BOUNDS[car.type], actorState) : Infinity;
         const brakingDist = computeBrakingDistance(car.speed, 3.0);
         const yielding = Number.isFinite(actorRoom) && actorRoom <= room && actorRoom < Math.max(CRUISE_SPEED ** 2 / 6, brakingDist + 2.0);
         room = Math.min(room, actorRoom);
@@ -1761,7 +1815,8 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
       for (let cx = left; cx <= right; cx++) {
         const cell = row.get(cx);
         if (!cell) continue;
-        for (const group of cell) {
+        for (let gi = 0; gi < cell.length; gi++) {
+          const group = cell[gi];
           if (group.multiCell) {
             if (group.stamp === stamp) continue;
             group.stamp = stamp;
@@ -2046,6 +2101,8 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
         const pool = actorState.pool;
         let count = 0;
         let anyHasVel = false;
+        let maxRadius = ACTOR_BODY.radius;
+        let maxVelReach = 0;
         let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
         if (src && src.length) {
           for (let i = 0; i < src.length; i++) {
@@ -2066,18 +2123,26 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
             if (az < minZ) minZ = az;
             if (az > maxZ) maxZ = az;
             const r = actor.radius;
-            slot.radius = Number.isFinite(r) && r > 0 ? r : ACTOR_BODY.radius;
+            const radius = Number.isFinite(r) && r > 0 ? r : ACTOR_BODY.radius;
+            slot.radius = radius;
+            if (radius > maxRadius) maxRadius = radius;
             const vx = actor.vx, vz = actor.vz;
             const hasVel = Number.isFinite(vx) && Number.isFinite(vz) && (vx * vx + vz * vz > 0.0625);
             slot.vx = hasVel ? vx : 0;
             slot.vz = hasVel ? vz : 0;
             slot.hasVel = hasVel;
-            if (hasVel) anyHasVel = true;
+            if (hasVel) {
+              anyHasVel = true;
+              const reach = Math.max(Math.abs(vx), Math.abs(vz)) * 0.7;
+              if (reach > maxVelReach) maxVelReach = reach;
+            }
             count++;
           }
         }
         actorState.count = count;
         actorState.anyHasVel = anyHasVel;
+        actorState.maxRadius = maxRadius;
+        actorState.maxVelReach = maxVelReach;
         actorState.minX = minX;
         actorState.maxX = maxX;
         actorState.minZ = minZ;

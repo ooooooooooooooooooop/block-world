@@ -441,12 +441,13 @@ test('hlod-proxy coalesces dirty 2x2 super-chunk rebuilds and flushes accurately
   assert.equal(manager.getRebuildCount(), 2);
   assert.equal(stats.buildingCount, 4);
 
-  // Removing all remaining chunks removes the super-chunk cleanly on flush.
+  // Removing all remaining chunks immediately releases the stale mesh and cleans up the empty super-chunk.
   manager.removeChunk('0_0');
   manager.removeChunk('1_0');
-  assert.equal(manager.flush(), 1);
-  assert.equal(manager.getStats().superChunkCount, 0);
   assert.equal(manager.root.children.length, 0);
+  assert.equal(manager.getPendingDirtyCount(), 0);
+  assert.equal(manager.flush(), 0);
+  assert.equal(manager.getStats().superChunkCount, 0);
 
   // Disposing with pending dirty super-chunks cleans up with zero errors.
   manager.registerChunkBuildings('2_2', makeBuildings(2, 2));
@@ -454,4 +455,574 @@ test('hlod-proxy coalesces dirty 2x2 super-chunk rebuilds and flushes accurately
   manager.dispose();
   assert.equal(manager.getPendingDirtyCount(), 0);
   assert.equal(manager.getStats().disposed, true);
+});
+
+function mulberry32(seed) {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+test('hardening: traffic-system 60-op randomized chunk sequence fuzzing matches fresh full rebuild with boundary actors', t => {
+  const chunkKeys = ['-4_0', '-3_0', '-2_0', '-4_1', '-3_1', '-2_1'];
+  const compiledByKey = new Map();
+  const signalsByKey = new Map();
+  const samplePoints = [];
+
+  for (const key of chunkKeys) {
+    const raw = JSON.parse(fs.readFileSync(new URL(`../data/chunks/${key}.json`, import.meta.url), 'utf8'));
+    const [ix, iz] = key.split('_').map(Number);
+    const size = raw.terrain?.size ?? 1024;
+    const entry = { key, originX: ix * size, originZ: iz * size, terrain: raw.terrain };
+    const compiled = [];
+    for (const r of raw.roads ?? []) {
+      const pts = (r.points ?? []).map(pt => (Array.isArray(pt) ? { x: pt[0], y: pt[1] ?? 0, z: pt[2] ?? pt[1] } : pt));
+      if (pts.length < 2) continue;
+      const isArterial = /^(trunk|primary|secondary|tertiary)(_link)?$/.test(r.kind ?? r.sourceTags?.highway ?? '');
+      const isElev = Boolean(r.bridge || r.elevationMode === 'elevated');
+      if (!isArterial && !isElev) continue;
+      const width = Math.max(8, r.width ?? 12);
+      const enriched = {
+        ...r,
+        points: pts,
+        width,
+        elevationMode: isElev ? 'elevated' : r.elevationMode,
+        crossSection: { bands: [{ role: 'carriageway', min: -width / 2, max: width / 2 }] },
+      };
+      const g = makeRoadTopGeometry(enriched, entry.originX, entry.originZ);
+      const res = compileTrafficRoad(entry, enriched, g);
+      g.dispose();
+      compiled.push(res);
+      if ((key === '-2_0' || key === '-3_0') && res.lanes?.length) {
+        for (const l of res.lanes) {
+          const pc = l.pieces[Math.floor(l.pieces.length / 2)];
+          if (pc) samplePoints.push(pc.start);
+        }
+      }
+    }
+    compiledByKey.set(key, compiled);
+    const sigs = [];
+    let idx = 0;
+    for (const r of compiled) {
+      if (!r.lanes?.length) continue;
+      const pc = r.lanes[0].pieces[Math.floor(r.lanes[0].pieces.length / 2)];
+      if (pc && idx++ % 5 === 0) {
+        sigs.push({
+          junctionId: `fuzz-j-${key}-${idx}`,
+          junction: {
+            x: pc.start.x,
+            y: pc.start.y,
+            z: pc.start.z,
+            approaches: [{ sourceKey: r.sourceKey, setback: 8 }],
+          },
+        });
+      }
+    }
+    signalsByKey.set(key, sigs);
+  }
+
+  // Also include a cross-chunk stitched road spanning two synthetic keys to fuzz partial chunk eviction.
+  const seamA = makeStitchedTile(4096, 'fuzz-seam');
+  const seamB = makeStitchedTile(4224, 'fuzz-seam');
+  compiledByKey.set(seamA.key, [seamA.compiled]);
+  compiledByKey.set(seamB.key, [seamB.compiled]);
+  signalsByKey.set(seamA.key, [{
+    junctionId: 'j-fuzz-seam',
+    junction: { x: 4224, y: 4.28, z: 4110, approaches: [{ sourceKey: seamA.compiled.sourceKey, setback: 8 }] },
+  }]);
+  signalsByKey.set(seamB.key, []);
+
+  const allKeys = [...chunkKeys, seamA.key, seamB.key];
+  const rand = mulberry32(20261230);
+  const inc = createTrafficSystem({ worldRoot: new THREE.Group(), quality: 'high' });
+  t.after(inc.dispose);
+  const active = new Map();
+
+  // Execute 60 randomized register / duplicate-register / unregister / out-of-order unregister ops.
+  for (let step = 0; step < 60; step++) {
+    const k = allKeys[Math.floor(rand() * allKeys.length)];
+    const op = rand();
+    if (op < 0.50) {
+      const sigs = rand() < 0.6 ? signalsByKey.get(k) : [];
+      inc.register(k, compiledByKey.get(k), sigs);
+      active.set(k, { roads: compiledByKey.get(k), sigs });
+    } else if (op < 0.85) {
+      inc.unregister(k);
+      active.delete(k);
+    } else {
+      // Duplicate register with flipped signal set before sync
+      const sigs = signalsByKey.get(k);
+      inc.register(k, compiledByKey.get(k), []);
+      inc.register(k, compiledByKey.get(k), sigs);
+      active.set(k, { roads: compiledByKey.get(k), sigs });
+    }
+    if (step % 4 === 0) {
+      inc.sync({ cameraWorld: { x: -1600, z: 400 }, signalSeconds: 0 });
+    }
+  }
+
+  // Ensure elevated bridge chunks + stitched seam chunks are mounted for final full-parity proof.
+  for (const k of ['-2_0', '-3_0', seamA.key, seamB.key]) {
+    const sigs = signalsByKey.get(k);
+    inc.register(k, compiledByKey.get(k), sigs);
+    active.set(k, { roads: compiledByKey.get(k), sigs });
+  }
+  inc.sync({ cameraWorld: { x: -1600, z: 400 }, signalSeconds: 0 });
+
+  // Build fresh system with identical active chunk set and verify rejections, chunkCount, and seam signal vehicles.
+  const fresh = createTrafficSystem({ worldRoot: new THREE.Group(), quality: 'high' });
+  t.after(fresh.dispose);
+  for (const [k, { roads, sigs }] of active) fresh.register(k, roads, sigs);
+  fresh.sync({ cameraWorld: { x: -1600, z: 400 }, signalSeconds: 0 });
+
+  assert.equal(inc.evidence().chunkCount, fresh.evidence().chunkCount);
+  assert.deepEqual(inc.evidence().rejections, fresh.evidence().rejections);
+
+  // Now compare exact multi-frame simulation parity with 150 actors including exact 24m spatial-cell boundaries
+  // starting from identical stateless lane state (no pre-existing tracked divergence).
+  const incSim = createTrafficSystem({ worldRoot: new THREE.Group(), quality: 'high' });
+  const freshSim = createTrafficSystem({ worldRoot: new THREE.Group(), quality: 'high' });
+  t.after(() => { incSim.dispose(); freshSim.dispose(); });
+  const rand2 = mulberry32(9001);
+  const simActive = new Map();
+  for (let step = 0; step < 50; step++) {
+    const k = chunkKeys[Math.floor(rand2() * chunkKeys.length)];
+    if (rand2() < 0.6) {
+      incSim.register(k, compiledByKey.get(k), []);
+      simActive.set(k, compiledByKey.get(k));
+    } else {
+      incSim.unregister(k);
+      simActive.delete(k);
+    }
+    if (step % 5 === 0) incSim.sync({ cameraWorld: { x: -1600, z: 400 } });
+  }
+  for (const k of ['-2_0', '-3_0']) {
+    incSim.register(k, compiledByKey.get(k), []);
+    simActive.set(k, compiledByKey.get(k));
+  }
+  for (const [k, roads] of simActive) freshSim.register(k, roads, []);
+
+  // 150 actors including exact 24m cell boundaries, large custom radius (4.8m), and fast cyclists/scooters (14 m/s).
+  const actors = Array.from({ length: 150 }, (_, i) => {
+    const sp = samplePoints[(i * 7) % samplePoints.length];
+    if (i < 30) {
+      return { x: Math.round(sp.x / 24) * 24, y: sp.y, z: Math.round(sp.z / 24) * 24, radius: 0.35, vx: 1.8, vz: -0.9 };
+    }
+    return {
+      x: sp.x + ((i % 7) - 3) * 1.1,
+      y: sp.y,
+      z: sp.z + ((i % 5) - 2) * 1.1,
+      radius: i === 31 ? 4.8 : (i === 32 ? 2.5 : 0.4),
+      vx: i === 33 ? 14.0 : (i % 2 ? 1.4 : -1.4),
+      vz: i === 33 ? -12.0 : 0.6,
+    };
+  });
+
+  for (let f = 0; f < 6; f++) {
+    incSim.update(0.05, { yieldActors: actors });
+    freshSim.update(0.05, { yieldActors: actors });
+    incSim.sync({ cameraWorld: { x: -1600, z: 400 }, weather: 'rain' });
+    freshSim.sync({ cameraWorld: { x: -1600, z: 400 }, weather: 'rain' });
+  }
+
+  const readContacts = sys => {
+    const out = [];
+    sys.forEachContact((x, y, z, yaw, w, l) => {
+      out.push([+x.toFixed(4), +y.toFixed(4), +z.toFixed(4), +yaw.toFixed(4), +w.toFixed(4), +l.toFixed(4)]);
+    });
+    return out;
+  };
+  assert.equal(incSim.evidence().vehicles, freshSim.evidence().vehicles);
+  assert.deepEqual(incSim.evidence().counts, freshSim.evidence().counts);
+  assert.deepEqual(incSim.evidence().rejections, freshSim.evidence().rejections);
+  assert.deepEqual(readContacts(incSim), readContacts(freshSim));
+});
+
+test('hardening: hlod-proxy dirty flush safety prevents throwaway meshes, stale root draws, and shared-attribute eviction', () => {
+  const manager = createHlodProxyManager({ chunkSize: 128, superChunkSpan: 2, hlodDistance: 200, hysteresis: 20 });
+  const makeBlds = (cx, cz) => [
+    { id: `b_${cx}_${cz}`, x: cx * 128 + 40, z: cz * 128 + 40, width: 16, depth: 16, height: 40, facadeColor: '#c0ccd8' },
+  ];
+
+  // 1. Register + immediate remove BEFORE flush must allocate 0 meshes and trigger 0 rebuilds.
+  manager.registerChunkBuildings('0_0', makeBlds(0, 0));
+  assert.equal(manager.getPendingDirtyCount(), 1);
+  assert.equal(manager.removeChunk('0_0'), true);
+  assert.equal(manager.getPendingDirtyCount(), 0);
+  assert.equal(manager.getRebuildCount(), 0);
+  assert.equal(manager.root.children.length, 0);
+  assert.equal(manager.flush(), 0);
+  assert.equal(manager.getStats().superChunkCount, 0);
+
+  // 2. Two distinct super-chunks must own independent BufferAttribute wrappers sharing zero-copy typed arrays.
+  manager.registerChunkBuildings('0_0', makeBlds(0, 0));
+  manager.registerChunkBuildings('2_0', makeBlds(2, 0));
+  manager.setNightFactor(0.75);
+  manager.setDayContrast(0.5);
+  assert.equal(manager.getWindowDetailEvidence().dayContrast, 0.5);
+
+  const scs = manager.getSuperChunks();
+  assert.equal(scs.length, 2);
+  const [scA, scB] = scs;
+  assert.notStrictEqual(scA.mesh.geometry, scB.mesh.geometry);
+  assert.notStrictEqual(
+    scA.mesh.geometry.getAttribute('position'),
+    scB.mesh.geometry.getAttribute('position'),
+    'super-chunks must own distinct BufferAttribute wrappers so disposing one never evicts another VBO',
+  );
+  assert.strictEqual(
+    scA.mesh.geometry.getAttribute('position').array,
+    scB.mesh.geometry.getAttribute('position').array,
+    'underlying unit prism Float32Array remains zero-copy shared',
+  );
+
+  // 3. Removing the sole chunk of super-chunk A immediately disposes its mesh and removes it from root,
+  //    leaving super-chunk B completely intact and raycast-blocking.
+  let meshADisposed = 0;
+  let geomADisposed = 0;
+  scA.mesh.addEventListener('dispose', () => meshADisposed++);
+  scA.mesh.geometry.addEventListener('dispose', () => geomADisposed++);
+  let geomBDisposed = 0;
+  scB.mesh.geometry.addEventListener('dispose', () => geomBDisposed++);
+
+  assert.equal(manager.removeChunk('0_0'), true);
+  assert.equal(meshADisposed, 1);
+  assert.equal(geomADisposed, 1);
+  assert.equal(geomBDisposed, 0);
+  assert.equal(manager.root.children.length, 1);
+  assert.strictEqual(manager.root.children[0], scB.mesh);
+
+  const vis = manager.updateVisibility({ x: -1000, z: -1000 }, new Set(), { hlodEnabled: true, hlodDistance: 200, hlodHysteresis: 20 });
+  assert.equal(vis.visibleSuperChunks, 1);
+  const raycaster = new THREE.Raycaster(new THREE.Vector3(296, 200, 40), new THREE.Vector3(0, -1, 0));
+  assert.equal(raycaster.intersectObject(manager.root, true).length, 0);
+
+  // 4. Register dirty chunk then dispose() directly -> zero leaks and safe post-dispose reads.
+  manager.registerChunkBuildings('4_4', makeBlds(4, 4));
+  assert.equal(manager.getPendingDirtyCount(), 1);
+  manager.dispose();
+  assert.equal(geomBDisposed, 1);
+  assert.equal(manager.root.children.length, 0);
+  assert.equal(manager.getPendingDirtyCount(), 0);
+  assert.equal(manager.flush(), 0);
+  assert.equal(manager.getStats().disposed, true);
+  assert.equal(manager.updateVisibility({ x: 0, z: 0 }).visibleSuperChunks, 0);
+  assert.throws(() => manager.registerChunkBuildings('0_0', []), /disposed/);
+});
+
+test('hardening: frame-budget 1000-step randomized equivalence matches linear-scan reference specification 100%', () => {
+  // Pure linear-scan reference implementation mirroring the exact frame-budget specification.
+  function createLinearReferenceScheduler({ now, agingMs, starvationMs, maxSlicesPerDrain, maxCommitsPerFrame }) {
+    const stageOrder = ['sim', 'present', 'chunks', 'render', 'ui'];
+    const limits = { sim: 3.5, present: 2, chunks: 2, render: 5, ui: 1.1, headroom: 3 };
+    const ranks = new Map([['explicit', 0], ['underfoot', 0], ['near', 1], ['visible', 2], ['prefetch', 3], ['dispose', 4]]);
+    const tol = 1e-9;
+    const tasks = new Map();
+    let frame = null, frameId = 0, seq = 0, debtStreak = 0, recovery = 0, degradation = 0, memoryPressure = false;
+    let maxObservedAge = 0;
+    const urgentStarved = {};
+    const rankOf = (task, time) => {
+      if (memoryPressure && task.priority === 'dispose') return -2;
+      if (task.priority === 'underfoot') return -1;
+      const base = ranks.get(task.priority);
+      const age = Math.max(0, time - task.createdAt);
+      if (task.strictPriority) return base > 1 && age >= starvationMs ? 0.5 : base;
+      return Math.max(0, base - Math.floor(age / agingMs));
+    };
+    const isUrgent = (task, time) => rankOf(task, time) <= 0 || time - task.createdAt >= agingMs;
+    const observeAge = time => {
+      let m = 0;
+      for (const task of tasks.values()) m = Math.max(m, time - task.createdAt);
+      maxObservedAge = Math.max(maxObservedAge, m);
+    };
+    const stageDeadline = (stage, started) => {
+      const idx = stageOrder.indexOf(stage);
+      let reserved = limits.headroom;
+      for (let i = idx + 1; i < stageOrder.length; i++) {
+        const later = stageOrder[i];
+        reserved += Math.max(0, limits[later] - (frame.spent[later] ?? 0));
+      }
+      return Math.min(frame.deadline - reserved, started + limits[stage] - (frame.spent[stage] ?? 0));
+    };
+    const recordStage = (stage, started, deadline) => {
+      const ended = now();
+      frame.spent[stage] = (frame.spent[stage] ?? 0) + Math.max(0, ended - started);
+      if (Math.max(0, ended - Math.max(deadline, started)) > tol) {
+        frame.indebted = true;
+        if (stage === 'sim') frame.optionalCancelled = true;
+      }
+    };
+    const canAdmit = (task, time, deadline, forceUrgent) => {
+      if (!frame.p95.has(task.kind)) frame.p95.set(task.kind, 0);
+      if (task.kind === 'chunk-publish' && frame.commits >= maxCommitsPerFrame) return false;
+      const urgent = isUrgent(task, time);
+      if (frame.optionalCancelled) return !frame.ranInStage[task.stage] && forceUrgent && urgent;
+      if (!frame.ranInStage[task.stage] && urgent && (time < deadline || forceUrgent)) return true;
+      const minEst = task.kind === 'chunk-publish' ? Math.max(task.estimatedMs, 1.5) : task.estimatedMs;
+      return time + Math.max(frame.p95.get(task.kind), minEst) <= deadline + tol;
+    };
+    const hasPendingUrgent = (stage, time) => {
+      for (const task of tasks.values()) {
+        if (task.stage !== stage || task.deferredFrame === frame.id) continue;
+        if (task.runnable && !task.runnable()) continue;
+        if (isUrgent(task, time)) return true;
+      }
+      return false;
+    };
+    const nextTask = (stage, time, deadline, forceUrgent) => {
+      let best, bestRank;
+      for (const task of tasks.values()) {
+        if (task.stage !== stage || task.deferredFrame === frame.id) continue;
+        if (task.runnable && !task.runnable()) continue;
+        if (frame.optionalCancelled && !isUrgent(task, time)) continue;
+        if ((degradation === 2 && task.priority === 'prefetch') || (degradation > 0 && task.kind === 'decoration')) continue;
+        if (!canAdmit(task, time, deadline, forceUrgent)) { frame.indebted = true; continue; }
+        const r = rankOf(task, time);
+        if (!best || r < bestRank || (r === bestRank && task.order < best.order)) { best = task; bestRank = r; }
+      }
+      return best;
+    };
+    return {
+      beginFrame(raf = now()) {
+        const started = now();
+        if (frame) {
+          if (frame.indebted) { debtStreak++; recovery = 0; if (debtStreak >= 2) degradation = 2; }
+          else { debtStreak = 0; if (degradation && ++recovery >= 2) { degradation--; recovery = 0; } }
+        }
+        const ts = Math.min(raf, started);
+        frame = { id: ++frameId, deadline: ts + 16.6, spent: {}, ranInStage: {}, p95: new Map(), commits: 0, optionalCancelled: false, indebted: started - ts >= 16.6 };
+        observeAge(started);
+        return frame.id;
+      },
+      runStage(stage, fn) {
+        const started = now(), deadline = stageDeadline(stage, started);
+        try { return fn(); } finally { recordStage(stage, started, deadline); }
+      },
+      enqueueTask(spec) {
+        tasks.set(spec.id, { ...spec, order: ++seq });
+      },
+      cancelTask(id, reason) {
+        const task = tasks.get(id);
+        if (!task) return false;
+        tasks.delete(id);
+        task.onCancel?.(reason);
+        return true;
+      },
+      setTaskPriority(id, p) { const task = tasks.get(id); if (!task) return false; task.priority = p; return true; },
+      setMemoryPressure(v) { memoryPressure = Boolean(v); },
+      drainBudget(stage = 'chunks', { forceUrgent = false, budgetMs = null } = {}) {
+        const started = now();
+        const hasBurst = Number.isFinite(budgetMs) && budgetMs > 0;
+        const allowStarved = forceUrgent || (urgentStarved[stage] ?? 0) >= 1;
+        if (frame.optionalCancelled && !allowStarved) {
+          if (hasPendingUrgent(stage, started)) urgentStarved[stage] = (urgentStarved[stage] ?? 0) + 1;
+          return 0;
+        }
+        let deadline = hasBurst ? started + budgetMs : stageDeadline(stage, started);
+        if (hasBurst && frame.optionalCancelled) deadline = Math.min(deadline, Math.max(started, frame.deadline - limits.headroom));
+        observeAge(started);
+        let slices = 0;
+        const cap = hasBurst ? Math.max(maxSlicesPerDrain, 64) : maxSlicesPerDrain;
+        try {
+          while (slices < cap) {
+            const time = now();
+            const allowUrgent = allowStarved || (hasBurst && !frame.ranInStage[stage] && !frame.optionalCancelled);
+            if (hasBurst && time >= deadline && !allowUrgent) break;
+            const task = nextTask(stage, time, deadline, allowUrgent);
+            if (!task) break;
+            const sliceStart = now();
+            if (!canAdmit(task, sliceStart, deadline, allowUrgent)) { frame.indebted = true; break; }
+            const sliceKind = task.kind;
+            frame.ranInStage[stage] = (frame.ranInStage[stage] ?? 0) + 1;
+            try {
+              const out = task.step({ now, deadline, frameId: frame.id, defer: () => { task.deferredFrame = frame.id; }, setKind: k => { task.kind = k; } });
+              if (out === 'cancel') { if (tasks.get(task.id) === task) this.cancelTask(task.id); }
+              else if (out === 'done' && tasks.get(task.id) === task) tasks.delete(task.id);
+              else if (out === 'continue') task.order = ++seq;
+            } finally {
+              const elapsed = Math.max(0, now() - sliceStart);
+              if (sliceKind === 'chunk-publish') frame.commits++;
+              frame.p95.set(sliceKind, Math.max(frame.p95.get(sliceKind), elapsed));
+              slices++;
+            }
+          }
+          return slices;
+        } finally {
+          const finished = now();
+          if (slices > 0) urgentStarved[stage] = 0;
+          else if (hasPendingUrgent(stage, finished)) urgentStarved[stage] = (urgentStarved[stage] ?? 0) + 1;
+          else urgentStarved[stage] = 0;
+          if (slices > 0 || finished > started) recordStage(stage, started, deadline);
+          observeAge(finished);
+        }
+      },
+      get frameId() { return frame?.id; },
+      get degradation() { return degradation; },
+      get pendingTasks() { return tasks.size; },
+      get maxObservedAge() { return maxObservedAge; },
+    };
+  }
+
+  function runTrace(factory, seed) {
+    const rand = mulberry32(seed);
+    let clock = 0;
+    let maxAge = 0;
+    const sched = factory({
+      now: () => clock,
+      agingMs: 60,
+      starvationMs: 240,
+      maxSlicesPerDrain: 10,
+      maxCommitsPerFrame: 1,
+      metrics: {
+        beginFrame() {},
+        recordStage() {},
+        recordTaskAge(age) { if (age > maxAge) maxAge = age; },
+        recordChunkSlice() {},
+        recentP95: () => 0,
+        renderP95: () => 0,
+      },
+    });
+    const priorities = ['underfoot', 'explicit', 'near', 'visible', 'prefetch', 'dispose'];
+    const kinds = ['chunk-build', 'chunk-upload', 'decoration', 'chunk-publish'];
+    const runnableMap = new Map();
+    const ids = [];
+    const log = [];
+    let nextId = 0;
+
+    function addTask() {
+      const id = `t-${++nextId}`;
+      ids.push(id);
+      const hasRun = rand() < 0.3;
+      if (hasRun) runnableMap.set(id, rand() < 0.7);
+      let rem = 1 + Math.floor(rand() * 3);
+      const stage = rand() < 0.9 ? 'chunks' : 'ui';
+      sched.enqueueTask({
+        id,
+        kind: kinds[Math.floor(rand() * kinds.length)],
+        priority: priorities[Math.floor(rand() * priorities.length)],
+        strictPriority: rand() < 0.3,
+        estimatedMs: +(0.05 + rand() * 1.2).toFixed(3),
+        stage,
+        createdAt: Math.max(0, clock - Math.floor(rand() * 30)),
+        runnable: hasRun ? () => runnableMap.get(id) : undefined,
+        step({ defer, setKind }) {
+          clock += +(0.03 + rand() * 0.4).toFixed(3);
+          log.push([sched.frameId, stage, id, rem, sched.degradation]);
+          if (rand() < 0.12) setKind(kinds[Math.floor(rand() * kinds.length)]);
+          if (rand() < 0.04) return 'cancel';
+          rem--;
+          if (rem <= 0) return 'done';
+          if (rand() < 0.55) defer();
+          return 'continue';
+        },
+      });
+    }
+
+    for (let i = 0; i < 80; i++) addTask();
+    for (let step = 0; step < 1000; step++) {
+      if (runnableMap.size && rand() < 0.3) {
+        for (const k of runnableMap.keys()) if (rand() < 0.2) runnableMap.set(k, !runnableMap.get(k));
+      }
+      if (rand() < 0.12) addTask();
+      if (rand() < 0.06 && ids.length) sched.cancelTask(ids[Math.floor(rand() * ids.length)]);
+      if (rand() < 0.08 && ids.length) sched.setTaskPriority(ids[Math.floor(rand() * ids.length)], priorities[Math.floor(rand() * priorities.length)]);
+      if (rand() < 0.05) sched.setMemoryPressure(rand() < 0.5);
+      const raf = step * 16.6;
+      const lateness = rand() < 0.08 ? 10 + rand() * 6 : rand() * 1.2;
+      clock = Math.max(clock, raf + lateness);
+      sched.beginFrame(raf);
+      sched.runStage('sim', () => { clock += rand() < 0.1 ? 3.8 : 0.8; });
+      const opts = rand() < 0.1 ? { budgetMs: 3.0, forceUrgent: rand() < 0.5 } : undefined;
+      sched.drainBudget('chunks', opts);
+      if (rand() < 0.2) sched.drainBudget('ui');
+    }
+    return {
+      log,
+      pending: sched.pendingTasks,
+      degradation: sched.degradation,
+      maxAge: +(sched.maxObservedAge ?? maxAge).toFixed(6),
+    };
+  }
+
+  for (const seed of [101, 20261230]) {
+    const actual = runTrace(createFrameBudgetScheduler, seed);
+    const expected = runTrace(createLinearReferenceScheduler, seed);
+    assert.ok(actual.log.length > 300, 'fuzz trace must execute substantial slices');
+    assert.deepEqual(actual, expected, `1000-step scheduler equivalence mismatch on seed ${seed}`);
+  }
+});
+
+test('hardening: ambient-city-life concurrent disposal safety isolates BufferGeometries/BufferAttributes with zero leaks', () => {
+  const roads = [
+    { id: 'r-1', lanes: 4, points: [[520, 4, -240], [520, 4, 240]] },
+    { id: 'r-2', lanes: 2, points: [[640, 4, -200], [640, 4, 200]] },
+  ];
+  const plazas = [{ id: 'p-1', center: [560, 4, 0], radius: 30, count: 20 }];
+  const viewer = new THREE.Vector3(0, 15, 0);
+
+  const layers = [0, 1, 2].map(() => createAmbientCityLifeLayer({
+    roadPolylines: roads,
+    plazaZones: plazas,
+    qualityTier: 'high',
+    deterministicSeed: 4242,
+  }));
+
+  // All 3 instances must hold distinct BufferGeometry, BufferAttribute, Material, and InstancedMesh objects,
+  // while sharing underlying immutable Float32Array / Uint32Array backing storage.
+  for (let i = 0; i < layers.length; i++) {
+    for (let j = i + 1; j < layers.length; j++) {
+      const a = layers[i], b = layers[j];
+      assert.notStrictEqual(a.vehicleMesh, b.vehicleMesh);
+      assert.notStrictEqual(a.vehicleMesh.geometry, b.vehicleMesh.geometry);
+      assert.notStrictEqual(a.vehicleMesh.material, b.vehicleMesh.material);
+      assert.notStrictEqual(
+        a.vehicleMesh.geometry.getAttribute('variantPos0'),
+        b.vehicleMesh.geometry.getAttribute('variantPos0'),
+      );
+      assert.strictEqual(
+        a.vehicleMesh.geometry.getAttribute('variantPos0').array,
+        b.vehicleMesh.geometry.getAttribute('variantPos0').array,
+      );
+      assert.notStrictEqual(a.crowdMesh.geometry, b.crowdMesh.geometry);
+      assert.notStrictEqual(
+        a.crowdMesh.geometry.getAttribute('position'),
+        b.crowdMesh.geometry.getAttribute('position'),
+      );
+      assert.strictEqual(
+        a.crowdMesh.geometry.getAttribute('position').array,
+        b.crowdMesh.geometry.getAttribute('position').array,
+      );
+    }
+  }
+
+  const disposedCounts = [0, 0, 0];
+  layers.forEach((layer, idx) => {
+    for (const mesh of [layer.vehicleMesh, layer.crowdMesh]) {
+      mesh.geometry.addEventListener('dispose', () => disposedCounts[idx]++);
+      mesh.material.addEventListener('dispose', () => disposedCounts[idx]++);
+      mesh.addEventListener('dispose', () => disposedCounts[idx]++);
+    }
+  });
+
+  // Dispose layers 0 and 1 (simulating chunk rebuild + world dispose) while layer 2 stays active.
+  layers[0].dispose();
+  layers[1].dispose();
+  assert.deepEqual(disposedCounts, [6, 6, 0], 'disposing other layers must never dispose an active layer');
+
+  layers[2].setDeterministicTime(15.0);
+  const frame = layers[2].update(0, { cameraPosition: viewer, hour: 21, rainFactor: 0.6 });
+  assert.ok(frame.visibleVehicles > 0 && frame.visiblePedestrians > 0);
+  assert.equal(layers[2].vehicleMesh.geometry.getAttribute('variantPos0').count > 0, true);
+
+  // updateRoads clears stale visibleVehicles immediately before next update() and cleanly disposes on final dispose().
+  layers[2].updateRoads({ roadPolylines: [roads[0]], plazaZones: plazas });
+  assert.equal(layers[2].getStats().visibleVehicles, 0);
+  assert.equal(layers[2].getStats().visiblePedestrians, 0);
+
+  layers[2].dispose();
+  assert.deepEqual(disposedCounts, [6, 6, 6], 'all instances release all geometries, materials, and meshes once');
 });

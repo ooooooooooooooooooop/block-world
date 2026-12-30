@@ -1288,6 +1288,13 @@ function generateVehicleAgents(lanes, preset, seed) {
     }
   }
 
+  for (let i = 0; i < _proxActiveKeys.length; i++) {
+    const key = _proxActiveKeys[i];
+    const b = _proxGrid.get(key);
+    if (b) { b.length = 0; _proxBucketPool.push(b); _proxGrid.delete(key); }
+  }
+  _proxActiveKeys.length = 0;
+
   return vehicles;
 }
 
@@ -1388,6 +1395,7 @@ export function createAmbientCityLifeLayer({
       vehicleBatch.mesh.count = 0;
       vehicleBatch.mesh.visible = false;
     }
+    visibleVehicles = 0;
 
     if (nextPlazas !== null) {
       pedestrians = generateCrowdAgents(nextPlazas, preset, seed);
@@ -1402,6 +1410,8 @@ export function createAmbientCityLifeLayer({
         crowdBatch.mesh.count = 0;
         crowdBatch.mesh.visible = false;
       }
+      visiblePedestrians = 0;
+      umbrellaPedestrians = 0;
     }
   }
 

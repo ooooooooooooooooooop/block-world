@@ -716,13 +716,19 @@ export function createHlodProxyManager(options = {}) {
       return;
     }
 
-    // Clone geometry wrapper (shares underlying BufferAttributes/Index arrays,
-    // holds per-super-chunk InstancedBufferAttributes for roof shade and window band index)
+    // Wrap shared typed arrays in per-super-chunk BufferAttributes (zero byte copy)
+    // so disposing one super-chunk geometry never evicts another super-chunk's VBOs.
     const instancedGeometry = new THREE.BufferGeometry();
     for (const [attrName, attr] of Object.entries(sharedGeometry.attributes)) {
-      instancedGeometry.setAttribute(attrName, attr);
+      instancedGeometry.setAttribute(
+        attrName,
+        new THREE.BufferAttribute(attr.array, attr.itemSize, attr.normalized),
+      );
     }
-    instancedGeometry.setIndex(sharedGeometry.index);
+    if (sharedGeometry.index) {
+      const idx = sharedGeometry.index;
+      instancedGeometry.setIndex(new THREE.BufferAttribute(idx.array, idx.itemSize, idx.normalized));
+    }
 
     const windowBandArray = new Float32Array(proxies.length * 2);
     const roofShadeArray = new Float32Array(proxies.length);
@@ -904,7 +910,15 @@ export function createHlodProxyManager(options = {}) {
     const entry = superChunks.get(existing.superKey);
     if (entry) {
       entry.chunkKeys.delete(chunkKey);
-      dirtySuperChunks.add(existing.superKey);
+      if (entry.chunkKeys.size === 0) {
+        // Immediately release stale mesh & empty super-chunk so a register+remove
+        // burst never allocates a throwaway mesh or leaves stale geometry in root.
+        releaseSuperChunkMesh(entry);
+        superChunks.delete(existing.superKey);
+        dirtySuperChunks.delete(existing.superKey);
+      } else {
+        dirtySuperChunks.add(existing.superKey);
+      }
     }
     return true;
   }
