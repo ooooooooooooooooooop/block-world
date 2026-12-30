@@ -245,10 +245,7 @@ export function createSoloRideChallenge({
     if (active.status === 'finished') {
       return {changed: false, event: 'finished-idle', state: buildActiveSnapshot()};
     }
-    if (paused) {
-      return {changed: false, event: 'paused', state: buildActiveSnapshot()};
-    }
-
+    // Pausing freezes race progress, but cannot defer a dismount.
     const eligibility = resolveSoloRideEligibility({travelState, insideVenue, inTransit});
     if (!eligibility.ok) {
       active = null;
@@ -259,6 +256,10 @@ export function createSoloRideChallenge({
         message: '已下车，单人环形挑战已结束',
         state: null,
       };
+    }
+
+    if (paused) {
+      return {changed: false, event: 'paused', state: buildActiveSnapshot()};
     }
 
     if (active.status === 'staging') {

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
+import {runInNewContext} from 'node:vm';
 import {DELIVERY_INTERACTION_ROUTES} from '../src/delivery-routes.mjs';
 import {createRideHud} from '../src/game-hud.mjs';
 import {
@@ -18,6 +19,99 @@ function makeTravelState({x = 0, y = 0, z = 0, mode = 'ride', vehicleKind = 'bik
     inTransit,
     mobility: {mode, vehicleKind, speed: mode === 'ride' ? 5 : 0},
   };
+}
+
+const appSource = readFileSync(new URL('../src/app.mjs', import.meta.url), 'utf8');
+
+function rideApp() {
+  const slice = (start, end) => {
+    const from = appSource.indexOf(start);
+    const to = appSource.indexOf(end, from);
+    assert.ok(from >= 0 && to > from, start);
+    return appSource.slice(from, to);
+  };
+  const ui = {session: {started: true}, phone: {}, wheel: false, dialog: null, multiplayer: null};
+  const host = {append(bar) { ui.bar = bar; }};
+  const api = runInNewContext([
+    slice('const soloRideChallenge=createSoloRideChallenge()', 'function formatRecoveryReason('),
+    slice('function handleAction(action,value){', "if(action==='bike'||action==='bell')") + '}',
+    'soloRideChallenge.setDeliveryRoutes(DELIVERY_INTERACTION_ROUTES);',
+    '({solo:soloRideChallenge, dispatch:handleAction, tick:stepSoloRideChallenge, hud:rideChallengeHudState})',
+  ].join('\n'), {
+    createSoloRideChallenge, formatSoloRideTelemetry, resolveSoloRideEligibility, DELIVERY_INTERACTION_ROUTES,
+    session: ui.session, world: {getTravelState: () => ui.travel},
+    document: {querySelector: () => host, createElement: () => ({append() {}, setAttribute() {}, addEventListener() {}})},
+    $: id => id === 'smartphone-shell' ? ui.phone : null,
+    visible: id => ui.dialog === id, emoteWheel: {isOpen: () => ui.wheel},
+    scooterSession: {view: () => ui.multiplayer, ride: () => ({}), challengeAction: action => action},
+    explorationVisible: () => true, appSuspended: false, graphicsPaused: false,
+    friendsPanel: null, taxiPassenger: false, activities: null, hud: null,
+    performance: {now: () => 1000}, toast() {}, getLocale: () => 'zh-CN', t: s => s, localizedText: s => s.zh,
+  });
+  return {...api, ui};
+}
+
+for (const [name, toggle] of Object.entries({
+  phone: (ui, open) => { ui.phone.open = open; },
+  wheel: (ui, open) => { ui.wheel = open; },
+  panel: (ui, open) => { ui.session.panel = open ? 'settings-panel' : null; },
+  confirm: (ui, open) => { ui.dialog = open ? 'confirm-dialog' : null; },
+  lightbox: (ui, open) => { ui.dialog = open ? 'postcard-lightbox' : null; },
+  photography: (ui, open) => { ui.session.photography = open; },
+})) {
+  test(`solo ride blocks user input and pauses under ${name} without blocking cleanup`, () => {
+    const {solo, ui, dispatch, tick, hud} = rideApp();
+    const route = solo.selectRoute('fuqing-street');
+    ui.travel = makeTravelState(route.checkpoints[0]);
+    tick(900);
+    assert.equal(ui.bar.hidden, false);
+    toggle(ui, true);
+    tick(950);
+    assert.equal(ui.bar.hidden, true);
+    dispatch('solo-ride-route');
+    assert.equal(solo.getSelectedRoute().id, route.id);
+    dispatch('solo-ride-start');
+    assert.equal(solo.isActive(), false);
+
+    toggle(ui, false);
+    assert.notEqual(dispatch('solo-ride-route').id, route.id);
+    assert.equal(dispatch('solo-ride-start', route.id).startedImmediately, true);
+    tick(1100);
+    const elapsed = solo.getState().elapsedMs;
+    assert.ok(elapsed > 0);
+    toggle(ui, true);
+    ui.travel = makeTravelState(route.checkpoints[1]);
+    tick(2100);
+    assert.equal(ui.bar.hidden, true);
+    assert.equal(hud(), null);
+    dispatch('ride-leave');
+    assert.equal(solo.getState().elapsedMs, elapsed);
+    assert.equal(solo.getState().completedSplits, 0);
+    toggle(ui, false);
+    tick(2200);
+    assert.equal(ui.bar.hidden, false);
+    assert.equal(solo.getState().elapsedMs, elapsed + 100);
+    assert.equal(solo.getState().completedSplits, 1);
+    assert.equal(dispatch('ride-leave'), true);
+    assert.equal(solo.isActive(), false);
+
+    dispatch('solo-ride-start', route.id);
+    assert.ok(solo.isActive());
+    toggle(ui, true);
+    ui.travel = makeTravelState({mode: 'walk'});
+    tick(2300);
+    assert.equal(solo.isActive(), false);
+    toggle(ui, false);
+    ui.travel = makeTravelState(route.checkpoints[0]);
+    dispatch('solo-ride-start', route.id);
+    assert.ok(solo.isActive());
+    toggle(ui, true);
+    ui.multiplayer = {challenge: {challengeId: 'mp-race'}};
+    tick(2400);
+    assert.equal(solo.isActive(), false);
+    assert.equal(ui.bar.hidden, true);
+    assert.equal(hud().challengeId, 'mp-race');
+  });
 }
 
 function makeFakeHudDoc() {

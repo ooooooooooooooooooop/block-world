@@ -9143,6 +9143,12 @@ function isMultiplayerRideChallengeActive(){
   return Boolean(view&&(view.challenge||view.inviting));
 }
 
+function soloRideOverlayBlocked(){
+  // phoneOS persists after collapse. The shell tracks actual visibility.
+  return Boolean(session.panel||session.photography||$('smartphone-shell')?.open||
+    emoteWheel?.isOpen?.()||visible('confirm-dialog')||visible('postcard-lightbox'));
+}
+
 function ensureSoloRideChallengeBar(){
   if(soloRideChallengeBar)return soloRideChallengeBar;
   if(typeof document==='undefined')return null;
@@ -9178,7 +9184,7 @@ function ensureSoloRideChallengeBar(){
   if(actionBtn&&!actionBtn.dataset.soloRideDismissBound){
     actionBtn.dataset.soloRideDismissBound='true';
     actionBtn.addEventListener('click',()=>{
-      if(!isMultiplayerRideChallengeActive()&&soloRideChallenge.getState()?.status==='finished'){
+      if(!isMultiplayerRideChallengeActive()&&!soloRideOverlayBlocked()&&soloRideChallenge.getState()?.status==='finished'){
         soloRideChallenge.leave();
         syncSoloRideChallengeBar();
       }
@@ -9204,7 +9210,7 @@ function ensureSoloRideChallengeBar(){
 function syncSoloRideChallengeBar(travelState=world?.getTravelState?.()){
   const bar=ensureSoloRideChallengeBar();
   if(!bar)return;
-  const foreground=Boolean(session.started&&explorationVisible()&&!appSuspended&&!graphicsPaused&&!$('smartphone-shell')?.open);
+  const foreground=session.started&&explorationVisible()&&!appSuspended&&!graphicsPaused&&!soloRideOverlayBlocked();
   const multiplayerActive=isMultiplayerRideChallengeActive();
   if(!foreground||multiplayerActive||!soloRideChallenge.listRoutes().length){
     bar.hidden=true;
@@ -9247,6 +9253,7 @@ function syncSoloRideChallengeBar(travelState=world?.getTravelState?.()){
 
 function startSoloRideChallenge(routeId=null){
   if(isMultiplayerRideChallengeActive())return {ok:false,reason:'multiplayer-active'};
+  if(soloRideOverlayBlocked())return {ok:false,reason:'overlay-blocked'};
   if(DELIVERY_INTERACTION_ROUTES.length&&!soloRideChallenge.listRoutes().length){
     soloRideChallenge.setDeliveryRoutes(DELIVERY_INTERACTION_ROUTES);
   }
@@ -9279,7 +9286,7 @@ function stepSoloRideChallenge(nowMs){
     syncSoloRideChallengeBar(travelState);
     return;
   }
-  const paused=!session.started||!explorationVisible()||appSuspended||graphicsPaused||Boolean($('smartphone-shell')?.open);
+  const paused=!session.started||!explorationVisible()||appSuspended||graphicsPaused||soloRideOverlayBlocked();
   const insideVenue=Boolean(world?.getVenueInteraction?.()?.inside);
   const inTransit=Boolean(travelState?.inTransit||activities?.getSnapshot?.()?.mode==='transit');
   if(soloRideChallenge.isActive()){
@@ -9305,7 +9312,7 @@ function rideChallengeHudState(){
   if(!explorationVisible()||appSuspended||graphicsPaused)return null;
   const view=scooterSession?.view();
   if(view&&(view.challenge||view.inviting))return {...view.challenge,inviting:view.inviting,ride:scooterSession.ride()};
-  return soloRideChallenge.getHudChallenge();
+  return soloRideOverlayBlocked()?null:soloRideChallenge.getHudChallenge();
 }
 
 function formatRecoveryReason(reason){
@@ -9518,6 +9525,7 @@ function handleAction(action,value){
   if(action==='ride-leave'){
     if(isMultiplayerRideChallengeActive())return scooterSession?.challengeAction('leave');
     if(soloRideChallenge.isActive()){
+      if(soloRideOverlayBlocked())return;
       soloRideChallenge.leave();
       syncSoloRideChallengeBar();
       hud?.syncRideHud?.({...world?.getTravelState?.(),photoMode:!explorationVisible()});
@@ -9527,7 +9535,7 @@ function handleAction(action,value){
   }
   if(action==='solo-ride-start')return startSoloRideChallenge(value);
   if(action==='solo-ride-route'){
-    if(isMultiplayerRideChallengeActive())return null;
+    if(isMultiplayerRideChallengeActive()||soloRideOverlayBlocked())return null;
     const next=soloRideChallenge.cycleRoute(1);
     syncSoloRideChallengeBar();
     return next;
