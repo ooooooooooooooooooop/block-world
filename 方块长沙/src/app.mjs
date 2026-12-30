@@ -2428,6 +2428,138 @@ function bindSmartphone(listen){
       renderApp(id,body);
     }
   }
+  let phoneLifeFeedEl=null,phoneLifeFeedSig='',phoneLifeFeedLoading=false;
+  const resolvePhoneDistrictId=()=>{
+    const travel=typeof world!=='undefined'?(world?.getTravelState?.()??world?.getState?.()??null):null;
+    const rawDistrict=travel&&typeof districtAt==='function'&&typeof districtBoundaries!=='undefined'?(districtAt(travel,districtBoundaries)?.name||''):'';
+    const placeText=(($('place-name')?.textContent||'')+' '+($('district-name')?.textContent||'')+' '+rawDistrict);
+    const zoneId=travel&&typeof _npcDialogueMod!=='undefined'&&_npcDialogueMod&&typeof pois!=='undefined'
+      ?(typeof npcDialoguesV2!=='undefined'&&npcDialoguesV2?resolveDialogueZoneV2(travel,new Map(pois.map(p=>[p.id,p])),{}):resolveDialogueZone(travel,new Map(pois.map(p=>[p.id,p])),{}))
+      :'';
+    const probe=`${zoneId} ${placeText}`.toLowerCase();
+    if(/juzizhou|orange-isle|橘子洲/.test(probe))return 'juzizhou';
+    if(/yuelu|campus|hexi|岳麓|湖大|溁湾镇|桃子湖/.test(probe))return 'yuelu';
+    if(/xiangjiang|riverfront|waterfront|dufu|湘江|杜甫江阁/.test(probe))return 'xiangjiang';
+    if(/pozi|taiping|old-street|坡子街|太平街/.test(probe))return 'pozi';
+    if(/nanmenkou|dongguashan|old-neighborhood|南门口|冬瓜山/.test(probe))return 'nanmenkou';
+    return 'wuyi';
+  };
+  const syncPhoneLifeFeed=(force=false,allowHidden=false)=>{
+    if(!home||!shell.open||(!allowHidden&&home.hidden))return;
+    const featuresMod=typeof _phoneAppFeaturesMod!=='undefined'?_phoneAppFeaturesMod:null;
+    const buildFeed=featuresMod?.buildChangshaLifeFeed;
+    const estimateTransit=featuresMod?.estimateNearbyTransitArrivals;
+    if(typeof buildFeed!=='function'||typeof estimateTransit!=='function'){
+      if(!phoneLifeFeedLoading&&typeof loadGameplayRuntime==='function'){
+        phoneLifeFeedLoading=true;
+        void loadGameplayRuntime().then(rt=>{
+          if(rt&&typeof hydrateGameplayRuntime==='function')hydrateGameplayRuntime(rt);
+          phoneLifeFeedLoading=false;
+          syncPhoneLifeFeed(true);
+        }).catch(()=>{phoneLifeFeedLoading=false;});
+      }
+      return;
+    }
+    const clock=typeof world!=='undefined'?(world?.getClockState?.({roaming:true})??world?.getClockState?.()??null):null;
+    const worldState=typeof world!=='undefined'?(world?.getState?.()??null):null;
+    const nowDate=new Date();
+    const hour=Number.isFinite(clock?.hour)?clock.hour:nowDate.getHours()+nowDate.getMinutes()/60;
+    const fallbackWeather=typeof currentWeather==='string'?currentWeather:'clear';
+    const weather=clock?.weather||worldState?.weather||fallbackWeather||'clear';
+    const district=resolvePhoneDistrictId();
+    const dayOfWeek=nowDate.getDay();
+    const lang=(typeof getLocale==='function'?getLocale():'zh-CN')==='en'?'en':'zh';
+    const sig=`${Math.round(hour*60)}|${weather}|${district}|${dayOfWeek}|${lang}`;
+    if(!force&&sig===phoneLifeFeedSig&&phoneLifeFeedEl?.isConnected)return;
+    phoneLifeFeedSig=sig;
+    const feed=buildFeed({hour,weather,district,dayOfWeek});
+    const transit=estimateTransit({hour,weather,district});
+    if(!phoneLifeFeedEl){
+      phoneLifeFeedEl=document.createElement('section');
+      phoneLifeFeedEl.id='phone-life-feed';
+      phoneLifeFeedEl.className='phone-life-feed';
+    }
+    phoneLifeFeedEl.setAttribute('aria-label',lang==='en'?'Changsha life feed and nearby transit':'长沙此刻生活情报与附近出行');
+    const dock=home.querySelector('.phone-dock');
+    if(phoneLifeFeedEl.parentElement!==home){
+      if(dock)home.insertBefore(phoneLifeFeedEl,dock);
+      else home.append(phoneLifeFeedEl);
+    }
+    const makeEl=(tag,cls,text)=>{
+      const el=document.createElement(tag);
+      if(cls)el.className=cls;
+      if(text!==undefined&&text!==null)el.textContent=String(text);
+      return el;
+    };
+    const lifeCard=makeEl('article','phone-life-card');
+    lifeCard.dataset.phoneLifeCard='life';
+    lifeCard.dataset.weather=feed.meta.weather;
+    lifeCard.dataset.district=feed.meta.district;
+    const lifeHead=makeEl('header','phone-life-card-head');
+    lifeHead.append(
+      makeEl('h3','phone-life-card-title',lang==='en'?'Changsha Now':'长沙此刻'),
+      makeEl('span','phone-life-card-meta',`${feed.meta.districtName[lang]} · ${feed.meta.timeText}`),
+    );
+    const lifeSummary=makeEl('p','phone-life-summary',feed.comfort.summary[lang]);
+    const lifeTip=makeEl('p','phone-life-tip',feed.comfort.travelTip[lang]);
+    const lifeWaterfront=makeEl('p','phone-life-waterfront',feed.waterfrontSchedule.headline[lang]);
+    const lifeList=makeEl('ul','phone-life-list');
+    for(const item of (feed.localWordOfMouth??[]).slice(0,2)){
+      const li=makeEl('li','phone-life-item');
+      li.dataset.lifeItem=item.id;
+      const waitTxt=lang==='en'?`~${item.waitMinutes}m`:`约等${item.waitMinutes}分`;
+      li.textContent=lang==='en'
+        ?`${item.spotName.en} ${item.itemName.en} · ¥${item.priceYuan} · ${waitTxt}`
+        :`${item.spotName.zh}${item.itemName.zh} · ¥${item.priceYuan} · ${waitTxt}`;
+      lifeList.append(li);
+    }
+    lifeCard.append(lifeHead,lifeSummary,lifeTip,lifeWaterfront,lifeList);
+
+    const transitCard=makeEl('article','phone-life-card');
+    transitCard.dataset.phoneLifeCard='transit';
+    transitCard.dataset.period=transit.period;
+    const periodLabel=transit.allRailClosed
+      ?(lang==='en'?'Closed':'夜间收班')
+      :transit.period==='peak'
+        ?(lang==='en'?'Peak':'高峰加密')
+        :transit.period==='late-service'
+          ?(lang==='en'?'Late':'末班前')
+          :(lang==='en'?'Regular':'常态运营');
+    const transitHead=makeEl('header','phone-life-card-head');
+    transitHead.append(
+      makeEl('h3','phone-life-card-title',lang==='en'?'Nearby Transit':'附近实时到站'),
+      makeEl('span','phone-life-card-meta',periodLabel),
+    );
+    const transitList=makeEl('ul','phone-life-transit-list');
+    const featured=[...(transit.metro??[]).slice(0,2),...(transit.bus??[]).slice(0,1)];
+    for(const svc of featured){
+      const li=makeEl('li','phone-life-transit-row');
+      li.dataset.transitMode=svc.mode;
+      li.dataset.inService=String(Boolean(svc.inService));
+      const lineRow=makeEl('div','phone-life-transit-line');
+      lineRow.append(
+        makeEl('strong','',svc.name[lang]),
+        makeEl('span','phone-life-transit-stop',(svc.station||svc.stop)?.[lang]??''),
+      );
+      const statusRow=makeEl('span','phone-life-transit-status',svc.statusText[lang]);
+      li.append(lineRow,statusRow);
+      transitList.append(li);
+    }
+    transitCard.append(transitHead,transitList);
+    if(transit.fallbackAdvice?.[lang]){
+      transitCard.append(makeEl('p','phone-life-fallback',transit.fallbackAdvice[lang]));
+    }
+    phoneLifeFeedEl.replaceChildren(lifeCard,transitCard);
+  };
+  if(typeof MutationObserver==='function'){
+    const lifeObserver=new MutationObserver(()=>{
+      if(shell.open&&!home.hidden)syncPhoneLifeFeed();
+    });
+    const timeEl=$('phone-time'),weatherEl=$('phone-weather');
+    if(timeEl)lifeObserver.observe(timeEl,{childList:true,characterData:true,subtree:true});
+    if(weatherEl)lifeObserver.observe(weatherEl,{childList:true,characterData:true,subtree:true});
+    if(document.documentElement)lifeObserver.observe(document.documentElement,{attributes:true,attributeFilter:['lang']});
+  }
   syncPhoneApps=(changed=false)=>{
     const state=phoneOS.getState();
     const split=resolveSplitViewState(state.phoneId,state);
@@ -2441,6 +2573,7 @@ function bindSmartphone(listen){
       const wallet=content.querySelector('[data-phone-pane-app="wallet"]');
       if(wallet)economyUi?.renderPhoneWallet(wallet);
     }
+    syncPhoneLifeFeed(changed);
   };
   listen(foldButton,'click',()=>{
     const state=phoneOS.getState();
@@ -2467,6 +2600,7 @@ function bindSmartphone(listen){
     phoneOS.expand();
     syncPhoneStatus();
     syncPhoneApps();
+    syncPhoneLifeFeed(true);
   });
   listen(shell,'close',()=>{
     if(shell.open)return;
@@ -2517,6 +2651,7 @@ function bindSmartphone(listen){
     taxiPhoneRefresh=undefined;
     driverPhoneRefresh=undefined;
     syncPhoneApps();
+    syncPhoneLifeFeed(true,true);
   };
   listen($('phone-back-button'),'click',returnToPhoneHome);
   listen($('phone-home-button'),'click',returnToPhoneHome);
