@@ -7,6 +7,18 @@ import {isOrangeTipLocality} from './orange-tip-locality.mjs';
 // Grading is a derived surface, separate from the immutable DEM and from a
 // source feature's road/area classification. Heights remain world metres.
 export function gradingTargetHeight(field,x,z){const p=field.targetPlane;return field.targetY+(p?(x-p.origin[0])*p.gradient[0]+(z-p.origin[1])*p.gradient[1]:0);}
+function ringBox(ring){
+ if(!Array.isArray(ring)||ring.length<3)return null;
+ let minX=Infinity,maxX=-Infinity,minZ=Infinity,maxZ=-Infinity;
+ for(let i=0;i<ring.length;i++){
+  const p=ring[i];if(!p)return null;
+  const x=p[0],z=p[1];
+  if(!Number.isFinite(x)||!Number.isFinite(z))return null;
+  if(x<minX)minX=x;if(x>maxX)maxX=x;if(z<minZ)minZ=z;if(z>maxZ)maxZ=z;
+ }
+ return {minX,maxX,minZ,maxZ};
+}
+const boxesOverlap=(a,b,pad=1e-6)=>a.maxX+pad>=b.minX&&a.minX-pad<=b.maxX&&a.maxZ+pad>=b.minZ&&a.minZ-pad<=b.maxZ;
 export function createSiteGrading(fields,entry,rawHeightAt){
  const originX=entry.originX,originZ=entry.originZ;
  const normalized=fields.map(f=>{
@@ -18,6 +30,27 @@ export function createSiteGrading(fields,entry,rawHeightAt){
    bounds.minX=Math.max(bounds.minX,entry.originX);bounds.maxX=Math.min(bounds.maxX,entry.originX+entry.terrain.size);bounds.minZ=Math.max(bounds.minZ,entry.originZ);bounds.maxZ=Math.min(bounds.maxZ,entry.originZ+entry.terrain.size);
   }
   return{...f,regions,bounds};
+ });
+ let unionMinX=Infinity,unionMaxX=-Infinity,unionMinZ=Infinity,unionMaxZ=-Infinity,hasPartitionGroup=false;
+ const fieldPlans=normalized.map(f=>{
+  const b=f.bounds;
+  if(b.minX<unionMinX)unionMinX=b.minX;if(b.maxX>unionMaxX)unionMaxX=b.maxX;
+  if(b.minZ<unionMinZ)unionMinZ=b.minZ;if(b.maxZ>unionMaxZ)unionMaxZ=b.maxZ;
+  if(f.partitionGroup)hasPartitionGroup=true;
+  const activeExclusions=[];
+  if(f.exclusions?.length){
+   for(const r of f.exclusions){
+    const eb=ringBox(r?.polygon);
+    if(!eb||boxesOverlap(eb,b,1.5))activeExclusions.push({region:r,bounds:eb});
+   }
+  }
+  const holeEntries=[];
+  for(const r of f.regions){
+   for(const polygon of r.holes){
+    holeEntries.push({region:{polygon},bounds:ringBox(polygon)});
+   }
+  }
+  return {field:f,bounds:b,activeExclusions,holeEntries};
  });
  const coarse=entry.terrain.size/(entry.terrain.resolution-1),step=coarse/Math.ceil(coarse),cache=new Map(),inside=(b,x,z)=>x>=b.minX&&x<=b.maxX&&z>=b.minZ&&z<=b.maxZ;
  const clearance=(f,x,z)=>{
@@ -33,15 +66,30 @@ export function createSiteGrading(fields,entry,rawHeightAt){
   if(row.has(x))return row.get(x);
   let y=rawHeightAt(x,z);
   let chosen;
-  for(const f of normalized)if(f.partitionGroup&&inside(f.bounds,x,z)){
-   chosen??=new Map();
-   const d=clearance(f,x,z),old=chosen.get(f.partitionGroup);
-   if(!old||d<old.d)chosen.set(f.partitionGroup,{f,d});
+  if(hasPartitionGroup){
+   for(const {field:f,bounds} of fieldPlans)if(f.partitionGroup&&inside(bounds,x,z)){
+    chosen??=new Map();
+    const d=clearance(f,x,z),old=chosen.get(f.partitionGroup);
+    if(!old||d<old.d)chosen.set(f.partitionGroup,{f,d});
+   }
   }
-  for(const f of normalized){
+  for(const {field:f,bounds,activeExclusions,holeEntries} of fieldPlans){
+   if(!inside(bounds,x,z))continue;
    const owner=f.partitionGroup&&chosen?.get(f.partitionGroup);
-   if(!inside(f.bounds,x,z)||f.partitionGroup&&owner?.f!==f||f.exclusions?.some(r=>regionContains(r,x,z)))continue;
-   const inHole=f.regions.some(r=>r.holes.some(polygon=>regionContains({polygon},x,z)));
+   if(f.partitionGroup&&owner?.f!==f)continue;
+   let excluded=false;
+   for(let i=0;i<activeExclusions.length;i++){
+    const ex=activeExclusions[i],eb=ex.bounds;
+    if(eb&&(x<eb.minX-1.5||x>eb.maxX+1.5||z<eb.minZ-1.5||z>eb.maxZ+1.5))continue;
+    if(regionContains(ex.region,x,z)){excluded=true;break;}
+   }
+   if(excluded)continue;
+   let inHole=false;
+   for(let i=0;i<holeEntries.length;i++){
+    const h=holeEntries[i],hb=h.bounds;
+    if(hb&&(x<hb.minX-1.5||x>hb.maxX+1.5||z<hb.minZ-1.5||z>hb.maxZ+1.5))continue;
+    if(regionContains(h.region,x,z)){inHole=true;break;}
+   }
    if(inHole&&!f.regions.some(r=>regionContains(r,x,z)))continue;
    const w=weight(f,owner?owner.d:clearance(f,x,z)),target=gradingTargetHeight(f,x,z);
    y+=(target-y)*w;
@@ -50,7 +98,12 @@ export function createSiteGrading(fields,entry,rawHeightAt){
   row.set(x,y);
   return y;
  };
- const active=(x,z)=>normalized.some(f=>inside(f.bounds,x,z));
+ const active=(x,z)=>{
+  if(!fieldPlans.length||x<unionMinX||x>unionMaxX||z<unionMinZ||z>unionMaxZ)return false;
+  if(fieldPlans.length===1)return true;
+  for(let i=0;i<fieldPlans.length;i++)if(inside(fieldPlans[i].bounds,x,z))return true;
+  return false;
+ };
  let cellX,cellZ,a,b,c,d;
  const sample=(x,z)=>{
   if(!active(x,z))return rawHeightAt(x,z);
@@ -64,7 +117,11 @@ export function createSiteGrading(fields,entry,rawHeightAt){
  };
  return{fields:normalized,step,sample,active,clearSamples:()=>cache.clear(),
   datum(x,z,y){return active(x,z)?y+sample(x,z)-rawHeightAt(x,z):y;},
-  touches(minX,minZ,maxX,maxZ){return normalized.some(f=>f.bounds.minX<=maxX&&f.bounds.maxX>=minX&&f.bounds.minZ<=maxZ&&f.bounds.maxZ>=minZ);},
+  touches(minX,minZ,maxX,maxZ){
+   if(!fieldPlans.length||unionMinX>maxX||unionMaxX<minX||unionMinZ>maxZ||unionMaxZ<minZ)return false;
+   if(fieldPlans.length===1)return true;
+   return normalized.some(f=>f.bounds.minX<=maxX&&f.bounds.maxX>=minX&&f.bounds.minZ<=maxZ&&f.bounds.maxZ>=minZ);
+  },
   evidence(){return{step,rawDEMEdited:false,fields:normalized.map(f=>({...f,estimated:true})),sampledVertices};}
  };
 }

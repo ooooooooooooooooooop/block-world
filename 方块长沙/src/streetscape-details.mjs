@@ -726,22 +726,94 @@ function segmentDistance(x, z, ax, az, bx, bz) {
 }
 
 function boundaryDistance(ring, x, z) {
-  return ring.reduce((d, a, i) => {
-    const b = ring[(i + 1) % ring.length];
-    return Math.min(d, segmentDistance(x, z, ...a, ...b));
-  }, Infinity);
+  let d = Infinity;
+  const n = ring.length;
+  for (let i = 0; i < n; i++) {
+    const a = ring[i], b = i + 1 === n ? ring[0] : ring[i + 1];
+    const dist = segmentDistance(x, z, a[0], a[1], b[0], b[1]);
+    if (dist < d) d = dist;
+  }
+  return d;
+}
+
+function boundaryWithin(ring, x, z, r) {
+  const n = ring.length;
+  const rSq = r * r;
+  for (let i = 0; i < n; i++) {
+    const a = ring[i], b = i + 1 === n ? ring[0] : ring[i + 1];
+    const ax = a[0], az = a[1], bx = b[0], bz = b[1];
+    if (x < (ax < bx ? ax : bx) - r || x > (ax > bx ? ax : bx) + r ||
+        z < (az < bz ? az : bz) - r || z > (az > bz ? az : bz) + r) {
+      continue;
+    }
+    const dx = bx - ax, dz = bz - az;
+    const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1)));
+    const rx = x - ax - t * dx, rz = z - az - t * dz;
+    if (rx * rx + rz * rz < rSq) return true;
+  }
+  return false;
+}
+
+const polyBoundsCache = new WeakMap();
+function cachedPolygonBounds(polygon) {
+  const n = polygon.length;
+  if (n < 6) return null;
+  const first = polygon[0], last = polygon[n - 1];
+  const cached = polyBoundsCache.get(polygon);
+  if (cached && cached.n === n && cached.x0 === first[0] && cached.z0 === first[1] &&
+      cached.xl === last[0] && cached.zl === last[1]) {
+    return cached;
+  }
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  for (let i = 0; i < n; i++) {
+    const px = polygon[i][0], pz = polygon[i][1];
+    if (!Number.isFinite(px) || !Number.isFinite(pz)) return null;
+    if (px < minX) minX = px;
+    if (px > maxX) maxX = px;
+    if (pz < minZ) minZ = pz;
+    if (pz > maxZ) maxZ = pz;
+  }
+  const b = { n, x0: first[0], z0: first[1], xl: last[0], zl: last[1], minX, maxX, minZ, maxZ };
+  polyBoundsCache.set(polygon, b);
+  return b;
 }
 
 function regionOverlaps(region, x, z, r) {
-  return region.polygon?.length >= 3 && (regionContains(region, x, z) ||
-    [region.polygon, ...(region.holes ?? [])].some(ring => boundaryDistance(ring, x, z) < r));
+  const poly = region?.polygon;
+  if (!poly || poly.length < 3) return false;
+  if (poly.length >= 6) {
+    const b = cachedPolygonBounds(poly);
+    if (b && (x + r < b.minX - 1e-6 || x - r > b.maxX + 1e-6 || z + r < b.minZ - 1e-6 || z - r > b.maxZ + 1e-6)) {
+      return false;
+    }
+  }
+  if (regionContains(region, x, z)) return true;
+  if (boundaryWithin(poly, x, z, r)) return true;
+  const holes = region.holes;
+  if (holes?.length) {
+    for (let i = 0; i < holes.length; i++) {
+      if (boundaryWithin(holes[i], x, z, r)) return true;
+    }
+  }
+  return false;
 }
 
 function pathOverlaps(points, x, z, r) {
-  return points.some((b, i) => {
-    const a = points[Math.max(0, i - 1)];
-    return segmentDistance(x, z, a.x, a.z, b.x, b.z) < r;
-  });
+  const n = points.length;
+  const rSq = r * r;
+  for (let i = 0; i < n; i++) {
+    const a = points[i === 0 ? 0 : i - 1], b = points[i];
+    const ax = a.x, az = a.z, bx = b.x, bz = b.z;
+    if (x < (ax < bx ? ax : bx) - r || x > (ax > bx ? ax : bx) + r ||
+        z < (az < bz ? az : bz) - r || z > (az > bz ? az : bz) + r) {
+      continue;
+    }
+    const dx = bx - ax, dz = bz - az;
+    const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1)));
+    const rx = x - ax - t * dx, rz = z - az - t * dz;
+    if (rx * rx + rz * rz < rSq) return true;
+  }
+  return false;
 }
 
 function streetCrownBase(entry,x,z,ground,top,radius) {
@@ -784,27 +856,195 @@ function streetCrownRoom(entry,x,z,base,top,radius){
   return room;
 }
 
+const vergeEntryCache = new WeakMap();
+const vergeRoadCache = new WeakMap();
+
+function finiteRegionBounds(region) {
+  const poly = region?.polygon;
+  if (!Array.isArray(poly) || poly.length < 3) return null;
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  for (let i = 0; i < poly.length; i++) {
+    const px = poly[i][0], pz = poly[i][1];
+    if (!Number.isFinite(px) || !Number.isFinite(pz)) return null;
+    if (px < minX) minX = px;
+    if (px > maxX) maxX = px;
+    if (pz < minZ) minZ = pz;
+    if (pz > maxZ) maxZ = pz;
+  }
+  return { minX, maxX, minZ, maxZ };
+}
+
+function getVergeEntryIndexes(entry) {
+  const water = entry.water ?? null;
+  const pub = entry.publicAreas ?? null;
+  const elev = entry.elevatedPublicAreas ?? null;
+  const conns = entry.walkConnections ?? null;
+  const wLen = water?.length ?? 0;
+  const pLen = pub?.length ?? 0;
+  const eLen = elev?.length ?? 0;
+  const cLen = conns?.length ?? 0;
+  const cached = vergeEntryCache.get(entry);
+  if (cached &&
+      cached.water === water && cached.wLen === wLen &&
+      cached.pub === pub && cached.pLen === pLen &&
+      cached.elev === elev && cached.eLen === eLen &&
+      cached.conns === conns && cached.cLen === cLen) {
+    return cached;
+  }
+
+  const areaItems = [];
+  const areaFallback = [];
+  for (const list of [water, pub, elev]) {
+    if (!list) continue;
+    for (let i = 0; i < list.length; i++) {
+      const a = list[i];
+      const bounds = finiteRegionBounds(a);
+      if (bounds) areaItems.push({ area: a, bounds });
+      else if (a?.polygon?.length >= 3) areaFallback.push(a);
+    }
+  }
+  const areaIndex = areaItems.length
+    ? createPlanarIndex(areaItems, (item) => item.bounds, { cellSize: 32 })
+    : null;
+
+  const connItems = [];
+  const connFallback = [];
+  if (conns) {
+    for (let i = 0; i < conns.length; i++) {
+      const c = conns[i];
+      const pts = c?.points;
+      if (!Array.isArray(pts) || !pts.length) continue;
+      const pad = Math.max(0.9, (c.width ?? 0) / 2);
+      let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+      let valid = Number.isFinite(pad);
+      if (valid) {
+        for (let j = 0; j < pts.length; j++) {
+          const px = pts[j].x, pz = pts[j].z;
+          if (!Number.isFinite(px) || !Number.isFinite(pz)) { valid = false; break; }
+          if (px < minX) minX = px;
+          if (px > maxX) maxX = px;
+          if (pz < minZ) minZ = pz;
+          if (pz > maxZ) maxZ = pz;
+        }
+      }
+      if (valid) {
+        connItems.push({ conn: c, pad, minX: minX - pad, maxX: maxX + pad, minZ: minZ - pad, maxZ: maxZ + pad });
+      } else {
+        connFallback.push(c);
+      }
+    }
+  }
+  const connIndex = connItems.length
+    ? createPlanarIndex(connItems, (item) => item, { cellSize: 32 })
+    : null;
+
+  const built = { water, wLen, pub, pLen, elev, eLen, conns, cLen, areaIndex, areaFallback, connIndex, connFallback };
+  vergeEntryCache.set(entry, built);
+  return built;
+}
+
+function getCompiledVergeRoad(road) {
+  const points = road.points;
+  const frames = road.frames ?? null;
+  const bands = road.crossSection?.bands ?? null;
+  const pLen = points?.length ?? 0;
+  const bLen = bands?.length ?? 0;
+  const cached = vergeRoadCache.get(road);
+  if (cached && cached.points === points && cached.pLen === pLen &&
+      cached.frames === frames && cached.bands === bands && cached.bLen === bLen) {
+    return cached;
+  }
+  const footprint = bands ? bands.filter((b) => !VERGE_KINDS.has(b.role)) : [];
+  if (!footprint.length || pLen === 0) {
+    const empty = { points, pLen, frames, bands, bLen, kind: 'empty', items: null };
+    vergeRoadCache.set(road, empty);
+    return empty;
+  }
+  if (!frames) {
+    let maxBandHalf = 0;
+    for (let i = 0; i < footprint.length; i++) {
+      const h = Math.max(Math.abs(footprint[i].min), Math.abs(footprint[i].max));
+      if (h > maxBandHalf) maxBandHalf = h;
+    }
+    const built = { points, pLen, frames, bands, bLen, kind: 'unframed', maxBandHalf };
+    vergeRoadCache.set(road, built);
+    return built;
+  }
+  const quads = [];
+  for (let bi = 0; bi < footprint.length; bi++) {
+    const b = footprint[bi];
+    const bMin = b.min, bMax = b.max;
+    for (let i = 1; i < pLen; i++) {
+      const p0 = points[i - 1], p1 = points[i];
+      const f0 = frames[i - 1], f1 = frames[i];
+      const x0 = p0.x + f0[0] * bMin, z0 = p0.z + f0[1] * bMin;
+      const x1 = p0.x + f0[0] * bMax, z1 = p0.z + f0[1] * bMax;
+      const x2 = p1.x + f1[0] * bMax, z2 = p1.z + f1[1] * bMax;
+      const x3 = p1.x + f1[0] * bMin, z3 = p1.z + f1[1] * bMin;
+      const minX = Math.min(x0, x1, x2, x3);
+      const maxX = Math.max(x0, x1, x2, x3);
+      const minZ = Math.min(z0, z1, z2, z3);
+      const maxZ = Math.max(z0, z1, z2, z3);
+      quads.push({
+        minX, maxX, minZ, maxZ,
+        region: { polygon: [[x0, z0], [x1, z1], [x2, z2], [x3, z3]] },
+      });
+    }
+  }
+  const built = { points, pLen, frames, bands, bLen, kind: 'framed', quads };
+  vergeRoadCache.set(road, built);
+  return built;
+}
+
 function vergeClear(entry, candidate, supportingRoad, supportingArea, supportingSolidId) {
   const { x, z, radius: r } = candidate;
   const box = { minX: x - r, minZ: z - r, maxX: x + r, maxZ: z + r };
   const query = index => index?.query(box.minX, box.minZ, box.maxX, box.maxZ);
   if (entry.groundOpenings?.overlaps(box) || query(entry.furnitureIndex)?.some(item=>!supportingSolidId || item.spaceId!==supportingSolidId) ||
-      (query(entry.buildingIndex) ?? entry.buildings ?? []).some(b => regionOverlaps(b, x, z, r)) ||
-      [...entry.water ?? [], ...entry.publicAreas ?? [], ...entry.elevatedPublicAreas ?? []].some(a => a!==supportingArea && regionOverlaps(a, x, z, r))) return false;
-  if ((entry.walkConnections ?? []).some(c =>
-    pathOverlaps(c.points, x, z, r + Math.max(.9, (c.width ?? 0) / 2)))) return false;
-  return !(query(entry.roadIndex) ?? entry.roads ?? []).some(road => {
-    if (road === supportingRoad) return false;
-    const footprint = road.crossSection?.bands.filter(b => !VERGE_KINDS.has(b.role)) ?? [];
-    return footprint.some(b => {
-      if (!road.frames) return pathOverlaps(road.points, x, z, r + Math.max(Math.abs(b.min), Math.abs(b.max)));
-      return road.points.some((p, i) => {
-        if (i === 0) return false;
-        const edge = (j, offset) => [road.points[j].x + road.frames[j][0] * offset, road.points[j].z + road.frames[j][1] * offset];
-        return regionOverlaps({ polygon: [edge(i - 1, b.min), edge(i - 1, b.max), edge(i, b.max), edge(i, b.min)] }, x, z, r);
-      });
-    });
-  });
+      (query(entry.buildingIndex) ?? entry.buildings ?? []).some(b => regionOverlaps(b, x, z, r))) return false;
+  const idx = getVergeEntryIndexes(entry);
+  if (idx.areaIndex) {
+    const nearbyAreas = idx.areaIndex.query(box.minX, box.minZ, box.maxX, box.maxZ);
+    for (let i = 0; i < nearbyAreas.length; i++) {
+      const a = nearbyAreas[i].area;
+      if (a !== supportingArea && regionOverlaps(a, x, z, r)) return false;
+    }
+  }
+  for (let i = 0; i < idx.areaFallback.length; i++) {
+    const a = idx.areaFallback[i];
+    if (a !== supportingArea && regionOverlaps(a, x, z, r)) return false;
+  }
+  if (idx.connIndex) {
+    const nearbyConns = idx.connIndex.query(box.minX, box.minZ, box.maxX, box.maxZ);
+    for (let i = 0; i < nearbyConns.length; i++) {
+      const item = nearbyConns[i];
+      if (pathOverlaps(item.conn.points, x, z, r + item.pad)) return false;
+    }
+  }
+  for (let i = 0; i < idx.connFallback.length; i++) {
+    const c = idx.connFallback[i];
+    if (pathOverlaps(c.points, x, z, r + Math.max(.9, (c.width ?? 0) / 2))) return false;
+  }
+  const roads = query(entry.roadIndex) ?? entry.roads ?? [];
+  for (let ri = 0; ri < roads.length; ri++) {
+    const road = roads[ri];
+    if (road === supportingRoad) continue;
+    const compiled = getCompiledVergeRoad(road);
+    if (compiled.kind === 'empty') continue;
+    if (compiled.kind === 'unframed') {
+      if (pathOverlaps(road.points, x, z, r + compiled.maxBandHalf)) return false;
+      continue;
+    }
+    const quads = compiled.quads;
+    for (let qi = 0; qi < quads.length; qi++) {
+      const q = quads[qi];
+      if (x + r < q.minX - 1e-6 || x - r > q.maxX + 1e-6 || z + r < q.minZ - 1e-6 || z - r > q.maxZ + 1e-6) {
+        continue;
+      }
+      if (regionOverlaps(q.region, x, z, r)) return false;
+    }
+  }
+  return true;
 }
 
 export const GROUND_PLANT_PALETTE = Object.freeze({
