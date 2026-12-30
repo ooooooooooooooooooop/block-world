@@ -693,15 +693,12 @@ export function computeBuildingEntrance(buildingOrOptions = {}, maybeOptions = {
       const covered = isExitCorridorBlockedByCarriageway(wx, wz, nx, nz, roadIndex);
       const candidate = { score: roundedScore, tieKey, wx, wz, nx, nz, a, b, len, ratio, roadInfo, covered };
       if (beats(roundedScore, tieKey, original)) original = candidate;
-      const adjusted = covered ? { ...candidate, score: roundedScore + 250 } : candidate;
-      if (beats(adjusted.score, tieKey, best)) best = adjusted;
       // Recess walls can be close to a street behind the building.
       if (!covered && blockedPenalty === 0 && roadInfo &&
           (roadInfo.pointX - wx) * nx + (roadInfo.pointZ - wz) * nz > 0 &&
           beats(roundedScore, tieKey, facing)) facing = candidate;
     }
-    if (!original?.covered) best = original;
-    else if (facing && facing.score < original.score + 250) best = facing;
+    best = (original?.covered && facing && facing.score < original.score + 250) ? facing : original;
     if (best) break;
   }
 

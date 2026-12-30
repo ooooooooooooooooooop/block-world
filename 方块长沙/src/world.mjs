@@ -8150,9 +8150,9 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     const {x:nx,z:nz}=door?.normal??{};
     const normalLength=Number.isFinite(nx)&&Number.isFinite(nz)?Math.hypot(nx,nz):0;
     const hasNormal=Number.isFinite(normalLength)&&normalLength>1e-4;
-    const hasDirection=hasNormal||Number.isFinite(door?.yaw);
+    const walkOut=!explicit&&exitingVenue?.portalId?.startsWith('venue:osm-');
     let exitLanding=landing,exitYaw;
-    if(hasDirection){
+    if(walkOut&&(hasNormal||Number.isFinite(door?.yaw))){
       // Positive s in doorCoordinates points from the threshold toward the street.
       const ux=hasNormal?nx/normalLength:Math.sin(door.yaw);
       const uz=hasNormal?nz/normalLength:Math.cos(door.yaw);
@@ -8215,12 +8215,12 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     blocked=null;
     renderer.renderLists?.dispose();
     Object.assign(player,{...exitLanding,groundY:exitLanding.y,safe:{...exitLanding}});
-    if(hasDirection){
+    if(finite(exitYaw)){
       player.yaw=exitYaw;
+      playerMade.root.rotation.y=-player.yaw;
     }else if(finite(venueEntryYaw)){
-      player.yaw=Math.atan2(-Math.sin(venueEntryYaw),-Math.cos(venueEntryYaw));
+      player.yaw=venueEntryYaw;
     }
-    playerMade.root.rotation.y=-player.yaw;
     venueEntryYaw=null;
     playerMade.root.position.set(exitLanding.x,exitLanding.y,exitLanding.z);
     stopMovement();
@@ -11214,7 +11214,10 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     syncStreetEffects(mode==='first'&&!photoMode,dt);
     const fx=Math.sin(aim.yaw),fz=-Math.cos(aim.yaw);
     const support=inWuyi(player.x,player.z)?authoredSurface(player.x,player.z,player.groundY):null;
-    const passage=isCameraPassage(support);
+    const passage=support && (support.id==='wuyi-court-lower'||support.id==='wuyi-court-gallery'||
+      support.id==='south-grand-stair'||support.id==='north-commercial-stair'||
+      support.kind==='stairs'||support.acoustics?.enclosure==='interior'||
+      support.spaceId==='wuyi-station-ne'||support.spaceId==='wuyi-portal-6C'||support.spaceId==='wuyi-portal-6D');
     const blend=dt>0?1-Math.exp(-dt/.25):1;
     if(dt>0&&!photoMode)orbitDistance+=(orbitTarget-orbitDistance)*(1-Math.exp(-12*dt));
     bikeView+=((riding()?1:0)-bikeView)*blend;
