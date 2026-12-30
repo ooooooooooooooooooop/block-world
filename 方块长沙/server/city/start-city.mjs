@@ -18,7 +18,8 @@ const EMPTY_BUFFER = Buffer.alloc(0);
 const PING_FRAME = Buffer.from([0x89, 0x00]);
 const DEFAULT_AOI_FLUSH_MS = 80;
 const DEFAULT_HEARTBEAT_MS = 20_000;
-const DEFAULT_MAX_BACKPRESSURE_BYTES = 64 * 1024;
+const DEFAULT_MAX_MISSED_PONGS = 2;
+const DEFAULT_MAX_BACKPRESSURE_BYTES = 256 * 1024;
 
 function readJsonFileSync(fileUrl) {
   try {
@@ -119,12 +120,14 @@ function frameText(text) {
   return out;
 }
 
-function acceptSocket(socket, head, gateway, roomSubject, {maxBackpressureBytes = DEFAULT_MAX_BACKPRESSURE_BYTES, onPong} = {}) {
+function acceptSocket(socket, head, gateway, roomSubject, {
+  maxBackpressureBytes = DEFAULT_MAX_BACKPRESSURE_BYTES, onActivity,
+} = {}) {
   let closing = false;
   let pending = EMPTY_BUFFER;
   let fragments = [];
   let messageBytes = 0;
-  const pongBackpressureLimit = Math.min(32 * 1024, maxBackpressureBytes);
+  const pongBackpressureLimit = Math.min(64 * 1024, maxBackpressureBytes);
 
   function end(payload) {
     if (closing) return;
@@ -208,15 +211,17 @@ function acceptSocket(socket, head, gateway, roomSubject, {maxBackpressureBytes 
         return end(payload);
       }
       if (opcode === 9) {
+        onActivity?.();
         if (socket.writableLength >= pongBackpressureLimit) return socket.destroy();
         socket.write(frame(10, payload));
       }
-      if (opcode === 10) onPong?.();
+      if (opcode === 10) onActivity?.();
       if (control) continue;
 
       fragments.push(final ? payload : Buffer.from(payload));
       messageBytes += length;
       if (!final) continue;
+      onActivity?.();
       const message = fragments.length === 1 ? fragments[0] : Buffer.concat(fragments, messageBytes);
       fragments = [];
       messageBytes = 0;
@@ -262,6 +267,7 @@ export async function listenCity({
   dbSchemaVersion = null, dbTarget = null, dbPathFingerprint = null,
   aoiFlushIntervalMs = DEFAULT_AOI_FLUSH_MS,
   heartbeatIntervalMs = DEFAULT_HEARTBEAT_MS,
+  maxMissedPongs = DEFAULT_MAX_MISSED_PONGS,
   maxBackpressureBytes = DEFAULT_MAX_BACKPRESSURE_BYTES,
   ...options
 }) {
@@ -269,6 +275,7 @@ export async function listenCity({
   const proxies = new Set(trustedRoomProxies);
   if ([...proxies].some(value => !isIP(value))) throw new TypeError('Invalid trusted room proxy address');
   if (!Number.isSafeInteger(heartbeatIntervalMs) || heartbeatIntervalMs < 0 ||
+      !Number.isSafeInteger(maxMissedPongs) || maxMissedPongs < 1 ||
       !Number.isSafeInteger(maxBackpressureBytes) || maxBackpressureBytes < 1) {
     throw new TypeError('Invalid city transport configuration');
   }
@@ -352,11 +359,11 @@ export async function listenCity({
         sockets.delete(socket);
         continue;
       }
-      if (state.awaitingPong || socket.writableLength > maxBackpressureBytes) {
+      if (state.missedPongs >= maxMissedPongs || socket.writableLength > maxBackpressureBytes) {
         socket.destroy();
         continue;
       }
-      state.awaitingPong = true;
+      state.missedPongs++;
       socket.write(PING_FRAME);
     }
   }, heartbeatIntervalMs) : null;
@@ -376,7 +383,7 @@ export async function listenCity({
     // Include sockets that are still sending their close frame in the transport limit.
     if (sockets.size >= maxConnections) return reject('503 Service Unavailable');
     socket.setTimeout(0);
-    const liveness = {awaitingPong: false};
+    const liveness = {missedPongs: 0};
     sockets.set(socket, liveness);
     socket.once('close', () => sockets.delete(socket));
     const accept = createHash('sha1').update(key + guid).digest('base64');
@@ -386,7 +393,7 @@ export async function listenCity({
     const roomSubject = cookieName && gateway.rooms?.cookieSubject(request.headers.cookie, cookieName);
     acceptSocket(socket, head, gateway, roomSubject, {
       maxBackpressureBytes,
-      onPong() { liveness.awaitingPong = false; },
+      onActivity() { liveness.missedPongs = 0; },
     });
   });
   try {

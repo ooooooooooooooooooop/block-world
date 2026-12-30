@@ -1,5 +1,5 @@
 import {createHash, createHmac, createPublicKey, randomBytes, randomUUID, timingSafeEqual, verify} from 'node:crypto';
-import {accessSync, constants as fsConstants, readFileSync, renameSync, writeFileSync} from 'node:fs';
+import {accessSync, constants as fsConstants, readFileSync, renameSync, unlinkSync, writeFileSync} from 'node:fs';
 import {rename, unlink, writeFile} from 'node:fs/promises';
 import {dirname} from 'node:path';
 import {parseEnabledCities, validateCityId} from '../../src/city-context.mjs';
@@ -322,6 +322,21 @@ function openOutbox(path, audience) {
     lastWriteError = null;
   }
 
+  function syncCommitFinal() {
+    const finalTmp = `${path}.close.${process.pid}.${++writeSeq}`;
+    try {
+      writeFileSync(finalTmp, JSON.stringify({audience, entries: [...pending]}), {mode: 0o600, flush: true});
+      renameSync(finalTmp, path);
+      flushedVersion = version;
+      dirty = false;
+      dirReady = true;
+      lastWriteError = null;
+    } catch (error) {
+      try { unlinkSync(finalTmp); } catch { /* Ignore temp cleanup failure. */ }
+      lastWriteError = error;
+    }
+  }
+
   function startAsyncFlush() {
     flushTimer = null;
     if (!path || closed || !dirty || flushing) return;
@@ -339,7 +354,12 @@ function openOutbox(path, audience) {
               break;
             }
             await rename(tmpPath, path);
-            flushedVersion = targetVersion;
+            if (closed && targetVersion < version) {
+              // Concurrent close() raced with an older in-flight rename; re-commit latest snapshot atomically.
+              syncCommitFinal();
+              break;
+            }
+            if (targetVersion > flushedVersion) flushedVersion = targetVersion;
             dirReady = true;
             lastWriteError = null;
           } catch (error) {
@@ -426,15 +446,7 @@ function openOutbox(path, audience) {
         flushTimer = null;
       }
       if (path && (dirty || flushedVersion < version)) {
-        const finalTmp = `${path}.close.${process.pid}.${++writeSeq}`;
-        try {
-          writeFileSync(finalTmp, JSON.stringify({audience, entries: [...pending]}), {mode: 0o600, flush: true});
-          renameSync(finalTmp, path);
-          flushedVersion = version;
-          dirty = false;
-        } catch {
-          /* Best-effort sync flush on shutdown if storage path is unavailable. */
-        }
+        syncCommitFinal();
       }
     },
   };
@@ -612,18 +624,33 @@ export function createCityGateway({
     return pinned;
   }
 
-  function refresh(line) {
+  function refresh(line, {immediate = false} = {}) {
     for (const member of line.members.values()) {
       if (!member.client) continue;
       markFullDirty(member.client);
-      queueAoi(member.client);
+      if (immediate) {
+        pendingAoi.delete(member.client);
+        flush(member.client, true);
+      } else {
+        queueAoi(member.client);
+      }
     }
+  }
+
+  function flushClientAoiBeforeEvent(client) {
+    if (!client || client.closed || !client.dirty || client.blockedAt !== null) return;
+    pendingAoi.delete(client);
+    flush(client, true);
   }
 
   function publishShop(shop, line) {
     const event = {type: 'noodle_state', shopId: shop.id, participants: [...shop.participants],
       locks: Object.fromEntries(shop.locks), order: shop.order};
-    for (const id of shop.participants) send(line.members.get(id)?.client, event);
+    for (const id of shop.participants) {
+      const targetClient = line.members.get(id)?.client;
+      flushClientAoiBeforeEvent(targetClient);
+      send(targetClient, event);
+    }
   }
 
   function leaveShop(member) {
@@ -642,6 +669,7 @@ export function createCityGateway({
     for (const member of line.members.values()) {
       if (member.id === passengerId || member.id === driverId ||
           line.grid.isSubscribed(member.id, passengerId) || line.grid.isSubscribed(member.id, driverId)) {
+        flushClientAoiBeforeEvent(member.client);
         send(member.client, event);
       }
     }
@@ -849,7 +877,9 @@ export function createCityGateway({
     if (![x, y, z].every(n => Number.isFinite(n) && Math.abs(n) <= 10_000_000) ||
         (vehicleId !== null && !vehicleSpec(vehicleId))) return fail('INVALID_POSITION');
     const line = member.line;
-    const changedVehicle = member.position?.vehicleId !== vehicleId;
+    const prevPos = member.position;
+    const changedVehicle = Boolean(prevPos) && prevPos.vehicleId !== vehicleId;
+    const isInitialOrTeleport = !prevPos || ((x - prevPos.x) * (x - prevPos.x) + (z - prevPos.z) * (z - prevPos.z) > 64 * 64);
     member.position = {x, y, z, vehicleId};
     const updates = [];
     const selfResult = setPosition(member, member.position);
@@ -868,7 +898,7 @@ export function createCityGateway({
       leftShop = true;
     }
     if (changedVehicle || leftShop) {
-      refresh(line);
+      refresh(line, {immediate: true});
       return ok;
     }
     if (!updates.length) return ok;
@@ -879,7 +909,10 @@ export function createCityGateway({
       if (posChanged && updated.client && (cellChanged || !line.grid.canSkipSelfDiff(updated.id))) {
         markFullDirty(updated.client);
         if (immediate) dirtyClients.add(updated.client);
-        else queueAoi(updated.client);
+        else if (isInitialOrTeleport && updated === member) {
+          pendingAoi.delete(updated.client);
+          flush(updated.client, true);
+        } else queueAoi(updated.client);
       }
       line.grid.forEachAffectedObserver(updated.id, observerId => {
         const obs = line.members.get(observerId);
@@ -920,7 +953,10 @@ export function createCityGateway({
         /[\u0000-\u001f\u007f]/u.test(message.text)) return fail('INVALID_CHAT');
     const event = {type: 'chat', actorId: member.id, text: message.text.trim()};
     for (const target of member.line.members.values()) {
-      if (member.line.grid.isSubscribed(target.id, member.id)) send(target.client, event);
+      if (member.line.grid.isSubscribed(target.id, member.id)) {
+        flushClientAoiBeforeEvent(target.client);
+        send(target.client, event);
+      }
     }
     return ok;
   }
@@ -938,7 +974,7 @@ export function createCityGateway({
     if (message.type === 'carpool_alight') {
       line.invites.delete(id);
       alight(line, id);
-      refresh(line);
+      refresh(line, {immediate: true});
       return ok;
     }
     if (message.type === 'carpool_board') {
@@ -970,7 +1006,7 @@ export function createCityGateway({
     line.seats.set(passenger.id, seat);
     setPosition(passenger, passenger.position);
     publishSeat(line, passenger.id, seat, id);
-    refresh(line);
+    refresh(line, {immediate: true});
     return ok;
   }
 
@@ -997,7 +1033,7 @@ export function createCityGateway({
     const {type, shopId, station, orderId, preparation} = message;
     if (type === 'noodle_leave') {
       leaveShop(member);
-      refresh(line);
+      refresh(line, {immediate: true});
       return ok;
     }
     if (line.partition.cityId !== 'changsha' || !NOODLE_SHOPS.some(shop => shop.id === shopId)) return fail('NOODLE_UNSUPPORTED');
@@ -1019,7 +1055,7 @@ export function createCityGateway({
       shop.participants.add(id);
       member.shop = shop;
       publishShop(shop, line);
-      refresh(line);
+      refresh(line, {immediate: true});
       return ok;
     }
     if (!shop || member.shop !== shop) return fail('NOODLE_ACTOR_REQUIRED');

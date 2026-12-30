@@ -182,7 +182,10 @@ test('coalesced AOI batching merges multi-peer moves into 1 frame per observer w
     assert.equal(syncPeers[i].move(i * 2, 0).ok, true);
     assert.equal(batchPeers[i].move(i * 2, 0).ok, true);
   }
-  // Batched gateway hasn't flushed AOI yet, while welcome arrived immediately
+  // Verify newly arrived peer 14 saw peers 0..13 immediately on spawn (0ms delay),
+  // while already-present peer 0 coalesced their arrivals into 1 frame on flushPendingAoi()
+  assert.equal(batchPeers[count - 1].received('aoi').length, 1);
+  assert.equal(batchPeers[count - 1].received('aoi')[0].enter.length, count - 1);
   assert.equal(batchPeers[0].received('welcome').length, 1);
   assert.equal(batchPeers[0].received('aoi').length, 0);
 
@@ -229,6 +232,62 @@ test('coalesced AOI batching merges multi-peer moves into 1 frame per observer w
   batchGw.close();
   assert.equal(batchPeers[1].received('aoi').length, beforeClose + 1);
   assert.deepEqual(batchPeers[1].closed, ['GATEWAY_CLOSED']);
+  // Ensure no lingering AOI timer fires after close()
+  const countAfterClose = batchPeers[1].messages.length;
+  await delay(120);
+  assert.equal(batchPeers[1].messages.length, countAfterClose);
+});
+
+test('coalesced AOI preserves exact ordering for chat, teleport, vehicle change, carpool and noodle transitions', t => {
+  let time = epoch;
+  const gw = createCityGateway({
+    directory, enabledCities: 'changsha', expectedAudience, publicKeyPem,
+    allowGuests: true, now: () => time, sweepIntervalMs: 0, aoiFlushIntervalMs: 80,
+  });
+  t.after(() => gw.close());
+
+  const a = openClient(gw);
+  const b = openClient(gw);
+  a.move(0, 0);
+  b.move(500, 0); // far apart initially
+  gw.flushPendingAoi();
+
+  // 1. B teleports >64m next to A -> B immediately receives A's enter frame (0ms delay)
+  const bAoiBeforeTeleport = b.received('aoi').length;
+  assert.equal(b.move(2, 0).ok, true);
+  assert.equal(b.received('aoi').length, bAoiBeforeTeleport + 1);
+  assert.deepEqual(b.received('aoi').at(-1).enter.map(e => e.actorId), [a.hello.actorId]);
+
+  // 2. B immediately chats before 80ms tick -> A MUST receive B's AOI enter BEFORE B's chat!
+  assert.equal(b.send('chat', {text: 'arrive and talk'}).ok, true);
+  const enterIdx = a.messages.findIndex(m => m.type === 'aoi' && m.enter.some(e => e.actorId === b.hello.actorId));
+  const chatIdx = a.messages.findIndex(m => m.type === 'chat' && m.actorId === b.hello.actorId);
+  assert.ok(enterIdx >= 0, 'A received B enter frame');
+  assert.ok(chatIdx > enterIdx, `chat (${chatIdx}) must arrive strictly after AOI enter (${enterIdx})`);
+
+  // 3. Vehicle mount & carpool board/alight flush AOI immediately with carpool_state
+  const aAoiBeforeVehicle = a.received('aoi').length;
+  assert.equal(b.move(2, 0, {vehicleId: 'hybrid-sedan'}).ok, true);
+  assert.ok(a.received('aoi').length > aAoiBeforeVehicle, 'vehicle change flushes AOI immediately');
+  assert.equal(a.received('aoi').at(-1).delta[0].state.vehicleId, 'hybrid-sedan');
+
+  assert.equal(a.send('carpool_board', {targetId: b.hello.actorId}).ok, true);
+  const req = b.received('carpool_request').at(-1);
+  const aAoiBeforeSeat = a.received('aoi').length;
+  assert.equal(b.send('carpool_reply', {targetId: a.hello.actorId, requestId: req.requestId, accept: true}).ok, true);
+  assert.equal(a.received('carpool_state').at(-1).seat.driverId, b.hello.actorId);
+  assert.ok(a.received('aoi').length >= aAoiBeforeSeat);
+  assert.equal(a.send('carpool_alight').ok, true);
+  assert.equal(a.received('carpool_state').at(-1).seat, null);
+
+  // 4. Noodle join/leave flushes immediately in order with noodle_state
+  const shop = NOODLE_SHOPS[0];
+  time += 1000;
+  a.move(shop.x, shop.z);
+  b.move(shop.x + 1, shop.z);
+  assert.equal(a.send('noodle_join', {shopId: shop.id}).ok, true);
+  assert.equal(b.send('noodle_join', {shopId: shop.id}).ok, true);
+  assert.deepEqual(a.received('noodle_state').at(-1).participants.sort(), [a.hello.actorId, b.hello.actorId].sort());
 });
 
 test('sub-cell safeRadius skips redundant self-diffs while never missing 80m enter or 100m leave within the same cell', t => {
@@ -338,6 +397,106 @@ test('async durable outbox writes atomically without temp leaks, supports unsort
   });
   t.after(() => restarted.close());
   assert.equal(restarted.stats().pendingReceipts, 2);
+});
+
+test('outbox close() sync flush and concurrent in-flight async flush never lose receipts or overwrite newer acks', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'city-outbox-race-'));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  const outboxPath = join(dir, 'outbox.json');
+
+  let time = epoch;
+  const gw = createCityGateway({
+    directory, enabledCities: 'changsha', expectedAudience, publicKeyPem,
+    allowGuests: true, now: () => time, outboxPath, sweepIntervalMs: 0,
+  });
+  const ownerSub = 'race-worker';
+  const worker = openClient(gw, {ticket: makeTicket({sub: ownerSub})});
+  const {x, z, id: shopId} = NOODLE_SHOPS[0];
+  worker.move(x, z);
+  worker.send('noodle_join', {shopId});
+
+  const completeBowl = () => {
+    const {order} = worker.received('noodle_state').at(-1);
+    for (const station of NOODLE_STATIONS) {
+      assert.equal(worker.send('noodle_claim', {shopId, station}).ok, true);
+      const prep = station === 'boil' ? order.order.noodle : order.order.main;
+      assert.equal(worker.send('noodle_step', {shopId, station, orderId: order.id, preparation: prep}).ok, true);
+    }
+    return worker.received('noodle_receipt').at(-1).receipt.id;
+  };
+
+  // Bowl 1 triggers async flush via setImmediate; yield one tick so async writeFile is actually in flight
+  const r1 = completeBowl();
+  await new Promise(resolve => setImmediate(resolve));
+
+  // While async flush of [r1] is in flight: complete Bowl 2, ACK r1, reconnect same owner, and immediately close()!
+  const r2 = completeBowl();
+  assert.equal(worker.send('noodle_receipt_ack', {receiptId: r1}).ok, true);
+
+  // Reconnect during in-flight flush must see ONLY r2 (authoritative in-memory byOwner index, no r1 replay)
+  worker.connection.disconnect();
+  const reconnected = openClient(gw, {ticket: makeTicket({sub: ownerSub})});
+  assert.deepEqual(reconnected.received('noodle_receipt').map(m => m.receipt.id), [r2]);
+
+  // Synchronous shutdown mid-flush + wait for any in-flight async worker to finish cleanly
+  gw.close();
+  await gw.drainOutbox();
+
+  // Zero leftover temp files and on-disk snapshot MUST contain [r2] only (never stale [r1]!)
+  assert.deepEqual(readdirSync(dir), ['outbox.json']);
+  const onDisk = JSON.parse(readFileSync(outboxPath, 'utf8'));
+  assert.deepEqual(onDisk.entries.map(([id]) => id), [r2]);
+
+  // Fresh restart from disk delivers r2 cleanly
+  const restarted = createCityGateway({
+    directory, enabledCities: 'changsha', expectedAudience, publicKeyPem,
+    allowGuests: true, now: () => time, outboxPath, sweepIntervalMs: 0,
+  });
+  t.after(() => restarted.close());
+  const afterRestart = openClient(restarted, {ticket: makeTicket({sub: ownerSub})});
+  assert.deepEqual(afterRestart.received('noodle_receipt').map(m => m.receipt.id), [r2]);
+});
+
+test('outbox async write failure retains dirty flag and in-memory receipts until storage recovers on sweep()', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'city-outbox-recover-'));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  const sub = join(dir, 'store');
+  mkdirSync(sub);
+  const outboxPath = join(sub, 'outbox.json');
+
+  let time = epoch;
+  const gw = createCityGateway({
+    directory, enabledCities: 'changsha', expectedAudience, publicKeyPem,
+    allowGuests: true, now: () => time, outboxPath, sweepIntervalMs: 0,
+  });
+  t.after(() => gw.close());
+  const worker = openClient(gw, {ticket: makeTicket({sub: 'recover-worker'})});
+  const {x, z, id: shopId} = NOODLE_SHOPS[0];
+  worker.move(x, z);
+  worker.send('noodle_join', {shopId});
+  const {order} = worker.received('noodle_state').at(-1);
+  for (const station of NOODLE_STATIONS) {
+    worker.send('noodle_claim', {shopId, station});
+    const prep = station === 'boil' ? order.order.noodle : order.order.main;
+    assert.equal(worker.send('noodle_step', {shopId, station, orderId: order.id, preparation: prep}).ok, true);
+  }
+  const rcptId = worker.received('noodle_receipt').at(-1).receipt.id;
+  // Remove directory BEFORE setImmediate async flush runs to force an async write failure!
+  rmSync(sub, {recursive: true, force: true});
+  await gw.drainOutbox();
+
+  // Receipt must remain safely in memory (never dropped!) and subsequent ack must fail closed until dir returns
+  assert.equal(gw.stats().pendingReceipts, 1);
+  assert.equal(worker.send('noodle_receipt_ack', {receiptId: rcptId}).code, 'OUTBOX_UNAVAILABLE');
+  assert.equal(gw.stats().pendingReceipts, 1);
+
+  // Restore directory and sweep -> dirty flag triggers retry and persists receipt cleanly
+  mkdirSync(sub);
+  gw.sweep();
+  await gw.drainOutbox();
+  assert.deepEqual(readdirSync(sub), ['outbox.json']);
+  const saved = JSON.parse(readFileSync(outboxPath, 'utf8'));
+  assert.deepEqual(saved.entries.map(([id]) => id), [rcptId]);
 });
 
 test('bucketed ticket store expires out-of-order exp tickets accurately while preserving replay rejection', t => {
@@ -461,34 +620,46 @@ test('city-gateway closeExpiredRooms disconnects only members of the closed room
 // (d) start-city Ping/Pong half-open eviction & slow-consumer backpressure
 // ---------------------------------------------------------------------------
 
-test('listenCity evicts unresponsive half-open sockets via Ping/Pong heartbeat while keeping ponging sockets alive', async t => {
+test('listenCity tolerates transient 1-ping drop and active frames while evicting half-open sockets after maxMissedPongs', async t => {
   let simNow = epoch;
   const srv = await listenCity({
     host: '127.0.0.1', port: 0, directory, enabledCities: 'changsha',
     expectedAudience, publicKeyPem, allowGuests: true, now: () => simNow,
-    maxConnections: 2, heartbeatIntervalMs: 80, aoiFlushIntervalMs: 40, sweepIntervalMs: 50,
+    maxConnections: 3, heartbeatIntervalMs: 70, maxMissedPongs: 2, aoiFlushIntervalMs: 40, sweepIntervalMs: 50,
     allowedOrigins: ['http://127.0.0.1'],
   });
   t.after(() => srv.close());
 
   const alive = await connectRawWs(srv.port, {autoPong: true});
+  const jittery = await connectRawWs(srv.port, {autoPong: false}); // drops 1st ping, replies to 2nd+
   const silent = await connectRawWs(srv.port, {autoPong: false});
-  t.after(() => { alive.destroy(); silent.destroy(); });
+  t.after(() => { alive.destroy(); jittery.destroy(); silent.destroy(); });
 
-  for (const ws of [alive, silent]) {
+  // Simulate jittery 3G / briefly backgrounded tab: ignore ping #1, send pong on ping #2+
+  const jitteryPongLoop = setInterval(() => {
+    if (!jittery.closed && jittery.pings >= 2) jittery.sendPong();
+  }, 20);
+  t.after(() => clearInterval(jitteryPongLoop));
+
+  for (const ws of [alive, jittery, silent]) {
     ws.sendText(json({type: 'hello', ...pack()}));
   }
-  await waitFor(() => alive.messages.some(m => m.type === 'welcome') && silent.messages.some(m => m.type === 'welcome'), 'welcomes');
-  assert.equal(srv.stats().connections, 2);
+  await waitFor(
+    () => alive.messages.some(m => m.type === 'welcome') &&
+      jittery.messages.some(m => m.type === 'welcome') &&
+      silent.messages.some(m => m.type === 'welcome'),
+    'welcomes',
+  );
+  assert.equal(srv.stats().connections, 3);
 
-  // At maxConnections=2, a 3rd socket is initially rejected with 503
+  // At maxConnections=3, a 4th socket is initially rejected with 503
   await assert.rejects(() => connectRawWs(srv.port), /503/);
 
-  // Wait for heartbeat to evict the silent socket while alive socket replies with Pong
-  await waitFor(() => silent.closed && srv.stats().connections === 1, 'silent socket should be evicted by heartbeat');
-  assert.ok(silent.pings >= 1, 'silent socket received at least 1 ping before eviction');
-  assert.ok(alive.pings >= 1, 'alive socket received ping and stayed open');
+  // Wait for heartbeat to evict silent after 2 missed pongs while BOTH alive and jittery stay connected!
+  await waitFor(() => silent.closed && srv.stats().connections === 2, 'silent socket evicted after 2 missed pongs');
+  assert.ok(silent.pings >= 2, `silent socket must receive 2 pings before eviction (got ${silent.pings})`);
   assert.equal(alive.closed, false);
+  assert.equal(jittery.closed, false, 'client that missed only 1 ping must NOT be falsely evicted');
 
   // Advance past 15s reservation window so member slot also releases, then replacement joins cleanly
   simNow += 15_000;
@@ -499,10 +670,14 @@ test('listenCity evicts unresponsive half-open sockets via Ping/Pong heartbeat w
   await waitFor(() => replacement.messages.some(m => m.type === 'welcome'), 'replacement accepted into freed slot');
 });
 
-test('listenCity evicts stalled slow consumers and validates transport backpressure/heartbeat options', async t => {
+test('listenCity evicts stalled slow consumers, tolerates legitimate bursts, and validates transport options', async t => {
   await assert.rejects(() => listenCity({
     port: 0, directory, enabledCities: 'changsha', expectedAudience, publicKeyPem, allowGuests: true,
     heartbeatIntervalMs: -1,
+  }), TypeError);
+  await assert.rejects(() => listenCity({
+    port: 0, directory, enabledCities: 'changsha', expectedAudience, publicKeyPem, allowGuests: true,
+    maxMissedPongs: 0,
   }), TypeError);
   await assert.rejects(() => listenCity({
     port: 0, directory, enabledCities: 'changsha', expectedAudience, publicKeyPem, allowGuests: true,
@@ -512,7 +687,7 @@ test('listenCity evicts stalled slow consumers and validates transport backpress
   const srv = await listenCity({
     host: '127.0.0.1', port: 0, directory, enabledCities: 'changsha',
     expectedAudience, publicKeyPem, allowGuests: true,
-    maxConnections: 10, heartbeatIntervalMs: 80, aoiFlushIntervalMs: 20, maxBackpressureBytes: 4096,
+    maxConnections: 10, heartbeatIntervalMs: 70, maxMissedPongs: 2, aoiFlushIntervalMs: 20,
     allowedOrigins: ['http://127.0.0.1'],
   });
   t.after(() => srv.close());
@@ -527,8 +702,7 @@ test('listenCity evicts stalled slow consumers and validates transport backpress
   paused.sendText(json({type: 'position', x: 1, z: 0}));
   await delay(40);
 
-  // Pause slow consumer completely: even if OS loopback TCP buffers absorb initial AOI frames,
-  // liveness + backpressure guards evict the stalled socket while keeping the fast peer healthy.
+  // Pause slow consumer completely: liveness + backpressure guards evict the stalled socket while keeping fast peer healthy.
   paused.socket.pause();
   for (let step = 1; step <= 4; step++) {
     fast.sendText(json({type: 'position', x: step * 0.5, z: 0}));
@@ -538,6 +712,28 @@ test('listenCity evicts stalled slow consumers and validates transport backpress
   assert.equal(fast.closed, false);
   const fastPingsBefore = fast.pings;
   await waitFor(() => fast.pings > fastPingsBefore, 'fast peer stays alive across subsequent heartbeats');
+
+  // Verify legitimate dense plaza burst with default 256 KiB backpressure limit never falsely disconnects a healthy peer
+  const plaza = await listenCity({
+    host: '127.0.0.1', port: 0, directory, enabledCities: 'changsha',
+    expectedAudience, publicKeyPem, allowGuests: true,
+    lineCap: 60, maxConnections: 70, heartbeatIntervalMs: 0, aoiFlushIntervalMs: 40,
+    allowedOrigins: ['http://127.0.0.1'],
+  });
+  t.after(() => plaza.close());
+  const bigApp = {hair: 'h'.repeat(40), outfit: 'o'.repeat(40), palette: 'p'.repeat(40)};
+  const crowd = await Promise.all(Array.from({length: 40}, () => connectRawWs(plaza.port)));
+  t.after(() => { for (const ws of crowd) ws.destroy(); });
+  for (const ws of crowd) ws.sendText(json({type: 'hello', ...pack(), appearance: bigApp}));
+  await waitFor(() => crowd.every(ws => ws.messages.some(m => m.type === 'welcome')), 'plaza welcomes');
+  for (let i = 0; i < crowd.length; i++) crowd[i].sendText(json({type: 'position', x: i * 0.5, z: 0}));
+  const viewer = crowd[crowd.length - 1];
+  await waitFor(() => {
+    const entered = new Set(viewer.messages.filter(m => m.type === 'aoi').flatMap(m => m.enter.map(e => e.actorId)));
+    return entered.size === crowd.length - 1;
+  }, 'healthy viewer receives full multi-part dense plaza burst without disconnect');
+  assert.equal(viewer.closed, false);
+  assert.equal(plaza.stats().connections, crowd.length);
 });
 
 // ---------------------------------------------------------------------------
@@ -697,4 +893,71 @@ test('multiplayer-client fast UTF-16 byte-length guard matches exact UTF-8 MAX_P
   const overAscii = prefix + 'a'.repeat(protocol.MAX_PAYLOAD_BYTES) + suffix;
   socket.receiveRaw(overAscii);
   assert.equal(peerEvents.length, 1, 'over-limit ASCII message must be dropped');
+});
+
+test('multiplayer-client never suppresses any transient state field transition or discrete emote/social action', t => {
+  let at = 0;
+  const client = createMultiplayerClient({WebSocketType: FakeRoomSocket, now: () => at});
+  t.after(client.leave);
+  assert.equal(client.join({server: 'ws://localhost', roomCode: 'DIFF', name: 'Mover'}), true);
+  const socket = FakeRoomSocket.latest;
+  socket.open();
+  socket.receive({
+    type: 'welcome', peerId: 'self', roomCode: 'DIFF',
+    social: protocol.SOCIAL_CAPABILITY, ride: protocol.RIDE_CAPABILITY,
+    peers: [{peerId: 'friend', name: 'Friend', social: protocol.SOCIAL_CAPABILITY}],
+  });
+
+  const base = {x: 10, y: 2, z: -5, yaw: 0.25, mode: 'walk', heldItem: null};
+  const stateCount = () => socket.messages.filter(m => m.type === 'state').length;
+  const step = next => {
+    at += STATE_INTERVAL_MS;
+    client.update(() => next, at);
+  };
+
+  // Establish stationary baseline (send #1, then suppress duplicate)
+  client.update(() => base, at);
+  assert.equal(stateCount(), 1);
+  step(base);
+  assert.equal(stateCount(), 1, 'identical stationary walk suppressed');
+
+  // Every single transient state field change MUST send immediately!
+  const transitions = [
+    {...base, x: 10.001},
+    {...base, x: 10.001, y: 2.001},
+    {...base, x: 10.001, y: 2.001, z: -4.999},
+    {...base, x: 10.001, y: 2.001, z: -4.999, yaw: 0.251},
+    {...base, x: 10.001, y: 2.001, z: -4.999, yaw: 0.251, heldItem: 'tofu-cup'},
+    {...base, x: 10.001, y: 2.001, z: -4.999, yaw: 0.251, heldItem: 'noodle-bowl'},
+    {...base, x: 10.001, y: 2.001, z: -4.999, yaw: 0.251, heldItem: null},
+    {...base, x: 10.001, y: 2.001, z: -4.999, yaw: 0.251, heldItem: null, mode: 'sit'},
+    {...base, x: 10.001, y: 2.001, z: -4.999, yaw: 0.251, heldItem: null, mode: 'walk'},
+    {...base, x: 10.001, y: 2.001, z: -4.999, yaw: 0.251, heldItem: null, mode: 'bike', ride: {kind: 'scooter', stunt: 'wheelie', phase: 0.4, lean: 0.1, pitch: -0.2}},
+    {...base, x: 10.001, y: 2.001, z: -4.999, yaw: 0.251, heldItem: null, mode: 'walk', ride: null},
+    {...base, x: 10.001, y: 2.001, z: -4.999, yaw: 0.251, heldItem: null, mode: 'fish', fishing: {phase: 'casting', rodSku: 'basic-rod', bend: 0.2, tension: 0.1, castProgress: 0.5, fishId: null, weightG: null}},
+    {...base, x: 10.001, y: 2.001, z: -4.999, yaw: 0.251, heldItem: null, mode: 'walk', fishing: null},
+  ];
+  let expected = 1;
+  for (const next of transitions) {
+    step(next);
+    expected++;
+    assert.equal(stateCount(), expected, `transition must never be suppressed: ${JSON.stringify(next)}`);
+  }
+
+  // Discrete emote/social actions send immediately even while completely stationary
+  const beforeActions = socket.messages.length;
+  assert.equal(client.act('pose', {poseId: 'wave'}), true);
+  assert.equal(client.act('bubble', {presetId: 'meal'}), true);
+  assert.equal(client.act('sit', {seatId: 'wuyi-tea:stool:0'}), true);
+  assert.equal(client.act('wear', {productId: 'funny-mask'}), true);
+  assert.equal(socket.messages.length, beforeActions + 4);
+
+  // Reconnect resets stationary suppression cache so first state after rejoin always sends immediately
+  socket.close();
+  assert.equal(client.join({server: 'ws://localhost', roomCode: 'DIFF', name: 'Mover'}), true);
+  const socket2 = FakeRoomSocket.latest;
+  socket2.open();
+  socket2.receive({type: 'welcome', peerId: 'self', roomCode: 'DIFF', peers: []});
+  client.update(() => transitions.at(-1), at + STATE_INTERVAL_MS);
+  assert.equal(socket2.messages.filter(m => m.type === 'state').length, 1);
 });

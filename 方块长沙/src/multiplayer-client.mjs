@@ -17,27 +17,37 @@ function payloadExceedsLimit(data) {
     (data.length * 3 > MAX_PAYLOAD_BYTES && encoder.encode(data).length > MAX_PAYLOAD_BYTES);
 }
 
-function flatEqual(a, b) {
-  if (a === b) return true;
-  if (!a || !b) return false;
+function valueEqual(a, b) {
+  if (Object.is(a, b)) return true;
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (!valueEqual(a[i], b[i])) return false;
+    return true;
+  }
   const keysA = Object.keys(a);
   const keysB = Object.keys(b);
   if (keysA.length !== keysB.length) return false;
   for (let i = 0; i < keysA.length; i++) {
     const k = keysA[i];
-    if (!Object.is(a[k], b[k])) return false;
+    if (!Object.hasOwn(b, k) || !valueEqual(a[k], b[k])) return false;
   }
   return true;
 }
 
 function stateContentEqual(a, b) {
-  return Boolean(a && b) &&
-    Object.is(a.x, b.x) && Object.is(a.y, b.y) && Object.is(a.z, b.z) &&
-    Object.is(a.yaw, b.yaw) && a.mode === b.mode && a.heldItem === b.heldItem &&
-    Object.hasOwn(a, 'fishing') === Object.hasOwn(b, 'fishing') &&
-    Object.hasOwn(a, 'ride') === Object.hasOwn(b, 'ride') &&
-    flatEqual(a.fishing, b.fishing) &&
-    flatEqual(a.ride, b.ride);
+  if (!a || !b) return false;
+  if (!Object.is(a.x, b.x) || !Object.is(a.y, b.y) || !Object.is(a.z, b.z) ||
+      !Object.is(a.yaw, b.yaw) || a.mode !== b.mode || a.heldItem !== b.heldItem) return false;
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  for (let i = 0; i < keysA.length; i++) {
+    const k = keysA[i];
+    if (k === 'seq' || k === 'x' || k === 'y' || k === 'z' || k === 'yaw' || k === 'mode' || k === 'heldItem') continue;
+    if (!Object.hasOwn(b, k) || !valueEqual(a[k], b[k])) return false;
+  }
+  return true;
 }
 
 export function roomServerUrl(value) {
