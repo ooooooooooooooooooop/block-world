@@ -191,9 +191,28 @@ export function createEmailAuth(db, {
     return authError(400, 'INVALID_EMAIL_CODE');
   }
 
+  function peekCodeMatch({ email, flow, challengeId, code, target = null, binding = null }) {
+    if (!enabled || !email || typeof challengeId !== 'string' || !/^[\w-]{43}$/.test(challengeId) ||
+        typeof code !== 'string' || !/^\d{6}$/.test(code)) return false;
+    const time = now();
+    const row = get('SELECT * FROM email_verifications WHERE id = ?', challengeId);
+    if (!row || row.email !== email || row.flow !== flow ||
+        row.target_account_id !== target || row.binding_hash !== binding) return false;
+    if (row.expires_at <= time || row.attempts >= 5 || row.consumed_at !== null || row.send_state !== 'active') return false;
+    return timingSafeEqual(Buffer.from(row.code_hash, 'hex'), Buffer.from(codeHash(row, code), 'hex'));
+  }
+
   const consume = id => run('UPDATE email_verifications SET consumed_at = ? WHERE id = ?', now(), id);
-  const invalidateAccount = (accountId, email) => run(`UPDATE email_verifications SET consumed_at = ?
-    WHERE consumed_at IS NULL AND (target_account_id = ? OR (email = ? AND flow IN ('login','reset_password')))`,
-  now(), accountId, email);
-  return { enabled, issue, verifyCode, consume, invalidateAccount, metrics, close: () => { closed = true; } };
+  const invalidateAccount = (accountId, email) => {
+    const time = now();
+    if (accountId != null) {
+      run(`UPDATE email_verifications SET consumed_at = ?
+        WHERE consumed_at IS NULL AND target_account_id = ?`, time, accountId);
+    }
+    if (email != null) {
+      run(`UPDATE email_verifications SET consumed_at = ?
+        WHERE consumed_at IS NULL AND email = ? AND flow IN ('login','reset_password')`, time, email);
+    }
+  };
+  return { enabled, issue, peekCodeMatch, verifyCode, consume, invalidateAccount, metrics, close: () => { closed = true; } };
 }

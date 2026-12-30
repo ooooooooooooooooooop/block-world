@@ -148,6 +148,14 @@ async function flush(times = 8) {
   for (let i = 0; i < times; i++) await tick();
 }
 
+async function waitFor(predicate, timeoutMs = 5000) {
+  const deadline = performance.now() + timeoutMs;
+  while (performance.now() < deadline) {
+    if (predicate()) return;
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+}
+
 function createCookieFetcher(origin) {
   const cookies = new Map();
   return async (url, init = {}) => {
@@ -415,7 +423,7 @@ test('real local account server E2E: username register -> session -> logout -> r
   fields.password.value = 'secret-pass-2026';
   form.onsubmit({ preventDefault() {} });
   form.onsubmit({ preventDefault() {} }); // second concurrent submit ignored while working
-  await new Promise(resolve => setTimeout(resolve, 600));
+  await waitFor(() => client.signedIn);
   await flush(12);
 
   assert.equal(client.signedIn, true);
@@ -432,7 +440,7 @@ test('real local account server E2E: username register -> session -> logout -> r
 
   // Logout
   getEl('account-logout').onclick();
-  await new Promise(resolve => setTimeout(resolve, 200));
+  await waitFor(() => !client.signedIn && getEl('account-session').hidden);
   await flush(12);
   assert.equal(client.signedIn, false);
   assert.equal(getEl('welcome-account').textContent, '登录');
@@ -444,7 +452,7 @@ test('real local account server E2E: username register -> session -> logout -> r
   fields.identifier.value = 'changsha_player';
   fields.password.value = 'another-pass-2026';
   form.onsubmit({ preventDefault() {} });
-  await new Promise(resolve => setTimeout(resolve, 400));
+  await waitFor(() => getEl('auth-error').textContent === '这个账号名已被使用。');
   await flush(12);
   assert.equal(client.signedIn, false);
   assert.equal(getEl('auth-error').textContent, '这个账号名已被使用。');
@@ -455,7 +463,7 @@ test('real local account server E2E: username register -> session -> logout -> r
   fields.identifier.value = 'changsha_player';
   fields.password.value = 'secret-pass-2026';
   form.onsubmit({ preventDefault() {} });
-  await new Promise(resolve => setTimeout(resolve, 400));
+  await waitFor(() => client.signedIn);
   await flush(12);
   assert.equal(client.signedIn, true);
   assert.equal(getEl('welcome-account').textContent, 'changsha_player');
@@ -485,7 +493,7 @@ test('real local account server invite mode enforces inviteCode for username reg
   // Wrong invite rejected by server (403 INVALID_INVITE)
   fields.inviteCode.value = 'WRONG-CODE';
   form.onsubmit({ preventDefault() {} });
-  await new Promise(resolve => setTimeout(resolve, 400));
+  await waitFor(() => getEl('auth-error').textContent === '邀请码无效或已用完。');
   await flush(12);
   assert.equal(client.signedIn, false);
   assert.equal(getEl('auth-error').textContent, '邀请码无效或已用完。');
@@ -493,7 +501,7 @@ test('real local account server invite mode enforces inviteCode for username reg
   // Valid invite succeeds and establishes session
   fields.inviteCode.value = invite;
   form.onsubmit({ preventDefault() {} });
-  await new Promise(resolve => setTimeout(resolve, 500));
+  await waitFor(() => client.signedIn);
   await flush(12);
   assert.equal(client.signedIn, true);
   assert.equal(getEl('welcome-account').textContent, 'invite_player');

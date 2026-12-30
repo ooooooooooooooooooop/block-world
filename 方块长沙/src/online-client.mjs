@@ -7,6 +7,27 @@ import { exportPortableProfile, importPortableProfile, normalizePortableProfile,
 const loopback = new Set(['localhost', '127.0.0.1', '[::1]']);
 const CITY_POSITION_INTERVAL_MS = 115;
 const CITY_POSITION_KEEPALIVE_MS = 15_000;
+const GZIP_REQUEST_MIN_BYTES = 4096;
+const textEncoder = new TextEncoder();
+
+async function gzipJsonPayload(jsonText) {
+  if (typeof CompressionStream !== 'function' || typeof Response !== 'function') return null;
+  try {
+    const raw = textEncoder.encode(jsonText);
+    if (raw.byteLength < GZIP_REQUEST_MIN_BYTES) return null;
+    const stream = new CompressionStream('gzip');
+    const writer = stream.writable.getWriter();
+    const [, , compressedBuffer] = await Promise.all([
+      writer.write(raw),
+      writer.close(),
+      new Response(stream.readable).arrayBuffer(),
+    ]);
+    const compressed = new Uint8Array(compressedBuffer);
+    return compressed.byteLength < raw.byteLength ? compressed : null;
+  } catch {
+    return null;
+  }
+}
 
 function endpoint(value, secure, local) {
   if (typeof value !== 'string' || !value.trim() || /[\s?#\\]/.test(value.trim())) throw new TypeError('INVALID_ENDPOINT');
@@ -93,24 +114,38 @@ export function createOnlineClient({ apiBaseUrl = '', fetcher = globalThis.fetch
     signedIn = false;
   }
 
-  async function request(path, { method = 'GET', body, headers, token = csrf, endpointBase = base + '/v1/', signal = session.signal } = {}) {
+  async function request(path, {
+    method = 'GET', body, headers, token = csrf, endpointBase = base + '/v1/', signal = session.signal, compress = false,
+  } = {}) {
     if (!base) throw failure('API_UNCONFIGURED');
     const currentSession = session;
-    const response = await fetcher(endpointBase + path, {
+    const jsonText = body === undefined ? undefined : JSON.stringify(body);
+    const compressed = compress && jsonText !== undefined ? await gzipJsonPayload(jsonText) : null;
+    signal?.throwIfAborted();
+    const execute = async useGzip => fetcher(endpointBase + path, {
       method, signal, credentials: 'include', cache: 'no-store', redirect: 'error',
       headers: {
-        ...(body !== undefined && { 'Content-Type': 'application/json' }),
+        ...(jsonText !== undefined && { 'Content-Type': 'application/json' }),
+        ...(useGzip && { 'Content-Encoding': 'gzip' }),
         ...(method !== 'GET' && { 'X-CSRF-Token': token }),
         ...headers,
       },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: jsonText === undefined ? undefined : (useGzip ? compressed : jsonText),
     });
-    const data = response.status === 204 ? null : await response.json().catch(error => {
+    let response = await execute(compressed !== null);
+    if (compressed !== null && response.status === 415) {
+      await response.body?.cancel?.().catch?.(() => {});
+      signal?.throwIfAborted();
+      response = await execute(false);
+    }
+    const data = response.status === 204 || response.status === 304 ? null : await response.json().catch(error => {
       if (response.ok) throw error;
       return null;
     });
     signal?.throwIfAborted();
-    if (!response.ok && !(response.status === 412 && method === 'PUT' && path === 'me/profile')) {
+    const allowedNonOk = (response.status === 412 && method === 'PUT' && path === 'me/profile') ||
+      (response.status === 304 && method === 'GET' && path === 'me/profile');
+    if (!response.ok && !allowedNonOk) {
       if (response.status === 401 && token && token !== '1' && currentSession === session &&
           (signal === session.signal || token === csrf)) reset();
       throw Object.assign(failure(data?.code ?? 'REQUEST_FAILED'), { status: response.status,
@@ -121,17 +156,22 @@ export function createOnlineClient({ apiBaseUrl = '', fetcher = globalThis.fetch
       reset();
       throw failure('UNAUTHENTICATED');
     }
-    return { data, etag: response.headers.get('ETag'), csrf: responseCsrf };
+    return { status: response.status, data, etag: response.headers.get('ETag'), csrf: responseCsrf };
   }
 
   function requireSession() {
     if (!signedIn) throw failure('UNAUTHENTICATED');
   }
 
-  async function fetchCloudProfile() {
+  async function fetchCloudProfile({ bypassCache = false, signal = session.signal } = {}) {
     requireSession();
-    const { data, etag } = await request('me/profile');
-    return data.profile ? { ...data, etag: etag ?? data.etag } : null;
+    const cached = !bypassCache && baseline?.etag && baseline?.profile ? baseline : null;
+    const { status, data, etag } = await request('me/profile', {
+      headers: cached ? { 'If-None-Match': cached.etag } : undefined,
+      signal,
+    });
+    if (status === 304 && cached) return { ...cached, etag: etag ?? cached.etag };
+    return data?.profile ? { ...data, etag: etag ?? data.etag } : null;
   }
 
   function syncCloudProfile(profile, { replace, snapshotOnly = false } = {}) {
@@ -146,34 +186,88 @@ export function createOnlineClient({ apiBaseUrl = '', fetcher = globalThis.fetch
     const local = normalizePortableProfile(profile);
     const active = session;
     const work = async () => {
-      const cloud = replace === undefined ? await fetchCloudProfile() : replace;
-      const choice = resolveProfileSyncDecision({ local: { profile: local }, cloud, baseRev: baseline?.rev });
-      if (choice.action === 'none') {
-        baseline = cloud;
-        return { action: 'synced', cloud };
+      let cloud;
+      let optimistic = false;
+      if (replace !== undefined) {
+        cloud = replace;
+      } else if (baseline?.etag && baseline?.profile) {
+        const localChoice = resolveProfileSyncDecision({ local: { profile: local }, cloud: baseline, baseRev: baseline.rev });
+        if (localChoice.action === 'none') {
+          cloud = await fetchCloudProfile({ signal: active.signal });
+        } else {
+          cloud = baseline;
+          optimistic = true;
+        }
+      } else {
+        cloud = await fetchCloudProfile({ signal: active.signal });
       }
-      if (replace === undefined && choice.action === 'conflict') {
-        return { action: 'conflict', local, cloud };
+      if (!optimistic) {
+        const choice = resolveProfileSyncDecision({ local: { profile: local }, cloud, baseRev: baseline?.rev });
+        if (choice.action === 'none') {
+          baseline = cloud;
+          return { action: 'synced', cloud };
+        }
+        if (replace === undefined && choice.action === 'conflict') {
+          return { action: 'conflict', local, cloud };
+        }
+        if (snapshotOnly && !baseline) return { action: 'unlinked' };
       }
-      if (snapshotOnly && !baseline) return { action: 'unlinked' };
       if (cloud && !cloud.etag) throw failure('INVALID_CLOUD_VERSION');
       const { data, etag } = await request('me/profile', {
-        method: 'PUT', body: local, headers: cloud ? { 'If-Match': cloud.etag } : { 'If-None-Match': '*' },
+        method: 'PUT',
+        body: local,
+        compress: true,
+        headers: {
+          ...(cloud ? { 'If-Match': cloud.etag } : { 'If-None-Match': '*' }),
+          Prefer: 'return=minimal',
+        },
         signal: active.signal,
       });
-      if (data.status === 412) return { action: 'conflict', local, cloud: data.current };
-      const committed={...data,etag:etag??data.etag};
-      if(Object.keys(normalizeCharacterExtensions(local.avatarV2)).length||
-        Object.keys(normalizeCharacterExtensions(cloud?.profile?.avatarV2)).length){
-        const current=await fetchCloudProfile();
-        if(current?.rev!==committed.rev||current?.etag!==committed.etag){
-          return {action:'conflict',local,cloud:current};
+      if (data.status === 412) {
+        if (optimistic && data.current) {
+          const conflictChoice = resolveProfileSyncDecision({
+            local: { profile: local },
+            cloud: data.current,
+            baseRev: baseline?.rev,
+          });
+          if (conflictChoice.action === 'none') {
+            baseline = data.current;
+            return { action: 'synced', cloud: data.current };
+          }
         }
-        if(!sameCharacterExtensions(local.avatarV2,current.profile?.avatarV2)){
-          return {action:'conflict',code:'AVATAR_EXTENSIONS_NOT_PRESERVED',local,cloud:current};
+        return { action: 'conflict', local, cloud: data.current };
+      }
+      const { avatarV2: minimalAvatarV2, ...rest } = data;
+      const returnedAvatarV2 = data.profile !== undefined ? data.profile?.avatarV2 : minimalAvatarV2;
+      const committedProfile = data.profile ?? (returnedAvatarV2 !== undefined ? { ...local, avatarV2: returnedAvatarV2 } : undefined);
+      const committed = {
+        ...rest,
+        etag: etag ?? data.etag,
+        ...(committedProfile !== undefined && { profile: committedProfile }),
+      };
+      const hasAvatarExt = Boolean(
+        Object.keys(normalizeCharacterExtensions(local.avatarV2)).length ||
+        Object.keys(normalizeCharacterExtensions(cloud?.profile?.avatarV2)).length,
+      );
+      if (hasAvatarExt) {
+        if (returnedAvatarV2 !== undefined) {
+          if (!sameCharacterExtensions(local.avatarV2, returnedAvatarV2)) {
+            return { action: 'conflict', code: 'AVATAR_EXTENSIONS_NOT_PRESERVED', local, cloud: committed };
+          }
+          baseline = committed;
+        } else {
+          const current = await fetchCloudProfile({ bypassCache: true, signal: active.signal });
+          if (current?.rev !== committed.rev || current?.etag !== committed.etag) {
+            return { action: 'conflict', local, cloud: current };
+          }
+          if (!sameCharacterExtensions(local.avatarV2, current.profile?.avatarV2)) {
+            return { action: 'conflict', code: 'AVATAR_EXTENSIONS_NOT_PRESERVED', local, cloud: current };
+          }
+          baseline = current;
         }
-        baseline=current;
-      }else baseline=committed;
+      } else {
+        baseline = committed.profile !== undefined ? committed : { ...committed, profile: local };
+      }
       return { action: 'synced', cloud: baseline };
     };
     pending = work().finally(() => { if (active === session) pending = undefined; });

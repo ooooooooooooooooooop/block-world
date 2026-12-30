@@ -2,12 +2,39 @@ import { DatabaseSync } from 'node:sqlite';
 import { createHash } from 'node:crypto';
 
 const SCHEMA_VERSION = 1;
+const PRUNE_BATCH_SIZE = 1024;
+const PRUNE_MAX_BATCHES = 8;
+const PRUNE_TIME_BUDGET_MS = 50;
+const PRUNE_SENDING_SQL = `UPDATE email_verifications SET send_state = 'failed' WHERE rowid IN (
+  SELECT rowid FROM email_verifications WHERE send_state = 'sending' AND expires_at <= ? LIMIT ${PRUNE_BATCH_SIZE})`;
+const PRUNE_TABLES = [
+  ['sessions', `DELETE FROM sessions WHERE rowid IN (
+    SELECT rowid FROM sessions WHERE expiresAt <= ? ORDER BY expiresAt LIMIT ${PRUNE_BATCH_SIZE})`, 0],
+  ['email_verifications', `DELETE FROM email_verifications WHERE rowid IN (
+    SELECT rowid FROM email_verifications WHERE expires_at <= ? ORDER BY expires_at LIMIT ${PRUNE_BATCH_SIZE})`, 86_400_000],
+  ['oauth_states', `DELETE FROM oauth_states WHERE rowid IN (
+    SELECT rowid FROM oauth_states WHERE expires_at <= ? ORDER BY expires_at LIMIT ${PRUNE_BATCH_SIZE})`, 0],
+  ['oauth_pending_tokens', `DELETE FROM oauth_pending_tokens WHERE rowid IN (
+    SELECT rowid FROM oauth_pending_tokens WHERE expires_at <= ? ORDER BY expires_at LIMIT ${PRUNE_BATCH_SIZE})`, 0],
+  ['auth_rate_buckets', `DELETE FROM auth_rate_buckets WHERE rowid IN (
+    SELECT rowid FROM auth_rate_buckets WHERE expires_at <= ? ORDER BY expires_at LIMIT ${PRUNE_BATCH_SIZE})`, 0],
+];
 export const authError = (status, code, extra) => ({ ok: false, status, code, ...extra });
 
 export function openAccountDatabase(path) {
   const db = new DatabaseSync(path, { timeout: 5000 });
-  const run = (sql, ...params) => db.prepare(sql).run(...params);
-  const get = (sql, ...params) => db.prepare(sql).get(...params);
+  const statements = new Map();
+  const prepare = sql => {
+    let statement = statements.get(sql);
+    if (!statement) {
+      statement = db.prepare(sql);
+      statements.set(sql, statement);
+    }
+    return statement;
+  };
+  const run = (sql, ...params) => prepare(sql).run(...params);
+  const get = (sql, ...params) => prepare(sql).get(...params);
+  const all = (sql, ...params) => prepare(sql).all(...params);
   function transaction(action) {
     db.exec('BEGIN IMMEDIATE');
     try {
@@ -21,20 +48,37 @@ export function openAccountDatabase(path) {
   }
 
   try {
-    db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON');
-    if (path !== ':memory:' && get('PRAGMA journal_mode').journal_mode !== 'wal') {
+    db.exec(`
+      PRAGMA journal_mode = WAL;
+      PRAGMA foreign_keys = ON;
+      PRAGMA synchronous = NORMAL;
+      PRAGMA cache_size = -32768;
+      PRAGMA temp_store = MEMORY;
+    `);
+    if (path !== ':memory:' && db.prepare('PRAGMA journal_mode').get().journal_mode !== 'wal') {
       throw new Error('Account database requires WAL mode');
     }
-    transaction(() => migrate(db, get));
-    return { run, get, transaction, close: () => db.close() };
+    transaction(() => migrate(db));
+    statements.clear();
+    return {
+      run,
+      get,
+      all,
+      transaction,
+      close: () => {
+        statements.clear();
+        db.close();
+      },
+    };
   } catch (failure) {
+    statements.clear();
     db.close();
     throw failure;
   }
 }
 
-function migrate(db, get) {
-  if (get('PRAGMA user_version').user_version > SCHEMA_VERSION) {
+function migrate(db) {
+  if (db.prepare('PRAGMA user_version').get().user_version > SCHEMA_VERSION) {
     throw new Error('Unsupported account database version');
   }
   db.exec(`
@@ -98,6 +142,10 @@ function migrate(db, get) {
     CREATE INDEX IF NOT EXISTS verification_email ON email_verifications(email, created_at);
     CREATE INDEX IF NOT EXISTS verification_ip ON email_verifications(ip, created_at);
     CREATE INDEX IF NOT EXISTS verification_expiry ON email_verifications(expires_at);
+    CREATE INDEX IF NOT EXISTS verification_target_account
+      ON email_verifications (target_account_id) WHERE target_account_id IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS verification_sending_expiry
+      ON email_verifications (expires_at) WHERE send_state = 'sending';
     CREATE TABLE IF NOT EXISTS oauth_states (
       state_hash TEXT PRIMARY KEY, provider TEXT NOT NULL CHECK (provider IN ('google','github')),
       browser_binding_hash TEXT NOT NULL, code_verifier TEXT, nonce_hash TEXT, return_path TEXT NOT NULL,
@@ -143,15 +191,24 @@ export function takeAuthRate({ get, run }, now, rules) {
 }
 
 export function pruneAuthDatabase({ run, transaction }, time) {
+  const startedAt = performance.now();
+  let moreSending = false;
+  const remaining = [];
   transaction(() => {
-    run(`UPDATE email_verifications SET send_state = 'failed' WHERE id IN (
-      SELECT id FROM email_verifications WHERE send_state = 'sending' AND expires_at <= ? LIMIT 256)`, time);
-    for (const [table, cutoff] of [
-      ['email_verifications', time - 86_400_000], ['oauth_states', time],
-      ['oauth_pending_tokens', time], ['auth_rate_buckets', time],
-    ]) {
-      run(`DELETE FROM ${table} WHERE rowid IN (
-        SELECT rowid FROM ${table} WHERE expires_at <= ? ORDER BY expires_at LIMIT 256)`, cutoff);
+    moreSending = run(PRUNE_SENDING_SQL, time).changes === PRUNE_BATCH_SIZE;
+    for (const entry of PRUNE_TABLES) {
+      const [, sql, retentionMs] = entry;
+      if (run(sql, time - retentionMs).changes === PRUNE_BATCH_SIZE) remaining.push(entry);
     }
   });
+  for (let batch = 1; batch < PRUNE_MAX_BATCHES && moreSending && performance.now() - startedAt < PRUNE_TIME_BUDGET_MS; batch++) {
+    moreSending = transaction(() => run(PRUNE_SENDING_SQL, time).changes === PRUNE_BATCH_SIZE);
+  }
+  for (const [, sql, retentionMs] of remaining) {
+    const cutoff = time - retentionMs;
+    for (let batch = 1; batch < PRUNE_MAX_BATCHES && performance.now() - startedAt < PRUNE_TIME_BUDGET_MS; batch++) {
+      const deleted = transaction(() => run(sql, cutoff).changes);
+      if (deleted < PRUNE_BATCH_SIZE) break;
+    }
+  }
 }

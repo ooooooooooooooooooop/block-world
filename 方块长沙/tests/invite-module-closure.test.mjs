@@ -357,7 +357,7 @@ test('room-invitation: resolves explicit origin, runtime location.origin, and co
   assert.equal(roomInvitationLink(inviteId), `https://custom-default.example.com/?room=${inviteId}`);
 });
 
-test('ops CLI issue-beta-invite: blocks missing/nonexistent db, supports dry-run, issues valid codes and redacted archive summary', t => {
+test('ops CLI issue-beta-invite: blocks missing/nonexistent db, supports dry-run, issues valid codes and redacted archive summary', async t => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bw-invite-cli-'));
   t.after(() => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -401,7 +401,7 @@ test('ops CLI issue-beta-invite: blocks missing/nonexistent db, supports dry-run
   // Dry-run code must NOT be accepted by account-service registration
   const verifyDryService = createAccountService({ dbPath });
   try {
-    const dryRegister = verifyDryService.register({
+    const dryRegister = await verifyDryService.register({
       username: 'dryrun_user',
       password: 'Password123!',
       inviteCode: dryPayload.invites[0].code,
@@ -441,7 +441,7 @@ test('ops CLI issue-beta-invite: blocks missing/nonexistent db, supports dry-run
   // 6. Issued plaintext invite code must pass real account-service registration and enforce maxUses
   const verifyService = createAccountService({ dbPath });
   try {
-    const firstReg = verifyService.register({
+    const firstReg = await verifyService.register({
       username: 'beta_tester_01',
       password: 'Password123!',
       inviteCode: issued.invites[0].code,
@@ -450,7 +450,7 @@ test('ops CLI issue-beta-invite: blocks missing/nonexistent db, supports dry-run
     assert.equal(firstReg.status, 201);
 
     // Exhausted maxUses=1 code must reject second registration
-    const secondReg = verifyService.register({
+    const secondReg = await verifyService.register({
       username: 'beta_tester_02',
       password: 'Password123!',
       inviteCode: issued.invites[0].code,
