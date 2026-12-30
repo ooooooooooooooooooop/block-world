@@ -120,7 +120,7 @@ export function createCascadedShadows(scene, sun) {
   const eye = new THREE.Vector3(), origin = new THREE.Vector3(), lastOrigin = new THREE.Vector3();
   const center = new THREE.Vector3(), shift = new THREE.Matrix4();
   const nearAnchor = new THREE.Vector3();
-  let splits = CASCADE_SPLITS.low, mode = 'off', nearBasis, basis, viewScale = 1;
+  let splits = CASCADE_SPLITS.low, currentMapSize = 0, mode = 'off', nearBasis, basis, viewScale = 1;
 
   function place(light, anchor, lightBasis, extent, cascadeIndex = light === sun ? 0 : 1) {
     const shadow = light.shadow, camera = shadow.camera;
@@ -158,10 +158,12 @@ export function createCascadedShadows(scene, sun) {
 
   function setQuality(quality) {
     const next = CASCADE_SPLITS[quality];
-    if (next === splits) return;
+    if (!next) return;
+    const size = quality === 'ultra' ? 2048 : quality === 'high' ? 1536 : 1024;
+    if (next === splits && size === currentMapSize) return;
     release();
     splits = next;
-    const size = quality === 'medium' ? 1024 : 2048;
+    currentMapSize = size;
     for (const light of [sun, ...far.map(cascade => cascade.light)]) light.shadow.mapSize.setScalar(size);
     setMode(mode);
   }

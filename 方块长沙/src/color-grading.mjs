@@ -407,6 +407,16 @@ export function createColorGrading(renderer) {
     const identity = 'vec3 CustomToneMapping( vec3 color ) { return color; }';
     if (!chunk.includes(identity)) throw new Error('Three.js custom tone mapping shader changed');
     THREE.ShaderChunk.tonemapping_pars_fragment = chunk.replace(identity,gradeGLSL);
+    // Safety net for in-place mesh.material swaps (e.g. fishing gear, furniture states, avatar recolors)
+    // that assign a brand-new standard material without emitting childadded or bumping sceneRevision.
+    const baseProtoCompile = THREE.Material.prototype.onBeforeCompile;
+    THREE.Material.prototype.onBeforeCompile = function(shader, activeRenderer) {
+      baseProtoCompile.call(this, shader, activeRenderer);
+      if (this.toneMapped && activeRenderer?.toneMapping === THREE.CustomToneMapping) {
+        const gradeUniforms = rendererGrades.get(activeRenderer);
+        if (gradeUniforms) Object.assign(shader.uniforms, gradeUniforms);
+      }
+    };
     installed=true;
   }
   const uniforms = {
@@ -419,6 +429,58 @@ export function createColorGrading(renderer) {
   let textures;
   let activeProfileKey = 'legacy-gen1';
   let blend;
+  let boundSceneRevisions = new WeakMap();
+  const observedNodes = new Set();
+
+  function bindNodeMaterials(node) {
+    const material = node?.material;
+    if (Array.isArray(material)) material.forEach(bind);
+    else bind(material);
+  }
+
+  function onChildAdded(event) {
+    observeSubtree(event?.child);
+  }
+
+  function onChildRemoved(event) {
+    unobserveSubtree(event?.child);
+  }
+
+  function observeSubtree(root) {
+    if (!root) return;
+    const visit = (node) => {
+      bindNodeMaterials(node);
+      if (typeof node.addEventListener === 'function' && !observedNodes.has(node)) {
+        observedNodes.add(node);
+        node.addEventListener('childadded', onChildAdded);
+        node.addEventListener('childremoved', onChildRemoved);
+      }
+    };
+    if (typeof root.traverse === 'function') root.traverse(visit);
+    else visit(root);
+  }
+
+  function unobserveSubtree(root) {
+    if (!root || observedNodes.size === 0) return;
+    const detach = (node) => {
+      if (observedNodes.delete(node) && typeof node.removeEventListener === 'function') {
+        node.removeEventListener('childadded', onChildAdded);
+        node.removeEventListener('childremoved', onChildRemoved);
+      }
+    };
+    if (typeof root.traverse === 'function') root.traverse(detach);
+    else detach(root);
+  }
+
+  function clearObservedNodes() {
+    for (const node of observedNodes) {
+      if (typeof node.removeEventListener === 'function') {
+        node.removeEventListener('childadded', onChildAdded);
+        node.removeEventListener('childremoved', onChildRemoved);
+      }
+    }
+    observedNodes.clear();
+  }
 
   function resolveLutRecipes(artProfileConfig) {
     if (!artProfileConfig || (artProfileConfig.profileId !== 'route-b-2024' && artProfileConfig.profileId !== 'next-gen4-preview')) {
@@ -614,12 +676,21 @@ export function createColorGrading(renderer) {
       uniforms.cityLutBlend.value=blend.a===blend.b ? 0 : blend.weight;
       uniforms.cityLutRainBlend.value=blend.rainWeight;
     },
-    bindScene(scene) {
-      scene.traverseVisible(({material})=>{
-        if (Array.isArray(material)) material.forEach(bind);
-        else bind(material);
-      });
+    bindMaterial: bind,
+    bindScene(scene, sceneRevision) {
+      if (!scene) return;
+      const hasRevision = sceneRevision !== undefined && sceneRevision !== null;
+      if (hasRevision && boundSceneRevisions.get(scene) === sceneRevision) {
+        bind(scene.overrideMaterial);
+        return;
+      }
+      if (hasRevision && typeof scene.traverse === 'function') {
+        observeSubtree(scene);
+      } else {
+        scene.traverseVisible(bindNodeMaterials);
+      }
       bind(scene.overrideMaterial);
+      if (hasRevision) boundSceneRevisions.set(scene, sceneRevision);
     },
     evidence:()=>blend ? {enabled:true,size:LUT_SIZE,...blend} : {enabled:false},
     get bytes() {
@@ -628,6 +699,8 @@ export function createColorGrading(renderer) {
     release() {
       if (textures) Object.values(textures).forEach(texture=>texture.dispose());
       textures=blend=undefined;
+      clearObservedNodes();
+      boundSceneRevisions = new WeakMap();
       uniforms.cityLutEnabled.value=false;
       uniforms.cityLutA.value=uniforms.cityLutB.value=uniforms.cityLutRain.value=null;
     },
