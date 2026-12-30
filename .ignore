@@ -1,0 +1,34 @@
+# Search ignore rules for ripgrep (rg), fd, and coding-agent Grep/Glob tools.
+# Excludes huge generated geo-data dumps, binary asset trees, third-party vendor
+# bundles, build outputs, and historical artifact snapshots from default code
+# searches while keeping all source, tests, scripts, server, docs, and compact
+# manifests searchable. Use `rg --no-ignore` to search excluded files explicitly.
+
+# Generated geographical chunk snapshots (11,848 JSON files, ~170 MB)
+/方块长沙/data/chunks/
+# Raw & frozen authoring geo datasets (~128 MB)
+/方块长沙/data/raw/
+/方块长沙/data/authoring/
+# Huge single-line generated geometry/graph JSON dumps (>2 MB each)
+/方块长沙/data/graph.json
+/方块长沙/data/bridge-elevations.json
+/方块长沙/data/building-height-evidence.json
+/方块长沙/data/building-exteriors.json
+/方块长沙/data/map.json
+/方块长沙/data/urban-boundary.geojson
+
+# Binary media / 3D / font / texture assets (~368 MB, 5,600+ files)
+/方块长沙/assets/audio/
+/方块长沙/assets/models/
+/方块长沙/assets/fonts/
+/方块长沙/assets/textures/
+/方块长沙/assets/ui/
+/研究资料/assets/fonts/
+
+# Third-party minified vendor bundles & build/staging outputs
+/方块长沙/vendor/
+/方块长沙/build/
+/方块长沙/dist/
+
+# Historical doc/report snapshots (AGENTS.md already requires excluding these)
+/研究资料/artifacts/
