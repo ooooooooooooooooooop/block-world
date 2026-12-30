@@ -1,6 +1,33 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as THREE from 'three';
+import { scheduleAppBoot } from '../src/home-shell.mjs';
+
+test('a failed module fetch gets one automatic reload and a usable manual fallback', async () => {
+  const store = new Map();
+  let reloads = 0, retry;
+  const win = {
+    location: {reload: () => { reloads++; }},
+    sessionStorage: {getItem: k => store.get(k), setItem: (k, v) => store.set(k, v), removeItem: k => store.delete(k)},
+  };
+  const start = {disabled: true, addEventListener: (_, fn) => { retry = fn; }};
+  const doc = {getElementById: id => id === 'start-button' ? start : null};
+  const boot = importFn => scheduleAppBoot({win, doc, appEntry: './src/app.mjs', importFn}).promise();
+  const failed = () => { throw new TypeError('Failed to fetch dynamically imported module: app.mjs'); };
+  await assert.rejects(boot(failed), TypeError);
+  await assert.rejects(boot(failed), TypeError);
+  assert.equal(reloads, 1);
+  assert.equal(start.disabled, false);
+  retry({stopImmediatePropagation() {}});
+  assert.equal(reloads, 2);
+  await boot(() => ({}));
+  assert.equal(store.size, 0);
+  await assert.rejects(boot(() => { throw new TypeError('unrelated'); }), /unrelated/);
+  assert.equal(reloads, 2);
+  win.sessionStorage.getItem = () => { throw new Error('unavailable'); };
+  await assert.rejects(boot(failed), TypeError);
+  assert.equal(reloads, 2);
+});
 
 import {
   CHIME_NOTES,
@@ -605,6 +632,7 @@ test('home-shell & retired home-gallery: zero gallery/video playback and single 
   welcome.dataset.bootState = 'loading';
   const startBtn = doc.createElement('button');
   startBtn.id = 'start-button';
+  startBtn.disabled = true;
   const bootStatus = doc.createElement('p');
   bootStatus.id = 'welcome-boot-status';
   welcome.append(startBtn, bootStatus);
@@ -661,6 +689,7 @@ test('home-shell & retired home-gallery: zero gallery/video playback and single 
     assert.equal(videoPlayCalls, 0);
 
     await import(`../src/home-shell.mjs?t=${Date.now()}`);
+    assert.equal(startBtn.disabled, false, 'shell accepts clicks while the app module is pending');
     assert.equal(ioInstances, 0);
     assert.equal(fetchCalls, 0);
     assert.equal(moInstances, 0);

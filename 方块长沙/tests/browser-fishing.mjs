@@ -1,3 +1,4 @@
+import {waitForLocalGround} from './helpers/play-controls.mjs';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
@@ -67,7 +68,9 @@ export async function reachFishingBank(page, offset = 0) {
     return null;
   }, {spot, offset});
   assert.ok(pose, 'could not reach Dufu fishing bank');
-  await page.waitForFunction(() => !window.__game.world.getState().loading, undefined, {timeout: 90_000});
+  await waitForLocalGround(page, 90_000);
+  await page.locator('#street-life-actions [data-spot-id="dufu-fishing"][aria-keyshortcuts="E"]').waitFor();
+  await page.locator('#world').focus();
   return pose;
 }
 
@@ -313,7 +316,13 @@ async function runFishingSuite(browser, baseUrl) {
   assert.notEqual((await riverState(page)).phase, 'casting');
   assert.equal((await ledger(page)).balance, 0);
 
+  const {starterBalance, starterRod, starterBait} = await earnAndEquipStarterGear(page);
+  await checkEquippedCasts(page, starterBalance, starterRod, starterBait, errors);
+}
+
+export async function earnAndEquipStarterGear(page) {
   // Earn coins naturally at taiping-tofu, then purchase and equip starter paid rod + bait pack.
+  const initialBalance = (await ledger(page)).balance;
   const starterRod = 'bamboo-rod', starterBait = 'plain-bait-pack';
   const starterCost = PRODUCTS[starterRod].price + PRODUCTS[starterBait].price;
   const orderReward = ACTIVITIES['street-stall-order'].rewards.excellent;
@@ -330,11 +339,12 @@ async function runFishingSuite(browser, baseUrl) {
   }
   const purchased = await ledger(page);
   const starterPricing = await pricing(page);
-  assert.equal(purchased.balance, ordersNeeded * orderReward
+  assert.equal(purchased.balance, initialBalance + ordersNeeded * orderReward
     - quoteProduct(starterRod, starterPricing) - quoteProduct(starterBait, starterPricing));
   const chooseRod = economyButton(page, 'shop-panel', 'select-rod', starterRod);
   await chooseRod.click();
-  await chooseRod.filter({hasText: '待配饵'}).waitFor();
+  const uiLanguage = await page.locator('html').getAttribute('lang');
+  await chooseRod.filter({hasText: uiLanguage?.startsWith('en') ? 'Choose bait' : '待配饵'}).waitFor();
   assert.deepEqual(await ledger(page), purchased);
   await economyButton(page, 'shop-panel', 'select-bait', starterBait).click();
   for (const sku of [starterRod, starterBait]) {
@@ -351,6 +361,10 @@ async function runFishingSuite(browser, baseUrl) {
   assert.equal(equipped.inventory[starterBait], PRODUCTS[starterBait].unitsPerPurchase);
 
   await page.evaluate(() => window.__game.setManualSimulation(false));
+  return {starterBalance, starterRod, starterBait};
+}
+
+async function checkEquippedCasts(page, starterBalance, starterRod, starterBait, errors) {
   await reachFishingBank(page);
   await page.evaluate(() => window.__game.setManualSimulation(true));
   const short = await castFishing(page);

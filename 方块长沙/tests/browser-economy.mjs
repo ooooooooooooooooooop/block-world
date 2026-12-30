@@ -1,3 +1,4 @@
+import {waitForLocalGround, walkIntoVenue} from './helpers/play-controls.mjs';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
@@ -6,7 +7,7 @@ import {startRoomServer} from '../server/room-server.mjs';
 import {ACTIVITIES, FISHING_BAITS, FISHING_RODS, PRODUCTS, SCOOTER_RENTAL_SKU, VEHICLE_PRODUCTS} from '../src/economy-catalog.mjs';
 import streetLife from '../data/street-life.json' with {type: 'json'};
 import {resolveChromiumPath, resolvePlaywrightPath} from '../scripts/run-browser-tests.mjs';
-import {ledger, openStreetShop, reachStreetShop} from './browser-fishing.mjs';
+import {ledger, reachStreetShop} from './browser-fishing.mjs';
 
 const {chromium}=createRequire(import.meta.url)(resolvePlaywrightPath() || 'playwright');
 const server=spawn(process.execPath,['scripts/serve.mjs',process.env.BROWSER_QA_ROOT || 'dist'],{
@@ -17,7 +18,11 @@ const errors=[];
 let browser,room,baseUrl;
 const toys=Object.entries(PRODUCTS).filter(([, item]) =>
   ['wearable', 'consumable', 'reusable'].includes(item.kind));
-const paidFishing=Object.entries({...FISHING_RODS, ...FISHING_BAITS}).filter(([, item]) => item.price > 0);
+const rods=Object.entries(FISHING_RODS).filter(([, item]) => item.price > 0);
+const baits=Object.entries(FISHING_BAITS).filter(([, item]) => item.price > 0);
+// A first paid rod is a draft until it has a paid bait. Exercise that pair
+// before switching through the rest of the catalog.
+const paidFishing=[rods[0],baits[0],...rods.slice(1),...baits.slice(1)];
 const totalCost=[...toys,...paidFishing].reduce((sum,[,item])=>sum+item.price,0)+PRODUCTS[SCOOTER_RENTAL_SKU].price;
 const noPhoto='#objectives,#first-photo-hint';
 const click=(page,id)=>page.locator('#'+id).click();
@@ -72,7 +77,8 @@ async function openPlayer(locale,name) {
   await page.evaluate(()=>window.__game.setTestTime(13));
   await reachStreetShop(page,'wuyi-tea');
   await page.evaluate(()=>window.__game.setManualSimulation(true));
-  await openStreetShop(page,'milk-tea');
+  await openPhoneApp(page,'garage');
+  await page.locator('#shop-panel').waitFor();
   assert.equal(await page.locator('#shop-title').textContent(),locale==='en'?'Street Shop':'街头小店');
   for(const [sku] of [...toys,...paidFishing]){
     assert.equal(await itemButton(page,'shop-panel','purchase',sku).count(),1,`missing purchase button for ${sku}`);
@@ -155,7 +161,7 @@ async function purchaseAndPlay(page) {
   await reachStreetShop(page,'wuyi-tea');
   await page.evaluate(()=>window.__game.setManualSimulation(true));
   let balance=await wallet(page);
-  await openStreetShop(page,'milk-tea');
+  await openPhoneApp(page,'garage');
   for(const [sku,product] of toys){
     await itemButton(page,'shop-panel','purchase',sku).click();
     balance-=product.price;
@@ -175,30 +181,21 @@ async function purchaseAndPlay(page) {
     const operation=product.kind==='fishing-rod'?'select-rod':'select-bait';
     const select=itemButton(page,'shop-panel',operation,sku);
     await select.click();
-    await page.waitForFunction(({operation,sku})=>document.querySelector(
+    const needsPair=sku===rods[0][0];
+    if(needsPair)await select.filter({hasText:operation==='select-rod'?'待配饵':'待配竿'}).waitFor();
+    else await page.waitForFunction(({operation,sku})=>document.querySelector(
       '#shop-panel [data-economy-action="'+operation+'"][data-sku="'+sku+'"]')?.closest('article').classList.contains('is-equipped'),{operation,sku});
     const closingLedger=await ledger(page);
     const slot=product.kind==='fishing-rod'?'rodSku':'baitSku';
-    assert.equal(closingLedger.fishingLoadout[slot],sku);
+    if(needsPair)assert.deepEqual(closingLedger.fishingLoadout,openingLedger.fishingLoadout);
+    else assert.equal(closingLedger.fishingLoadout[slot],sku);
+    if(sku===baits[0][0])assert.equal(closingLedger.fishingLoadout.rodSku,rods[0][0]);
     assert.equal(closingLedger.inventory[sku],(openingLedger.inventory[sku]??0)+1);
     assert.equal(await buy.isDisabled(),product.kind==='fishing-rod');
   }
   await close(page,'shop-panel');
-  const entered=await page.evaluate(async()=>{
-    const {VENUES}=await import('/src/venue-registry.mjs');
-    const venue=VENUES.find(v=>v.id==='taiping-dealership');
-    if(!venue)return false;
-    const {world}=window.__game;
-    if(!await world.restore({x:venue.door.x,z:venue.door.z,yaw:venue.door.yaw}))return false;
-    return true;
-  });
-  assert.ok(entered,'could not reach taiping-dealership');
   await page.evaluate(()=>window.__game.setManualSimulation(false));
-  await page.waitForFunction(()=>!window.__game.world.getState().loading);
-  const enterBtn=page.locator('#street-life-actions [data-street-action="venue-enter"]');
-  await enterBtn.waitFor();
-  await enterBtn.click();
-  await page.waitForFunction(()=>Boolean(window.__game.world.getVenueInteraction?.()?.inside));
+  await walkIntoVenue(page, 'taiping-dealership');
   const atCounter=await page.evaluate(()=>{
     const {world}=window.__game;
     for(let step=0;step<240;step++){
@@ -260,6 +257,12 @@ async function purchaseAndPlay(page) {
     }else if(sku==='novelty-horn'){
       assert.equal(toys.action,'horn');
       assert.equal(toys.hornReady,false);
+    }else if(product.effect.type==='use-street-toy'){
+      assert.equal(toys.action,product.effect.gesture,sku);
+      if(product.effect.status){
+        assert.equal(toys.status,product.effect.status,sku);
+        assert.ok(toys.statusRemainingMs>0);
+      }
     }else{
       assert.equal(toys.status,product.effect.status);
       assert.ok(toys.statusRemainingMs>0);

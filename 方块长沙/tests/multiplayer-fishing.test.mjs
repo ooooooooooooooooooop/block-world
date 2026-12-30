@@ -39,6 +39,26 @@ function fixture(t) {
   return {scene, peers, labels};
 }
 
+test('new river species keep their identity, weight bounds, hand mesh and peer label', t => {
+  const {peers, labels} = fixture(t);
+  let seq = 0;
+  for (const [fishId, min, max] of [['yellow-catfish',70,300], ['black-carp',2200,6800]]) {
+    const message = weightG => ({...wireState, seq, fishing:{...caught, fishId, weightG}});
+    for (const weight of [min-1, max+1]) assert.equal(validateClientMessage(message(weight)), null);
+    for (const weight of [min,max]) {
+      const state = validateClientMessage(message(weight));
+      assert.deepEqual(state, message(weight));
+      const now = ++seq * 100;
+      peers.receive({peerId:'friend', name:'Friend', state}, 'state', now);
+      peers.render(now,2048,1024,2048,1024);
+      const hand = peers.actors()[0].root.getObjectByName('street-life-hand');
+      assert.equal(hand.userData.fishTrophy.speciesId, fishId);
+      assert.ok(hand.children.some(node=>node.isMesh && node.visible));
+      assert.ok(labels.includes(weight+' 克'));
+    }
+  }
+});
+
 test('animates nearby fishing, culls far props and clears expiry, exit and disconnect', t => {
   const {scene, peers, labels} = fixture(t);
   const member = {peerId:'friend', name:'Friend'};

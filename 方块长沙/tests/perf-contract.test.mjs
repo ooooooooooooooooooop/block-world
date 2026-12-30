@@ -1080,6 +1080,22 @@ test('sustained simulation overflow still guarantees urgent forward progress whi
   assert.deepEqual(order, ['explicit']);
 });
 
+test('only the first starved urgent upload receives a bounded slice on a late frame', () => {
+  const late = virtualFrames();
+  const grants = [];
+  for (const id of ['a', 'b']) late.scheduler.enqueueTask({
+    id, kind: 'chunk-upload', priority: 'explicit', estimatedMs: 2,
+    step({ now, deadline }) { grants.push(deadline - now()); return 'done'; },
+  });
+  late.begin(12);
+  assert.equal(late.scheduler.drainBudget('chunks'), 0);
+  late.begin(12);
+  assert.equal(late.scheduler.drainBudget('chunks'), 1);
+  assert.deepEqual(grants, [0.5]);
+  assert.equal(late.scheduler.pendingTasks, 1);
+  late.drain();
+});
+
 test('late rAF callbacks and over-budget earlier stages cannot deadlock urgent chunks', () => {
   const late = virtualFrames();
   let lateRuns = 0;

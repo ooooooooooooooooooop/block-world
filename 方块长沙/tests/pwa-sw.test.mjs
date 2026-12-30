@@ -35,6 +35,8 @@ const offlineEconomyModules = [
   '/src/phone-app-features.mjs',
   '/src/street-orders.mjs',
   '/src/street-tricks.mjs',
+  '/src/expansion-panels-ui.mjs',
+  '/src/solo-ride-challenge.mjs',
   '/src/street-toys.mjs',
   '/src/street-toy-visuals.mjs',
   '/src/fishing-catalog.mjs',

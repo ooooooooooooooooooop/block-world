@@ -10,7 +10,7 @@ import {MAX_PAYLOAD_BYTES, SOCIAL_CAPABILITY} from '../src/room-protocol.mjs';
 import {CHARACTER_BIKE_CONTACTS} from '../src/character.mjs';
 import {resolveChromiumPath,resolvePlaywrightPath} from '../scripts/run-browser-tests.mjs';
 import {
-  advanceFishing, castFishing, fishingPhase, graphicsStatus, hookFishing, landFishing, ledger,
+  advanceFishing, castFishing, earnAndEquipStarterGear, fishingPhase, graphicsStatus, hookFishing, landFishing, ledger,
   reachFishingBank, streetButton, waitForBite,
 } from './browser-fishing.mjs';
 
@@ -139,7 +139,7 @@ try {
   const openSettings=async page=>{
     await page.locator('#phone-toggle').click();
     await page.locator('#smartphone-shell [data-phone-app="settings"]').click();
-    await page.locator('#phone-app-content button').first().click();
+    await page.locator('#phone-app-content [data-phone-action="game-settings"]').click();
   };
   const peer=(page,condition,arg)=>page.waitForFunction(condition,arg);
   const restore=async(page,position)=>{
@@ -306,9 +306,16 @@ try {
     });
     assert.equal(layout.overflow,false,JSON.stringify(layout));
     assert.deepEqual(layout.overlap,[]);
-    for(const {id,rect} of layout.items){
+    const controls=panel(a).locator('input:visible,select:visible,button:visible');
+    assert.equal(await controls.count(),layout.items.length);
+    for(const [index,{id,rect}] of layout.items.entries()){
       assert.ok(rect.width>=40&&rect.height>=40,id);
-      assert.ok(rect.left>=0&&rect.right<=width&&rect.top>=0&&rect.bottom<=height,id);
+      // The friends panel is vertically scrollable in landscape. Check every
+      // control after scrolling it into view, including controls below the fold.
+      const control=controls.nth(index);
+      await control.scrollIntoViewIfNeeded();
+      const box=await control.boundingBox();
+      assert.ok(box && box.x>=0 && box.x+box.width<=width && box.y>=0 && box.y+box.height<=height,id);
     }
     await close(panel(a));
   }
@@ -371,6 +378,17 @@ try {
         &&Math.abs(p.global.x-p.local[0]-expectedOrigin)<1e-5;
     },{name,expectedOrigin});
   }
+  // There is no shared dock at this crossing. Park a saved bicycle first,
+  // then check that the peer observes the actual walk -> ride transition.
+  const parked=await a.evaluate(async()=>{
+    const {world}=window.__game;
+    const {x,y,z,yaw,distanceWalked}=world.getState();
+    if(!await world.restore({x,y,z,yaw,distanceWalked,
+      mobility:{version:1,vehicleKind:'bike',mode:'ride',heading:yaw,speed:0,distanceRidden:0}}))return false;
+    return world.getState().mobility.mode==='ride'&&world.requestBikeToggle().accepted&&world.getState().mobility.mode==='walk';
+  });
+  assert.equal(parked,true);
+  await peer(b,()=>window.__game.world.inspectFriends()[0]?.target.mode==='walk');
   const mount=await a.evaluate(()=>window.__game.world.requestBikeToggle());
   assert.equal(mount.accepted,true,JSON.stringify(mount));
   await peer(b,()=>window.__game.world.inspectFriends()[0]?.bike&&window.__game.world.inspectFriends()[0].target.mode==='bike');
@@ -509,6 +527,10 @@ try {
 
   await close(b.locator('#photo-preview'));
   await b.locator('#exit-photo').click();
+  for(const player of [a,b]){
+    await player.evaluate(()=>window.__game.setTestTime(13));
+    await earnAndEquipStarterGear(player);
+  }
   await reachFishingBank(a, -1.2);
   await reachFishingBank(b, 1.2);
   for(const page of [a,b]){
@@ -528,7 +550,7 @@ try {
     await advanceFishing(angler,.25);
     await peer(observer,()=>{
       const remote=window.__game.world.inspectFriends()[0];
-      const rig=window.roomTestScene.getObjectByName('fishing-rig-'+remote?.id);
+      const rig=window.__game.world.debug.getRoomTestContext().scene.getObjectByName('fishing-rig-'+remote?.id);
       return remote?.visible&&remote.fishing?.phase==='casting'&&remote.fishing.castProgress>0
         &&rig?.visible&&rig.getObjectByName('fishing-rod')?.visible;
     });
@@ -537,7 +559,7 @@ try {
     await advanceFishing(angler,.2);
     await peer(observer,()=>{
       const remote=window.__game.world.inspectFriends()[0];
-      const rig=window.roomTestScene.getObjectByName('fishing-rig-'+remote?.id);
+      const rig=window.__game.world.debug.getRoomTestContext().scene.getObjectByName('fishing-rig-'+remote?.id);
       return remote?.fishing?.phase==='fighting'&&remote.fishing.bend>0&&remote.fishing.tension>0
         &&rig?.getObjectByName('fishing-line')?.visible;
     });
@@ -554,7 +576,7 @@ try {
     await streetButton(angler,'hold').click();
     await peer(observer,({weightG,id})=>{
       const remote=window.__game.world.inspectFriends()[0];
-      const actor=window.roomTestScene.children.find(node=>node.name==='room-peer'&&node.visible);
+      const actor=window.__game.world.debug.getRoomTestContext().scene.children.find(node=>node.name==='room-peer'&&node.visible);
       const hand=actor?.getObjectByName('street-life-hand');
       const weightSprite=actor?.children.some(node=>{
         const text=node.isSprite&&node.visible&&window.roomFishLabels.get(node.material.map?.image);

@@ -524,6 +524,9 @@ export function createBudgetedChunkStreaming({
           return existing.promise;
         }
       }
+      // Level 2 suspends speculative work. Don't enqueue a request that
+      // the scheduler cannot start until recovery.
+      if (rank === 'prefetch' && scheduler.degradation === 2) return Promise.resolve(null);
       const generation = ++nextTaskGeneration;
       const task = {
         key,
@@ -678,9 +681,22 @@ export function createBudgetedChunkStreaming({
         maxBackgroundChunks,
       };
     },
-    pump() { return scheduler.drainBudget('chunks'); },
+    pump() {
+      if (scheduler.degradation === 2 && tasks.size > active.size) {
+        for (const [key, task] of tasks) {
+          if (task.priority !== 'prefetch' || task.explicit || active.has(task) || task.consumers.size > 1) continue;
+          refresh(key, task);
+          if (task.priority === 'prefetch') cancel(key, task, 'prefetch-paused');
+        }
+      }
+      return scheduler.drainBudget('chunks');
+    },
     createUploadBatch: pipeline.createUploadBatch,
     has: key => tasks.has(key),
+    hasCriticalPending() {
+      for (const task of tasks.values()) if (critical(task.priority)) return true;
+      return false;
+    },
     get size() { return tasks.size; },
     retire: key => pipeline.retireChunk(key),
     resetWorld: reason => pipeline.resetWorld(reason),

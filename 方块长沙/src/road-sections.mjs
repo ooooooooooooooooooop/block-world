@@ -380,6 +380,12 @@ export function roadSectionSurfaceAt(road,x,z,groundY){
   let data=footprints.get(road);if(!data){data=road.crossSection.bands.map(band=>({band,vertices:packedBand(road,band,road.sectionOrigin??{originX:0,originZ:0})}));footprints.set(road,data);}
   let result=null;
   for(const {band,vertices}of data)for(let at=0;at+11<vertices.length;at+=6){
+    // Both standing rays are vertical. Reject only outside all four rounded
+    // vertices, keeping seams and the original triangle order on shared edges.
+    if((x<vertices[at]&&x<vertices[at+3]&&x<vertices[at+6]&&x<vertices[at+9])||
+       (x>vertices[at]&&x>vertices[at+3]&&x>vertices[at+6]&&x>vertices[at+9])||
+       (z<vertices[at+2]&&z<vertices[at+5]&&z<vertices[at+8]&&z<vertices[at+11])||
+       (z>vertices[at+2]&&z>vertices[at+5]&&z>vertices[at+8]&&z>vertices[at+11]))continue;
     va.fromArray(vertices,at);vb.fromArray(vertices,at+3);vc.fromArray(vertices,at+6);
     surfaceRay.origin.set(x,Math.max(va.y,vb.y,vc.y)+1,z);
     let y=surfaceRay.intersectTriangle(va,vb,vc,false,surfaceHit)?.y;

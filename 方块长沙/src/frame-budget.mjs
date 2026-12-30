@@ -699,10 +699,14 @@ export function createFrameBudgetScheduler({
         const sliceKind = task.kind;
         const slicePriority = task.priority;
         const queueAgeMs = Math.max(0, sliceStart - task.createdAt);
+        // Only the scheduler may grant a late upload. Keep the original deadline
+        // for debt accounting and all subsequent admissions in this frame.
+        const lateUpload = sliceKind === 'chunk-upload' && !frame.ranInStage[stage] &&
+          allowUrgent && isUrgent(task, sliceStart) && sliceStart >= deadline;
         frame.ranInStage[stage] = (frame.ranInStage[stage] ?? 0) + 1;
         try {
           outcome = task.step({
-            now, deadline, frameId: frame.id,
+            now, deadline: lateUpload ? sliceStart + Math.min(task.estimatedMs, 0.5) : deadline, frameId: frame.id,
             defer: () => { task.deferredFrame = frame.id; },
             setKind: kind => {
               if (task.kind !== kind) {

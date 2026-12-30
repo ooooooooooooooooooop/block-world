@@ -1,3 +1,4 @@
+import {openPlayTool, waitForLocalGround} from './helpers/play-controls.mjs';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {createHash} from 'node:crypto';
@@ -16,7 +17,7 @@ try{
   const [line]=await Promise.race([once(server.stdout,'data'),serverExit.then(()=>{throw Error('dist server exited');})]);
   const {local}=JSON.parse(line.toString());
   browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined,
-    args:['--use-angle=swiftshader','--enable-unsafe-swiftshader','--enable-webgl','--ignore-gpu-blocklist']});
+    args:[...(process.env.BROWSER_QA_NATIVE_GPU === '1' ? ['--use-angle=d3d11','--enable-gpu'] : ['--use-angle=swiftshader','--enable-unsafe-swiftshader']),'--enable-webgl','--ignore-gpu-blocklist']});
   for(const locale of ['zh-CN','en']){
     const touch=locale==='en';
     const context=await browser.newContext({viewport:{width:390,height:844},hasTouch:touch,isMobile:touch,
@@ -53,12 +54,11 @@ async function verifyAlbum(context,local,locale,touch){
   const press=key=>page.keyboard.press(key);
   const activate=async selector=>{
     if(touch)await page.locator(selector).tap();
+    else if(selector==='#phone-toggle')await press('u');
     else{await tabTo(selector);await press('Enter');}
   };
-  const activateTool=async selector=>{
-    await activate('#tools-menu-toggle');
-    await activate('#tools-menu '+selector);
-  };
+  const activateTool = selector => openPlayTool(page,
+    selector === '#touch-photo' ? 'camera' : selector.slice(1).replace('-button', ''), activate);
   async function cycle(panel){
     const selector='#'+panel;
     assert.equal(await page.locator(selector).getAttribute('aria-modal'),'true');
@@ -73,23 +73,25 @@ async function verifyAlbum(context,local,locale,touch){
   await page.goto(new URL('?debug=1',local).href);
   await page.locator('#start-button').waitFor();
   await activate('#start-button');
+  await page.locator('#character-next').click();
+  await page.locator('#character-nickname').fill('湘江行人');
   await page.locator('#character-confirm').click();
-  await page.waitForFunction(()=>window.__game&&!window.__game.world.getState().loading);
+  await waitForLocalGround(page);
   await page.evaluate(()=>window.__game.setManualSimulation(true));
   assert.equal(await page.locator('#objectives,#first-photo-hint').count(),0);
   for(const [tool,panel] of [['#journey-button','#journey-panel'],['#guide-button','#guide-panel']]){
     await activateTool(tool);
     await page.locator(panel).waitFor();
     await press('Escape');
-    assert.equal(await focusMatches('#tools-menu-toggle'),true);
+    assert.equal(await focusMatches('#world'),true);
   }
   await activateTool(touch?'#touch-photo':'#camera-button');
   await activate('#exit-photo');
-  assert.equal(await focusMatches('#tools-menu-toggle'),true);
-  await activate('#settings-button');
+  assert.equal(await focusMatches('#world'),true);
+  await openPlayTool(page, 'settings', activate);
   await cycle('settings-panel');
   await press('Escape');
-  assert.equal(await focusMatches('#settings-button'),true);
+  assert.equal(await focusMatches('#world'),true);
   await page.evaluate(async()=>{
     const {openPhotoAlbum,storeAlbumPhoto}=await import('/src/photo-album.mjs');
     const db=await openPhotoAlbum();
@@ -118,7 +120,7 @@ async function verifyAlbum(context,local,locale,touch){
   await press('Escape');
   assert.equal(await focusMatches('.album-item:first-child .album-open'),true);
   await press('Escape');
-  assert.equal(await focusMatches('#tools-menu-toggle'),true);
+  assert.equal(await focusMatches('#world'),true);
   await activateTool('#album-button');
   await page.locator('.album-item').nth(2).waitFor();
 
@@ -185,6 +187,10 @@ async function verifyAlbum(context,local,locale,touch){
       },...args);
     };
   });
+  // Finish the optional guide downloads triggered by the panels above
+  // before cutting the connection for the offline export.
+  await page.waitForFunction(()=>window.__game.report && window.__game.walkStoriesEn && window.__game.dialoguesV2);
+  await page.waitForLoadState('networkidle');
   const baseline=await page.evaluate(()=>window.renderBudget());
   await context.setOffline(true);
   assert.equal(await page.evaluate(()=>navigator.onLine),false);

@@ -184,7 +184,7 @@ test('手机完整设置同步移交遮罩，延迟 close 和一次 Escape 后�
       {shell,hud:phone});
     h.phone();
     const settings=runInNewContext(part('    const settings=document.createElement','    const recoverBtn=')+'settings',{
-      shell,toggle,overlays,closePhone:phone.closePhone,t:v=>v,document:{createElement:()=>({})},
+      shell,toggle,overlays,closePhone:phone.closePhone,t:v=>v,document:{createElement:()=>({dataset:{}})},
       showPanel(...args){
         assert.equal(pops,1);
         assert.equal(toggle['aria-expanded'],'false');
@@ -192,6 +192,7 @@ test('手机完整设置同步移交遮罩，延迟 close 和一次 Escape 后�
         h.showPanel(...args);
       },
     });
+    assert.equal(settings.dataset.phoneAction,'game-settings');
     settings.onclick();
     win.dispatchEvent(new Event('popstate'));
     assert.equal(pops,1);

@@ -2,7 +2,7 @@ import {
   createLoopChallengeRoutes,
   createLoopChallengeTracker,
   deliveryLoopRoutes,
-} from './ride-challenge.mjs';
+} from './ride-loop.mjs';
 import {vehicleSpec} from './vehicle-contract.mjs';
 
 export const SOLO_RIDE_SELF_ID = 'solo-rider';
