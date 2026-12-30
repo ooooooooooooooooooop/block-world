@@ -318,20 +318,55 @@ function pointAt(piece, s) {
   return { x: lerp(a.x, b.x, t), y: lerp(a.y, b.y, t), z: lerp(a.z, b.z, t) };
 }
 
-function lanePiecesBetween(lane, lo, hi) {
+function lanePiecesBetweenInto(lane, lo, hi, out) {
+  out.length = 0;
   const { pieces, maxEnd } = lane;
-  let left = 0, right = pieces.length;
+  const n = pieces.length;
+  let left = 0, right = n;
   while (left < right) {
     const mid = (left + right) >>> 1;
     if (maxEnd[mid] <= lo) left = mid + 1;
     else right = mid;
   }
-  const covering = [];
-  for (let i = left; i < pieces.length && pieces[i].start.s < hi; i++) {
-    if (pieces[i].end.s > lo) covering.push(pieces[i]);
+  for (let i = left; i < n && pieces[i].start.s < hi; i++) {
+    if (pieces[i].end.s > lo) out.push(pieces[i]);
   }
-  return covering;
+  return out;
 }
+
+function findLanePieceIndexAt(lane, s) {
+  const { pieces, maxEnd } = lane;
+  const n = pieces.length;
+  let left = 0, right = n;
+  while (left < right) {
+    const mid = (left + right) >>> 1;
+    if (maxEnd[mid] < s) left = mid + 1;
+    else right = mid;
+  }
+  for (let i = left; i < n && pieces[i].start.s <= s; i++) {
+    if (pieces[i].end.s >= s) return i;
+  }
+  return -1;
+}
+
+function findLanePieceAt(lane, s) {
+  const idx = findLanePieceIndexAt(lane, s);
+  return idx >= 0 ? lane.pieces[idx] : null;
+}
+
+const PED_PIECES_SCRATCH = [];
+const POSE_COVERING_SCRATCH = [];
+const POOL_PIECES_SCRATCH = [];
+const CLIP_BUF_A = new Float64Array(48);
+const CLIP_BUF_B = new Float64Array(48);
+const OVERHEAD_CELL_SIZE = 16;
+const SPATIAL_CELL_SIZE = 64;
+// 31-bit SMI-safe grid encoding (16384*2 = 32768 => 32768^2 = 2^30, zero HeapNumber allocs in V8).
+const SMI_CELL_BIAS = 16384;
+const SMI_CELL_STRIDE = 32768;
+const SMI_CELL_LIMIT = 16000;
+const ACTOR_CELL_SIZE = 24;
+const TRACKED_CELL_SIZE = 20;
 
 export function computeBrakingDistance(speed, decel = 3.0) {
   const v = Number.isFinite(speed) ? Math.max(0, speed) : 0;
@@ -384,23 +419,34 @@ export function vehicleObstaclePenetration(vehicle, x, z, y, radius = ACTOR_BODY
 
 function vehicleFootprintsOverlap(a, b, margin = 0.5) {
   if (!a || !b || Math.abs(a.y - b.y) > SAME_LEVEL_TOLERANCE) return false;
-  const reach = Math.hypot(a.halfLength, a.halfWidth) + Math.hypot(b.halfLength, b.halfWidth) + margin;
+  const reachA = a._reach ?? (a._reach = Math.hypot(a.halfLength, a.halfWidth));
+  const reachB = b._reach ?? (b._reach = Math.hypot(b.halfLength, b.halfWidth));
+  const reach = reachA + reachB + margin;
   const dx = b.x - a.x, dz = b.z - a.z;
   if (dx * dx + dz * dz > reach * reach) return false;
   const sinA = Math.sin(a.yaw), cosA = Math.cos(a.yaw);
   const sinB = Math.sin(b.yaw), cosB = Math.cos(b.yaw);
-  const axes = [
-    [sinA, cosA],
-    [cosA, -sinA],
-    [sinB, cosB],
-    [cosB, -sinB],
-  ];
-  for (const [ax, az] of axes) {
-    const centerProj = Math.abs(dx * ax + dz * az);
-    const rA = a.halfLength * Math.abs(sinA * ax + cosA * az) + a.halfWidth * Math.abs(cosA * ax - sinA * az);
-    const rB = b.halfLength * Math.abs(sinB * ax + cosB * az) + b.halfWidth * Math.abs(cosB * ax - sinB * az);
-    if (centerProj > rA + rB + margin) return false;
-  }
+  // Test all 4 OBB separating axes without allocating nested arrays.
+  let centerProj = Math.abs(dx * sinA + dz * cosA);
+  let rA = a.halfLength;
+  let rB = b.halfLength * Math.abs(sinB * sinA + cosB * cosA) + b.halfWidth * Math.abs(cosB * sinA - sinB * cosA);
+  if (centerProj > rA + rB + margin) return false;
+
+  centerProj = Math.abs(dx * cosA - dz * sinA);
+  rA = a.halfWidth;
+  rB = b.halfLength * Math.abs(sinB * cosA - cosB * sinA) + b.halfWidth * Math.abs(cosB * cosA + sinB * sinA);
+  if (centerProj > rA + rB + margin) return false;
+
+  centerProj = Math.abs(dx * sinB + dz * cosB);
+  rA = a.halfLength * Math.abs(sinA * sinB + cosA * cosB) + a.halfWidth * Math.abs(cosA * sinB - sinA * cosB);
+  rB = b.halfLength;
+  if (centerProj > rA + rB + margin) return false;
+
+  centerProj = Math.abs(dx * cosB - dz * sinB);
+  rA = a.halfLength * Math.abs(sinA * cosB - cosA * sinB) + a.halfWidth * Math.abs(cosA * cosB + sinA * sinB);
+  rB = b.halfWidth;
+  if (centerProj > rA + rB + margin) return false;
+
   return true;
 }
 
@@ -418,13 +464,41 @@ function checkPedestrianSample(a, b, dx, dz, lengthSquared, s, direction, halfLe
   return candidate < room ? candidate : room;
 }
 
-function pedestrianRoom(lane, s, {halfLength,halfWidth}, actors) {
-  const actorCount = actors.length;
+function testActorAgainstPieces(actor, pieces, pieceCount, minX, maxX, minZ, maxZ, s, direction, halfLength, halfWidth, room) {
+  const ax = actor.x, az = actor.z;
+  const hasVel = actor.hasVel;
+  const velPad = hasVel ? 3.5 : 0;
+  if (ax < minX - velPad || ax > maxX + velPad || az < minZ - velPad || az > maxZ + velPad) return room;
+  for (let pi = 0; pi < pieceCount; pi++) {
+    const piece = pieces[pi];
+    const { start: a, end: b } = piece;
+    const dx = b.x - a.x, dz = b.z - a.z;
+    const lengthSquared = dx * dx + dz * dz;
+    if (!lengthSquared) continue;
+    room = checkPedestrianSample(a, b, dx, dz, lengthSquared, s, direction, halfLength, halfWidth, actor, ax, az, 0.35, room);
+    if (hasVel) {
+      room = checkPedestrianSample(a, b, dx, dz, lengthSquared, s, direction, halfLength, halfWidth, actor, ax + actor.vx * 0.7, az + actor.vz * 0.7, 0.15, room);
+    }
+    if (room === 0) return 0;
+  }
+  return room;
+}
+
+function pedestrianRoom(lane, s, { halfLength, halfWidth }, actorState, carX = NaN, carZ = NaN) {
+  const actorCount = actorState.count;
   if (!actorCount) return Infinity;
+  // Fast global AABB reject using car's known position before touching lane pieces.
+  if (Number.isFinite(carX)) {
+    const maxReach = YIELD_LOOKAHEAD + halfLength + halfWidth + 8.0;
+    if (carX + maxReach < actorState.minX || carX - maxReach > actorState.maxX ||
+        carZ + maxReach < actorState.minZ || carZ - maxReach > actorState.maxZ) {
+      return Infinity;
+    }
+  }
   const { direction } = lane;
   const rear = s - direction * (halfLength + 2);
   const ahead = s + direction * YIELD_LOOKAHEAD;
-  const pieces = lanePiecesBetween(lane, Math.min(rear, ahead), Math.max(rear, ahead));
+  const pieces = lanePiecesBetweenInto(lane, Math.min(rear, ahead), Math.max(rear, ahead), PED_PIECES_SCRATCH);
   const pieceCount = pieces.length;
   if (!pieceCount) return Infinity;
   let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
@@ -441,98 +515,297 @@ function pedestrianRoom(lane, s, {halfLength,halfWidth}, actors) {
   }
   const pad = halfWidth + 4.0;
   minX -= pad; maxX += pad; minZ -= pad; maxZ += pad;
+  const velExpand = actorState.anyHasVel ? 3.5 : 0;
+  if (maxX + velExpand < actorState.minX || minX - velExpand > actorState.maxX ||
+      maxZ + velExpand < actorState.minZ || minZ - velExpand > actorState.maxZ) {
+    return Infinity;
+  }
   let room = Infinity;
-  for (let ai = 0; ai < actorCount; ai++) {
-    const actor = actors[ai];
-    const ax = actor.x, az = actor.z;
-    const hasVel = Number.isFinite(actor.vx) && Number.isFinite(actor.vz) && (actor.vx * actor.vx + actor.vz * actor.vz > 0.0625);
-    const velPad = hasVel ? 3.5 : 0;
-    if (ax < minX - velPad || ax > maxX + velPad || az < minZ - velPad || az > maxZ + velPad) continue;
-    for (let pi = 0; pi < pieceCount; pi++) {
-      const piece = pieces[pi];
-      const { start: a, end: b } = piece;
-      const dx = b.x - a.x, dz = b.z - a.z;
-      const lengthSquared = dx * dx + dz * dz;
-      if (!lengthSquared) continue;
-      room = checkPedestrianSample(a, b, dx, dz, lengthSquared, s, direction, halfLength, halfWidth, actor, ax, az, 0.35, room);
-      if (hasVel) {
-        room = checkPedestrianSample(a, b, dx, dz, lengthSquared, s, direction, halfLength, halfWidth, actor, ax + actor.vx * 0.7, az + actor.vz * 0.7, 0.15, room);
-      }
+  if (actorCount <= 16 || !actorState.ensureGrid()) {
+    const actors = actorState.pool;
+    for (let ai = 0; ai < actorCount; ai++) {
+      room = testActorAgainstPieces(actors[ai], pieces, pieceCount, minX, maxX, minZ, maxZ, s, direction, halfLength, halfWidth, room);
       if (room === 0) return 0;
+    }
+    return room;
+  }
+  const left = Math.floor((minX - velExpand) / ACTOR_CELL_SIZE);
+  const right = Math.floor((maxX + velExpand) / ACTOR_CELL_SIZE);
+  const top = Math.floor((minZ - velExpand) / ACTOR_CELL_SIZE);
+  const bottom = Math.floor((maxZ + velExpand) / ACTOR_CELL_SIZE);
+  const cellMap = actorState.cellMap;
+  for (let cx = left; cx <= right; cx++) {
+    const rowBase = (cx + SMI_CELL_BIAS) * SMI_CELL_STRIDE;
+    for (let cz = top; cz <= bottom; cz++) {
+      const bucket = cellMap.get(rowBase + (cz + SMI_CELL_BIAS));
+      if (!bucket) continue;
+      for (let bi = 0; bi < bucket.length; bi++) {
+        room = testActorAgainstPieces(bucket[bi], pieces, pieceCount, minX, maxX, minZ, maxZ, s, direction, halfLength, halfWidth, room);
+        if (room === 0) return 0;
+      }
     }
   }
   return room;
 }
 
 function vehiclePose(lane, piece, s, type) {
-  const {halfAxle}=VEHICLE_MODELS[type];
-  const {halfWidth,halfLength:overhang,height}=VEHICLE_BOUNDS[type];
-  const edgeClearance=lane.isBridge?BRIDGE_EDGE_CLEARANCE:LANE_EDGE_CLEARANCE;
-  const lateralRoom=Math.min(.3,lane.width/2-halfWidth-edgeClearance);
+  const { halfAxle } = VEHICLE_MODELS[type];
+  const { halfWidth, halfLength: overhang, height } = VEHICLE_BOUNDS[type];
+  const edgeClearance = lane.isBridge ? BRIDGE_EDGE_CLEARANCE : LANE_EDGE_CLEARANCE;
+  const lateralRoom = Math.min(.3, lane.width / 2 - halfWidth - edgeClearance);
   if (lateralRoom < 0) return null;
   const { direction } = lane;
   const lo = s - overhang, hi = s + overhang;
-  const covering = lanePiecesBetween(lane, lo, hi);
+  const covering = lanePiecesBetweenInto(lane, lo, hi, POSE_COVERING_SCRATCH);
+  const covLen = covering.length;
   let end = lo;
   let previous = null;
-  for (const p of covering) {
+  for (let i = 0; i < covLen; i++) {
+    const p = covering[i];
     if (p.start.s > end + SEAM_EPS) return null;
     if (p.end.s <= end) continue;
-    if (previous && Math.abs(p.start.s - end) <= SEAM_EPS &&
-        Math.abs(pointAt(previous, end).y - pointAt(p, end).y) > .05) return null;
+    if (previous && Math.abs(p.start.s - end) <= SEAM_EPS) {
+      const prevT = (end - previous.start.s) / (previous.end.s - previous.start.s);
+      const prevY = lerp(previous.start.y, previous.end.y, prevT);
+      const curT = (end - p.start.s) / (p.end.s - p.start.s);
+      const curY = lerp(p.start.y, p.end.y, curT);
+      if (Math.abs(prevY - curY) > .05) return null;
+    }
     end = p.end.s;
     previous = p;
   }
   if (end < hi - EPS) return null;
-  const at = station => {
-    const p = covering.find(p => station >= p.start.s - EPS && station <= p.end.s + EPS);
-    return p ? pointAt(p, station) : null;
-  };
-  const front = at(s + halfAxle * direction), rear = at(s - halfAxle * direction);
-  if (!front || !rear) return null;
-  const dx = front.x - rear.x, dy = front.y - rear.y, dz = front.z - rear.z;
+  const frontS = s + halfAxle * direction;
+  const rearS = s - halfAxle * direction;
+  let frontPiece = null, rearPiece = null;
+  for (let i = 0; i < covLen; i++) {
+    const p = covering[i];
+    if (!frontPiece && frontS >= p.start.s - EPS && frontS <= p.end.s + EPS) frontPiece = p;
+    if (!rearPiece && rearS >= p.start.s - EPS && rearS <= p.end.s + EPS) rearPiece = p;
+    if (frontPiece && rearPiece) break;
+  }
+  if (!frontPiece || !rearPiece) return null;
+  const ft = (frontS - frontPiece.start.s) / (frontPiece.end.s - frontPiece.start.s);
+  const fx = lerp(frontPiece.start.x, frontPiece.end.x, ft);
+  const fy = lerp(frontPiece.start.y, frontPiece.end.y, ft);
+  const fz = lerp(frontPiece.start.z, frontPiece.end.z, ft);
+  const rt = (rearS - rearPiece.start.s) / (rearPiece.end.s - rearPiece.start.s);
+  const rx = lerp(rearPiece.start.x, rearPiece.end.x, rt);
+  const ry = lerp(rearPiece.start.y, rearPiece.end.y, rt);
+  const rz = lerp(rearPiece.start.z, rearPiece.end.z, rt);
+  const dx = fx - rx, dy = fy - ry, dz = fz - rz;
   const horizontal = Math.hypot(dx, dz);
   if (horizontal < halfAxle) return null;
-  const position = pointAt(piece, s);
-  const y = (front.y + rear.y) / 2;
-  for (const p of covering) {
-    for (const station of [Math.max(lo, p.start.s), Math.min(hi, p.end.s)]) {
-      const q = pointAt(p, station), x = q.x - position.x, z = q.z - position.z;
-      if (Math.abs(q.y - y - dy * (x * dx + z * dz) / (horizontal * horizontal)) > .08 ||
-          Math.abs(x * dz - z * dx) / horizontal > lateralRoom) return null;
-    }
+  const pt = (s - piece.start.s) / (piece.end.s - piece.start.s);
+  const posX = lerp(piece.start.x, piece.end.x, pt);
+  const posY = lerp(piece.start.y, piece.end.y, pt);
+  const posZ = lerp(piece.start.z, piece.end.z, pt);
+  const y = (fy + ry) / 2;
+  const invHorizSq = 1 / (horizontal * horizontal);
+  const invHoriz = 1 / horizontal;
+  for (let i = 0; i < covLen; i++) {
+    const p = covering[i];
+    const a = p.start, b = p.end;
+    const invDs = 1 / (b.s - a.s);
+    const s0 = lo > a.s ? lo : a.s;
+    const t0 = (s0 - a.s) * invDs;
+    const x0 = lerp(a.x, b.x, t0) - posX;
+    const y0 = lerp(a.y, b.y, t0);
+    const z0 = lerp(a.z, b.z, t0) - posZ;
+    if (Math.abs(y0 - y - dy * (x0 * dx + z0 * dz) * invHorizSq) > .08 ||
+        Math.abs(x0 * dz - z0 * dx) * invHoriz > lateralRoom) return null;
+    const s1 = hi < b.s ? hi : b.s;
+    const t1 = (s1 - a.s) * invDs;
+    const x1 = lerp(a.x, b.x, t1) - posX;
+    const y1 = lerp(a.y, b.y, t1);
+    const z1 = lerp(a.z, b.z, t1) - posZ;
+    if (Math.abs(y1 - y - dy * (x1 * dx + z1 * dz) * invHorizSq) > .08 ||
+        Math.abs(x1 * dz - z1 * dx) * invHoriz > lateralRoom) return null;
   }
-  const pitch=Math.atan2(dy,horizontal);
-  return { ...position, roadY: position.y, y, yaw: Math.atan2(dx, dz), pitch,
-    halfWidth,halfLength:overhang+height*Math.abs(Math.sin(pitch)),
-    minY:y+BODY_LIFT-overhang*Math.abs(Math.sin(pitch)),
-    maxY:y+BODY_LIFT+height+overhang*Math.abs(Math.sin(pitch)),
+  const pitch = Math.atan2(dy, horizontal);
+  const absSinPitch = Math.abs(Math.sin(pitch));
+  return {
+    x: posX, z: posZ, roadY: posY, y, yaw: Math.atan2(dx, dz), pitch,
+    halfWidth, halfLength: overhang + height * absSinPitch,
+    minY: y + BODY_LIFT - overhang * absSinPitch,
+    maxY: y + BODY_LIFT + height + overhang * absSinPitch,
   };
 }
 
+function clipPolyHalfSpace(src, srcCount, dst, axisOffset, edge, sign) {
+  let outCount = 0;
+  for (let i = 0; i < srcCount; i++) {
+    const ai = i * 3;
+    const bi = (i + 1 === srcCount ? 0 : i + 1) * 3;
+    const av = src[ai + axisOffset];
+    const bv = src[bi + axisOffset];
+    const insideA = (edge - av) * sign >= 0;
+    const insideB = (edge - bv) * sign >= 0;
+    if (insideA) {
+      const oi = outCount * 3;
+      dst[oi] = src[ai];
+      dst[oi + 1] = src[ai + 1];
+      dst[oi + 2] = src[ai + 2];
+      outCount++;
+    }
+    if (insideA !== insideB) {
+      const t = (edge - av) / (bv - av);
+      const oi = outCount * 3;
+      dst[oi] = src[ai] + (src[bi] - src[ai]) * t;
+      dst[oi + 1] = src[ai + 1] + (src[bi + 1] - src[ai + 1]) * t;
+      dst[oi + 2] = src[ai + 2] + (src[bi + 2] - src[ai + 2]) * t;
+      outCount++;
+    }
+  }
+  return outCount;
+}
+
+function overheadTriangleBlocksPose(v0, v1, v2, depth, x, y, z, sin, cos, halfWidth, halfLength, hi, lo, tanPitch, signHwPos, signHwNeg, signHlPos, signHlNeg) {
+  if ((v0.y - depth > hi && v1.y - depth > hi && v2.y - depth > hi) ||
+      (v0.y < lo && v1.y < lo && v2.y < lo)) return false;
+  const ax = (v0.x - x) * cos - (v0.z - z) * sin;
+  const az = (v0.x - x) * sin + (v0.z - z) * cos;
+  const bx = (v1.x - x) * cos - (v1.z - z) * sin;
+  const bz = (v1.x - x) * sin + (v1.z - z) * cos;
+  const cx = (v2.x - x) * cos - (v2.z - z) * sin;
+  const cz = (v2.x - x) * sin + (v2.z - z) * cos;
+  // Exact affine convexity reject: if all 3 triangle vertices lie at or below
+  // the vehicle's own road plane (+0.08 m), no clipped point can exceed it.
+  const surfLim = y + .08;
+  if (v0.y <= surfLim + az * tanPitch &&
+      v1.y <= surfLim + bz * tanPitch &&
+      v2.y <= surfLim + cz * tanPitch) return false;
+  if (halfWidth > 0 && ((ax > halfWidth && bx > halfWidth && cx > halfWidth) ||
+      (ax < -halfWidth && bx < -halfWidth && cx < -halfWidth))) return false;
+  if (halfLength > 0 && ((az > halfLength && bz > halfLength && cz > halfLength) ||
+      (az < -halfLength && bz < -halfLength && cz < -halfLength))) return false;
+  CLIP_BUF_A[0] = ax; CLIP_BUF_A[1] = v0.y; CLIP_BUF_A[2] = az;
+  CLIP_BUF_A[3] = bx; CLIP_BUF_A[4] = v1.y; CLIP_BUF_A[5] = bz;
+  CLIP_BUF_A[6] = cx; CLIP_BUF_A[7] = v2.y; CLIP_BUF_A[8] = cz;
+  let n = clipPolyHalfSpace(CLIP_BUF_A, 3, CLIP_BUF_B, 0, halfWidth, signHwPos);
+  if (n === 0) return false;
+  n = clipPolyHalfSpace(CLIP_BUF_B, n, CLIP_BUF_A, 0, -halfWidth, signHwNeg);
+  if (n === 0) return false;
+  n = clipPolyHalfSpace(CLIP_BUF_A, n, CLIP_BUF_B, 2, halfLength, signHlPos);
+  if (n === 0) return false;
+  n = clipPolyHalfSpace(CLIP_BUF_B, n, CLIP_BUF_A, 2, -halfLength, signHlNeg);
+  if (n === 0) return false;
+  // The vehicle's own road cap touches its wheels and is valid support.
+  let aboveSurface = false;
+  let belowTop = false;
+  for (let i = 0; i < n; i++) {
+    const py = CLIP_BUF_A[i * 3 + 1];
+    const pz = CLIP_BUF_A[i * 3 + 2];
+    if (py > y + pz * tanPitch + .08) aboveSurface = true;
+    if (py - depth < hi) belowTop = true;
+    if (aboveSurface && belowTop) return true;
+  }
+  return false;
+}
+
+function buildChunkOverheadGrid(triangles) {
+  const rows = new Map();
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  let minCx = Infinity, maxCx = -Infinity, minCz = Infinity, maxCz = -Infinity;
+  for (let i = 0; i < triangles.length; i++) {
+    const tri = triangles[i];
+    const verts = tri.vertices;
+    const v0 = verts[0], v1 = verts[1], v2 = verts[2];
+    const tMinX = Math.min(v0.x, v1.x, v2.x);
+    const tMaxX = Math.max(v0.x, v1.x, v2.x);
+    const tMinZ = Math.min(v0.z, v1.z, v2.z);
+    const tMaxZ = Math.max(v0.z, v1.z, v2.z);
+    if (tMinX < minX) minX = tMinX;
+    if (tMaxX > maxX) maxX = tMaxX;
+    if (tMinZ < minZ) minZ = tMinZ;
+    if (tMaxZ > maxZ) maxZ = tMaxZ;
+    const left = Math.floor(tMinX / OVERHEAD_CELL_SIZE);
+    const right = Math.floor(tMaxX / OVERHEAD_CELL_SIZE);
+    const top = Math.floor(tMinZ / OVERHEAD_CELL_SIZE);
+    const bottom = Math.floor(tMaxZ / OVERHEAD_CELL_SIZE);
+    if (left < minCx) minCx = left;
+    if (right > maxCx) maxCx = right;
+    if (top < minCz) minCz = top;
+    if (bottom > maxCz) maxCz = bottom;
+    const rec = {
+      v0, v1, v2, depth: tri.depth,
+      minX: tMinX, maxX: tMaxX, minZ: tMinZ, maxZ: tMaxZ,
+      multiCell: left !== right || top !== bottom,
+      stamp: 0,
+    };
+    for (let cz = top; cz <= bottom; cz++) {
+      let row = rows.get(cz);
+      if (!row) { row = new Map(); rows.set(cz, row); }
+      for (let cx = left; cx <= right; cx++) {
+        let cell = row.get(cx);
+        if (!cell) { cell = []; row.set(cx, cell); }
+        cell.push(rec);
+      }
+    }
+  }
+  return { rows, minX, maxX, minZ, maxZ, minCx, maxCx, minCz, maxCz };
+}
+
+let overheadQueryStamp = 0;
+
 // Clip each candidate deck triangle to the vehicle's horizontal footprint.
 // The clipped vertices bound the affine deck height above the entire vehicle.
-function hasOverheadRoom(index, pose) {
-  const {x,y,z,yaw,halfWidth,halfLength,minY,maxY}=pose;
-  const reach=Math.hypot(halfLength,halfWidth);
-  const sin=Math.sin(yaw),cos=Math.cos(yaw);
-  for(const {vertices,depth} of index.query(x-reach,z-reach,x+reach,z+reach)){
-    if(vertices.every(p=>p.y-depth>maxY+.05)||vertices.every(p=>p.y<minY+.05))continue;
-    let polygon=vertices.map(p=>({x:(p.x-x)*cos-(p.z-z)*sin,y:p.y,
-      z:(p.x-x)*sin+(p.z-z)*cos}));
-    for(const [axis,edge] of [['x',halfWidth],['x',-halfWidth],['z',halfLength],['z',-halfLength]]){
-      polygon=polygon.flatMap((a,i)=>{
-        const b=polygon[(i+1)%polygon.length],sign=Math.sign(edge);
-        const insideA=(edge-a[axis])*sign>=0,insideB=(edge-b[axis])*sign>=0;
-        if(insideA===insideB)return insideA?[a]:[];
-        const t=(edge-a[axis])/(b[axis]-a[axis]);
-        const crossing={x:lerp(a.x,b.x,t),y:lerp(a.y,b.y,t),z:lerp(a.z,b.z,t)};
-        return insideA?[a,crossing]:[crossing];
-      });
+function hasOverheadRoom(overheadByChunk, pose) {
+  if (!overheadByChunk || overheadByChunk.size === 0) return true;
+  const { x, y, z, yaw, halfWidth, halfLength, minY, maxY } = pose;
+  const reach = pose._reach ?? (pose._reach = Math.hypot(halfLength, halfWidth));
+  const e = 1e-7;
+  const qMinX = x - reach - e, qMaxX = x + reach + e;
+  const qMinZ = z - reach - e, qMaxZ = z + reach + e;
+  const left = Math.floor((x - reach) / OVERHEAD_CELL_SIZE);
+  const right = Math.floor((x + reach) / OVERHEAD_CELL_SIZE);
+  const top = Math.floor((z - reach) / OVERHEAD_CELL_SIZE);
+  const bottom = Math.floor((z + reach) / OVERHEAD_CELL_SIZE);
+  let sin = 0, cos = 0, hi = 0, lo = 0, tanPitch = 0;
+  let signHwPos = 0, signHwNeg = 0, signHlPos = 0, signHlNeg = 0;
+  let prepared = false;
+  let stamp = 0;
+  for (const chunk of overheadByChunk.values()) {
+    if (chunk.maxX < qMinX || chunk.minX > qMaxX || chunk.maxZ < qMinZ || chunk.minZ > qMaxZ) continue;
+    const z0 = top > chunk.minCz ? top : chunk.minCz;
+    const z1 = bottom < chunk.maxCz ? bottom : chunk.maxCz;
+    const x0 = left > chunk.minCx ? left : chunk.minCx;
+    const x1 = right < chunk.maxCx ? right : chunk.maxCx;
+    if (!prepared) {
+      sin = Math.sin(yaw);
+      cos = Math.cos(yaw);
+      hi = maxY + .05;
+      lo = minY + .05;
+      tanPitch = Math.tan(pose.pitch);
+      signHwPos = Math.sign(halfWidth);
+      signHwNeg = Math.sign(-halfWidth);
+      signHlPos = Math.sign(halfLength);
+      signHlNeg = Math.sign(-halfLength);
+      stamp = ++overheadQueryStamp;
+      prepared = true;
     }
-    // The vehicle's own road cap touches its wheels and is valid support.
-    const surfaceY=p=>y+p.z*Math.tan(pose.pitch);
-    if(polygon.some(p=>p.y>surfaceY(p)+.08) && polygon.some(p=>p.y-depth<maxY+.05))return false;
+    const rows = chunk.rows;
+    for (let cz = z0; cz <= z1; cz++) {
+      const row = rows.get(cz);
+      if (!row) continue;
+      for (let cx = x0; cx <= x1; cx++) {
+        const cell = row.get(cx);
+        if (!cell) continue;
+        for (let i = 0; i < cell.length; i++) {
+          const tri = cell[i];
+          if (tri.multiCell) {
+            if (tri.stamp === stamp) continue;
+            tri.stamp = stamp;
+          }
+          if (tri.maxX < qMinX || tri.minX > qMaxX || tri.maxZ < qMinZ || tri.minZ > qMaxZ) continue;
+          if (overheadTriangleBlocksPose(
+            tri.v0, tri.v1, tri.v2, tri.depth,
+            x, y, z, sin, cos, halfWidth, halfLength, hi, lo, tanPitch,
+            signHwPos, signHwNeg, signHlPos, signHlNeg,
+          )) return false;
+        }
+      }
+    }
   }
   return true;
 }
@@ -544,27 +817,32 @@ function supportedPoolLength(lane, piece, s, pose, start, length) {
   const { start: a, end: b } = piece;
   const metresPerStation = Math.hypot(b.x - a.x, b.z - a.z) / (b.s - a.s);
   if (!(metresPerStation > EPS)) return 0;
-  const reach = (start + length) * Math.cos(pose.pitch);
+  const cosPitch = Math.cos(pose.pitch);
+  const reach = (start + length) * cosPitch;
   const end = s + direction * reach / metresPerStation;
-  const pieces = lanePiecesBetween(lane, Math.min(s, end), Math.max(s, end));
-  if (direction < 0) pieces.sort((p, q) => q.end.s - p.end.s);
+  const pieces = lanePiecesBetweenInto(lane, Math.min(s, end), Math.max(s, end), POOL_PIECES_SCRATCH);
+  if (direction < 0 && pieces.length > 1) pieces.sort((p, q) => q.end.s - p.end.s);
 
   let cursor = s, distance = 0;
-  for (const support of pieces) {
+  for (let i = 0; i < pieces.length; i++) {
+    const support = pieces[i];
     const enter = direction > 0 ? support.start.s : support.end.s;
     const exit = direction > 0 ? Math.min(end, support.end.s) : Math.max(end, support.start.s);
     if ((exit - cursor) * direction <= EPS) continue;
     if ((enter - cursor) * direction > SEAM_EPS) break;
-    const sample = pointAt(support, exit);
-    const dx = sample.x - pose.x, dz = sample.z - pose.z;
+    const t = (exit - support.start.s) / (support.end.s - support.start.s);
+    const sx = lerp(support.start.x, support.end.x, t);
+    const sy = lerp(support.start.y, support.end.y, t);
+    const sz = lerp(support.start.z, support.end.z, t);
+    const dx = sx - pose.x, dz = sz - pose.z;
     const forward = dx * forwardX + dz * forwardZ;
     // Stop at a seam, turn or grade break instead of extending the tangent off the road.
-    if (Math.abs(sample.y - pose.roadY - forward * grade) > .02 ||
+    if (Math.abs(sy - pose.roadY - forward * grade) > .02 ||
         Math.abs(dx * forwardZ - dz * forwardX) > .24) break;
     cursor = exit;
     distance = forward;
   }
-  return Math.min(length, distance / Math.cos(pose.pitch) - start);
+  return Math.min(length, distance / cosPitch - start);
 }
 
 function lightPair() {
@@ -592,8 +870,79 @@ function lightPair() {
 export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = true }) {
   const owners = new Map();
   const signalOwners = new Map(), tracked = new Map();
+  const ownerState = new Map();
+  const dirtyOwners = new Set();
+  const laneOwners = new Map();
+  const compiledLanes = new Map();
+  const lanesBySourceKey = new Map();
+  const junctionOwners = new Map();
+  const activeJunctions = new Map();
+  const junctionsBySourceKey = new Map();
+  const byRoad = new Map();
+  const spatialRows = new Map();
+  const overheadByChunk = new Map();
+  let spatialQueryStamp = 0;
+  let overheadRevision = 0;
   const audible = [];
-  let yieldActors = null;
+  const actorState = {
+    active: false,
+    count: 0,
+    anyHasVel: false,
+    minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity,
+    pool: [],
+    cellMap: new Map(),
+    activeKeys: [],
+    bucketPool: [],
+    gridDirty: false,
+    gridValid: true,
+    ensureGrid() {
+      if (!this.gridDirty) return this.gridValid;
+      this.gridDirty = false;
+      const cellMap = this.cellMap;
+      const activeKeys = this.activeKeys;
+      const bucketPool = this.bucketPool;
+      for (let i = 0; i < activeKeys.length; i++) {
+        const key = activeKeys[i];
+        const bucket = cellMap.get(key);
+        if (bucket) {
+          bucket.length = 0;
+          bucketPool.push(bucket);
+          cellMap.delete(key);
+        }
+      }
+      activeKeys.length = 0;
+      let valid = true;
+      const pool = this.pool;
+      const count = this.count;
+      for (let i = 0; i < count; i++) {
+        const actor = pool[i];
+        const cx = Math.floor(actor.x / ACTOR_CELL_SIZE);
+        const cz = Math.floor(actor.z / ACTOR_CELL_SIZE);
+        if (cx <= -SMI_CELL_LIMIT || cx >= SMI_CELL_LIMIT || cz <= -SMI_CELL_LIMIT || cz >= SMI_CELL_LIMIT) {
+          valid = false;
+          break;
+        }
+        const key = (cx + SMI_CELL_BIAS) * SMI_CELL_STRIDE + (cz + SMI_CELL_BIAS);
+        let bucket = cellMap.get(key);
+        if (!bucket) {
+          bucket = bucketPool.length ? bucketPool.pop() : [];
+          cellMap.set(key, bucket);
+          activeKeys.push(key);
+        }
+        bucket.push(actor);
+      }
+      this.gridValid = valid;
+      return valid;
+    },
+  };
+  // Reusable per-tick spatial grid & scratch sets for syncTraffic / sync.
+  const trackedGridMap = new Map();
+  const trackedGridKeys = [];
+  const trackedBucketPool = [];
+  const trackedFallbackList = [];
+  const newlyActive = new Set();
+  const nearbyLanes = new Set();
+  const seenCandidates = new Set();
   const root = new THREE.Group();
   root.name = 'traffic';
   root.userData = { ...DECORATION };
@@ -646,7 +995,7 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
   let currentHour = PRESET_MODE_HOURS.day, currentWeather = 'clear', explicitGlow = null;
   let lightGrade = evaluateTrafficNightLightGrade(currentHour, currentWeather);
   let poolOpacity = 0;
-  let spatialIndex = null, overheadIndex = null, rejections = {}, counts = {};
+  let rejections = {}, counts = {};
   const modelIndexByType = Object.fromEntries(modelNames.map((name, idx) => [name, idx]));
   const syncNowMs = () => (typeof performance !== 'undefined' && typeof performance.now === 'function'
     ? performance.now()
@@ -689,84 +1038,385 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
     for (const mesh of batches) mesh.count = 0;
     counts = {};
   }
+  function removeGroupsFromSpatialGrid(groups) {
+    if (!groups) return;
+    for (let gi = 0; gi < groups.length; gi++) {
+      const group = groups[gi];
+      for (let cz = group.top; cz <= group.bottom; cz++) {
+        const row = spatialRows.get(cz);
+        if (!row) continue;
+        for (let cx = group.left; cx <= group.right; cx++) {
+          const cell = row.get(cx);
+          if (!cell) continue;
+          cell.delete(group);
+          if (cell.size === 0) row.delete(cx);
+        }
+        if (row.size === 0) spatialRows.delete(cz);
+      }
+    }
+  }
+  function addGroupsToSpatialGrid(groups) {
+    for (let gi = 0; gi < groups.length; gi++) {
+      const group = groups[gi];
+      for (let cz = group.top; cz <= group.bottom; cz++) {
+        let row = spatialRows.get(cz);
+        if (!row) { row = new Map(); spatialRows.set(cz, row); }
+        for (let cx = group.left; cx <= group.right; cx++) {
+          let cell = row.get(cx);
+          if (!cell) { cell = new Set(); row.set(cx, cell); }
+          cell.add(group);
+        }
+      }
+    }
+  }
+  function detachJunctionFromSourceKeys(jId, junction, dirtySignalSourceKeys) {
+    for (const approach of junction.approaches) {
+      const set = junctionsBySourceKey.get(approach.sourceKey);
+      if (set) {
+        set.delete(jId);
+        if (set.size === 0) junctionsBySourceKey.delete(approach.sourceKey);
+      }
+      dirtySignalSourceKeys.add(approach.sourceKey);
+    }
+  }
+  function attachJunctionToSourceKeys(jId, junction, dirtySignalSourceKeys) {
+    for (const approach of junction.approaches) {
+      let set = junctionsBySourceKey.get(approach.sourceKey);
+      if (!set) { set = new Set(); junctionsBySourceKey.set(approach.sourceKey, set); }
+      set.add(jId);
+      dirtySignalSourceKeys.add(approach.sourceKey);
+    }
+  }
+  function computeLaneStops(lane) {
+    lane.stops = [];
+    const approaches = byRoad.get(lane.sourceKey);
+    if (!approaches) return;
+    const pieces = lane.pieces;
+    const pieceCount = pieces.length;
+    for (let ai = 0; ai < approaches.length; ai++) {
+      const { id, junction, setback } = approaches[ai];
+      const jx = junction.x, jy = junction.y, jz = junction.z;
+      let bestDist = Infinity, bestS = 0, bestAxis = null;
+      for (let pi = 0; pi < pieceCount; pi++) {
+        const piece = pieces[pi];
+        const a = piece.start, b = piece.end;
+        const minX = a.x < b.x ? a.x : b.x, maxX = a.x > b.x ? a.x : b.x;
+        if (jx < minX - 14 || jx > maxX + 14) continue;
+        const minZ = a.z < b.z ? a.z : b.z, maxZ = a.z > b.z ? a.z : b.z;
+        if (jz < minZ - 14 || jz > maxZ + 14) continue;
+        const dx = b.x - a.x, dz = b.z - a.z;
+        const lenSq = dx * dx + dz * dz;
+        const t = THREE.MathUtils.clamp(((jx - a.x) * dx + (jz - a.z) * dz) / (lenSq || 1), 0, 1);
+        const s = lerp(a.s, b.s, t);
+        const px = a.x + dx * t, py = lerp(a.y, b.y, t), pz = a.z + dz * t;
+        const distance = Math.hypot(px - jx, pz - jz);
+        if (Math.abs(py - jy) > 1.5 || distance > 14 || distance >= bestDist) continue;
+        bestDist = distance;
+        bestS = s;
+        bestAxis = intersectionSignalAxis(dx, dz);
+      }
+      if (bestAxis !== null) {
+        lane.stops.push({ id, axis: bestAxis, line: bestS - lane.direction * setback, junctionS: bestS, setback });
+      }
+    }
+  }
+  function syncTrackedForLane(laneKey, lane) {
+    const cars = tracked.get(laneKey);
+    if (!cars) return;
+    if (!lane.stops.length && !actorState.active) {
+      tracked.delete(laneKey);
+    } else {
+      for (const car of cars.values()) {
+        car.lane = lane;
+        car.pieceLane = null;
+        car.cachedPoseValid = false;
+      }
+    }
+  }
   function register(key, roads, signals = []) {
     if (disposed || !enabled) return;
     owners.set(key, roads);
     signalOwners.set(key, signals);
+    dirtyOwners.add(key);
     dirty = true;
     clear();
   }
   function unregister(key) {
     if (!owners.delete(key)) return;
     signalOwners.delete(key);
-    spatialIndex = null;
+    dirtyOwners.add(key);
     dirty = true;
     clear();
   }
   function rebuild() {
-    const lanes = new Map();
-    const overhead=[];
-    rejections = {};
-    for (const key of [...owners.keys()].sort()) for (const road of owners.get(key)) {
-      if(road.overhead)for(const triangle of road.overhead)overhead.push(triangle);
-      if (road.reason) rejections[road.reason] = (rejections[road.reason] ?? 0) + 1;
-      for (const lane of road.lanes) {
-        if (!lanes.has(lane.key)) lanes.set(lane.key, { ...lane, sourceKey:road.sourceKey, pieces: [] });
-        for (const piece of lane.pieces) lanes.get(lane.key).pieces.push(piece);
+    if (dirtyOwners.size === 0) {
+      dirty = false;
+      return;
+    }
+    const dirtyLaneKeys = new Set();
+    const dirtySignalSourceKeys = new Set();
+    let overheadChanged = false;
+
+    for (const ownerKey of dirtyOwners) {
+      // 1. Remove previous contribution of this owner (if any).
+      const prev = ownerState.get(ownerKey);
+      if (prev) {
+        if (prev.rejections) {
+          for (const [reason, count] of prev.rejections) {
+            const next = (rejections[reason] ?? 0) - count;
+            if (next <= 0) delete rejections[reason];
+            else rejections[reason] = next;
+          }
+        }
+        for (const laneKey of prev.laneKeys) {
+          const ownerMap = laneOwners.get(laneKey);
+          if (ownerMap) {
+            ownerMap.delete(ownerKey);
+            if (ownerMap.size === 0) laneOwners.delete(laneKey);
+          }
+          dirtyLaneKeys.add(laneKey);
+        }
+        if (prev.junctionIds) {
+          for (const jId of prev.junctionIds) {
+            const jOwners = junctionOwners.get(jId);
+            if (jOwners) {
+              jOwners.delete(ownerKey);
+              const oldActive = activeJunctions.get(jId);
+              if (oldActive) detachJunctionFromSourceKeys(jId, oldActive, dirtySignalSourceKeys);
+              if (jOwners.size === 0) {
+                junctionOwners.delete(jId);
+                activeJunctions.delete(jId);
+              } else {
+                let replacement = null;
+                for (const j of jOwners.values()) replacement = j;
+                activeJunctions.set(jId, replacement);
+                attachJunctionToSourceKeys(jId, replacement, dirtySignalSourceKeys);
+              }
+            }
+          }
+        }
+        if (prev.hasOverhead) {
+          overheadByChunk.delete(ownerKey);
+          overheadChanged = true;
+        }
+        ownerState.delete(ownerKey);
+      }
+
+      // 2. Add new contribution if owner is still registered.
+      const roads = owners.get(ownerKey);
+      if (roads) {
+        const signals = signalOwners.get(ownerKey) ?? [];
+        const laneKeys = new Set();
+        const perLanePieces = new Map();
+        let ownerRejections = null;
+        let chunkOverhead = null;
+
+        for (let ri = 0; ri < roads.length; ri++) {
+          const road = roads[ri];
+          if (road.overhead && road.overhead.length) {
+            if (!chunkOverhead) chunkOverhead = [];
+            for (let oi = 0; oi < road.overhead.length; oi++) chunkOverhead.push(road.overhead[oi]);
+          }
+          if (road.reason) {
+            rejections[road.reason] = (rejections[road.reason] ?? 0) + 1;
+            if (!ownerRejections) ownerRejections = new Map();
+            ownerRejections.set(road.reason, (ownerRejections.get(road.reason) ?? 0) + 1);
+          }
+          const roadLanes = road.lanes;
+          if (!roadLanes) continue;
+          for (let li = 0; li < roadLanes.length; li++) {
+            const lane = roadLanes[li];
+            const laneKey = lane.key;
+            let contrib = perLanePieces.get(laneKey);
+            if (!contrib) {
+              contrib = { meta: lane, sourceKey: road.sourceKey, pieces: [] };
+              perLanePieces.set(laneKey, contrib);
+              laneKeys.add(laneKey);
+            }
+            const lp = lane.pieces;
+            for (let pi = 0; pi < lp.length; pi++) contrib.pieces.push(lp[pi]);
+          }
+        }
+
+        for (const [laneKey, contrib] of perLanePieces) {
+          let ownerMap = laneOwners.get(laneKey);
+          if (!ownerMap) { ownerMap = new Map(); laneOwners.set(laneKey, ownerMap); }
+          ownerMap.set(ownerKey, contrib);
+          dirtyLaneKeys.add(laneKey);
+        }
+
+        let hasOverhead = false;
+        if (chunkOverhead && chunkOverhead.length) {
+          overheadByChunk.set(ownerKey, buildChunkOverheadGrid(chunkOverhead));
+          hasOverhead = true;
+          overheadChanged = true;
+        }
+
+        let junctionIds = null;
+        for (let si = 0; si < signals.length; si++) {
+          const signal = signals[si];
+          if (!signal.junction) continue;
+          const jId = signal.junctionId;
+          if (!junctionIds) junctionIds = new Set();
+          junctionIds.add(jId);
+          const oldActive = activeJunctions.get(jId);
+          if (oldActive) detachJunctionFromSourceKeys(jId, oldActive, dirtySignalSourceKeys);
+          let jOwners = junctionOwners.get(jId);
+          if (!jOwners) { jOwners = new Map(); junctionOwners.set(jId, jOwners); }
+          jOwners.set(ownerKey, signal.junction);
+          activeJunctions.set(jId, signal.junction);
+          attachJunctionToSourceKeys(jId, signal.junction, dirtySignalSourceKeys);
+        }
+
+        ownerState.set(ownerKey, { laneKeys, rejections: ownerRejections, junctionIds, hasOverhead });
       }
     }
-    const junctions = new Map();
-    for (const signals of signalOwners.values()) for (const signal of signals) {
-      if(signal.junction) junctions.set(signal.junctionId,signal.junction);
-    }
-    const byRoad = new Map();
-    for (const [id,junction] of junctions) for (const approach of junction.approaches) {
-      if (!byRoad.has(approach.sourceKey)) byRoad.set(approach.sourceKey,[]);
-      byRoad.get(approach.sourceKey).push({id,junction,setback:approach.setback});
-    }
-    const indexed = [];
-    for (const lane of lanes.values()) {
-      lane.pieces.sort((a, b) => a.start.s - b.start.s || a.end.s - b.end.s);
-      lane.spacing = 28 + hash(lane.key) * 14;
-      lane.phase = lane.spacing * hash(lane.key + ':phase');
-      let end = -Infinity;
-      lane.maxEnd = lane.pieces.map(piece => end = Math.max(end, piece.end.s));
-      lane.stops = [];
-      for (const {id,junction,setback} of byRoad.get(lane.sourceKey) ?? []) {
-        const nearest = lane.pieces.reduce((best,piece)=>{
-          const {start:a,end:b}=piece,dx=b.x-a.x,dz=b.z-a.z;
-          const t=THREE.MathUtils.clamp(((junction.x-a.x)*dx+(junction.z-a.z)*dz)/(dx*dx+dz*dz||1),0,1);
-          const s=lerp(a.s,b.s,t),p=pointAt(piece,s);
-          const distance=Math.hypot(p.x-junction.x,p.z-junction.z);
-          if(Math.abs(p.y-junction.y)>1.5||distance>14||distance>=(best?.distance??Infinity))return best;
-          return {s,distance,axis:intersectionSignalAxis(dx,dz)};
-        },null);
-        if(nearest)lane.stops.push({id,axis:nearest.axis,line:nearest.s-lane.direction*setback,junctionS:nearest.s,setback});
+    dirtyOwners.clear();
+    if (overheadChanged) overheadRevision++;
+
+    // 3. Rebuild byRoad entries ONLY for affected signal sourceKeys.
+    const dirtyStopLanes = new Set();
+    for (const sourceKey of dirtySignalSourceKeys) {
+      const jSet = junctionsBySourceKey.get(sourceKey);
+      if (!jSet || jSet.size === 0) {
+        byRoad.delete(sourceKey);
+      } else {
+        const list = [];
+        for (const jId of jSet) {
+          const junction = activeJunctions.get(jId);
+          if (!junction) continue;
+          for (const approach of junction.approaches) {
+            if (approach.sourceKey === sourceKey) {
+              list.push({ id: jId, junction, setback: approach.setback });
+            }
+          }
+        }
+        if (list.length) byRoad.set(sourceKey, list);
+        else byRoad.delete(sourceKey);
       }
-      const cars=tracked.get(lane.key);
-      if(cars&&!lane.stops.length&&!yieldActors)tracked.delete(lane.key);
-      else if(cars)for(const car of cars.values())car.lane=lane;
-      // Consecutive pieces in the exact same broad-phase cells have the same
-      // query order. Index their combined box and keep exact per-piece tests.
-      let group;
-      for(let i=0;i<lane.pieces.length;i++){
-        const {start,end}=lane.pieces[i];
-        const box=bounds(start,end);
-        const left=Math.floor(box.minX/64),right=Math.floor(box.maxX/64);
-        const top=Math.floor(box.minZ/64),bottom=Math.floor(box.maxZ/64);
-        if(group && group.left===left && group.right===right && group.top===top && group.bottom===bottom){
-          group.end=i+1;
-          group.minX=Math.min(group.minX,box.minX);group.maxX=Math.max(group.maxX,box.maxX);
-          group.minZ=Math.min(group.minZ,box.minZ);group.maxZ=Math.max(group.maxZ,box.maxZ);
-        }else{
-          group={lane,first:i,end:i+1,left,right,top,bottom,minX:box.minX,maxX:box.maxX,minZ:box.minZ,maxZ:box.maxZ};
-          indexed.push(group);
+      const laneSet = lanesBySourceKey.get(sourceKey);
+      if (laneSet) {
+        for (const laneKey of laneSet) {
+          if (!dirtyLaneKeys.has(laneKey)) dirtyStopLanes.add(laneKey);
         }
       }
     }
-    for(const key of tracked.keys())if(!lanes.has(key))tracked.delete(key);
-    spatialIndex = createPlanarIndex(indexed, group=>group, { cellSize: 64 });
-    overheadIndex = createPlanarIndex(overhead, ({vertices})=>bounds(...vertices));
+
+    // 4. Recompile ONLY affected lanes and update spatialGrid incrementally.
+    for (const laneKey of dirtyLaneKeys) {
+      const oldLane = compiledLanes.get(laneKey);
+      if (oldLane) {
+        removeGroupsFromSpatialGrid(oldLane.groups);
+        const oldSourceSet = lanesBySourceKey.get(oldLane.sourceKey);
+        if (oldSourceSet) {
+          oldSourceSet.delete(laneKey);
+          if (oldSourceSet.size === 0) lanesBySourceKey.delete(oldLane.sourceKey);
+        }
+      }
+      const ownerMap = laneOwners.get(laneKey);
+      if (!ownerMap || ownerMap.size === 0) {
+        compiledLanes.delete(laneKey);
+        tracked.delete(laneKey);
+        continue;
+      }
+      // Preserve exact load-order independence: lane metadata comes from the
+      // lexicographically smallest owner key (identical to sorted owners scan).
+      let baseOwnerKey = null;
+      let baseContrib = null;
+      let totalPieces = 0;
+      for (const [oKey, contrib] of ownerMap) {
+        totalPieces += contrib.pieces.length;
+        if (baseOwnerKey === null || oKey < baseOwnerKey) {
+          baseOwnerKey = oKey;
+          baseContrib = contrib;
+        }
+      }
+      const pieces = new Array(totalPieces);
+      let cursor = 0;
+      let isSorted = true;
+      let prevStartS = -Infinity, prevEndS = -Infinity;
+      for (const contrib of ownerMap.values()) {
+        const cp = contrib.pieces;
+        for (let i = 0; i < cp.length; i++) {
+          const piece = cp[i];
+          const ss = piece.start.s, es = piece.end.s;
+          if (ss < prevStartS || (ss === prevStartS && es < prevEndS)) isSorted = false;
+          prevStartS = ss;
+          prevEndS = es;
+          pieces[cursor++] = piece;
+        }
+      }
+      if (!isSorted) pieces.sort((a, b) => a.start.s - b.start.s || a.end.s - b.end.s);
+
+      const spacing = oldLane ? oldLane.spacing : (28 + hash(laneKey) * 14);
+      const phase = oldLane ? oldLane.phase : (spacing * hash(laneKey + ':phase'));
+      const maxEnd = new Float64Array(totalPieces);
+      let end = -Infinity;
+      for (let i = 0; i < totalPieces; i++) {
+        const es = pieces[i].end.s;
+        if (es > end) end = es;
+        maxEnd[i] = end;
+      }
+
+      const lane = {
+        ...baseContrib.meta,
+        sourceKey: baseContrib.sourceKey,
+        pieces,
+        spacing,
+        phase,
+        maxEnd,
+        stops: [],
+        groups: [],
+      };
+      computeLaneStops(lane);
+
+      // Consecutive pieces in the exact same broad-phase cells have the same
+      // query order. Index their combined box and keep exact per-piece tests.
+      let group = null;
+      const groups = lane.groups;
+      for (let i = 0; i < totalPieces; i++) {
+        const { start, end: pieceEnd } = pieces[i];
+        const minX = start.x < pieceEnd.x ? start.x : pieceEnd.x;
+        const maxX = start.x > pieceEnd.x ? start.x : pieceEnd.x;
+        const minZ = start.z < pieceEnd.z ? start.z : pieceEnd.z;
+        const maxZ = start.z > pieceEnd.z ? start.z : pieceEnd.z;
+        const left = Math.floor(minX / SPATIAL_CELL_SIZE);
+        const right = Math.floor(maxX / SPATIAL_CELL_SIZE);
+        const top = Math.floor(minZ / SPATIAL_CELL_SIZE);
+        const bottom = Math.floor(maxZ / SPATIAL_CELL_SIZE);
+        if (group && group.left === left && group.right === right && group.top === top && group.bottom === bottom) {
+          group.end = i + 1;
+          if (minX < group.minX) group.minX = minX;
+          if (maxX > group.maxX) group.maxX = maxX;
+          if (minZ < group.minZ) group.minZ = minZ;
+          if (maxZ > group.maxZ) group.maxZ = maxZ;
+        } else {
+          group = {
+            lane, first: i, end: i + 1,
+            left, right, top, bottom,
+            minX, maxX, minZ, maxZ,
+            multiCell: left !== right || top !== bottom,
+            stamp: 0,
+          };
+          groups.push(group);
+        }
+      }
+      addGroupsToSpatialGrid(groups);
+      compiledLanes.set(laneKey, lane);
+      let sourceSet = lanesBySourceKey.get(lane.sourceKey);
+      if (!sourceSet) { sourceSet = new Set(); lanesBySourceKey.set(lane.sourceKey, sourceSet); }
+      sourceSet.add(laneKey);
+      syncTrackedForLane(laneKey, lane);
+    }
+
+    // 5. Recompute stops only for existing lanes whose signal sourceKey changed.
+    for (const laneKey of dirtyStopLanes) {
+      const lane = compiledLanes.get(laneKey);
+      if (!lane) continue;
+      computeLaneStops(lane);
+      syncTrackedForLane(laneKey, lane);
+    }
+
     dirty = false;
   }
   function applyLightState() {
@@ -841,89 +1491,230 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
       pools.count = 0;
     }
   }
+  function resolveCarPiece(car, lane, s) {
+    if (car.pieceLane === lane && car.piece && car.piece.start.s <= s && car.piece.end.s >= s) {
+      const idx = car.pieceIdx;
+      if (idx === 0 || lane.maxEnd[idx - 1] < s) return car.piece;
+    }
+    const idx = findLanePieceIndexAt(lane, s);
+    if (idx < 0) {
+      car.piece = null;
+      car.pieceIdx = -1;
+      car.pieceLane = null;
+      return null;
+    }
+    const piece = lane.pieces[idx];
+    car.piece = piece;
+    car.pieceIdx = idx;
+    car.pieceLane = lane;
+    return piece;
+  }
+  function resolveCarPose(car) {
+    if (car.cachedPoseValid && car.cachedLane === car.lane && car.cachedS === car.s) {
+      return car.cachedPose;
+    }
+    const piece = resolveCarPiece(car, car.lane, car.s);
+    const pose = piece ? vehiclePose(car.lane, piece, car.s, car.type) : null;
+    car.cachedLane = car.lane;
+    car.cachedS = car.s;
+    car.cachedPose = pose;
+    car.cachedPoseValid = true;
+    return pose;
+  }
   function syncTraffic(candidates, x, z, range, signalSeconds) {
-    const dt=Math.min(.25,time-simulatedAt);
-    simulatedAt=time;
-    const newlyActive=new Set(), nearbyLanes=new Set();
-    const activePoses=[];
-    for(const cars of tracked.values()){
-      for(const car of cars.values()){
-        const p=lanePiecesBetween(car.lane,car.s-EPS,car.s+EPS).find(pc=>pc.start.s<=car.s&&pc.end.s>=car.s);
-        const pose=p?vehiclePose(car.lane,p,car.s,car.type):null;
-        if(pose)activePoses.push(pose);
+    const dt = Math.min(.25, time - simulatedAt);
+    simulatedAt = time;
+    newlyActive.clear();
+    nearbyLanes.clear();
+
+    // Build a lazy 20m spatial grid of tracked cars ONLY if a new candidate
+    // reaches the footprint overlap check. Within 3x3 cells, vehiclePose() is
+    // computed lazily only for nearby tracked cars instead of all tracked cars.
+    let trackedGridReady = false;
+    function insertTrackedIntoGrid(car, cx, cz) {
+      if (cx > -SMI_CELL_LIMIT && cx < SMI_CELL_LIMIT && cz > -SMI_CELL_LIMIT && cz < SMI_CELL_LIMIT) {
+        const key = (cx + SMI_CELL_BIAS) * SMI_CELL_STRIDE + (cz + SMI_CELL_BIAS);
+        let bucket = trackedGridMap.get(key);
+        if (!bucket) {
+          bucket = trackedBucketPool.length ? trackedBucketPool.pop() : [];
+          trackedGridMap.set(key, bucket);
+          trackedGridKeys.push(key);
+        }
+        bucket.push(car);
+      } else {
+        trackedFallbackList.push(car);
       }
     }
-    for(const candidate of candidates){
-      const {lane,id,s,piece}=candidate;
-      if(!lane.stops.length&&!yieldActors)continue;
+    function ensureTrackedGrid() {
+      if (trackedGridReady) return;
+      trackedGridReady = true;
+      for (let i = 0; i < trackedGridKeys.length; i++) {
+        const key = trackedGridKeys[i];
+        const bucket = trackedGridMap.get(key);
+        if (bucket) {
+          bucket.length = 0;
+          trackedBucketPool.push(bucket);
+          trackedGridMap.delete(key);
+        }
+      }
+      trackedGridKeys.length = 0;
+      trackedFallbackList.length = 0;
+      for (const cars of tracked.values()) {
+        for (const car of cars.values()) {
+          let cxPos = car.x, czPos = car.z;
+          if (!Number.isFinite(cxPos)) {
+            const p = resolveCarPiece(car, car.lane, car.s);
+            if (!p) continue;
+            const t = (car.s - p.start.s) / (p.end.s - p.start.s);
+            cxPos = lerp(p.start.x, p.end.x, t);
+            czPos = lerp(p.start.z, p.end.z, t);
+            car.x = cxPos;
+            car.z = czPos;
+          }
+          insertTrackedIntoGrid(car, Math.floor(cxPos / TRACKED_CELL_SIZE), Math.floor(czPos / TRACKED_CELL_SIZE));
+        }
+      }
+    }
+    function poseOverlapsTracked(pose) {
+      ensureTrackedGrid();
+      const cx = Math.floor(pose.x / TRACKED_CELL_SIZE);
+      const cz = Math.floor(pose.z / TRACKED_CELL_SIZE);
+      if (cx > -SMI_CELL_LIMIT && cx < SMI_CELL_LIMIT && cz > -SMI_CELL_LIMIT && cz < SMI_CELL_LIMIT) {
+        for (let ox = -1; ox <= 1; ox++) {
+          const rowBase = (cx + ox + SMI_CELL_BIAS) * SMI_CELL_STRIDE;
+          for (let oz = -1; oz <= 1; oz++) {
+            const bucket = trackedGridMap.get(rowBase + (cz + oz + SMI_CELL_BIAS));
+            if (!bucket) continue;
+            for (let bi = 0; bi < bucket.length; bi++) {
+              const other = bucket[bi];
+              const dx = pose.x - other.x, dz = pose.z - other.z;
+              if (dx * dx + dz * dz > 324) continue;
+              const otherPose = resolveCarPose(other);
+              if (otherPose && vehicleFootprintsOverlap(pose, otherPose, 0.5)) return true;
+            }
+          }
+        }
+      }
+      for (let i = 0; i < trackedFallbackList.length; i++) {
+        const otherPose = resolveCarPose(trackedFallbackList[i]);
+        if (otherPose && vehicleFootprintsOverlap(pose, otherPose, 0.5)) return true;
+      }
+      return false;
+    }
+
+    const yieldActive = actorState.active;
+    const hasYieldActors = yieldActive && actorState.count > 0;
+    for (let ci = 0; ci < candidates.length; ci++) {
+      const candidate = candidates[ci];
+      const { lane, id, s, piece } = candidate;
+      if (!lane.stops.length && !yieldActive) continue;
       nearbyLanes.add(lane.key);
-      let cars=tracked.get(lane.key);
-      if(!cars){tracked.set(lane.key,cars=new Map());newlyActive.add(lane.key);}
-      if(cars.has(id))continue;
-      const type=vehicleType(id,lane), envelope=VEHICLE_BOUNDS[type];
-      const {halfLength}=envelope;
-      const pose=vehiclePose(lane,piece,s,type);
-      if(!pose || !hasOverheadRoom(overheadIndex,pose))continue;
-      if(yieldActors&&pedestrianRoom(lane,s,envelope,yieldActors)<YIELD_CLEARANCE+1.5)continue;
-      const wasActive=!newlyActive.has(lane.key);
-      if(lane.stops.some(stop=>{
-        const progress=(s-stop.line)*lane.direction;
-        const boxSpan=(stop.setback??8)*2+halfLength+1.5;
-        return wasActive?progress>=-halfLength-1&&progress<Math.max(65,boxSpan):
-          progress>=-halfLength-1&&progress<boxSpan;
-      }))continue;
-      let stoppedInLane=0;
-      for(const car of cars.values())if(car.speed<0.5)stoppedInLane++;
-      if(stoppedInLane>=MAX_STOPPED_QUEUE_PER_LANE)continue;
+      let cars = tracked.get(lane.key);
+      if (!cars) { tracked.set(lane.key, cars = new Map()); newlyActive.add(lane.key); }
+      if (cars.has(id)) continue;
+      const type = vehicleType(id, lane), envelope = VEHICLE_BOUNDS[type];
+      const { halfLength } = envelope;
+      // Cheap pure-rejection checks first before pose/overhead/pedestrian geometry work.
+      const wasActive = !newlyActive.has(lane.key);
+      let blockedByStop = false;
+      const stops = lane.stops;
+      for (let si = 0; si < stops.length; si++) {
+        const stop = stops[si];
+        const progress = (s - stop.line) * lane.direction;
+        const boxSpan = (stop.setback ?? 8) * 2 + halfLength + 1.5;
+        if (wasActive ? (progress >= -halfLength - 1 && progress < Math.max(65, boxSpan))
+          : (progress >= -halfLength - 1 && progress < boxSpan)) {
+          blockedByStop = true;
+          break;
+        }
+      }
+      if (blockedByStop) continue;
+      let stoppedInLane = 0;
       let tooCloseInLane = false;
       for (const car of cars.values()) {
+        if (car.speed < 0.5) stoppedInLane++;
         if (Math.abs(car.s - s) < car.halfLength + halfLength + QUEUE_STOPPED_GAP) {
           tooCloseInLane = true;
           break;
         }
       }
-      if (tooCloseInLane) continue;
-      if(activePoses.some(other=>vehicleFootprintsOverlap(pose,other,0.5)))continue;
-      cars.set(id,{id,lane,s,speed:9,halfLength,type,enteredAt:time});
-      activePoses.push(pose);
+      if (tooCloseInLane || stoppedInLane >= MAX_STOPPED_QUEUE_PER_LANE) continue;
+      const pose = vehiclePose(lane, piece, s, type);
+      if (!pose || !hasOverheadRoom(overheadByChunk, pose)) continue;
+      if (hasYieldActors && pedestrianRoom(lane, s, envelope, actorState, pose.x, pose.z) < YIELD_CLEARANCE + 1.5) continue;
+      if (poseOverlapsTracked(pose)) continue;
+      const newCar = {
+        id, lane, s, speed: 9, halfLength, type, enteredAt: time,
+        x: pose.x, z: pose.z,
+        piece, pieceIdx: -1, pieceLane: null,
+        cachedLane: lane, cachedS: s, cachedPose: pose, cachedPoseValid: true,
+        cachedOverheadRev: overheadRevision, cachedOverheadOk: true,
+      };
+      cars.set(id, newCar);
+      if (trackedGridReady) {
+        insertTrackedIntoGrid(newCar, Math.floor(pose.x / TRACKED_CELL_SIZE), Math.floor(pose.z / TRACKED_CELL_SIZE));
+      }
     }
-    const output=yieldActors?[]:candidates.filter(candidate=>!candidate.lane.stops.length);
-    for(const [key,cars] of tracked){
-      const ordered=[...cars.values()].sort((a,b)=>(b.s-a.s)*a.lane.direction);
-      let leader=null;
-      for(const car of ordered){
-        const {lane,halfLength}=car,direction=lane.direction;
-        const elapsed=car.enteredAt===time?0:dt;
-        const progress=car.s*direction;
-        const minFollowGap=leader&&leader.speed<0.5?QUEUE_STOPPED_GAP:2;
-        let room=leader?Math.max(0,leader.s*direction-progress-leader.halfLength-halfLength-minFollowGap):Infinity;
-        for(const stop of lane.stops){
-          const gap=stop.line*direction-progress-halfLength;
-          if(gap>=-EPS){
-            const redOrYellow=intersectionSignalPhase(signalSeconds,stop.axis)!=='green';
-            const junctionExit=(stop.junctionS??stop.line)*direction+(stop.setback??8)+halfLength*2+2;
-            const exitBlocked=Boolean(leader&&leader.speed<1.5&&(leader.s*direction-leader.halfLength)<junctionExit);
-            if(redOrYellow||exitBlocked)room=Math.min(room,Math.max(0,gap));
+    const output = yieldActive ? [] : candidates.filter(candidate => !candidate.lane.stops.length);
+    const rangeSq = range * range;
+    const keepRangeSq = (range + 35) * (range + 35);
+    for (const [key, cars] of tracked) {
+      let ordered;
+      if (cars.size === 1) {
+        ordered = cars.values();
+      } else {
+        ordered = [...cars.values()].sort((a, b) => (b.s - a.s) * a.lane.direction);
+      }
+      let leader = null;
+      for (const car of ordered) {
+        const { lane, halfLength } = car, direction = lane.direction;
+        const elapsed = car.enteredAt === time ? 0 : dt;
+        const progress = car.s * direction;
+        const minFollowGap = leader && leader.speed < 0.5 ? QUEUE_STOPPED_GAP : 2;
+        let room = leader ? Math.max(0, leader.s * direction - progress - leader.halfLength - halfLength - minFollowGap) : Infinity;
+        const stops = lane.stops;
+        for (let si = 0; si < stops.length; si++) {
+          const stop = stops[si];
+          const gap = stop.line * direction - progress - halfLength;
+          if (gap >= -EPS) {
+            const redOrYellow = intersectionSignalPhase(signalSeconds, stop.axis) !== 'green';
+            const junctionExit = (stop.junctionS ?? stop.line) * direction + (stop.setback ?? 8) + halfLength * 2 + 2;
+            const exitBlocked = Boolean(leader && leader.speed < 1.5 && (leader.s * direction - leader.halfLength) < junctionExit);
+            if (redOrYellow || exitBlocked) room = Math.min(room, Math.max(0, gap));
           }
         }
-        const actorRoom=yieldActors?pedestrianRoom(lane,car.s,VEHICLE_BOUNDS[car.type],yieldActors):Infinity;
-        const brakingDist=computeBrakingDistance(car.speed,3.0);
-        const yielding=Number.isFinite(actorRoom)&&actorRoom<=room&&actorRoom<Math.max(CRUISE_SPEED**2/6,brakingDist+2.0);
-        room=Math.min(room,actorRoom);
-        const target=Math.min(CRUISE_SPEED,Math.sqrt(2*3*room));
-        const maxDecel=yielding?5.5:4.0;
-        const speed=THREE.MathUtils.clamp(target,car.speed-maxDecel*elapsed,car.speed+2*elapsed);
-        const travel=Math.min(room,(car.speed+speed)*.5*elapsed);
-        car.speed=travel>=room?0:speed;
-        car.s+=direction*travel;
-        const piece=lanePiecesBetween(lane,car.s-EPS,car.s+EPS).find(p=>p.start.s<=car.s&&p.end.s>=car.s);
-        if(!piece){cars.delete(car.id);continue;}
-        const p=pointAt(piece,car.s),distance=(p.x-x)**2+(p.z-z)**2;
-        if(distance>(range+35)**2){cars.delete(car.id);continue;}
-        leader=car;
-        if(distance<=range**2)output.push({...car,piece,distance,yielding});
+        const actorRoom = hasYieldActors ? pedestrianRoom(lane, car.s, VEHICLE_BOUNDS[car.type], actorState, car.x, car.z) : Infinity;
+        const brakingDist = computeBrakingDistance(car.speed, 3.0);
+        const yielding = Number.isFinite(actorRoom) && actorRoom <= room && actorRoom < Math.max(CRUISE_SPEED ** 2 / 6, brakingDist + 2.0);
+        room = Math.min(room, actorRoom);
+        const target = Math.min(CRUISE_SPEED, Math.sqrt(2 * 3 * room));
+        const maxDecel = yielding ? 5.5 : 4.0;
+        const speed = THREE.MathUtils.clamp(target, car.speed - maxDecel * elapsed, car.speed + 2 * elapsed);
+        const travel = Math.min(room, (car.speed + speed) * .5 * elapsed);
+        car.speed = travel >= room ? 0 : speed;
+        if (travel !== 0) {
+          car.s += direction * travel;
+          car.cachedPoseValid = false;
+          car.cachedOverheadRev = -1;
+        }
+        const piece = resolveCarPiece(car, lane, car.s);
+        if (!piece) { cars.delete(car.id); continue; }
+        const pt = (car.s - piece.start.s) / (piece.end.s - piece.start.s);
+        const px = lerp(piece.start.x, piece.end.x, pt);
+        const pz = lerp(piece.start.z, piece.end.z, pt);
+        car.x = px;
+        car.z = pz;
+        const distance = (px - x) * (px - x) + (pz - z) * (pz - z);
+        if (distance > keepRangeSq) { cars.delete(car.id); continue; }
+        leader = car;
+        if (distance <= rangeSq) {
+          output.push({
+            car, id: car.id, lane, s: car.s, speed: car.speed, halfLength, type: car.type,
+            enteredAt: car.enteredAt, piece, distance, yielding,
+          });
+        }
       }
-      if(!cars.size&&!nearbyLanes.has(key))tracked.delete(key);
+      if (!cars.size && !nearbyLanes.has(key)) tracked.delete(key);
     }
     return output;
   }
@@ -952,23 +1743,55 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
     // Phase 1: candidate discovery, traffic simulation & ordering
     const tCandStart = syncNowMs();
     let candidates = [];
-    const seen = new Set();
+    seenCandidates.clear();
+    const seen = seenCandidates;
     const { x, z } = cameraWorld;
-    for (const {lane,first,end} of spatialIndex.query(x-range,z-range,x+range,z+range)) for(let j=first;j<end;j++){
-      const piece=lane.pieces[j];
-      const { start: a, end: b } = piece, { spacing } = lane;
-      const phase = lane.phase + time * lane.direction * 9;
-      for (let i = Math.ceil((a.s - phase) / spacing); phase + i * spacing < b.s; i++) {
-        const id = lane.key + ':' + i;
-        if (seen.has(id)) continue;
-        const s = phase + i * spacing, p = pointAt(piece, s);
-        const distance = (p.x - x) ** 2 + (p.z - z) ** 2;
-        if (distance > range ** 2) continue;
-        seen.add(id);
-        candidates.push({ id, s, lane, piece, distance });
+    const rangeSq = range * range;
+    const e = 1e-7;
+    const loX = x - range - e, hiX = x + range + e;
+    const loZ = z - range - e, hiZ = z + range + e;
+    const left = Math.floor((x - range) / SPATIAL_CELL_SIZE);
+    const right = Math.floor((x + range) / SPATIAL_CELL_SIZE);
+    const top = Math.floor((z - range) / SPATIAL_CELL_SIZE);
+    const bottom = Math.floor((z + range) / SPATIAL_CELL_SIZE);
+    const stamp = ++spatialQueryStamp;
+    for (let cz = top; cz <= bottom; cz++) {
+      const row = spatialRows.get(cz);
+      if (!row) continue;
+      for (let cx = left; cx <= right; cx++) {
+        const cell = row.get(cx);
+        if (!cell) continue;
+        for (const group of cell) {
+          if (group.multiCell) {
+            if (group.stamp === stamp) continue;
+            group.stamp = stamp;
+          }
+          if (group.maxX < loX || group.minX > hiX || group.maxZ < loZ || group.minZ > hiZ) continue;
+          const { lane, first, end } = group;
+          const { spacing, pieces } = lane;
+          const phase = lane.phase + time * lane.direction * 9;
+          const laneKeyPrefix = lane.key + ':';
+          for (let j = first; j < end; j++) {
+            const piece = pieces[j];
+            const a = piece.start, b = piece.end;
+            const invDs = 1 / (b.s - a.s);
+            for (let i = Math.ceil((a.s - phase) / spacing); phase + i * spacing < b.s; i++) {
+              const id = laneKeyPrefix + i;
+              if (seen.has(id)) continue;
+              const s = phase + i * spacing;
+              const t = (s - a.s) * invDs;
+              const px = a.x + (b.x - a.x) * t;
+              const pz = a.z + (b.z - a.z) * t;
+              const distance = (px - x) * (px - x) + (pz - z) * (pz - z);
+              if (distance > rangeSq) continue;
+              seen.add(id);
+              candidates.push({ id, s, lane, piece, distance });
+            }
+          }
+        }
       }
     }
-    candidates=syncTraffic(candidates,x,z,range,signalSeconds);
+    candidates = syncTraffic(candidates, x, z, range, signalSeconds);
     candidates.sort((a, b) => a.distance - b.distance || a.id.localeCompare(b.id));
     const tCandEnd = syncNowMs();
 
@@ -979,14 +1802,39 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
     let count = 0;
     const bodyModelAttr = meshes[0]?.geometry?.attributes?.vehicleModel ?? null;
     const trimModelAttr = meshes[1]?.geometry?.attributes?.vehicleModel ?? null;
-    for (const { id, s, lane, piece, speed = CRUISE_SPEED, yielding = false } of candidates) {
+    for (let ci = 0; ci < candidates.length; ci++) {
       if (count >= limit) break;
-      const type = vehicleType(id,lane);
-      const pose = vehiclePose(lane, piece, s, type);
-      if (!pose || !hasOverheadRoom(overheadIndex,pose)) continue;
+      const cand = candidates[ci];
+      const { id, s, lane, piece, speed = CRUISE_SPEED, yielding = false, car } = cand;
+      const type = cand.type ?? vehicleType(id, lane);
+      let pose;
+      if (car && car.cachedPoseValid && car.cachedLane === lane && car.cachedS === s) {
+        pose = car.cachedPose;
+      } else {
+        pose = vehiclePose(lane, piece, s, type);
+        if (car) {
+          car.cachedLane = lane;
+          car.cachedS = s;
+          car.cachedPose = pose;
+          car.cachedPoseValid = true;
+          car.cachedOverheadRev = -1;
+        }
+      }
+      if (!pose) continue;
+      let overheadOk;
+      if (car && car.cachedOverheadRev === overheadRevision) {
+        overheadOk = car.cachedOverheadOk;
+      } else {
+        overheadOk = hasOverheadRoom(overheadByChunk, pose);
+        if (car) {
+          car.cachedOverheadRev = overheadRevision;
+          car.cachedOverheadOk = overheadOk;
+        }
+      }
+      if (!overheadOk) continue;
       if (excludeVehicle && Math.abs(pose.y - excludeVehicle.y) < 3.5 &&
           Math.hypot(pose.x - excludeVehicle.x, pose.z - excludeVehicle.z) < (excludeVehicle.radius ?? 7.5)) continue;
-      const bus = type === 'bus', {width, length, height, lampY} = VEHICLE_MODELS[type];
+      const bus = type === 'bus', { width, length, height, lampY } = VEHICLE_MODELS[type];
       body.position.set(pose.x - renderOriginX, pose.y + BODY_LIFT, pose.z - renderOriginZ);
       body.rotation.set(-pose.pitch, pose.yaw, 0, 'YXZ');
       body.updateMatrix();
@@ -995,8 +1843,8 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
       const modelIdx = modelIndexByType[type] ?? -1;
       if (bodyModelAttr) bodyModelAttr.setX(count, modelIdx);
       if (trimModelAttr) trimModelAttr.setX(count, modelIdx);
-      placePart(meshes[2], lampY, length / 2-.0125, width, .18, .025, count * 2);
-      placePart(meshes[2], lampY, -length / 2+.0125, width, .15, .025, count * 2 + 1);
+      placePart(meshes[2], lampY, length / 2 - .0125, width, .18, .025, count * 2);
+      placePart(meshes[2], lampY, -length / 2 + .0125, width, .15, .025, count * 2 + 1);
       meshes[2].setColorAt(count * 2, headColor);
       meshes[2].setColorAt(count * 2 + 1, tailColor);
       const poolStart = length / 2 + 1;
@@ -1017,10 +1865,11 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
       coordinates[count * 3 + 1] = pose.y;
       coordinates[count * 3 + 2] = pose.z;
       const grade = Math.tan(pose.pitch);
-      audible.push({id,type,x:pose.x,y:pose.y,z:pose.z,yaw:pose.yaw,speed,yielding,
-        state:speed===0?'stopped':yielding?'yielding':'moving',
-        halfWidth:pose.halfWidth,halfLength:pose.halfLength,minY:pose.minY,maxY:pose.maxY,
-        roadY:pose.roadY,grade,
+      audible.push({
+        id, type, x: pose.x, y: pose.y, z: pose.z, yaw: pose.yaw, speed, yielding,
+        state: speed === 0 ? 'stopped' : yielding ? 'yielding' : 'moving',
+        halfWidth: pose.halfWidth, halfLength: pose.halfLength, minY: pose.minY, maxY: pose.maxY,
+        roadY: pose.roadY, grade,
       });
       const offset = count * 7;
       contacts[offset] = pose.x;
@@ -1085,9 +1934,35 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
     meshes.length = 0;
     owners.clear();
     signalOwners.clear();
+    ownerState.clear();
+    dirtyOwners.clear();
+    laneOwners.clear();
+    compiledLanes.clear();
+    lanesBySourceKey.clear();
+    junctionOwners.clear();
+    activeJunctions.clear();
+    junctionsBySourceKey.clear();
+    byRoad.clear();
+    spatialRows.clear();
+    overheadByChunk.clear();
     tracked.clear();
-    spatialIndex = null;
-    overheadIndex = null;
+    trackedGridMap.clear();
+    trackedGridKeys.length = 0;
+    trackedBucketPool.length = 0;
+    trackedFallbackList.length = 0;
+    newlyActive.clear();
+    nearbyLanes.clear();
+    seenCandidates.clear();
+    actorState.active = false;
+    actorState.count = 0;
+    actorState.minX = Infinity;
+    actorState.maxX = -Infinity;
+    actorState.minZ = Infinity;
+    actorState.maxZ = -Infinity;
+    actorState.pool.length = 0;
+    actorState.cellMap.clear();
+    actorState.activeKeys.length = 0;
+    actorState.bucketPool.length = 0;
     rejections = {};
   }
   return {
@@ -1163,17 +2038,53 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
       return Math.min(1, activity / 5);
     },
     setQuality(value) { if (value !== quality && Object.hasOwn(PRESETS, value)) { quality = value; clear(); } },
-    update(dt,options) {
-      if (disposed||!enabled) return;
-      if (options?.yieldActors||yieldActors) {
-        yieldActors=(options?.yieldActors??[]).filter(actor=>[actor.x,actor.y,actor.z].every(Number.isFinite))
-          .map(({x,y,z,radius,vx,vz})=>({
-            x,y,z,
-            radius:Number.isFinite(radius)&&radius>0?radius:ACTOR_BODY.radius,
-            ...(Number.isFinite(vx)&&Number.isFinite(vz)?{vx,vz}:{}),
-          }));
+    update(dt, options) {
+      if (disposed || !enabled) return;
+      if (options?.yieldActors || actorState.active) {
+        actorState.active = true;
+        const src = options?.yieldActors;
+        const pool = actorState.pool;
+        let count = 0;
+        let anyHasVel = false;
+        let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+        if (src && src.length) {
+          for (let i = 0; i < src.length; i++) {
+            const actor = src[i];
+            if (!actor) continue;
+            const ax = actor.x, ay = actor.y, az = actor.z;
+            if (!Number.isFinite(ax) || !Number.isFinite(ay) || !Number.isFinite(az)) continue;
+            let slot = pool[count];
+            if (!slot) {
+              slot = { x: 0, y: 0, z: 0, radius: ACTOR_BODY.radius, vx: 0, vz: 0, hasVel: false };
+              pool[count] = slot;
+            }
+            slot.x = ax;
+            slot.y = ay;
+            slot.z = az;
+            if (ax < minX) minX = ax;
+            if (ax > maxX) maxX = ax;
+            if (az < minZ) minZ = az;
+            if (az > maxZ) maxZ = az;
+            const r = actor.radius;
+            slot.radius = Number.isFinite(r) && r > 0 ? r : ACTOR_BODY.radius;
+            const vx = actor.vx, vz = actor.vz;
+            const hasVel = Number.isFinite(vx) && Number.isFinite(vz) && (vx * vx + vz * vz > 0.0625);
+            slot.vx = hasVel ? vx : 0;
+            slot.vz = hasVel ? vz : 0;
+            slot.hasVel = hasVel;
+            if (hasVel) anyHasVel = true;
+            count++;
+          }
+        }
+        actorState.count = count;
+        actorState.anyHasVel = anyHasVel;
+        actorState.minX = minX;
+        actorState.maxX = maxX;
+        actorState.minZ = minZ;
+        actorState.maxZ = maxZ;
+        actorState.gridDirty = true;
       }
-      if (Number.isFinite(dt)&&dt>0) time+=dt;
+      if (Number.isFinite(dt) && dt > 0) time += dt;
     },
     getSyncStats: () => ({
       calls: syncStats.calls,

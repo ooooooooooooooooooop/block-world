@@ -473,11 +473,13 @@ const DEFAULT_FACADE_PALETTE = Object.freeze([
   0xd8d2c6, 0xc9c2b6, 0xbec7cf, 0xd4c3b0, 0xc2b8ac, 0xb6bec6, 0xdfd9ce, 0xc7bfb2,
 ]);
 
+const SCRATCH_HEX_COLOR = new THREE.Color();
+
 function resolveColorHex(value, fallbackHex) {
   if (typeof value === 'number' && Number.isFinite(value)) return value >>> 0;
   if (typeof value === 'string' && value.trim()) {
     try {
-      return new THREE.Color(value.trim()).getHex();
+      return SCRATCH_HEX_COLOR.set(value.trim()).getHex();
     } catch {
       return fallbackHex;
     }
@@ -673,12 +675,9 @@ export function createHlodProxyManager(options = {}) {
   const chunkStore = new Map();
   // superKey -> { superKey, sx, sz, centerX, centerZ, chunkKeys: Set, mesh: InstancedMesh | null, buildingCount, visible }
   const superChunks = new Map();
+  const dirtySuperChunks = new Set();
+  let rebuildCount = 0;
 
-  const tempMatrix = new THREE.Matrix4();
-  const tempPos = new THREE.Vector3();
-  const tempQuat = new THREE.Quaternion();
-  const tempScale = new THREE.Vector3();
-  const tempUp = new THREE.Vector3(0, 1, 0);
   const tempColor = new THREE.Color();
 
   let disposed = false;
@@ -700,13 +699,14 @@ export function createHlodProxyManager(options = {}) {
     const entry = superChunks.get(superKey);
     if (!entry) return;
 
+    rebuildCount++;
     releaseSuperChunkMesh(entry);
 
     const proxies = [];
     for (const chunkKey of entry.chunkKeys) {
       const chunk = chunkStore.get(chunkKey);
       if (chunk?.proxies.length) {
-        for (const p of chunk.proxies) proxies.push(p);
+        for (let i = 0; i < chunk.proxies.length; i++) proxies.push(chunk.proxies[i]);
       }
     }
 
@@ -742,6 +742,10 @@ export function createHlodProxyManager(options = {}) {
     mesh.userData.superChunkKey = superKey;
     mesh.userData.buildingCount = proxies.length;
 
+    const matArr = mesh.instanceMatrix.array;
+    const colorArr = new Float32Array(proxies.length * 3);
+    mesh.instanceColor = new THREE.InstancedBufferAttribute(colorArr, 3);
+
     let minX = Infinity;
     let minY = Infinity;
     let minZ = Infinity;
@@ -751,14 +755,35 @@ export function createHlodProxyManager(options = {}) {
 
     for (let i = 0; i < proxies.length; i++) {
       const p = proxies[i];
-      tempPos.set(p.x, p.y, p.z);
-      tempQuat.setFromAxisAngle(tempUp, p.rotationY);
-      tempScale.set(p.width, p.height, p.depth);
-      tempMatrix.compose(tempPos, tempQuat, tempScale);
-      mesh.setMatrixAt(i, tempMatrix);
+      const m = i * 16;
+      const ry = p.rotationY;
+      if (ry === 0) {
+        matArr[m] = p.width;
+        matArr[m + 5] = p.height;
+        matArr[m + 10] = p.depth;
+        matArr[m + 12] = p.x;
+        matArr[m + 13] = p.y;
+        matArr[m + 14] = p.z;
+        matArr[m + 15] = 1;
+      } else {
+        const c = Math.cos(ry);
+        const s = Math.sin(ry);
+        matArr[m] = p.width * c;
+        matArr[m + 2] = -p.width * s;
+        matArr[m + 5] = p.height;
+        matArr[m + 8] = p.depth * s;
+        matArr[m + 10] = p.depth * c;
+        matArr[m + 12] = p.x;
+        matArr[m + 13] = p.y;
+        matArr[m + 14] = p.z;
+        matArr[m + 15] = 1;
+      }
 
       tempColor.setHex(p.facadeColor);
-      mesh.setColorAt(i, tempColor);
+      const c3 = i * 3;
+      colorArr[c3] = tempColor.r;
+      colorArr[c3 + 1] = tempColor.g;
+      colorArr[c3 + 2] = tempColor.b;
 
       windowBandArray[i * 2] = p.windowBandIndex;
       windowBandArray[i * 2 + 1] = p.nightEmissive;
@@ -778,7 +803,7 @@ export function createHlodProxyManager(options = {}) {
     instancedGeometry.setAttribute('aRoofShade', new THREE.InstancedBufferAttribute(roofShadeArray, 1));
 
     mesh.instanceMatrix.needsUpdate = true;
-    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    mesh.instanceColor.needsUpdate = true;
 
     const bbox = new THREE.Box3(new THREE.Vector3(minX, minY, minZ), new THREE.Vector3(maxX, maxY, maxZ));
     mesh.boundingBox = bbox;
@@ -787,6 +812,17 @@ export function createHlodProxyManager(options = {}) {
 
     entry.mesh = mesh;
     root.add(mesh);
+  }
+
+  function flush() {
+    if (disposed || dirtySuperChunks.size === 0) return 0;
+    let rebuilt = 0;
+    for (const superKey of dirtySuperChunks) {
+      rebuildSuperChunk(superKey);
+      rebuilt++;
+    }
+    dirtySuperChunks.clear();
+    return rebuilt;
   }
 
   function registerChunkBuildings(chunkKey, buildings = []) {
@@ -819,14 +855,13 @@ export function createHlodProxyManager(options = {}) {
       superChunks.set(superKey, entry);
     }
     entry.chunkKeys.add(chunkKey);
-    rebuildSuperChunk(superKey);
+    dirtySuperChunks.add(superKey);
 
     return { superKey, buildingCount: proxies.length };
   }
 
   function buildFromChunks(chunkMap) {
     assertAlive();
-    const touched = new Set();
     const entries = chunkMap instanceof Map ? chunkMap.entries() : Object.entries(chunkMap ?? {});
     for (const [chunkKey, buildings] of entries) {
       const { sx, sz, superKey } = superChunkCoordsFor(chunkKey, config.superChunkSpan);
@@ -855,9 +890,9 @@ export function createHlodProxyManager(options = {}) {
         superChunks.set(superKey, entry);
       }
       entry.chunkKeys.add(chunkKey);
-      touched.add(superKey);
+      dirtySuperChunks.add(superKey);
     }
-    for (const superKey of touched) rebuildSuperChunk(superKey);
+    flush();
     return getStats();
   }
 
@@ -869,7 +904,7 @@ export function createHlodProxyManager(options = {}) {
     const entry = superChunks.get(existing.superKey);
     if (entry) {
       entry.chunkKeys.delete(chunkKey);
-      rebuildSuperChunk(existing.superKey);
+      dirtySuperChunks.add(existing.superKey);
     }
     return true;
   }
@@ -902,6 +937,7 @@ export function createHlodProxyManager(options = {}) {
     if (disposed) {
       return { visibleSuperChunks: 0, hiddenSuperChunks: 0, visibleBuildings: 0, activeDrawCalls: 0 };
     }
+    if (dirtySuperChunks.size > 0) flush();
 
     const camX = Number(cameraPos?.x ?? 0);
     const camZ = Number(cameraPos?.z ?? 0);
@@ -969,6 +1005,7 @@ export function createHlodProxyManager(options = {}) {
   }
 
   function getStats() {
+    if (!disposed && dirtySuperChunks.size > 0) flush();
     let buildingCount = 0;
     let visibleBuildings = 0;
     let hlodDrawCalls = 0;
@@ -1014,6 +1051,7 @@ export function createHlodProxyManager(options = {}) {
   }
 
   function getSuperChunks() {
+    if (!disposed && dirtySuperChunks.size > 0) flush();
     return Array.from(superChunks.values(), entry => ({
       superKey: entry.superKey,
       sx: entry.sx,
@@ -1029,6 +1067,7 @@ export function createHlodProxyManager(options = {}) {
 
   function dispose() {
     if (disposed) return;
+    dirtySuperChunks.clear();
     for (const entry of superChunks.values()) {
       releaseSuperChunkMesh(entry);
     }
@@ -1046,6 +1085,9 @@ export function createHlodProxyManager(options = {}) {
     registerChunkBuildings,
     buildFromChunks,
     removeChunk,
+    flush,
+    getPendingDirtyCount: () => dirtySuperChunks.size,
+    getRebuildCount: () => rebuildCount,
     setNightFactor,
     setDayContrast,
     getWindowDetailEvidence,
