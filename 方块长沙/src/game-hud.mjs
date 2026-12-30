@@ -128,10 +128,15 @@ function setMeterPercent(el, prop, fraction) {
   if (el.style) el.style[prop] = pct;
 }
 
+const idleMeters = new WeakSet();
 export function updateFishingMeter(doc, river) {
   const meter = doc?.getElementById?.('fishing-meter');
   if (!meter) return null;
   const state = fishingMeterState(river);
+  // Apply the inactive transition once, including clearing the last bite FX.
+  if (river == null && meter.hidden && idleMeters.has(meter)) return state;
+  if (river == null) idleMeters.add(meter);
+  else idleMeters.delete(meter);
   const reducedMotion = Boolean(
     doc?.documentElement?.dataset?.reducedMotion === 'true'
     || globalThis?.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches
@@ -1306,7 +1311,7 @@ export function layoutNextStop(route, stop, active, project, size, protectedRect
 
 export function updateNextStopLabel(element, marker) {
   const label=marker?.label??'';
-  element.hidden=!label;
+  if(element.hidden!==!label)element.hidden=!label;
   if(element.textContent!==label)element.textContent=label;
 }
 
@@ -1436,6 +1441,24 @@ export function computeMinimapScale(size, underground = null) {
   const exitScale = Number.isFinite(minExitDist) ? 9 / minExitDist : 0;
   const maxScale = s <= 100 ? 2.4 : 3.2;
   return Math.max(surfaceScale, Math.min(maxScale, Math.max(fitScale, exitScale)));
+}
+
+// Bounds, not a centre test: a long building may cross the entire viewport
+// with every vertex outside it. The source rings are immutable per map revision.
+export function buildingIntersectsMinimap(polygon,cx,cz,radius,cache){
+  if(!polygon?.length)return false;
+  let bounds=cache.get(polygon);
+  if(!bounds){
+    let minX=Infinity,minZ=Infinity,maxX=-Infinity,maxZ=-Infinity;
+    for(const p of polygon){
+      const x=p[0]??p.x,z=p[1]??p.z;
+      minX=Math.min(minX,x);maxX=Math.max(maxX,x);
+      minZ=Math.min(minZ,z);maxZ=Math.max(maxZ,z);
+    }
+    bounds={minX,minZ,maxX,maxZ};
+    cache.set(polygon,bounds);
+  }
+  return bounds.maxX>=cx-radius&&bounds.minX<=cx+radius&&bounds.maxZ>=cz-radius&&bounds.minZ<=cz+radius;
 }
 
 export function computeMinimapView(size, state, underground = null) {
@@ -3233,7 +3256,8 @@ export function createRideHud({
       attribute(action, 'data-delivery-priority', 'primary');
       attribute(action, 'data-delivery-stage', stageState.stage);
       attribute(action, 'data-delivery-submitting', submittingAction ? 'true' : 'false');
-      action.disabled = Boolean(submittingAction || stageState.primaryDisabled || !deliveryAction);
+      const disabled = Boolean(submittingAction || stageState.primaryDisabled || !deliveryAction);
+      if (action.disabled !== disabled) action.disabled = disabled;
       if (submittingAction) attribute(action, 'aria-busy', 'true');
       else action.removeAttribute?.('aria-busy');
       if (cancel && action.parentElement && action.parentElement === cancel.parentElement
@@ -3699,13 +3723,14 @@ export function syncLifeToolbar(doc, state = {}) {
   const inventoryButton = doc.getElementById?.('inventory-button');
   if (inventoryButton) {
     if (inventoryButton.dataset) {
-      if (plan.heldKind) inventoryButton.dataset.heldKind = plan.heldKind;
-      else delete inventoryButton.dataset.heldKind;
+      if (plan.heldKind) {
+        if (inventoryButton.dataset.heldKind !== plan.heldKind) inventoryButton.dataset.heldKind = plan.heldKind;
+      } else if (Object.hasOwn(inventoryButton.dataset,'heldKind')) delete inventoryButton.dataset.heldKind;
     }
     const label = plan.heldCue ? `${t('背包')} · ${plan.heldCue}` : t('背包');
     if (typeof inventoryButton.setAttribute === 'function') {
-      inventoryButton.setAttribute('aria-label', label);
-      inventoryButton.setAttribute('title', label);
+      if (inventoryButton.getAttribute?.('aria-label') !== label) inventoryButton.setAttribute('aria-label', label);
+      if (inventoryButton.getAttribute?.('title') !== label) inventoryButton.setAttribute('title', label);
     }
   }
 
@@ -3830,29 +3855,32 @@ export function syncAudioControlElements(doc, audio) {
   const setRange = (id, valueId, fraction) => {
     const pct = Math.round(clamp01(fraction) * 100);
     const input = doc.getElementById(id);
-    if (input) input.value = String(pct);
+    if (input && input.value !== String(pct)) input.value = String(pct);
     setText(valueId, `${pct}%`);
   };
 
+  const setAttribute = (node, key, value) => {
+    if (node.getAttribute?.(key) !== value) node.setAttribute?.(key, value);
+  };
   const hudSound = doc.getElementById('hud-sound-button');
   if (hudSound) {
-    hudSound.setAttribute?.('aria-checked', String(snapshot.enabled));
-    hudSound.setAttribute?.('aria-label', snapshot.hudLabel);
-    hudSound.setAttribute?.('title', snapshot.hudLabel);
-    if (hudSound.dataset) hudSound.dataset.soundState = snapshot.state;
+    setAttribute(hudSound, 'aria-checked', String(snapshot.enabled));
+    setAttribute(hudSound, 'aria-label', snapshot.hudLabel);
+    setAttribute(hudSound, 'title', snapshot.hudLabel);
+    if (hudSound.dataset && hudSound.dataset.soundState !== snapshot.state) hudSound.dataset.soundState = snapshot.state;
   }
 
   const phoneSound = doc.getElementById('phone-sound-button');
   if (phoneSound) {
     setText('phone-sound-button', snapshot.hudLabel);
-    phoneSound.setAttribute?.('aria-pressed', String(snapshot.enabled));
-    if (phoneSound.dataset) phoneSound.dataset.soundState = snapshot.state;
+    setAttribute(phoneSound, 'aria-pressed', String(snapshot.enabled));
+    if (phoneSound.dataset && phoneSound.dataset.soundState !== snapshot.state) phoneSound.dataset.soundState = snapshot.state;
   }
 
   const settingsSound = doc.getElementById('sound-button');
   if (settingsSound) {
     setText('sound-button', snapshot.settingsLabel);
-    settingsSound.setAttribute?.('aria-checked', String(snapshot.enabled));
+    setAttribute(settingsSound, 'aria-checked', String(snapshot.enabled));
   }
 
   setRange('sound-volume', 'sound-volume-value', snapshot.volume);
@@ -5071,7 +5099,7 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
         if(status==='warm')label=message`鲜奶茶余韵 · 剩 ${seconds}s`;
         if(status==='cool')label=message`冰饮清爽 · 剩 ${seconds}s`;
       }
-      drinkLine.hidden=!label;
+      if(drinkLine.hidden!==!label)drinkLine.hidden=!label;
       if(drinkLine.textContent!==label)drinkLine.textContent=label;
     }
     const deliveryTarget=rideHud.update(state);
@@ -5105,13 +5133,16 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
     const mapTime = Number.isFinite(state.clock?.hour)
       ? `${gameTimeLabel} ${formatClockHour(state.clock.hour)} · ${weatherName(state.weather ?? state.clock.weather)}`
       : `${gameTimeLabel} ${formatWorldTimeText(state)}`;
-    write(worldTimeEl,mapTime);
+    // The app owns the split time/weather spans after the clock mounts.
+    if(worldTimeEl?.dataset?.clockSlots!=='split')write(worldTimeEl,mapTime);
     if(worldTimeEl?.dataset){
-      worldTimeEl.dataset.weather=state.weather||state.clock?.weather||'clear';
-      worldTimeEl.dataset.timeKind='game-time';
+      const weather=state.weather||state.clock?.weather||'clear';
+      if(worldTimeEl.dataset.weather!==weather)worldTimeEl.dataset.weather=weather;
+      if(worldTimeEl.dataset.timeKind!=='game-time')worldTimeEl.dataset.timeKind='game-time';
     }
     if(typeof worldTimeEl?.setAttribute==='function'){
-      worldTimeEl.setAttribute('title', localizedPack('城内模拟时间（与零钱账本的现实北京时间独立）', 'In-game simulated time (separate from Beijing real time in the wallet ledger)'));
+      const title=localizedPack('城内模拟时间（与零钱账本的现实北京时间独立）', 'In-game simulated time (separate from Beijing real time in the wallet ledger)');
+      if(worldTimeEl.getAttribute?.('title')!==title)worldTimeEl.setAttribute('title',title);
     }
     write($('compass-direction'),[t('北'),t('东北'),t('东'),t('东南'),t('南'),t('西南'),t('西'),t('西北')][((Math.round(state.yaw/(Math.PI/4))%8)+8)%8]);
     const nearby=experience.nearby(state,data),tracked=experience.tracked(data,state);
@@ -5284,7 +5315,7 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
     const bearing=typeof navigation.bearing==='string'?navigation.bearing.trim():'';
     const targetBearingEl=$('target-bearing');
     if(targetBearingEl){
-      targetBearingEl.hidden=!bearing;
+      if(targetBearingEl.hidden!==!bearing)targetBearingEl.hidden=!bearing;
       if(targetBearingEl.textContent!==bearing)targetBearingEl.textContent=bearing;
     }
     const undergroundMap=typeof world?.getWuyiUndergroundMap==='function'?world.getWuyiUndergroundMap():null;
@@ -5304,6 +5335,7 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
     }
     if (!inside&&!document.hidden&&!minimap.hidden) drawMinimap(state,data,navigation,discoveriesSig);
   }
+  let buildingBounds=new WeakMap(),boundsRevision;
   function drawMinimap(state, data, {deliveryTarget,goal,arrived}, discoveriesSig = keysSig(data.discoveries)) {
     const canvas = $('mini-map'), size = canvas.clientWidth||196, dpr = Math.min(devicePixelRatio || 1, 2);
     const underground=typeof world.getWuyiUndergroundMap==='function'?world.getWuyiUndergroundMap():null;
@@ -5313,7 +5345,9 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
     const scaleBar=computeMinimapScaleBar(size,scale,undergroundActive);
     const pixels=Math.round(size*dpr), padding=16, extent=size+2*padding;
     const grid=padding/scale, cx=Math.round(viewCx/grid)*grid, cz=Math.round(viewCz/grid)*grid;
-    const baseKey=[size,dpr,scaleKey,cx,cz,world.getLocalMapRevision()].join('/');
+    const revision=world.getLocalMapRevision();
+    if(revision!==boundsRevision){buildingBounds=new WeakMap();boundsRevision=revision;}
+    const baseKey=[size,dpr,scaleKey,cx,cz,revision].join('/');
     const route=getRoute(),trail=getTrail(),routePoints=route?.reachable?route.points:null;
     const xy=mapProjection(viewCx,viewCz,scale,size,size);
     const [rawPlayerX,rawPlayerY]=undergroundActive?xy(state.x,state.z):[size/2,size/2];
@@ -5373,7 +5407,11 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
       for(const ground of COMPOUND_DRY_GROUND){path(ground.polygon,true);for(const hole of ground.holes??[]){c.moveTo(...xy(...hole[0]));hole.slice(1).forEach(p=>c.lineTo(...xy(...p)));c.closePath();}c.fillStyle='#a8b58b';c.fill('evenodd');}
       for(const area of local.areas??[]){path(area.polygon,true);for(const hole of area.holes??[]){c.moveTo(...xy(...hole[0]));hole.slice(1).forEach(p=>c.lineTo(...xy(...p)));c.closePath();}c.fillStyle='#ded6bc';c.fill('evenodd');}
       for (const road of local.roads) { path(road.points);c.lineWidth = Math.max(1.3, Math.min(14, road.width * scale));c.lineCap = 'round';c.strokeStyle = road.tunnel ? '#adb1a0' : '#ded6bc';c.stroke(); }
-      for (const b of local.buildings) { path(b.polygon, true);for (const hole of b.holes || []) { c.moveTo(...xy(...hole[0]));hole.slice(1).forEach((p) => c.lineTo(...xy(...p)));c.closePath(); }c.fillStyle = '#8c9691';c.fill('evenodd');c.strokeStyle = '#6d7d77';c.lineWidth = .7;c.stroke(); }
+      // Include the overscan canvas plus the .7 px stroke and miter joins.
+      const radius=(extent/2+5)/scale;
+      for (const b of local.buildings) {
+        if(!buildingIntersectsMinimap(b.polygon,cx,cz,radius,buildingBounds))continue;
+        path(b.polygon, true);for (const hole of b.holes || []) { c.moveTo(...xy(...hole[0]));hole.slice(1).forEach((p) => c.lineTo(...xy(...p)));c.closePath(); }c.fillStyle = '#8c9691';c.fill('evenodd');c.strokeStyle = '#6d7d77';c.lineWidth = .7;c.stroke(); }
     }
     if(canvas.width!==pixels||canvas.height!==pixels){canvas.width=pixels;canvas.height=pixels;}
     const c=canvas.getContext('2d');c.setTransform(dpr,0,0,dpr,0,0);
@@ -5453,7 +5491,7 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
   function setArrivalBanner(event){
     const banner=$('arrival-banner');
     const message=event?`${event.kind==='discovery'?t('到访'):t('进入')} · ${t(event.name)}`:'';
-    banner.hidden=!event;
+    if(banner.hidden!==!event)banner.hidden=!event;
     if(banner.textContent!==message)banner.textContent=message;
   }
   function setGuideContent(content){
