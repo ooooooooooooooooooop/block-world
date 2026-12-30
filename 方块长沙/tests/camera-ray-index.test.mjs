@@ -92,6 +92,7 @@ function buildTestScene() {
 test('10,000 fixed-seed rays match Three.js intersectObjects with zero false/missed hits', () => {
   const rng = makeRng(20261219);
   const meshes = buildTestScene();
+  for (const mesh of meshes) mesh.geometry.computeBoundingBox();
   const ray = new THREE.Raycaster();
   const origin = new THREE.Vector3();
   const dir = new THREE.Vector3();
@@ -114,6 +115,11 @@ test('10,000 fixed-seed rays match Three.js intersectObjects with zero false/mis
 
     const expected = refFirstOpaqueHit(ray, meshes);
     const actual = findFirstOpaqueHit(ray, meshes);
+    const snapshot = findFirstOpaqueHit(ray, meshes, { staticSnapshot: true });
+    assert.equal(snapshot?.object, actual?.object);
+    assert.equal(snapshot?.distance, actual?.distance);
+    const blocked = findFirstOpaqueHit(ray, meshes, { staticSnapshot: true, anyHit: true });
+    assert.equal(Boolean(blocked), Boolean(expected), 'anyHit parity on ray ' + i);
 
     if (expected && !actual) {
       missed++;
@@ -131,7 +137,7 @@ test('10,000 fixed-seed rays match Three.js intersectObjects with zero false/mis
   assert.equal(falsePos, 0, `false positive ${falsePos} hits out of ${TOTAL_RAYS}`);
   assert.ok(maxDistErr <= 1e-5, `max distance error ${maxDistErr} > 1e-5`);
   assert.ok(hitCount > 500, `expected substantial hits, got ${hitCount}`);
-  assert.ok(s.rayQueries === TOTAL_RAYS);
+  assert.ok(s.rayQueries === 3 * TOTAL_RAYS);
   assert.ok(s.slabPassed > 0 && s.trianglesTested > 0);
 });
 
@@ -297,4 +303,21 @@ test('parity regression: multi-material with empty geometry.groups produces no h
   const actual = findFirstOpaqueHit(ray, [mesh]);
   assert.equal(expected, null, 'Three.js should not hit multi-material mesh with no groups');
   assert.equal(actual, null, 'findFirstOpaqueHit must not hit multi-material mesh with no groups');
+});
+
+test('static snapshots refresh after rebase and never cull custom raycasters by geometry', () => {
+  const wall = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial());
+  wall.geometry.computeBoundingBox();
+  const ray = new THREE.Raycaster(new THREE.Vector3(0,0,3), new THREE.Vector3(0,0,-1), 0, 4);
+  const options = { staticSnapshot: true, anyHit: true };
+  wall.position.x = 20;
+  wall.updateMatrixWorld();
+  assert.equal(findFirstOpaqueHit(ray, [wall], options), null);
+  wall.position.x = 0;
+  wall.updateMatrixWorld();
+  assert.equal(findFirstOpaqueHit(ray, [wall], options).object, wall);
+  wall.position.x = 20;
+  wall.updateMatrixWorld();
+  wall.raycast = (r, hits) => hits.push({ distance: 1, object: wall });
+  assert.equal(findFirstOpaqueHit(ray, [wall], options).distance, 1);
 });
