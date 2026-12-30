@@ -1,6 +1,36 @@
 import {Shape,Path,ShapeUtils,Vector2} from 'three';
 
 const EPS=1e-8;
+const ringBoundsCache=new WeakMap();
+function getRingBounds(ring){
+ const n=ring.length;
+ if(n<6)return null;
+ const first=ring[0],mid=ring[n>>1],last=ring[n-1];
+ const cached=ringBoundsCache.get(ring);
+ if(cached&&cached.n===n&&cached.x0===first[0]&&cached.z0===first[1]&&
+    cached.xm===mid[0]&&cached.zm===mid[1]&&cached.xl===last[0]&&cached.zl===last[1]){
+  return cached;
+ }
+ let minX=Infinity,maxX=-Infinity,minZ=Infinity,maxZ=-Infinity,maxPad=EPS;
+ for(let i=0;i<n;i++){
+  const a=ring[i],b=i+1===n?ring[0]:ring[i+1];
+  const ax=a[0],az=a[1],bx=b[0],bz=b[1];
+  if(!Number.isFinite(ax)||!Number.isFinite(az))return null;
+  if(ax<minX)minX=ax;if(ax>maxX)maxX=ax;
+  if(az<minZ)minZ=az;if(az>maxZ)maxZ=az;
+  const dx=bx-ax,dz=bz-az;
+  const adx=dx<0?-dx:dx,adz=dz<0?-dz:dz;
+  const longest=adx>adz?adx:adz;
+  if(longest&&Math.hypot(dx,dz)>EPS){
+   const pad=EPS+EPS/longest;
+   if(pad>maxPad)maxPad=pad;
+  }
+ }
+ const bounds={n,x0:first[0],z0:first[1],xm:mid[0],zm:mid[1],xl:last[0],zl:last[1],
+  minX:minX-maxPad,maxX:maxX+maxPad,minZ:minZ-maxPad,maxZ:maxZ+maxPad};
+ ringBoundsCache.set(ring,bounds);
+ return bounds;
+}
 const area=ring=>ring.reduce((sum,p,i)=>{const q=ring[(i+1)%ring.length];return sum+p[0]*q[1]-q[0]*p[1];},0);
 export function surfaceRing(points){
  const ring=points?.map(p=>[p[0],p[1]]);
@@ -10,22 +40,50 @@ export function surfaceRing(points){
  return ring;
 }
 function onRing(x,z,ring){
- for(let i=0;i<ring.length;i++){
-  const a=ring[i],b=ring[(i+1)%ring.length],dx=b[0]-a[0],dz=b[1]-a[1];
-  const longest=Math.max(Math.abs(dx),Math.abs(dz));
+ const n=ring.length;
+ if(n>=6){
+  const b=getRingBounds(ring);
+  if(b&&(x<b.minX||x>b.maxX||z<b.minZ||z>b.maxZ))return false;
+ }
+ for(let i=0;i<n;i++){
+  const a=ring[i],b=i+1===n?ring[0]:ring[i+1];
+  const ax=a[0],az=a[1],bx=b[0],bz=b[1],dx=bx-ax,dz=bz-az;
+  const adx=dx<0?-dx:dx,adz=dz<0?-dz:dz;
+  const longest=adx>adz?adx:adz;
   if(!longest)continue;
   const pad=EPS+EPS/longest;
-  if(x<Math.min(a[0],b[0])-pad||x>Math.max(a[0],b[0])+pad||
-     z<Math.min(a[1],b[1])-pad||z>Math.max(a[1],b[1])+pad)continue;
+  if(x<(ax<bx?ax:bx)-pad||x>(ax>bx?ax:bx)+pad||
+     z<(az<bz?az:bz)-pad||z>(az>bz?az:bz)+pad)continue;
   const len=Math.hypot(dx,dz);
-  if(len>EPS&&Math.abs(dx*(z-a[1])-dz*(x-a[0]))<=EPS*len&&
-     (x-a[0])*dx+(z-a[1])*dz>=-EPS&&(x-b[0])*dx+(z-b[1])*dz<=EPS)return true;
+  if(len>EPS&&Math.abs(dx*(z-az)-dz*(x-ax))<=EPS*len&&
+     (x-ax)*dx+(z-az)*dz>=-EPS&&(x-bx)*dx+(z-bz)*dz<=EPS)return true;
  }
  return false;
 }
 function contains(x,z,ring){
- if(onRing(x,z,ring))return true;
- let inside=false;for(let i=0,j=ring.length-1;i<ring.length;j=i++){const a=ring[j],b=ring[i];if((a[1]>z)!==(b[1]>z)&&x<(b[0]-a[0])*(z-a[1])/(b[1]-a[1])+a[0])inside=!inside;}return inside;
+ const n=ring.length;
+ if(n>=6){
+  const b=getRingBounds(ring);
+  if(b&&(x<b.minX||x>b.maxX||z<b.minZ||z>b.maxZ))return false;
+ }
+ let inside=false;
+ for(let i=0;i<n;i++){
+  const a=ring[i],b=i+1===n?ring[0]:ring[i+1];
+  const ax=a[0],az=a[1],bx=b[0],bz=b[1],dx=bx-ax,dz=bz-az;
+  const adx=dx<0?-dx:dx,adz=dz<0?-dz:dz;
+  const longest=adx>adz?adx:adz;
+  if(longest){
+   const pad=EPS+EPS/longest;
+   if(x>=(ax<bx?ax:bx)-pad&&x<=(ax>bx?ax:bx)+pad&&
+      z>=(az<bz?az:bz)-pad&&z<=(az>bz?az:bz)+pad){
+    const len=Math.hypot(dx,dz);
+    if(len>EPS&&Math.abs(dx*(z-az)-dz*(x-ax))<=EPS*len&&
+       (x-ax)*dx+(z-az)*dz>=-EPS&&(x-bx)*dx+(z-bz)*dz<=EPS)return true;
+   }
+  }
+  if((az>z)!==(bz>z)&&x<dx*(z-az)/dz+ax)inside=!inside;
+ }
+ return inside;
 }
 export function regionContains(region,x,z){return contains(x,z,region.polygon)&&!(region.holes??[]).some(h=>contains(x,z,h));}
 // A world X/Z region has one frame conversion for every horizontal mesh.
