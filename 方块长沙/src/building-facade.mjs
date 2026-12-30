@@ -18,6 +18,289 @@ import {FACADE_VISUAL_RECIPES,FACADE_VISUAL_TILE_SCALE,FACADE_VISUAL_TRIM,FACADE
 
 // Common presentation rules. Window positions are authored, never survey claims.
 export const FACADE_RULES=Object.freeze({version:4,bayWidth:4,floorHeight:3.5,roofShade:.79,cornerMarginMeters:.3,minBayFraction:.55,smoothAngleDegrees:35});
+
+function cleanLocalRing(ring,originX,originZ){
+  const out=[];
+  for(let i=0;i<ring.length;i++){
+    const x=ring[i][0]-originX,z=ring[i][1]-originZ;
+    if(out.length>0){
+      const prev=out[out.length-1];
+      const dx=x-prev[0],dz=z-prev[1];
+      if(dx*dx+dz*dz<1e-14)continue;
+    }
+    out.push([x,z]);
+  }
+  while(out.length>1){
+    const first=out[0],last=out[out.length-1];
+    const dx=last[0]-first[0],dz=last[1]-first[1];
+    if(dx*dx+dz*dz<1e-14)out.pop();
+    else break;
+  }
+  return out;
+}
+
+function ringSignedAreaXZ(ring){
+  if(ring.length<3)return 0;
+  const ox=ring[0][0],oz=ring[0][1];
+  let area=0;
+  for(let i=0;i<ring.length;i++){
+    const a=ring[i],b=ring[(i+1)%ring.length];
+    area+=(a[0]-ox)*(b[1]-oz)-(b[0]-ox)*(a[1]-oz);
+  }
+  return area;
+}
+
+function buildAnalyticalPrism(building,entry,minHeight,wallTop,roof){
+  const ox=entry.originX,oz=entry.originZ;
+  const poly=building.polygon;
+  const rawHoles=building.holes;
+  const hasHoles=Boolean(rawHoles&&rawHoles.length>0);
+  const wallH=wallTop-minHeight;
+  const hasWallHeight=Math.abs(wallH)>1e-9;
+
+  // Fast zero-allocation path for simple convex 4-vertex rectangles (or 5-vertex closed rects).
+  if(!hasHoles&&(poly.length===4||(poly.length===5&&Math.abs(poly[4][0]-poly[0][0])<1e-7&&Math.abs(poly[4][1]-poly[0][1])<1e-7))){
+    const x0=poly[0][0]-ox,z0=poly[0][1]-oz;
+    const x1=poly[1][0]-ox,z1=poly[1][1]-oz;
+    const x2=poly[2][0]-ox,z2=poly[2][1]-oz;
+    const x3=poly[3][0]-ox,z3=poly[3][1]-oz;
+    const dx0=x1-x0,dz0=z1-z0,l0Sq=dx0*dx0+dz0*dz0;
+    const dx1=x2-x1,dz1=z2-z1,l1Sq=dx1*dx1+dz1*dz1;
+    const dx2=x3-x2,dz2=z3-z2,l2Sq=dx2*dx2+dz2*dz2;
+    const dx3=x0-x3,dz3=z0-z3,l3Sq=dx3*dx3+dz3*dz3;
+    if(l0Sq>=1e-14&&l1Sq>=1e-14&&l2Sq>=1e-14&&l3Sq>=1e-14){
+      const c0=dx0*dz1-dz0*dx1;
+      const c1=dx1*dz2-dz1*dx2;
+      const c2=dx2*dz3-dz2*dx3;
+      const c3=dx3*dz0-dz3*dx0;
+      const posConvex=c0>1e-9&&c1>1e-9&&c2>1e-9&&c3>1e-9;
+      const negConvex=!posConvex&&c0<-1e-9&&c1<-1e-9&&c2<-1e-9&&c3<-1e-9;
+      if(posConvex||negConvex){
+        const totalVerts=hasWallHeight?36:12;
+        const positions=new Float32Array(totalVerts*3);
+        const normals=new Float32Array(totalVerts*3);
+        const uvs=new Float32Array(totalVerts*2);
+        const roles=new Float32Array(totalVerts);
+        // Roof (6 verts) + Underside (6 verts)
+        if(posConvex){
+          positions[0]=x0;positions[1]=wallTop;positions[2]=z0;
+          positions[3]=x2;positions[4]=wallTop;positions[5]=z2;
+          positions[6]=x1;positions[7]=wallTop;positions[8]=z1;
+          positions[9]=x0;positions[10]=wallTop;positions[11]=z0;
+          positions[12]=x3;positions[13]=wallTop;positions[14]=z3;
+          positions[15]=x2;positions[16]=wallTop;positions[17]=z2;
+          uvs[0]=x0;uvs[1]=-z0;uvs[2]=x2;uvs[3]=-z2;uvs[4]=x1;uvs[5]=-z1;
+          uvs[6]=x0;uvs[7]=-z0;uvs[8]=x3;uvs[9]=-z3;uvs[10]=x2;uvs[11]=-z2;
+
+          positions[18]=x0;positions[19]=minHeight;positions[20]=z0;
+          positions[21]=x1;positions[22]=minHeight;positions[23]=z1;
+          positions[24]=x2;positions[25]=minHeight;positions[26]=z2;
+          positions[27]=x0;positions[28]=minHeight;positions[29]=z0;
+          positions[30]=x2;positions[31]=minHeight;positions[32]=z2;
+          positions[33]=x3;positions[34]=minHeight;positions[35]=z3;
+          uvs[12]=x0;uvs[13]=-z0;uvs[14]=x1;uvs[15]=-z1;uvs[16]=x2;uvs[17]=-z2;
+          uvs[18]=x0;uvs[19]=-z0;uvs[20]=x2;uvs[21]=-z2;uvs[22]=x3;uvs[23]=-z3;
+        }else{
+          positions[0]=x0;positions[1]=wallTop;positions[2]=z0;
+          positions[3]=x1;positions[4]=wallTop;positions[5]=z1;
+          positions[6]=x2;positions[7]=wallTop;positions[8]=z2;
+          positions[9]=x0;positions[10]=wallTop;positions[11]=z0;
+          positions[12]=x2;positions[13]=wallTop;positions[14]=z2;
+          positions[15]=x3;positions[16]=wallTop;positions[17]=z3;
+          uvs[0]=x0;uvs[1]=-z0;uvs[2]=x1;uvs[3]=-z1;uvs[4]=x2;uvs[5]=-z2;
+          uvs[6]=x0;uvs[7]=-z0;uvs[8]=x2;uvs[9]=-z2;uvs[10]=x3;uvs[11]=-z3;
+
+          positions[18]=x0;positions[19]=minHeight;positions[20]=z0;
+          positions[21]=x2;positions[22]=minHeight;positions[23]=z2;
+          positions[24]=x1;positions[25]=minHeight;positions[26]=z1;
+          positions[27]=x0;positions[28]=minHeight;positions[29]=z0;
+          positions[30]=x3;positions[31]=minHeight;positions[32]=z3;
+          positions[33]=x2;positions[34]=minHeight;positions[35]=z2;
+          uvs[12]=x0;uvs[13]=-z0;uvs[14]=x2;uvs[15]=-z2;uvs[16]=x1;uvs[17]=-z1;
+          uvs[18]=x0;uvs[19]=-z0;uvs[20]=x3;uvs[21]=-z3;uvs[22]=x2;uvs[23]=-z2;
+        }
+        normals[1]=1;normals[4]=1;normals[7]=1;normals[10]=1;normals[13]=1;normals[16]=1;
+        normals[19]=-1;normals[22]=-1;normals[25]=-1;normals[28]=-1;normals[31]=-1;normals[34]=-1;
+        roles.fill(SURFACE.ROOF,0,6);
+        roles.fill(SURFACE.UNDERSIDE,6,12);
+
+        if(hasWallHeight){
+          const winding=posConvex?1:-1;
+          const xs=[x0,x1,x2,x3,x0],zs=[z0,z1,z2,z3,z0];
+          const lens=[Math.sqrt(l0Sq),Math.sqrt(l1Sq),Math.sqrt(l2Sq),Math.sqrt(l3Sq)];
+          const dxs=[dx0,dx1,dx2,dx3],dzs=[dz0,dz1,dz2,dz3];
+          let v=12;
+          for(let e=0;e<4;e++){
+            const ax=xs[e],az=zs[e],bx=xs[e+1],bz=zs[e+1],len=lens[e];
+            const nx=winding*dzs[e]/len,nz=-winding*dxs[e]/len;
+            const o3=v*3,o2=v*2;
+            if(posConvex){
+              positions[o3]=ax;positions[o3+1]=minHeight;positions[o3+2]=az;
+              positions[o3+3]=bx;positions[o3+4]=wallTop;positions[o3+5]=bz;
+              positions[o3+6]=bx;positions[o3+7]=minHeight;positions[o3+8]=bz;
+              positions[o3+9]=ax;positions[o3+10]=minHeight;positions[o3+11]=az;
+              positions[o3+12]=ax;positions[o3+13]=wallTop;positions[o3+14]=az;
+              positions[o3+15]=bx;positions[o3+16]=wallTop;positions[o3+17]=bz;
+              uvs[o2]=0;uvs[o2+1]=0;uvs[o2+2]=len;uvs[o2+3]=wallH;uvs[o2+4]=len;uvs[o2+5]=0;
+              uvs[o2+6]=0;uvs[o2+7]=0;uvs[o2+8]=0;uvs[o2+9]=wallH;uvs[o2+10]=len;uvs[o2+11]=wallH;
+            }else{
+              positions[o3]=ax;positions[o3+1]=minHeight;positions[o3+2]=az;
+              positions[o3+3]=bx;positions[o3+4]=minHeight;positions[o3+5]=bz;
+              positions[o3+6]=bx;positions[o3+7]=wallTop;positions[o3+8]=bz;
+              positions[o3+9]=ax;positions[o3+10]=minHeight;positions[o3+11]=az;
+              positions[o3+12]=bx;positions[o3+13]=wallTop;positions[o3+14]=bz;
+              positions[o3+15]=ax;positions[o3+16]=wallTop;positions[o3+17]=az;
+              uvs[o2]=0;uvs[o2+1]=0;uvs[o2+2]=len;uvs[o2+3]=0;uvs[o2+4]=len;uvs[o2+5]=wallH;
+              uvs[o2+6]=0;uvs[o2+7]=0;uvs[o2+8]=len;uvs[o2+9]=wallH;uvs[o2+10]=0;uvs[o2+11]=wallH;
+            }
+            normals[o3]=nx;normals[o3+2]=nz;normals[o3+3]=nx;normals[o3+5]=nz;
+            normals[o3+6]=nx;normals[o3+8]=nz;normals[o3+9]=nx;normals[o3+11]=nz;
+            normals[o3+12]=nx;normals[o3+14]=nz;normals[o3+15]=nx;normals[o3+17]=nz;
+            v+=6;
+          }
+          // SURFACE.WALL === 0, already zero-initialized in roles Float32Array
+        }
+        const geometry=new THREE.BufferGeometry();
+        geometry.setAttribute('position',new THREE.BufferAttribute(positions,3));
+        geometry.setAttribute('normal',new THREE.BufferAttribute(normals,3));
+        geometry.setAttribute('uv',new THREE.BufferAttribute(uvs,2));
+        geometry.setAttribute('surfaceRole',new THREE.BufferAttribute(roles,1));
+        geometry.userData.roofProfile=roof;
+        return geometry;
+      }
+    }
+  }
+
+  const outer=cleanLocalRing(poly,ox,oz);
+  const holes=[];
+  if(hasHoles){
+    for(let h=0;h<rawHoles.length;h++)holes.push(cleanLocalRing(rawHoles[h],ox,oz));
+  }
+
+  const outerArea=ringSignedAreaXZ(outer);
+  const outerTri=outerArea>0?[...outer].reverse():outer;
+  const contour=new Array(outerTri.length);
+  let totalPts=outerTri.length;
+  for(let i=0;i<outerTri.length;i++)contour[i]=new THREE.Vector2(outerTri[i][0],-outerTri[i][1]);
+  const holesTri=new Array(holes.length);
+  const holeContours=new Array(holes.length);
+  for(let h=0;h<holes.length;h++){
+    const ring=holes[h];
+    const triRing=ringSignedAreaXZ(ring)<0?[...ring].reverse():ring;
+    holesTri[h]=triRing;
+    totalPts+=triRing.length;
+    const hc=new Array(triRing.length);
+    for(let i=0;i<triRing.length;i++)hc[i]=new THREE.Vector2(triRing[i][0],-triRing[i][1]);
+    holeContours[h]=hc;
+  }
+  const capX=new Float64Array(totalPts);
+  const capZ=new Float64Array(totalPts);
+  let off=0;
+  for(let i=0;i<outerTri.length;i++){capX[off]=outerTri[i][0];capZ[off]=outerTri[i][1];off++;}
+  for(let h=0;h<holesTri.length;h++){
+    const hr=holesTri[h];
+    for(let i=0;i<hr.length;i++){capX[off]=hr[i][0];capZ[off]=hr[i][1];off++;}
+  }
+  const capFaces=THREE.ShapeUtils.triangulateShape(contour,holeContours);
+
+  const allRings=holes.length?[outer,...holes]:[outer];
+  let wallEdgeCount=0;
+  if(hasWallHeight){
+    for(let r=0;r<allRings.length;r++)wallEdgeCount+=allRings[r].length;
+  }
+
+  const capVerts=capFaces.length*3;
+  const maxVerts=capVerts*2+wallEdgeCount*6;
+  const positions=new Float32Array(maxVerts*3);
+  const normals=new Float32Array(maxVerts*3);
+  const uvs=new Float32Array(maxVerts*2);
+  const roles=new Float32Array(maxVerts);
+  let v=0;
+
+  // Roof cap (+Y) and underside (-Y) with guaranteed outward winding.
+  for(let f=0;f<capFaces.length;f++){
+    const face=capFaces[f];
+    let ia=face[0],ib=face[1],ic=face[2];
+    const ax=capX[ia],az=capZ[ia],bx=capX[ib],bz=capZ[ib],cx=capX[ic],cz=capZ[ic];
+    const ny=(bz-az)*(cx-ax)-(bx-ax)*(cz-az);
+    if(Math.abs(ny)<1e-12)continue;
+    if(ny<0){const t=ib;ib=ic;ic=t;}
+    const rx0=capX[ia],rz0=capZ[ia],rx1=capX[ib],rz1=capZ[ib],rx2=capX[ic],rz2=capZ[ic];
+
+    let o3=v*3,o2=v*2;
+    positions[o3]=rx0;positions[o3+1]=wallTop;positions[o3+2]=rz0;
+    positions[o3+3]=rx1;positions[o3+4]=wallTop;positions[o3+5]=rz1;
+    positions[o3+6]=rx2;positions[o3+7]=wallTop;positions[o3+8]=rz2;
+    normals[o3+1]=1;normals[o3+4]=1;normals[o3+7]=1;
+    uvs[o2]=rx0;uvs[o2+1]=-rz0;uvs[o2+2]=rx1;uvs[o2+3]=-rz1;uvs[o2+4]=rx2;uvs[o2+5]=-rz2;
+    roles[v]=SURFACE.ROOF;roles[v+1]=SURFACE.ROOF;roles[v+2]=SURFACE.ROOF;
+    v+=3;
+
+    o3=v*3;o2=v*2;
+    positions[o3]=rx0;positions[o3+1]=minHeight;positions[o3+2]=rz0;
+    positions[o3+3]=rx2;positions[o3+4]=minHeight;positions[o3+5]=rz2;
+    positions[o3+6]=rx1;positions[o3+7]=minHeight;positions[o3+8]=rz1;
+    normals[o3+1]=-1;normals[o3+4]=-1;normals[o3+7]=-1;
+    uvs[o2]=rx0;uvs[o2+1]=-rz0;uvs[o2+2]=rx2;uvs[o2+3]=-rz2;uvs[o2+4]=rx1;uvs[o2+5]=-rz1;
+    roles[v]=SURFACE.UNDERSIDE;roles[v+1]=SURFACE.UNDERSIDE;roles[v+2]=SURFACE.UNDERSIDE;
+    v+=3;
+  }
+
+  // Exterior and courtyard-hole walls with analytical outward unit normals.
+  if(hasWallHeight){
+    for(let rIdx=0;rIdx<allRings.length;rIdx++){
+      const ring=allRings[rIdx],n=ring.length;
+      const area=rIdx===0?outerArea:ringSignedAreaXZ(ring);
+      const winding=(area>=0?1:-1)*(rIdx?-1:1);
+      for(let i=0;i<n;i++){
+        const a=ring[i],b=ring[(i+1)%n];
+        const x0=a[0],z0=a[1],x1=b[0],z1=b[1];
+        const dx=x1-x0,dz=z1-z0;
+        const lenSq=dx*dx+dz*dz;
+        if(lenSq<1e-14)continue;
+        const len=Math.sqrt(lenSq);
+        const nx=winding*dz/len,nz=-winding*dx/len;
+        const o3=v*3,o2=v*2;
+        if(winding>0){
+          positions[o3]=x0;positions[o3+1]=minHeight;positions[o3+2]=z0;
+          positions[o3+3]=x1;positions[o3+4]=wallTop;positions[o3+5]=z1;
+          positions[o3+6]=x1;positions[o3+7]=minHeight;positions[o3+8]=z1;
+          positions[o3+9]=x0;positions[o3+10]=minHeight;positions[o3+11]=z0;
+          positions[o3+12]=x0;positions[o3+13]=wallTop;positions[o3+14]=z0;
+          positions[o3+15]=x1;positions[o3+16]=wallTop;positions[o3+17]=z1;
+          uvs[o2]=0;uvs[o2+1]=0;uvs[o2+2]=len;uvs[o2+3]=wallH;uvs[o2+4]=len;uvs[o2+5]=0;
+          uvs[o2+6]=0;uvs[o2+7]=0;uvs[o2+8]=0;uvs[o2+9]=wallH;uvs[o2+10]=len;uvs[o2+11]=wallH;
+        }else{
+          positions[o3]=x0;positions[o3+1]=minHeight;positions[o3+2]=z0;
+          positions[o3+3]=x1;positions[o3+4]=minHeight;positions[o3+5]=z1;
+          positions[o3+6]=x1;positions[o3+7]=wallTop;positions[o3+8]=z1;
+          positions[o3+9]=x0;positions[o3+10]=minHeight;positions[o3+11]=z0;
+          positions[o3+12]=x1;positions[o3+13]=wallTop;positions[o3+14]=z1;
+          positions[o3+15]=x0;positions[o3+16]=wallTop;positions[o3+17]=z0;
+          uvs[o2]=0;uvs[o2+1]=0;uvs[o2+2]=len;uvs[o2+3]=0;uvs[o2+4]=len;uvs[o2+5]=wallH;
+          uvs[o2+6]=0;uvs[o2+7]=0;uvs[o2+8]=len;uvs[o2+9]=wallH;uvs[o2+10]=0;uvs[o2+11]=wallH;
+        }
+        normals[o3]=nx;normals[o3+2]=nz;normals[o3+3]=nx;normals[o3+5]=nz;
+        normals[o3+6]=nx;normals[o3+8]=nz;normals[o3+9]=nx;normals[o3+11]=nz;
+        normals[o3+12]=nx;normals[o3+14]=nz;normals[o3+15]=nx;normals[o3+17]=nz;
+        v+=6;
+      }
+    }
+  }
+
+  const geometry=new THREE.BufferGeometry();
+  const posArr=v===maxVerts?positions:positions.slice(0,v*3);
+  const normArr=v===maxVerts?normals:normals.slice(0,v*3);
+  const uvArr=v===maxVerts?uvs:uvs.slice(0,v*2);
+  const roleArr=v===maxVerts?roles:roles.slice(0,v);
+  geometry.setAttribute('position',new THREE.BufferAttribute(posArr,3));
+  geometry.setAttribute('normal',new THREE.BufferAttribute(normArr,3));
+  geometry.setAttribute('uv',new THREE.BufferAttribute(uvArr,2));
+  geometry.setAttribute('surfaceRole',new THREE.BufferAttribute(roleArr,1));
+  geometry.userData.roofProfile=roof;
+  return geometry;
+}
+
 export function createBuildingGeometry(building,entry,dimensions=resolveBuildingDimensions(building)) {
   const rings=[building.polygon,...(building.holes??[])];
   for(let index=0;index<rings.length;index++) {
@@ -27,16 +310,14 @@ export function createBuildingGeometry(building,entry,dimensions=resolveBuilding
     if(finite){const [ox,oz]=ring[0];for(let i=0;i<ring.length;i++){const a=ring[i],b=ring[(i+1)%ring.length];area+=(a[0]-ox)*(b[1]-oz)-(b[0]-ox)*(a[1]-oz);}}
     if(!finite||Math.abs(area)<1e-7)return {geometry:null,rejection:{id:buildingIdentity(building),reason:finite?'zero-area-footprint':'invalid-footprint',ringIndex:index,source:building.heightProvenance??null}};
   }
-  const roof=resolveBuildingRoof(building,dimensions),shape=new THREE.Shape();
-  building.polygon.forEach(([x,z],i)=>i?shape.lineTo(x-entry.originX,-(z-entry.originZ)):shape.moveTo(x-entry.originX,-(z-entry.originZ)));shape.closePath();
-  for(const ring of building.holes??[]){const hole=new THREE.Path();ring.forEach(([x,z],i)=>i?hole.lineTo(x-entry.originX,-(z-entry.originZ)):hole.moveTo(x-entry.originX,-(z-entry.originZ)));hole.closePath();shape.holes.push(hole);}
+  const roof=resolveBuildingRoof(building,dimensions);
   const minHeight=dimensions.minHeightMeters??0,wallTop=roof.status==='pitched'?roof.eavesMeters:roof.topMeters;
-  const geometry=new THREE.ExtrudeGeometry(shape,{depth:wallTop-minHeight,bevelEnabled:false,steps:1});geometry.rotateX(-Math.PI/2);geometry.translate(0,minHeight,0);geometry.computeVertexNormals();
-  assembleRoof(geometry,building,entry,roof);
+  const geometry=buildAnalyticalPrism(building,entry,minHeight,wallTop,roof);
+  if(roof.status==='pitched')assembleRoof(geometry,building,entry,roof);
   // A chunk cut is not a real wall. Collision still uses the clipped footprint.
   if(building.sourceFootprint){
     const source=building.sourceFootprint,edges=edgesOf([source.polygon,...(source.holes??[])].map(r=>r.map(([x,z])=>[x-entry.originX,z-entry.originZ])));
-    const p=geometry.attributes.position,n=geometry.attributes.normal,keep=[];let removed=0;
+    const p=geometry.attributes.position,keep=[];let removed=0;
     for(let i=0;i<p.count;i+=3){
       const x=(p.getX(i)+p.getX(i+1)+p.getX(i+2))/3,z=(p.getZ(i)+p.getZ(i+1)+p.getZ(i+2))/3;
       const role=geometry.attributes.surfaceRole.getX(i);
@@ -669,11 +950,46 @@ export function createFacadeHalos(){
 
 const FACADE_SURFACE_STRIDE=16384;
 const referenceFallback=[[162,153,140],[95,126,143],[119,123,122],[123,115,106]];
+// Precomputed modal RGB table identical to facadeAtlasPixels({separateRoles:true}).references
+// so boot never renders 110k procedural pixels just to read 24 fallback reference triplets.
+export const DEFAULT_FACADE_FALLBACK_REFERENCES=Object.freeze([
+  [[211,211,199],[79,124,140],[167,178,171],null],
+  [[211,211,199],[79,124,140],[167,178,171],null],
+  [null,null,null,[203,207,199]],
+  [[220,212,189],[79,124,140],[174,181,173],null],
+  [[220,212,189],[79,124,140],[174,181,173],null],
+  [null,null,null,[203,207,199]],
+  [[222,206,175],[79,124,140],[196,192,170],null],
+  [[222,206,175],[79,124,140],[196,192,170],null],
+  [null,null,null,[203,207,199]],
+  [[208,199,174],[67,118,134],[133,145,141],null],
+  [[218,213,194],[88,134,146],null,null],
+  [null,null,null,[203,207,199]],
+  [null,[76,124,139],[143,159,156],null],
+  [null,[90,148,168],[182,202,201],null],
+  [null,null,null,[203,207,199]],
+  [[230,225,205],[79,124,140],[183,192,183],null],
+  [[230,225,205],[79,124,140],[183,192,183],null],
+  [null,null,null,[203,207,199]],
+  [[205,215,211],[89,137,148],[175,190,187],null],
+  [[205,215,211],[89,137,148],[175,190,187],null],
+  [null,null,null,[203,207,199]],
+  [[217,216,201],null,[169,174,166],null],
+  [[217,216,201],null,[169,174,166],null],
+  [null,null,null,[203,207,199]],
+]);
 
 function createFacadeReferences(references,fallback){
-  const tiles=Math.max(references?.length??0,fallback.length), data=new Uint8Array(tiles*16);
+  const fb=typeof fallback==='function'?null:fallback;
+  const minTiles=fb?fb.length:DEFAULT_FACADE_FALLBACK_REFERENCES.length;
+  const tiles=Math.max(references?.length??0,minTiles), data=new Uint8Array(tiles*16);
+  let resolvedFb=fb;
   for(let tile=0;tile<tiles;tile++)for(let role=0;role<4;role++){
-    const rgb=facadeReferenceColour(references,tile,role)??facadeReferenceColour(fallback,tile%fallback.length,role)??referenceFallback[role];
+    let rgb=facadeReferenceColour(references,tile,role);
+    if(!rgb){
+      resolvedFb??=(typeof fallback==='function'?fallback():DEFAULT_FACADE_FALLBACK_REFERENCES);
+      rgb=(resolvedFb?.length?facadeReferenceColour(resolvedFb,tile%resolvedFb.length,role):null)??referenceFallback[role];
+    }
     data.set([...rgb,255],tile*16+role*4);
   }
   const texture=new THREE.DataTexture(data,4,tiles);
@@ -1553,12 +1869,13 @@ import {createCommercialEntrances} from './world/commercial-entrance-geometry.mj
 export function createBuildingKit({surfaces,rules=FACADE_RULES,catalog=BUILDING_ASSETS,createMaterial=createCityMaterial,materialDefaults,facadeVariants=null,facadeRows=FACADE_ATLAS.rows,facadeReferences=null,facadeEmissive,enhancedFacades=false,facadeLookOptions=null,commercialNightBoost=0,skyUniforms=null,contactQuality=null,facadeV2=false,voxelEdgePatch=null,maxAnisotropy=8}={}) {
   const entrances=createCommercialEntrances();
   const facadeScratch={array:new Float32Array(0)};
-  const palette=createBuildingMaterialPalette();
+  const palette=createBuildingMaterialPalette({pixels:{references:Array.isArray(facadeReferences)?facadeReferences:DEFAULT_FACADE_FALLBACK_REFERENCES}});
   const facadeOrigin={value:new THREE.Vector2()};
   const contactLook=contactQuality?{value:new THREE.Vector3()}:null;
   const visualQuality={value:FACADE_VISUAL_QUALITY.medium};
-  const fallbackReferences=facadeV2?facadeAtlasPixels({separateRoles:true}).references:null;
-  const referencePalette=facadeV2?{value:createFacadeReferences(facadeReferences,fallbackReferences)}:null;
+  let cachedFallbackReferences=null;
+  const getFallbackReferences=()=>facadeV2?(cachedFallbackReferences??=DEFAULT_FACADE_FALLBACK_REFERENCES):null;
+  const referencePalette=facadeV2?{value:createFacadeReferences(facadeReferences,getFallbackReferences)}:null;
   let reliefQuality='medium';
   function setQuality(quality){
     const shaderQuality=quality==='ultra'?'high':quality;
@@ -1570,7 +1887,7 @@ export function createBuildingKit({surfaces,rules=FACADE_RULES,catalog=BUILDING_
     contactLook.value.set(depth,strength,trim);
   }
   setQuality(contactQuality);
-  if(facadeReferences)palette.recomputeReferences(facadeReferences);
+  if(facadeReferences&&!Array.isArray(facadeReferences))palette.recomputeReferences(facadeReferences);
   const emissiveMap=facadeEmissive!==undefined?facadeEmissive:(surfaces.getFacadeMeta?.()?.emissiveAtlas??null);
   const material=useFacadeAtlas(createMaterial(0xffffff,{map:surfaces.texture('buildingAtlas'),vertexColors:true}),{
     layers:surfaces.texture('buildingRoles'),
@@ -1681,7 +1998,7 @@ export function createBuildingKit({surfaces,rules=FACADE_RULES,catalog=BUILDING_
       if(relief){
         const reliefColour=(role,zone)=>{
           const rgb=facadeReferenceColour(facadeReferences,profileIndex*3+zone,role)??
-            facadeReferenceColour(fallbackReferences,baseAsset.profile.index*3+zone,role)??referenceFallback[role];
+            facadeReferenceColour(getFallbackReferences(),baseAsset.profile.index*3+zone,role)??referenceFallback[role];
           const claim=materialRoles.roles[['wall','glass','frame','roof'][role]].colour;
           return claim?new THREE.Color(claim):new THREE.Color().setRGB(...rgb.map(v=>v/255),THREE.SRGBColorSpace);
         };
@@ -1739,7 +2056,7 @@ export function createBuildingKit({surfaces,rules=FACADE_RULES,catalog=BUILDING_
       facadeReferences=refs;
       if(referencePalette){
         const previous=referencePalette.value;
-        referencePalette.value=createFacadeReferences(refs,fallbackReferences);
+        referencePalette.value=createFacadeReferences(refs,getFallbackReferences);
         previous.dispose();
       }
     },

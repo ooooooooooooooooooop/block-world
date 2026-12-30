@@ -3689,8 +3689,36 @@ function readPendingResidentDraft(){
 function clearPendingResidentDraft(){
   try{localStorage.removeItem(PENDING_RESIDENT_KEY);}catch{}
 }
-function saveProgress(announce=false){if(!world||!session.started||friendsPanel?.isPassenger())return;try{localStorage.setItem(PROGRESS_KEY,JSON.stringify({...progress(),characterIdentity:playerAppearance,portableImport:profileMetadata?.importId}));clearPendingResidentDraft();onlinePanels?.scheduleSync();if(announce)toast(localizedText({zh:'生活进度已保存，下次可以从这里继续。',en:'Progress saved. You can continue from here next time.'}));}catch{toast(t('浏览器未能保存进度，请检查存储空间或隐私设置。'),{safety:true});}}
-function readProgress(){try{return JSON.parse(localStorage.getItem(PROGRESS_KEY)||'null');}catch{return null;}}
+let progressCacheRaw;
+let progressCacheValue=null;
+let progressCacheValid=false;
+function invalidateProgressCache(){progressCacheValid=false;progressCacheRaw=undefined;progressCacheValue=null;}
+function writeProgress(value){
+  const raw=JSON.stringify(value);
+  localStorage.setItem(PROGRESS_KEY,raw);
+  progressCacheRaw=raw;
+  progressCacheValue=value;
+  progressCacheValid=true;
+  return raw;
+}
+function saveProgress(announce=false){if(!world||!session.started||friendsPanel?.isPassenger())return;try{writeProgress({...progress(),characterIdentity:playerAppearance,portableImport:profileMetadata?.importId});clearPendingResidentDraft();onlinePanels?.scheduleSync();if(announce)toast(localizedText({zh:'生活进度已保存，下次可以从这里继续。',en:'Progress saved. You can continue from here next time.'}));}catch{invalidateProgressCache();toast(t('浏览器未能保存进度，请检查存储空间或隐私设置。'),{safety:true});}}
+function readProgress(){
+  try{
+    const raw=localStorage.getItem(PROGRESS_KEY);
+    if(progressCacheValid&&raw===progressCacheRaw)return progressCacheValue;
+    const parsed=JSON.parse(raw||'null');
+    progressCacheRaw=raw;
+    progressCacheValue=parsed;
+    progressCacheValid=true;
+    return parsed;
+  }catch{
+    invalidateProgressCache();
+    return null;
+  }
+}
+if(typeof window!=='undefined'&&typeof window.addEventListener==='function'){
+  window.addEventListener('storage',event=>{if(!event?.key||event.key===PROGRESS_KEY)invalidateProgressCache();});
+}
 let welcomeBootStallTimer=null;
 function clearWelcomeBootStallTimer(){
   if(welcomeBootStallTimer!=null){
@@ -10886,6 +10914,12 @@ async function boot(){try{
     }
   };
   let firstRevealFrameLatched=false;
+  const isFirstRevealProbeEnabled=()=>{
+    if(typeof window==='undefined')return false;
+    if(window.__enableFirstRevealProbe||window.__r15Probe||window.__r20Probe)return true;
+    if(perfOptions.get('debug')==='1'||perfOptions.has('inspect'))return true;
+    try{return ['1','true'].includes(localStorage.getItem('debug'));}catch{return false;}
+  };
   const latchFirstRevealFrameOnce=renderer=>{
     if(firstRevealFrameLatched||typeof window==='undefined')return;
     if(!welcomeRevealGate?.getState().canReveal)return;
@@ -10895,25 +10929,73 @@ async function boot(){try{
     const coverVisible=Boolean(welcomeEl&&!welcomeEl.hidden&&getComputedStyle(welcomeEl).display!=='none'&&getComputedStyle(welcomeEl).visibility!=='hidden');
     const loadingVisible=Boolean(loadingEl&&!loadingEl.hidden&&getComputedStyle(loadingEl).display!=='none');
     if(coverVisible||loadingVisible||isCharacterCreatorOpen())return;
+    if(!isFirstRevealProbeEnabled()){
+      firstRevealFrameLatched=true;
+      return;
+    }
     const gl=renderer?.getContext?.();
     const w=Number(gl?.drawingBufferWidth||0);
     const h=Number(gl?.drawingBufferHeight||0);
     if(!gl||w<=0||h<=0)return;
     const grid=16;
-    let buf;
-    try{
-      buf=new Uint8Array(w*h*4);
-      gl.readPixels(0,0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,buf);
-    }catch{
-      return;
+    let buf=null;
+    let bufW=w;
+    let bufH=h;
+    if(typeof gl.blitFramebuffer==='function'&&typeof gl.createFramebuffer==='function'&&typeof gl.createRenderbuffer==='function'){
+      let samples=1;
+      try{samples=Number(gl.getParameter(gl.SAMPLES)||0);}catch{samples=1;}
+      if(samples===0){
+        let fbo=null,rbo=null;
+        const prevRead=gl.getParameter(gl.READ_FRAMEBUFFER_BINDING);
+        const prevDraw=gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING);
+        const prevRbo=gl.getParameter(gl.RENDERBUFFER_BINDING);
+        try{
+          fbo=gl.createFramebuffer();
+          rbo=gl.createRenderbuffer();
+          if(fbo&&rbo){
+            gl.bindRenderbuffer(gl.RENDERBUFFER,rbo);
+            gl.renderbufferStorage(gl.RENDERBUFFER,gl.RGBA8,grid,grid);
+            gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,fbo);
+            gl.framebufferRenderbuffer(gl.DRAW_FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.RENDERBUFFER,rbo);
+            if(gl.checkFramebufferStatus(gl.DRAW_FRAMEBUFFER)===gl.FRAMEBUFFER_COMPLETE){
+              gl.bindFramebuffer(gl.READ_FRAMEBUFFER,null);
+              gl.blitFramebuffer(0,0,w,h,0,0,grid,grid,gl.COLOR_BUFFER_BIT,gl.NEAREST);
+              gl.bindFramebuffer(gl.READ_FRAMEBUFFER,fbo);
+              const small=new Uint8Array(grid*grid*4);
+              gl.readPixels(0,0,grid,grid,gl.RGBA,gl.UNSIGNED_BYTE,small);
+              if(gl.getError()===gl.NO_ERROR){
+                buf=small;bufW=grid;bufH=grid;
+              }
+            }
+          }
+        }catch{
+          buf=null;
+        }finally{
+          try{
+            gl.bindFramebuffer(gl.READ_FRAMEBUFFER,prevRead);
+            gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,prevDraw);
+            gl.bindRenderbuffer(gl.RENDERBUFFER,prevRbo);
+            if(fbo)gl.deleteFramebuffer(fbo);
+            if(rbo)gl.deleteRenderbuffer(rbo);
+          }catch{}
+        }
+      }
+    }
+    if(!buf){
+      try{
+        buf=new Uint8Array(w*h*4);
+        gl.readPixels(0,0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,buf);
+      }catch{
+        return;
+      }
     }
     const seen=new Set();
     let sum=0,sumSq=0,count=0;
     for(let gy=0;gy<grid;gy++){
-      const py=Math.min(h-1,Math.max(0,Math.floor(((gy+0.5)/grid)*h)));
+      const py=bufH===grid?gy:Math.min(bufH-1,Math.max(0,Math.floor(((gy+0.5)/grid)*bufH)));
       for(let gx=0;gx<grid;gx++){
-        const px=Math.min(w-1,Math.max(0,Math.floor(((gx+0.5)/grid)*w)));
-        const idx=(py*w+px)*4;
+        const px=bufW===grid?gx:Math.min(bufW-1,Math.max(0,Math.floor(((gx+0.5)/grid)*bufW)));
+        const idx=(py*bufW+px)*4;
         const r=buf[idx],g=buf[idx+1],b=buf[idx+2];
         seen.add(((r>>3)<<10)|((g>>3)<<5)|(b>>3));
         const luma=0.2126*r+0.7152*g+0.0722*b;

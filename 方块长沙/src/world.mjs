@@ -5320,17 +5320,28 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         ...entry.publicAreas,...entry.elevatedPublicAreas,...protectedFootprints
       ],{sliced});
       if(sliced)yield;
-      priorFurniture=[...entry.furniture,...scenicFurniture.objects.flatMap(o=>environmentColliders(o,{baseElevation:o.y}))];
+      const scenicColliders=scenicFurniture.objects.flatMap(o=>environmentColliders(o,{baseElevation:o.y}));
       entry.environmentEvidence.scenicRejected=scenicFurniture.rejected;
-      entry.furnitureIndex=createPlanarIndex(priorFurniture,furnitureBounds);
       entry.buildingIndex=createPlanarIndex(entry.buildings,outlineBounds);
       placementIndex=createPlacementIndex({roads:entry.roads,areas:entry.publicAreas,water:entry.water,paths:entry.walkConnections});
+      let streetLifeBaseView;
+      if(scenicColliders.length===0){
+        priorFurniture=[...entry.furniture];
+        entry.furnitureIndex=createPlanarIndex(priorFurniture,furnitureBounds);
+        streetLifeBaseView={furniture:priorFurniture,furnitureIndex:entry.furnitureIndex};
+      }else{
+        streetLifeBaseView={furniture:entry.furniture,furnitureIndex:createPlanarIndex(entry.furniture,furnitureBounds)};
+      }
+      const addedStreetLifeColliders=[];
+      const addedStreetLifeView={furniture:addedStreetLifeColliders};
       for(const spot of streetLife.forChunk(entry,size)){
         if(sliced)yield;
         const y=streetLifePlacement(spot,{
           roads:entry.roads,areas:entry.publicAreas,water:entry.water,heightAt,paths:entry.walkConnections,
           placementIndex,
-          blocked:(x,z,height)=>buildingAt(entry,x,z,height,ACTOR_BODY)||hitsFurniture(entry,x,z,height,ACTOR_BODY),
+          blocked:(x,z,height)=>buildingAt(entry,x,z,height,ACTOR_BODY)
+            ||hitsFurniture(streetLifeBaseView,x,z,height,ACTOR_BODY)
+            ||(addedStreetLifeColliders.length>0&&hitsFurniture(addedStreetLifeView,x,z,height,ACTOR_BODY)),
         });
         if(y==null)continue;
         streetLifePlacements.push({spot,y});
@@ -5342,9 +5353,16 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
           maxY:y+({tea:roofSlabTop+.24,tofu:singleTierTop,noodles:singleTierTop,neon:2.95,river:1.2,'scooter-dock':.87,'bike-dock':1.025}[spot.kind]),
           halfAlong:spot.width/2,halfAcross:spot.depth/2,alongX:Math.cos(spot.yaw),alongZ:-Math.sin(spot.yaw),
         };
-        entry.furniture.push(collider);priorFurniture.push(collider);
+        addedStreetLifeColliders.push(collider);
       }
-      if(streetLifePlacements.length)entry.furnitureIndex=createPlanarIndex(priorFurniture,furnitureBounds);
+      if(addedStreetLifeColliders.length)entry.furniture.push(...addedStreetLifeColliders);
+      if(scenicColliders.length>0){
+        priorFurniture=[...entry.furniture,...scenicColliders];
+        entry.furnitureIndex=createPlanarIndex(priorFurniture,furnitureBounds);
+      }else if(addedStreetLifeColliders.length){
+        priorFurniture.push(...addedStreetLifeColliders);
+        entry.furnitureIndex=createPlanarIndex(priorFurniture,furnitureBounds);
+      }
     }
     const reservesAirOrObjects=(x,z,y,r,height)=>landscape.conflictsWithClearance({x,z,y,dimensions:{height,crownDiameter:r*2}})
       ||landscape.suppressesProxy(x,z,r)||environmentSource?.suppressesProxy(x,z,r)
