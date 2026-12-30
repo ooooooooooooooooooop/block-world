@@ -417,7 +417,7 @@ export function createSpawnPrefetchController({
 // Adapt the pipeline's rejecting request API to the world's nullable load result.
 export function createBudgetedChunkStreaming({
   scheduler, resourceRegistry, useWorker, createWorker, sources, keep, priority, prepare,
-  fetchChunk, onChange, onError, stageSteps, onPublish, onDetach, onRollback,
+  fetchChunk, onChange, onError, stageSteps, onPublish, onDetach, onRollback, onReset,
   maxBackgroundChunks = 2, maxStartsPerFrame = 1, maxCoverHiddenChunks = maxBackgroundChunks + 2,
   maxUploadBytesPerFrame, maxMaterialVariantsPerFrame, isCoverHidden = null,
   isWelcomeLite = null, prefetchController = null,
@@ -474,7 +474,7 @@ export function createBudgetedChunkStreaming({
     return critical(rank) || background < maxBackgroundChunks;
   }
   const pipeline = createChunkPipeline({
-    scheduler, resourceRegistry, useWorker, createWorker, stageSteps, onPublish, onDetach, onRollback,
+    scheduler, resourceRegistry, useWorker, createWorker, stageSteps, onPublish, onDetach, onRollback, onReset,
     canStart, maxUploadBytesPerFrame, maxMaterialVariantsPerFrame, isCoverHidden,
     onError: (error, key) => onError?.(key, error, 'building'),
   });
@@ -488,7 +488,7 @@ export function createBudgetedChunkStreaming({
     task.priority = next;
     pipeline.reprioritize(key, next);
   }
-  function cancel(key, task, reason = 'stale-out-of-keep', { force = false } = {}) {
+  function cancel(key, task, reason = 'stale-out-of-keep', { force = false, interruptDecode = false } = {}) {
     if (!force && task.consumers && task.consumers.size > 1) return false;
     task.cancelled = true;
     task.cancelReason = reason;
@@ -501,7 +501,7 @@ export function createBudgetedChunkStreaming({
       ready: false,
       groundHit: task.groundHit,
     });
-    if (!pipeline.cancelChunk(key, new DOMException(reason, 'AbortError'), { interruptDecode: true, force: true })) return false;
+    if (!pipeline.cancelChunk(key, new DOMException(reason, 'AbortError'), { interruptDecode, force: true })) return false;
     tasks.delete(key);
     active.delete(task);
     return true;
@@ -683,6 +683,7 @@ export function createBudgetedChunkStreaming({
     has: key => tasks.has(key),
     get size() { return tasks.size; },
     retire: key => pipeline.retireChunk(key),
+    resetWorld: reason => pipeline.resetWorld(reason),
     dispose() { void pipeline.dispose().catch(() => {}); },
   };
 }

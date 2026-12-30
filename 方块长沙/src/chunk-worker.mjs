@@ -1,7 +1,6 @@
 import { buildChunkGeometryPayload } from './chunk-geometry-kernel.mjs';
 
 const decoder = new TextDecoder('utf-8', { fatal: true });
-const encoder = new TextEncoder();
 
 function* flattenHeights(heights, batchSize) {
   const values = [];
@@ -93,49 +92,39 @@ function* prepareBuildingBounds(buildings = [], batchSize) {
   return bounds;
 }
 
-// Binary inputs already carry their byte length. For plain object inputs, count
-// the same compact JSON without serializing a second copy of the entire chunk.
+// Binary inputs already carry their byte length. For plain object inputs,
+// serialize once via native JSON.stringify and count UTF-8 bytes in slices
+// without allocating an intermediate TextEncoder Uint8Array.
 function* measureObjectBytes(root, batchSize) {
-  const active = new Set();
-  let remaining = batchSize;
-  const nativeSize = () => encoder.encode(JSON.stringify(root)).byteLength;
-  // Keep native behavior for objects with custom JSON serialization.
-  if ('toJSON' in Object.prototype || 'toJSON' in Array.prototype) return nativeSize();
-
-  function* sizeOf(value) {
-    if (--remaining === 0) { remaining = batchSize; yield; }
-    if (value === null || typeof value !== 'object') {
-      if (typeof value === 'bigint' || typeof value === 'function') return null;
-      const json = JSON.stringify(value);
-      return json === undefined ? undefined : encoder.encode(json).byteLength;
+  const json = JSON.stringify(root);
+  if (json === undefined) return 0;
+  const n = json.length;
+  const stride = Math.max(batchSize * 256, 256);
+  let bytes = 0;
+  let i = 0;
+  while (i < n) {
+    const end = Math.min(n, i + stride);
+    for (; i < end; i++) {
+      const code = json.charCodeAt(i);
+      if (code < 0x80) {
+        bytes += 1;
+      } else if (code < 0x800) {
+        bytes += 2;
+      } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < n) {
+        const next = json.charCodeAt(i + 1);
+        if (next >= 0xdc00 && next <= 0xdfff) {
+          bytes += 4;
+          i++;
+        } else {
+          bytes += 3;
+        }
+      } else {
+        bytes += 3;
+      }
     }
-
-    const array = Array.isArray(value);
-    const prototype = Object.getPrototypeOf(value);
-    if ((prototype !== (array ? Array.prototype : Object.prototype) && prototype !== null) ||
-        Object.hasOwn(value, 'toJSON') || active.has(value)) return null;
-    active.add(value);
-    const keys = array ? undefined : Object.keys(value);
-    const length = array ? value.length : keys.length;
-    let bytes = 2;
-    let count = 0;
-    for (let i = 0; i < length; i++) {
-      const key = array ? i : keys[i];
-      const property = Object.getOwnPropertyDescriptor(value, key);
-      if (property ? !Object.hasOwn(property, 'value') : key in value) return null;
-      const size = yield* sizeOf(property?.value);
-      if (size === null) return null;
-      if (!array && size === undefined) continue;
-      if (count++) bytes++;
-      if (!array) bytes += encoder.encode(JSON.stringify(key)).byteLength + 1;
-      bytes += size ?? 4; // An omitted array value is serialized as null.
-    }
-    active.delete(value);
-    return bytes;
+    if (i < n) yield;
   }
-
-  const size = yield* sizeOf(root);
-  return size ?? nativeSize();
+  return bytes;
 }
 
 function* decodeSteps(raw, { key, worldGen, requestGen }, batchSize) {

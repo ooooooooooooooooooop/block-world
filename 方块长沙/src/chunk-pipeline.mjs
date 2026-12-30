@@ -117,6 +117,7 @@ export function createChunkPipeline({
   maxStarveYields = 6,
   createWorker = () => new Worker(new URL('./chunk-worker.mjs', import.meta.url), { type: 'module' }),
   workerTimeoutMs = 10000,
+  maxWorkerRetries = 3,
   buildGeometry = false,
   geometryOptions = undefined,
   isCoverHidden = null,
@@ -126,10 +127,12 @@ export function createChunkPipeline({
   onPublish = (key, staged) => staged,
   onDetach = () => {},
   onRollback = () => {},
+  onReset = null,
   onError = () => {},
 } = {}) {
   if (![maxUploadBytesPerFrame, maxMaterialVariantsPerFrame].every(n => Number.isSafeInteger(n) && n > 0) ||
       !Number.isSafeInteger(maxStarveYields) || maxStarveYields < 1 ||
+      !Number.isSafeInteger(maxWorkerRetries) || maxWorkerRetries < 1 ||
       ![sliceTargetMs, workerTimeoutMs].every(n => Number.isFinite(n) && n > 0) ||
       !Array.isArray(stageSteps) ||
       stageSteps.some(step => typeof step !== 'function' && (typeof step !== 'string' || typeof onStage !== 'function'))) {
@@ -145,6 +148,7 @@ export function createChunkPipeline({
   let nextRequestGeneration = 0;
   let closed = false;
   let resetting = false;
+  let activeReset = null;
   let pumpingImmediately = false;
   let workerAllowed = useWorker;
   let worker;
@@ -154,6 +158,7 @@ export function createChunkPipeline({
   const backgroundUpload = { bytes: 0, variants: 0 };
   const urgentUpload = { bytes: 0, variants: 0 };
   let workerFallbacks = 0;
+  let workerFailures = 0;
   let degradedMainThreadDecodes = 0;
   let priorityPromotions = 0;
   let backgroundYields = 0;
@@ -161,7 +166,7 @@ export function createChunkPipeline({
   function hasUrgentDecodeWaiting(excludeEntry) {
     for (const other of pending.values()) {
       if (other === excludeEntry || !isUrgentPriority(other.priority)) continue;
-      if (other.state === 'decoding' && !other.decoded) return true;
+      if (other.state === 'decoding' && !other.decoded && !other.forceLocalDecode) return true;
       if (other.state === 'queued' && other.source !== undefined) return true;
     }
     return false;
@@ -196,7 +201,7 @@ export function createChunkPipeline({
     let best = null;
     let bestRank = Infinity;
     for (const candidate of pending.values()) {
-      if (candidate.state !== 'decoding' || candidate.decoded) continue;
+      if (candidate.state !== 'decoding' || candidate.decoded || candidate.forceLocalDecode) continue;
       const r = chunkPriorities.indexOf(candidate.priority);
       if (r < bestRank) {
         best = candidate;
@@ -228,13 +233,17 @@ export function createChunkPipeline({
     resourceRegistry.unregisterResource('worker', instance);
   }
 
-  function fallbackWorker() {
+  function fallbackWorker(failedEntry = workerJob) {
+    if (failedEntry) failedEntry.forceLocalDecode = true;
     closeWorker();
-    workerAllowed = false;
     workerFallbacks++;
+    workerFailures++;
+    if (workerFailures >= maxWorkerRetries) {
+      workerAllowed = false;
+    }
   }
 
-  function getWorker() {
+  function getWorker(entry) {
     if (worker) return worker;
     if (!workerAllowed) return null;
     try {
@@ -242,13 +251,13 @@ export function createChunkPipeline({
       resourceRegistry.registerResource('worker', instance, { owner: 'chunk-pipeline' });
       worker = instance;
       instance.onmessage = ({ data }) => {
-        const entry = workerJob;
-        if (worker !== instance || !entry || data?.key !== entry.key ||
-            data.worldGen !== entry.worldGen || data.requestGen !== entry.requestGen) return;
+        const currentJob = workerJob;
+        if (worker !== instance || !currentJob || data?.key !== currentJob.key ||
+            data.worldGen !== currentJob.worldGen || data.requestGen !== currentJob.requestGen) return;
         clearTimeout(workerTimer);
         workerJob = undefined;
-        if (current(entry)) {
-          entry.decoded = data?.type === 'error'
+        if (current(currentJob)) {
+          currentJob.decoded = data?.type === 'error'
             ? { ok: false, key: data.key, worldGen: data.worldGen, requestGen: data.requestGen, error: data.message ?? 'Worker error' }
             : data;
         }
@@ -257,18 +266,19 @@ export function createChunkPipeline({
       };
       instance.onerror = instance.onmessageerror = () => {
         if (worker !== instance) return;
-        fallbackWorker();
+        fallbackWorker(workerJob);
+        dispatchNextDecode();
         pumpImmediately();
       };
       return instance;
     } catch {
-      fallbackWorker();
+      fallbackWorker(entry);
       return null;
     }
   }
 
   function dispatchDecode(entry) {
-    const instance = getWorker();
+    const instance = getWorker(entry);
     if (!instance) return false;
     const raw = entry.raw;
     // Retain the input until the reply so a transport failure can retry locally.
@@ -288,7 +298,7 @@ export function createChunkPipeline({
       instance.postMessage(msg, transfer);
       return workerJob === entry;
     } catch {
-      if (worker === instance) fallbackWorker();
+      if (worker === instance) fallbackWorker(entry);
       return false;
     }
   }
@@ -350,7 +360,7 @@ export function createChunkPipeline({
   }
 
   function decodeStep(entry, ctx) {
-    if (!entry.decoded && workerAllowed) {
+    if (!entry.decoded && workerAllowed && !entry.forceLocalDecode) {
       if (!workerJob && shouldYieldToUrgent(entry, hasUrgentDecodeWaiting(entry))) {
         ctx.defer();
         return 'continue';
@@ -531,8 +541,10 @@ export function createChunkPipeline({
   }
 
   function releaseOne(job) {
-    const resource = job.resources[job.index++];
+    const idx = job.index++;
+    const resource = job.resources[idx];
     if (!resource) return;
+    job.resources[idx] = null;
     try {
       const result = resource.release();
       if (result && typeof result.then === 'function') throw new TypeError('Chunk release must be synchronous');
@@ -572,8 +584,12 @@ export function createChunkPipeline({
       scheduler.enqueueTask({
         id: job, kind: 'chunk-release', priority: 'dispose', estimatedMs: sliceTargetMs,
         runnable: entry.releaseReady,
-        step() {
-          releaseOne(job);
+        step(ctx) {
+          const budgetEnd = Math.min(ctx.deadline, ctx.now() + sliceTargetMs);
+          for (let i = 0; i < 32 && job.index < resources.length; i++) {
+            releaseOne(job);
+            if (ctx.now() >= budgetEnd) break;
+          }
           if (job.index < resources.length) return 'continue';
           finishRetirement(job);
           return 'done';
@@ -630,7 +646,7 @@ export function createChunkPipeline({
         existing.starveCount = 0;
         priorityPromotions++;
         scheduler.setTaskPriority(existing, priority);
-        if (existing.state === 'decoding' && !existing.decoded && workerAllowed && !workerJob) {
+        if (existing.state === 'decoding' && !existing.decoded && !existing.forceLocalDecode && workerAllowed && !workerJob) {
           dispatchDecode(existing);
         }
       }
@@ -720,23 +736,32 @@ export function createChunkPipeline({
   // Invalidation and detachment happen synchronously. Keep driving frames while
   // awaiting the retirement promise, or use dispose() for immediate teardown.
   function resetWorld(reason = abortError('Chunk world generation changed')) {
-    if (resetting) return Promise.resolve();
+    if (resetting && activeReset) return activeReset;
     resetting = true;
+    const { promise, resolve, reject } = Promise.withResolvers();
+    activeReset = promise;
     try {
       worldGeneration++;
-      for (const entry of pending.values()) fail(entry, reason);
+      for (const entry of [...pending.values()]) fail(entry, reason);
       closeWorker();
       const detaching = [...ready.keys()].map(async key => retireChunk(key));
-      return Promise.all([...detaching, ...[...retiring].map(job => job.promise)]);
+      onReset?.();
+      Promise.all([...detaching, ...[...retiring].map(job => job.promise)]).then(resolve, reject);
+    } catch (error) {
+      reject(error);
     } finally {
       resetting = false;
+      promise.finally(() => {
+        if (activeReset === promise) activeReset = null;
+      }).catch(() => {});
     }
+    return promise;
   }
 
   function dispose() {
     closed = true;
     const reset = resetWorld(abortError('Chunk pipeline closed'));
-    for (const job of retiring) {
+    for (const job of [...retiring]) {
       scheduler.cancelTask(job);
       while (job.index < job.resources.length) releaseOne(job);
       finishRetirement(job);
@@ -765,7 +790,7 @@ export function createChunkPipeline({
         priorityPromotions++;
       }
       const ok = scheduler.setTaskPriority(entry, priority);
-      if (promoted && entry.state === 'decoding' && !entry.decoded && workerAllowed && !workerJob) {
+      if (promoted && entry.state === 'decoding' && !entry.decoded && !entry.forceLocalDecode && workerAllowed && !workerJob) {
         dispatchDecode(entry);
       }
       return ok;

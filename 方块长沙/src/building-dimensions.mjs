@@ -140,6 +140,7 @@ export function createChunkedHeightEvidenceResolver(config = {}) {
         hasChunk: () => false,
         isChunkLoaded: () => false,
         ensureChunk: async () => false,
+        evictChunk: () => false,
         getEntry: (key) => (Object.prototype.hasOwnProperty.call(fallback.entries, key) ? fallback.entries[key] : null),
         asCatalog: () => fallback,
       };
@@ -149,6 +150,7 @@ export function createChunkedHeightEvidenceResolver(config = {}) {
       hasChunk: () => false,
       isChunkLoaded: () => false,
       ensureChunk: async () => false,
+      evictChunk: () => false,
       getEntry: () => null,
       asCatalog: () => null,
     };
@@ -185,6 +187,8 @@ export function createChunkedHeightEvidenceResolver(config = {}) {
   const knownChunks = new Set(index.chunkKeys);
   const loadedChunks = new Set();
   const inflight = new Map();
+  const chunkKeysMap = new Map();
+  const entryRefCounts = new Map();
   const mergedEntries = Object.create(fallbackEntries);
   const catalogView = {
     schemaVersion: index.schemaVersion,
@@ -200,12 +204,32 @@ export function createChunkedHeightEvidenceResolver(config = {}) {
     index: frozenIndex,
     hasChunk: (chunkKey) => knownChunks.has(chunkKey),
     isChunkLoaded: (chunkKey) => loadedChunks.has(chunkKey),
+    evictChunk(chunkKey) {
+      inflight.delete(chunkKey);
+      if (!loadedChunks.delete(chunkKey)) return false;
+      const keys = chunkKeysMap.get(chunkKey);
+      chunkKeysMap.delete(chunkKey);
+      if (keys) {
+        for (const key of keys) {
+          const next = (entryRefCounts.get(key) ?? 0) - 1;
+          if (next <= 0) {
+            entryRefCounts.delete(key);
+            delete mergedEntries[key];
+          } else {
+            entryRefCounts.set(key, next);
+          }
+        }
+      }
+      return true;
+    },
     async ensureChunk(chunkKey) {
       if (!knownChunks.has(chunkKey)) return false;
       if (loadedChunks.has(chunkKey)) return true;
       if (inflight.has(chunkKey)) return inflight.get(chunkKey);
-      const promise = (async () => {
+      let promise;
+      promise = (async () => {
         const shard = await loadChunkHeightEvidence(chunkKey);
+        if (inflight.get(chunkKey) !== promise) return false;
         if (!shard || typeof shard !== 'object' || Array.isArray(shard)) {
           throw new TypeError(`Invalid height evidence chunk payload for ${chunkKey}`);
         }
@@ -223,11 +247,16 @@ export function createChunkedHeightEvidenceResolver(config = {}) {
           throw new TypeError(`Invalid height evidence chunk format for ${chunkKey}`);
         }
         const expanded = expandRuntimeHeightEvidence(shard);
+        if (inflight.get(chunkKey) !== promise) return false;
+        const keys = [];
         for (const key in expanded.entries) {
           if (Object.prototype.hasOwnProperty.call(expanded.entries, key)) {
             mergedEntries[key] = expanded.entries[key];
+            entryRefCounts.set(key, (entryRefCounts.get(key) ?? 0) + 1);
+            keys.push(key);
           }
         }
+        chunkKeysMap.set(chunkKey, keys);
         loadedChunks.add(chunkKey);
         return true;
       })();
@@ -235,7 +264,7 @@ export function createChunkedHeightEvidenceResolver(config = {}) {
       try {
         return await promise;
       } finally {
-        inflight.delete(chunkKey);
+        if (inflight.get(chunkKey) === promise) inflight.delete(chunkKey);
       }
     },
     getEntry(key) {

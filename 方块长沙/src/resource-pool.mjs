@@ -28,7 +28,7 @@ export function createResourcePool({ maxPoolBytes = 64 * 1024 * 1024, resourceRe
         owner === 'pool' || (bytes !== undefined && (!Number.isFinite(bytes) || bytes < 0))) {
       throw new TypeError('Invalid resource acquisition');
     }
-    const key = JSON.stringify([kind, signature]);
+    const key = `${kind}\0${signature}`;
     let entry = entries.get(key);
     if (entry) {
       if (entry.creating || entry.disposing || entry.disposeFailed) {
@@ -68,7 +68,7 @@ export function createResourcePool({ maxPoolBytes = 64 * 1024 * 1024, resourceRe
   }
 
   function release(kind, signature, { owner } = {}) {
-    const entry = entries.get(JSON.stringify([kind, signature]));
+    const entry = entries.get(`${kind}\0${signature}`);
     const refs = entry?.owners.get(owner);
     if (!refs) return false;
     if (refs > 1) entry.owners.set(owner, refs - 1);
