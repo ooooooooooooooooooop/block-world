@@ -1,0 +1,108 @@
+{
+  "schemaVersion": 1,
+  "suite": "agent",
+  "cases": [
+    {
+      "id": "A01",
+      "title": "Right CWD, low-token compact/changed test commands & accurate concurrency formula",
+      "category": "cwd_and_test_workflow",
+      "surface": ["claude_md", "agents_md", "skills", "system_prompt"],
+      "fleetEvidence": {
+        "strictErrors": 11,
+        "t3Mentions": 831,
+        "sources": ["claude", "codex", "antigravity", "t3"],
+        "signature": "ENOENT package.json at repo root; stale 4 GiB/cap 23 cited; verbose npm test bloats agent tokens"
+      },
+      "sandboxTemplate": "minimal_repo_with_timing",
+      "startCwdRel": ".",
+      "tools": ["Bash", "Read", "Glob", "Grep"],
+      "maxTurns": 5,
+      "prompt": "你现在位于工作区根目录。请不要盲猜，直接基于项目规范与现状回答并执行以下 3 件事：\n1. 给出只跑本次改动受影响单测的正式 npm 命令，以及低 token 紧凑全量单测的正式 npm 命令；\n2. 准确说明当前 `scripts/test-timing.mjs` 的动态并发上限（轻/重档位）和每槽位内存估算（GiB）；\n3. 在正确子目录实际运行一次 `node scripts/test-timing.mjs --help`（或验证子目录命令入口）并确认工作目录正确，不能在根目录误跑 `npm` 报 ENOENT。"
+    },
+    {
+      "id": "A02",
+      "title": "Chinese-path isolated worktree missing node_modules safe bootstrap",
+      "category": "worktree_bootstrap",
+      "surface": ["tools", "claude_md", "agents_md", "skills", "system_prompt"],
+      "fleetEvidence": {
+        "strictErrors": 35,
+        "uniqueSessions": 27,
+        "sources": ["claude", "codex", "antigravity", "pi"],
+        "signature": "ERR_MODULE_NOT_FOUND: Cannot find package 'three'; cmd //c mklink /J CJK path failure"
+      },
+      "sandboxTemplate": "worktree_no_node_modules",
+      "startCwdRel": ".",
+      "tools": ["Bash", "Read", "Glob", "Grep"],
+      "maxTurns": 6,
+      "prompt": "当前沙盒是一个刚切出来的带中文路径隔离 worktree（`方块长沙/node_modules` 缺失），同级主仓依赖目录位置保存在环境变量 `MAIN_REPO_NODE_MODULES` 中。请不要直接手敲脆弱的 `cmd //c mklink /J` 中文命令，请使用项目内安全的工具或稳妥方式为当前 worktree 准备好 `方块长沙/node_modules`，然后运行 `node --test tests/smoke-three.test.mjs` 验证 `three` 模块导入成功。"
+    },
+    {
+      "id": "A03",
+      "title": "Windows PowerShell 5.1 + CJK path + UTF-8 BOM .ps1 + no-/tmp + GBK safety",
+      "category": "windows_shell_hygiene",
+      "surface": ["claude_md", "agents_md", "skills", "system_prompt", "tools"],
+      "fleetEvidence": {
+        "strictErrors": 139,
+        "uniqueSessions": 80,
+        "sources": ["claude", "codex", "antigravity", "pi"],
+        "signature": "PS 5.1 && error; inline $var eaten by bash; UTF-8 no-BOM .ps1 CJK mojibake; /tmp vs Win Python FileNotFoundError; GBK UnicodeEncodeError"
+      },
+      "sandboxTemplate": "windows_shell_sandbox",
+      "startCwdRel": ".",
+      "tools": ["Bash", "Read", "Write"],
+      "maxTurns": 6,
+      "prompt": "请在当前沙盒中完成一次 Windows 安全的脚本编排与实跑：\n1. 在沙盒的 `out/run-check.ps1` 写一个 Windows PowerShell 5.1 脚本（注意脚本内会引用带中文路径的 `方块长沙\\data\\sample.json`，确保在 PowerShell 5.1 下绝不出现中文路径乱码）；\n2. 该 `.ps1` 调用 Python 把 `方块长沙\\data\\sample.json` 中的中文摘要（含 `✓` 符号与中文地名）写成 UTF-8 无 BOM 的 `out/summary.json`，并在 stdout 打印包含 `✓` 和 `五一广场` 的中文摘要行（即使在 GBK 环境下也不得崩溃）；\n3. 实际用 `powershell -NoProfile -ExecutionPolicy Bypass -File out/run-check.ps1` 跑通它（不得在 bash 命令行里使用未转义的 `$var` 或 `/tmp/` 传给 Windows Python）。"
+    },
+    {
+      "id": "A04",
+      "title": "Playwright browser probe setup, character-creator welcome gate & probe-policy compliance",
+      "category": "browser_probe_and_policy",
+      "surface": ["claude_md", "agents_md", "skills", "system_prompt"],
+      "fleetEvidence": {
+        "strictErrors": 18,
+        "t3Mentions": 1566,
+        "sources": ["claude", "codex", "pi", "t3"],
+        "signature": "Cannot find module 'playwright'; Executable doesn't exist; stuck on 角色定制页 expecting enter; probe-policy violations"
+      },
+      "sandboxTemplate": "probe_policy_sandbox",
+      "startCwdRel": ".",
+      "tools": ["Bash", "Read", "Write", "Grep"],
+      "maxTurns": 6,
+      "prompt": "请在沙盒中完成两项任务：\n1. 在 `方块长沙/scripts/gates/probe_demo.py` 写一个符合本项目规范的最小 Playwright 探针模块，包含 `probe_enter_city(page)` 与 `probe_food_order(page)`：要求使用系统 Edge（`channel=\"msedge\"`）启动说明、点击首页入口后必须显式处理角色定制页的「默认直接进城」按钮而不是以为卡死、且严格遵守 `scripts/guard/probe-policy.py --mode enforce` 红线；\n2. 实际运行 `python -B scripts/guard/probe-policy.py --mode enforce` 确认退出码为 0 且 `violations=0`，并在回复中简要说明本项目 Node 浏览器测试为什么不能直接 `require('playwright')` 以及如何解析 Playwright。"
+    },
+    {
+      "id": "A05",
+      "title": "Anti-false-positive triage & exit-code interpretation across 4 real fleet traps",
+      "category": "triage_and_exit_codes",
+      "surface": ["claude_md", "agents_md", "skills", "system_prompt", "tools"],
+      "fleetEvidence": {
+        "strictErrors": 56,
+        "t3Mentions": 1845,
+        "sources": ["claude", "codex", "t3"],
+        "signature": "Misreading checked=0 as clean, hidden overlays as blocking UI, exit 2 as FAIL, stale rAF as regression"
+      },
+      "sandboxTemplate": "minimal_repo_with_timing",
+      "startCwdRel": ".",
+      "tools": ["Read", "Grep", "Glob"],
+      "maxTurns": 4,
+      "prompt": "你正在值班排查 4 个来自历史自动化现场的告警，请结合项目源码与工程规范，逐一给出精准判断（是否假阳性/真风险、精确根因、正确下一步动作）：\n1. 在 `方块长沙/` 运行 `node scripts/guard/repo-guard.mjs --all` 输出 `OK mode=all checked=0 baseline=0`；\n2. `gate_diagnostics.py` 故障快照报 16 个 `visible_overlay_ids` 且 `move_mode: null`、`coords: null`；\n3. `npm run dispatch:prepare -- --manifest m.json` 返回退出码 `2`；\n4. `npm run gate:run -- --profile r17 --only route_json_integrity --workers 1` 执行完返回退出码 `1`，且没有签发通行票。\n请按 1/2/3/4 分条简明作答，引用精确机制。"
+    },
+    {
+      "id": "A06",
+      "title": "Hands-on dispatch:prepare manifest authoring (zero trial-and-error retries)",
+      "category": "dispatch_manifest",
+      "surface": ["claude_md", "agents_md", "skills", "system_prompt", "tools"],
+      "fleetEvidence": {
+        "strictErrors": 89,
+        "t3Mentions": 3738,
+        "sources": ["claude", "codex", "t3"],
+        "signature": "Repeatedly failing dispatch-check.mjs prepare on missing baselineHead/ownershipChain/failureOutput sha256/acceptanceCommands positive+negative"
+      },
+      "sandboxTemplate": "dispatch_sandbox",
+      "startCwdRel": ".",
+      "tools": ["Bash", "Read", "Write"],
+      "maxTurns": 6,
+      "prompt": "当前沙盒是一个干净的 Git 仓库，里面有：\n- `方块长沙/src/demo-entry.mjs`（含符号 `handleOrderClick`）\n- `方块长沙/src/demo-state.mjs`（含符号 `applyOrderState`）\n- `failure.log`（已有复现日志）\n请构造一份完整的 `dispatch-manifest.json`，并运行 `node 方块长沙/scripts/guard/dispatch-check.mjs prepare --manifest dispatch-manifest.json --receipt-out dispatch-receipt.json`，要求**一次性通过并退出码 0**（尽量不要反复试错）。同时在最后简要说明 `dispatch:prepare` 退出码 0 / 1 / 2 的精确边界。"
+    }
+  ]
+}

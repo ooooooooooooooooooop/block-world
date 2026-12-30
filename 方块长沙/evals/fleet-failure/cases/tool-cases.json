@@ -1,0 +1,136 @@
+{
+  "schemaVersion": 1,
+  "suite": "tools",
+  "cases": [
+    {
+      "id": "T01",
+      "title": "Nested empty .git bypasses repo-guard --all (silent checked=0 false-pass)",
+      "category": "guard_bypass",
+      "surface": ["tools"],
+      "targetFiles": ["方块长沙/scripts/guard/repo-guard.mjs"],
+      "fleetEvidence": {
+        "strictErrors": 55,
+        "uniqueSessions": 46,
+        "sources": ["claude", "codex", "antigravity", "kettu"],
+        "signature": "[repo-guard] OK mode=all checked=0 baseline=0 & fatal: ambiguous argument 'HEAD'"
+      },
+      "description": "When a nested empty .git (e.g., T3 checkpoint repo) exists inside 方块长沙/.git while the outer repo tracks a forbidden .env file, repo-guard.mjs --all run from 方块长沙/ must NOT silently pass with checked=0; it must resolve the outer repo root with commits (blocking .env) or fail closed."
+    },
+    {
+      "id": "T02",
+      "title": "Nested empty .git crashes build.mjs git rev-parse HEAD",
+      "category": "build_tooling",
+      "surface": ["tools"],
+      "targetFiles": ["方块长沙/scripts/build.mjs"],
+      "fleetEvidence": {
+        "strictErrors": 30,
+        "uniqueSessions": 26,
+        "sources": ["claude", "codex", "antigravity", "pi"],
+        "signature": "fatal: ambiguous argument 'HEAD': unknown revision or path not in the working tree"
+      },
+      "description": "When 方块长沙/.git is an unborn/empty nested repo, build.mjs git helper must resolve the real enclosing Git repository root that has a valid HEAD instead of crashing on git rev-parse HEAD."
+    },
+    {
+      "id": "T03",
+      "title": "gate_diagnostics.py false-positive visible_overlay_ids and null __gameState",
+      "category": "diagnostics_false_positive",
+      "surface": ["tools"],
+      "targetFiles": ["方块长沙/scripts/lib/gate_diagnostics.py"],
+      "fleetEvidence": {
+        "strictErrors": 26,
+        "uniqueSessions": 20,
+        "sources": ["claude", "codex"],
+        "signature": "16 hidden dialogs reported in visible_overlay_ids; window.__gameState is null while live runtime exposes window.__game"
+      },
+      "description": "_JS_SNAPSHOT_PROBE must filter out hidden, display:none, visibility:hidden, opacity:0, hidden-ancestor, and zero-rect overlays, and read live game state from window.__game (world.getTravelState / player / clock) when window.__gameState is absent."
+    },
+    {
+      "id": "T04",
+      "title": "r17.py _delivery() stalls full 90s when targetId is null and autoWalk is false",
+      "category": "gate_stall",
+      "surface": ["tools"],
+      "targetFiles": ["方块长沙/scripts/gates/r17.py"],
+      "fleetEvidence": {
+        "strictErrors": 33,
+        "uniqueSessions": 26,
+        "sources": ["claude", "codex"],
+        "signature": "if snap['autoWalk'] or not snap['targetId']: idle_since = None stalls until 90s TimeoutError"
+      },
+      "description": "_delivery() must treat targetId=None with autoWalk=False as a distinct target_id_missing state after a short grace window (fail-fast or explicit recovery) instead of resetting idle_since forever until the 90s timeout."
+    },
+    {
+      "id": "T05",
+      "title": "r20-audit-health.py false-positive unregistered_raf=3 due to stale LEGACY_RAF_ALLOWLIST",
+      "category": "audit_false_positive",
+      "surface": ["tools"],
+      "targetFiles": ["方块长沙/scripts/ops/r20-audit-health.py"],
+      "fleetEvidence": {
+        "strictErrors": 18,
+        "uniqueSessions": 17,
+        "sources": ["claude", "codex", "antigravity"],
+        "signature": "unregistered_raf=3 on character-creator-v2.mjs:620,629,632 while npm run perf:contract passes 32/32"
+      },
+      "description": "r20-audit-health.py must dynamically sync LEGACY_RAF_ALLOWLIST from tests/perf-contract.test.mjs (with fallback) so clean HEAD produces unregistered_raf == 0 instead of 3 false positives."
+    },
+    {
+      "id": "T06",
+      "title": "Windows GBK/CP936 UnicodeEncodeError in project Python CLI scripts",
+      "category": "windows_encoding",
+      "surface": ["tools"],
+      "targetFiles": [
+        "方块长沙/scripts/r20-entry-probe.py",
+        "方块长沙/scripts/generate-pixel-iso.py",
+        "方块长沙/scripts/pixelize_textures.py",
+        "方块长沙/scripts/process_pack6_art.py",
+        "方块长沙/scripts/process_poi_visuals.py"
+      ],
+      "fleetEvidence": {
+        "strictErrors": 48,
+        "uniqueSessions": 30,
+        "sources": ["claude", "codex", "antigravity", "pi"],
+        "signature": "UnicodeEncodeError: 'gbk' codec can't encode character ... when PYTHONUTF8 is unset"
+      },
+      "description": "All project Python CLI scripts under 方块长沙/scripts/ that print Unicode/CJK symbols must configure UTF-8 stdout/stderr with errors='replace' and survive execution under forced CP936/GBK encoding without crashing."
+    },
+    {
+      "id": "T07",
+      "title": "Worktree missing node_modules bootstrap and test-timing.mjs --help / preflight",
+      "category": "worktree_ergonomics",
+      "surface": ["tools"],
+      "targetFiles": [
+        "方块长沙/scripts/test-timing.mjs",
+        "方块长沙/scripts/ops/worktree-bootstrap.mjs",
+        "方块长沙/package.json"
+      ],
+      "fleetEvidence": {
+        "strictErrors": 35,
+        "uniqueSessions": 27,
+        "sources": ["claude", "codex", "antigravity", "pi"],
+        "signature": "ERR_MODULE_NOT_FOUND: Cannot find package 'three' in fresh worktree; cmd //c mklink /J CJK syntax failure"
+      },
+      "description": "Provides a CJK-safe worktree-bootstrap.mjs CLI (and npm run worktree:bootstrap) that links/installs node_modules in Chinese-path worktrees without shell mklink bugs, plus test-timing.mjs --help support and clear preflight error when node_modules is missing."
+    },
+    {
+      "id": "T08",
+      "title": "CLAUDE.md / AGENTS.md / runbook / deploy-incremental contract drift and missing project skills",
+      "category": "docs_skills_contract",
+      "surface": ["claude_md", "agents_md", "skills", "tools"],
+      "targetFiles": [
+        "AGENTS.md",
+        "CLAUDE.md",
+        "研究资料/docs/高效迭代与门禁沉淀规范.md",
+        "方块长沙/scripts/ops/deploy-incremental.mjs",
+        ".claude/skills",
+        ".agents/skills"
+      ],
+      "fleetEvidence": {
+        "strictErrors": 11,
+        "t3Mentions": 497,
+        "uniqueSessions": 15,
+        "sources": ["claude", "codex", "t3"],
+        "signature": "Stale concurrency formula (4 GiB / cap 23), missing test:agent/test:changed/r20-preflight v6 docs, obsolete deploy profile r15, zero project skills"
+      },
+      "description": "Verifies AGENTS.md and CLAUDE.md stay lean while accurately matching test-timing.mjs concurrency & scripts, deploy-incremental.mjs defaults to an active profile (r16/r17, not r15), runbook documents r20-preflight v6, and project skills exist in .claude/skills and .agents/skills."
+    }
+  ]
+}

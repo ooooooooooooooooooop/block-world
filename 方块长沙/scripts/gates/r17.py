@@ -713,6 +713,7 @@ def _delivery(page, evidence=None, *, expected_initial=0):
     run = None
     arrival = None
     idle_since = None
+    missing_target_since = None
     while time.monotonic() - start <= 90:
         snap = page.evaluate("""() => {
           const t=window.__game.world.getTravelState(), b=document.querySelector('#delivery-board').dataset;
@@ -740,11 +741,26 @@ def _delivery(page, evidence=None, *, expected_initial=0):
                 arrival = {k:snap[k] for k in ("routeVersion","targetId","remainingMeters","arrived")}
         started |= snap["autoWalk"] is True
         # Pickup requires explicit acceptance. Active runs can auto-settle.
-        if snap["autoWalk"] or not snap["targetId"]:
+        # Treat targetId=None while not auto-walking as a distinct state so a cleared/lost
+        # route does not silently burn the entire 90s timeout budget.
+        if snap["autoWalk"]:
             idle_since = None
+            missing_target_since = None
+        elif not snap["targetId"]:
+            idle_since = None
+            now_m = time.monotonic()
+            if missing_target_since is None:
+                missing_target_since = now_m
+            elif now_m - missing_target_since >= 8.0:
+                raise RuntimeError(
+                    f"delivery target_id_missing for {now_m - missing_target_since:.1f}s "
+                    f"(targetId=None, autoWalk=False): {snap}"
+                )
         elif idle_since is None:
+            missing_target_since = None
             idle_since = time.monotonic()
         elif time.monotonic() - idle_since >= 1:
+            missing_target_since = None
             # Only act after the route remains stationary across multiple frames.
             if (not run and snap["arrived"]) or (run and snap["deliveryStage"] == "ready"):
                 # A delayed generic interact can enter the adjacent hospital

@@ -1,5 +1,5 @@
 import { execFile, execFileSync, spawnSync } from 'node:child_process';
-import { globSync, readFileSync } from 'node:fs';
+import { existsSync, globSync, readFileSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { availableParallelism, freemem } from 'node:os';
 import { basename, posix, resolve } from 'node:path';
@@ -220,12 +220,45 @@ function collectGitChangedPaths(baseRef = null) {
   return [...paths];
 }
 
+function printHelp() {
+  console.log([
+    'Usage: node scripts/test-timing.mjs <all|fast|slow|changed|timing> [--compact] [--base=<ref>] [--dry-run] [node --test args...]',
+    '',
+    'Npm shortcuts (run inside 方块长沙/):',
+    '  npm test               Full test suite (all tiers)',
+    '  npm run test:agent     Low-token compact full test suite (all --compact)',
+    '  npm run test:changed   Run only tests affected by current git changes',
+    '  npm run test:fast      Fast + medium test tiers',
+    '  npm run test:slow      Slow test tier (LPT ordered)',
+    '',
+    'Concurrency policy:',
+    '  - heavy tiers (all/slow/timing): 1.5 GiB/slot, cap 16',
+    '  - light tiers (fast/changed):    0.5 GiB/slot, cap 20',
+    '  - override via env TEST_CONCURRENCY=<n> or TEST_COMPACT=1',
+  ].join('\n'));
+}
+
+function assertNodeModulesReady() {
+  if (!existsSync(resolve('node_modules', 'three', 'package.json'))) {
+    throw new Error(
+      'Missing node_modules (three/package.json not found in 方块长沙/). ' +
+      'If this is a fresh worktree, run `npm run worktree:bootstrap` (or `npm ci`) inside 方块长沙/ first.'
+    );
+  }
+}
+
 async function main() {
-  const mode = process.argv[2];
+  const rawArgs = process.argv.slice(2);
+  if (rawArgs.includes('--help') || rawArgs.includes('-h')) {
+    printHelp();
+    return;
+  }
+  const mode = rawArgs[0];
   const concurrency = computeConcurrency(mode);
-  const { compact, filteredArgs, reporterArgs } = resolveReporterArgs(process.argv.slice(3));
+  const { compact, filteredArgs, reporterArgs } = resolveReporterArgs(rawArgs.slice(1));
 
   if (['all', 'fast', 'slow'].includes(mode)) {
+    assertNodeModulesReady();
     const fileSet = new Set(files);
     const existingSlow = slowFiles.filter(f => fileSet.has(f));
     const existingMedium = mediumFiles.filter(f => fileSet.has(f) && !slowFileSet.has(f));
@@ -273,6 +306,7 @@ async function main() {
       for (const item of selected) console.log(`  ${item}`);
       return;
     }
+    assertNodeModulesReady();
     const effectiveConcurrency = Math.min(concurrency, selected.length);
     console.log(`Test tier changed, ${selected.length} file(s), concurrency ${effectiveConcurrency}${compact ? ' (compact)' : ''}`);
     const args = ['--test', `--test-concurrency=${effectiveConcurrency}`, ...reporterArgs, ...selected, ...passthrough];
