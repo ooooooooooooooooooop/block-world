@@ -80,11 +80,9 @@ def _repo_root(context: dict[str, Any]) -> Path:
 def _probe_locations() -> dict[str, Any]:
     """Read static reference data locally. Public builds omit source modules."""
     script = """
-      import {getDeliveryRoute} from './src/delivery-routes.mjs';
       import {NIGHT_MARKET_STALL} from './src/night-market.mjs';
-      const {x, z} = getDeliveryRoute('wuyi-walk-starter').pickup;
       const {id, radiusMeters} = NIGHT_MARKET_STALL;
-      process.stdout.write(JSON.stringify({pickup: {x, z}, stall: {id, radiusMeters}}));
+      process.stdout.write(JSON.stringify({stall: {id, radiusMeters}}));
     """
     return json.loads(subprocess.check_output(
         ["node", "--input-type=module", "-e", script], cwd=_repo_root({}), timeout=15,
@@ -896,130 +894,91 @@ def _fetch_spot(page: Any, spot_id: str) -> dict[str, Any] | None:
     return res if isinstance(res, dict) else None
 
 
+def _walk_starter_delivery(page: Any) -> dict[str, Any]:
+    """Walk the real pickup and handoff, from the same spawn as a new player."""
+    start = time.monotonic()
+    balance_before = _read_wallet_balance(page)
+    if balance_before != 0:
+        raise ValueError(f"unexpected starting balance: {balance_before}")
+
+    def open_delivery():
+        page.locator("#phone-toggle").click(timeout=5_000)
+        page.locator('#smartphone-shell [data-phone-app="delivery"]').click(timeout=5_000)
+
+    def close_phone():
+        if page.locator("#phone-close-button").is_visible():
+            page.locator("#phone-close-button").click(timeout=5_000)
+        page.locator("#smartphone-shell").wait_for(state="hidden", timeout=5_000)
+
+    # The far offer starts navigation only. Wait for the matching route before
+    # leaving the phone, then explicitly accept at pickup once the card is ready.
+    offer = '.delivery-offer-card[data-delivery-route="wuyi-walk-starter"]'
+    open_delivery()
+    page.locator(offer + '[data-delivery-pickup="far"]').click(timeout=8_000)
+    page.wait_for_function("""() => {
+      const t = window.__game.world.getTravelState();
+      return t.targetId === 'delivery:wuyi-walk-starter:pickup' && t.remainingMeters > 0;
+    }""", timeout=15_000)
+    close_phone()
+    run_id = None
+    started = completed = False
+    idle_since = None
+    snap = {}
+    while time.monotonic() - start < 90:
+        snap = page.evaluate("""() => {
+          const t = window.__game.world.getTravelState();
+          const b = document.getElementById('delivery-board').dataset;
+          return {stage:b.deliveryStage, route:b.deliveryRouteId, run:b.deliveryRunId,
+            target:t.targetId, arrived:t.arrived, walking:t.autoWalk,
+            balance:window.__game.getActiveRental().balance};
+        }""")
+        if snap["run"]:
+            if snap["route"] != "wuyi-walk-starter" or (run_id and run_id != snap["run"]):
+                raise ValueError(f"delivery changed mid-walk: {snap}")
+            run_id = snap["run"]
+        if snap["stage"] == "completed" and run_id and snap["balance"] == balance_before + 8:
+            completed = True
+            break
+        if snap["walking"]:
+            started = True
+            idle_since = None
+        elif idle_since is None:
+            idle_since = time.monotonic()
+        elif time.monotonic() - idle_since >= 1:
+            if (not run_id and snap["arrived"]) or (run_id and snap["stage"] == "ready"):
+                # A generic E after automatic settlement could enter the hospital.
+                open_delivery()
+                control = ('#delivery-board[data-delivery-stage="ready"] #delivery-action'
+                           if run_id else offer + '[data-delivery-pickup="ready"]')
+                if page.locator(control).is_visible():
+                    page.locator(control).click(timeout=5_000)
+                close_phone()
+            elif (str(snap.get("target")).startswith("delivery:wuyi-walk-starter:")
+                  and not snap["arrived"] and page.locator("#auto-walk:visible:enabled").count()):
+                if page.locator("#route-recover:visible:enabled").count():
+                    page.locator("#route-recover").click(timeout=5_000)
+                else:
+                    page.locator("#auto-walk").click(timeout=5_000)
+            idle_since = None
+        page.wait_for_timeout(50)
+
+    elapsed = time.monotonic() - start
+    return {"passed": bool(run_id and started and completed and elapsed <= 90), "sample": {
+        "order_accepted": bool(run_id), "auto_walk_started": started, "completed": completed,
+        "last_stage": snap.get("stage"), "balance_before": balance_before,
+        "balance_after": snap.get("balance"), "elapsed_s": round(elapsed, 2),
+    }}
+
+
 def probe_walk_delivery(context: dict[str, Any]) -> dict[str, Any]:
-    """Real wuyi-walk-starter flow: phone -> delivery -> accept -> auto-walk -> pickup/handoff -> balance 0 -> 8."""
+    """Real starter delivery, from zero to exactly eight within 90 seconds."""
     try:
         state = _ensure_browser_sessions(context)
         page = state["desktop_page"]
         if not _ensure_game_ready(page, state["base_url"]):
             return _missing_sample("walk_delivery", "game_handle_unavailable")
         _reset_probe_state(page)
-        t0 = time.monotonic()
-        balance_before = _read_wallet_balance(page)
-        if balance_before is None:
-            return _missing_sample("walk_delivery", "missing_balance_before")
-
-        # Set the initial fixture at the catalog pickup, independent of earlier probes.
-        pickup = _probe_locations()["pickup"]
-        if not _restore_near_point(page, pickup["x"], pickup["z"], [1.8, 2.3, 2.8]):
-            return _missing_sample("walk_delivery", "pickup_spawn_unavailable")
-
-        # Open phone -> delivery app -> starter card
-        phone_toggle = page.locator("#phone-toggle")
-        phone_toggle.wait_for(state="visible", timeout=6_000)
-        phone_toggle.click(timeout=5_000)
-
-        delivery_app = page.locator('#smartphone-shell [data-phone-app="delivery"]')
-        delivery_app.wait_for(state="visible", timeout=6_000)
-        delivery_app.click(timeout=5_000)
-
-        starter_card = page.locator('.delivery-offer-card[data-delivery-route="wuyi-walk-starter"]')
-        if starter_card.count() == 0:
-            return _missing_sample("walk_delivery", "missing_wuyi_walk_starter_card")
-        starter_card.first.wait_for(state="visible", timeout=8_000)
-        starter_card.first.click(timeout=5_000)
-        page.wait_for_function(
-            """() => {
-              const board = document.getElementById('delivery-board');
-              return board?.dataset.deliveryRouteId === 'wuyi-walk-starter'
-                && Boolean(board.dataset.deliveryRunId);
-            }""",
-            timeout=8_000,
-        )
-        _close_open_overlays(page)
-        page.locator("#smartphone-shell").wait_for(state="hidden", timeout=3_000)
-        order_accepted = True
-        auto_walk_started = False
-        completed = False
-        last_stage = ""
-        last_replan = 0.0
-        balance_after = balance_before
-        deadline = t0 + 90.0
-
-        while time.monotonic() < deadline:
-            snap = page.evaluate(
-                """() => {
-                  const s = window.__game?.world?.getState?.() || {};
-                  const board = document.getElementById('delivery-board');
-                  const actionBtn = document.getElementById('delivery-action');
-                  const autoBtn = document.getElementById('auto-walk');
-                  const routeCard = document.getElementById('route-card');
-                  const r = window.__game?.getActiveRental?.() || {};
-                  const balEl = document.getElementById('wallet-balance');
-                  const bal = Number.isFinite(Number(r.balance))
-                    ? Number(r.balance)
-                    : (Number((balEl?.textContent || '0').replace(/[^0-9.-]/g, '')) || 0);
-                  return {
-                    stage: board?.getAttribute('data-delivery-stage') || '',
-                    run_id: board?.getAttribute('data-delivery-run-id') || '',
-                    route_id: board?.getAttribute('data-delivery-route-id') || '',
-                    wallet: bal,
-                    autoWalk: Boolean(s.autoWalk),
-                    routeCardHidden: Boolean(!routeCard || routeCard.hidden),
-                    autoVisible: Boolean(autoBtn && !autoBtn.hidden && !autoBtn.disabled && autoBtn.offsetParent !== null),
-                    autoText: autoBtn ? (autoBtn.textContent || '').trim() : '',
-                    actionVisible: Boolean(actionBtn && !actionBtn.hidden && actionBtn.offsetParent !== null),
-                    actionText: actionBtn ? (actionBtn.textContent || '').trim() : '',
-                  };
-                }"""
-            ) or {}
-            stg = str(snap.get("stage") or "")
-            if stg:
-                last_stage = stg
-            balance_after = float(snap.get("wallet", balance_after))
-            auto_walk_started |= bool(snap.get("autoWalk"))
-            if stg == "completed" and balance_after == balance_before + 8.0:
-                completed = True
-                break
-            now = time.monotonic()
-            if stg == "ready" or (snap.get("actionVisible") and any(k in str(snap.get("actionText") or "") for k in ("交货", "送达", "完成"))):
-                page.keyboard.press("KeyE")
-                page.wait_for_timeout(120)
-                if snap.get("actionVisible"):
-                    try:
-                        page.locator("#delivery-action").click(timeout=1_000)
-                    except Exception:
-                        pass
-            elif (not snap.get("autoWalk") or "重新规划" in str(snap.get("autoText") or "")) and not snap.get("routeCardHidden"):
-                if snap.get("autoVisible") and "暂停" not in str(snap.get("autoText") or "") and "停止" not in str(snap.get("autoText") or "") and (now - last_replan) >= 1.5:
-                    last_replan = now
-                    try:
-                        page.locator("#auto-walk").click(timeout=1_500)
-                    except Exception:
-                        pass
-            page.wait_for_timeout(200)
-
-        elapsed_s = round(time.monotonic() - t0, 2)
-        ok = bool(
-            order_accepted
-            and auto_walk_started
-            and completed
-            and abs(balance_before - 0.0) < 1e-6
-            and abs(balance_after - 8.0) < 1e-6
-            and elapsed_s <= 90.0
-        )
-        return {
-            "passed": ok,
-            "sample": {
-                "order_accepted": order_accepted,
-                "auto_walk_started": auto_walk_started,
-                "completed": completed,
-                "last_stage": last_stage,
-                "balance_before": balance_before,
-                "balance_after": balance_after,
-                "elapsed_s": elapsed_s,
-            },
-        }
+        return _walk_starter_delivery(page)
     except Exception as exc:
         _record_error(context, "walk_delivery", exc)
         return _missing_sample("walk_delivery", "probe_exception", str(exc))
@@ -1158,80 +1117,33 @@ def probe_interaction_identity(context: dict[str, Any]) -> dict[str, Any]:
             return _missing_sample("interaction_identity", "game_handle_unavailable")
         _reset_probe_state(page)
 
-        samples: list[dict[str, Any]] = []
-
-        # Sample 1: wuyi-tea stall
-        tea_spot = _fetch_spot(page, "wuyi-tea")
-        if tea_spot and tea_spot.get("x") is not None:
-            _restore_near_point(page, float(tea_spot["x"]), float(tea_spot["z"]), [1.8, 2.3, 2.8])
+        # Natural hospital doors have no E prompt. Check two distinct catalog
+        # interactions here and exercise the physical door in hospital_clock.
+        samples = []
+        for spot_id in ("wuyi-tea", "taiping-tofu"):
+            point = _fetch_spot(page, spot_id)
+            if not point or not _restore_near_point(page, point["x"], point["z"], [1.8, 2.3, 2.8]):
+                return _missing_sample("interaction_identity", f"spawn_unavailable:{spot_id}")
             page.wait_for_timeout(350)
-            s1 = page.evaluate(
-                """() => {
-                  const btn = document.querySelector('#street-life-bar button, #interact-btn, #npc-hint');
-                  const text = btn ? (btn.textContent || '').trim() : '';
-                  const tid = btn?.getAttribute('data-street-action') || btn?.getAttribute('data-target-id') || btn?.getAttribute('data-action') || '';
-                  const active = window.__game?.getActiveInteraction?.() || null;
-                  const activeTid = active ? String(active.targetId || active.action || '').trim() : '';
-                  const hasDom = Boolean(btn && btn.offsetParent !== null);
-                  const hasDispatcher = Boolean(active && activeTid);
+            # Read the displayed E action and dispatcher in the same frame.
+            button = page.locator('#street-life-actions button[aria-keyshortcuts="E"]:visible')
+            sample = button.evaluate(
+                """(button, spotId) => {
+                  const active = window.__game.getActiveInteraction();
+                  const target = String(button.dataset.targetId || button.dataset.value || '').trim();
+                  const activeId = String(active?.targetId || '').trim();
+                  const action = button.dataset.streetAction;
+                  const expected = button.dataset.spotId === spotId;
                   return {
-                    label: 'wuyi_tea',
-                    has_dom: hasDom,
-                    has_dispatcher: hasDispatcher,
-                    dispatcher_source: active?.source || null,
-                    dom_text: text,
-                    target_id: String(tid || '').trim(),
-                    active_target_id: activeTid,
-                    mismatch: (tid && activeTid && tid !== activeTid) ? 1 : 0,
+                    label: spotId, has_dom: button.getClientRects().length > 0,
+                    has_dispatcher: Boolean(active && activeId), dispatcher_source: active?.source || null,
+                    dom_text: button.innerText.trim(), target_id: target, active_target_id: activeId,
+                    action, active_action: active?.action,
+                    mismatch: expected && target === activeId && action === active?.action ? 0 : 1,
                   };
-                }"""
+                }""", spot_id, timeout=5_000,
             )
-            if isinstance(s1, dict):
-                samples.append(s1)
-
-        # Sample 2: 长沙口腔医院 front
-        hosp_info = page.evaluate(
-            """() => {
-              const w = window.__game?.world;
-              const dir = w?.getNearbyBuildingDirectory?.(-2630, 96, 80, 12) || [];
-              const hosp = dir.find(b => String(b.id || '').includes('273260415') || String(b.name || '').includes('口腔医院'))
-                || dir.find(b => String(b.name || '').includes('医院'));
-              if (!hosp) return null;
-              return {
-                id: String(hosp.id || ''),
-                name: String(hosp.name || ''),
-                x: Number.isFinite(hosp.cx) ? Number(hosp.cx) : Number(hosp.x),
-                z: Number.isFinite(hosp.cz) ? Number(hosp.cz) : Number(hosp.z),
-                half: Math.max(Number(hosp.footprintWidthM) || 12, Number(hosp.footprintDepthM) || 12) * 0.5,
-              };
-            }"""
-        )
-        if isinstance(hosp_info, dict):
-            _restore_near_point(page, float(hosp_info["x"]), float(hosp_info["z"]), [hosp_info["half"] + 2.5, hosp_info["half"] + 5.0])
-            page.wait_for_timeout(350)
-            s2 = page.evaluate(
-                """() => {
-                  const btn = document.querySelector('#street-life-bar button, #interact-btn, #npc-hint');
-                  const text = btn ? (btn.textContent || '').trim() : '';
-                  const tid = btn?.getAttribute('data-street-action') || btn?.getAttribute('data-target-id') || btn?.getAttribute('data-action') || '';
-                  const active = window.__game?.getActiveInteraction?.() || null;
-                  const activeTid = active ? String(active.targetId || active.action || '').trim() : '';
-                  const hasDom = Boolean(btn && btn.offsetParent !== null);
-                  const hasDispatcher = Boolean(active && activeTid);
-                  return {
-                    label: 'changsha_dental_hospital',
-                    has_dom: hasDom,
-                    has_dispatcher: hasDispatcher,
-                    dispatcher_source: active?.source || null,
-                    dom_text: text,
-                    target_id: String(tid || '').trim(),
-                    active_target_id: activeTid,
-                    mismatch: (tid && activeTid && tid !== activeTid) ? 1 : 0,
-                  };
-                }"""
-            )
-            if isinstance(s2, dict):
-                samples.append(s2)
+            samples.append(sample)
 
         valid_samples = [
             s for s in samples
@@ -1271,81 +1183,6 @@ def _select_food_chip(page: Any, field: str, value: str) -> bool:
     return bool(target.is_checked())
 
 
-def _earn_starter_delivery_on_page(page: Any) -> bool:
-    """Run the real wuyi-walk-starter delivery flow on the current isolated page so balance reaches 8."""
-    pickup = _probe_locations()["pickup"]
-    if not _restore_near_point(page, pickup["x"], pickup["z"], [1.8, 2.3, 2.8]):
-        return False
-    phone_toggle = page.locator("#phone-toggle")
-    phone_toggle.wait_for(state="visible", timeout=6_000)
-    phone_toggle.click(timeout=5_000)
-    delivery_app = page.locator('#smartphone-shell [data-phone-app="delivery"]')
-    delivery_app.wait_for(state="visible", timeout=6_000)
-    delivery_app.click(timeout=5_000)
-    starter_card = page.locator('.delivery-offer-card[data-delivery-route="wuyi-walk-starter"]')
-    if starter_card.count() == 0:
-        return False
-    starter_card.first.wait_for(state="visible", timeout=8_000)
-    starter_card.first.click(timeout=5_000)
-    page.wait_for_function(
-        """() => {
-          const board = document.getElementById('delivery-board');
-          return board?.dataset.deliveryRouteId === 'wuyi-walk-starter'
-            && Boolean(board.dataset.deliveryRunId);
-        }""",
-        timeout=8_000,
-    )
-    _close_open_overlays(page)
-    page.locator("#smartphone-shell").wait_for(state="hidden", timeout=3_000)
-    deadline = time.monotonic() + 90.0
-    last_replan = 0.0
-    while time.monotonic() < deadline:
-        snap = page.evaluate(
-            """() => {
-              const s = window.__game?.world?.getState?.() || {};
-              const board = document.getElementById('delivery-board');
-              const actionBtn = document.getElementById('delivery-action');
-              const autoBtn = document.getElementById('auto-walk');
-              const routeCard = document.getElementById('route-card');
-              const r = window.__game?.getActiveRental?.() || {};
-              const balEl = document.getElementById('wallet-balance');
-              const bal = Number.isFinite(Number(r.balance))
-                ? Number(r.balance)
-                : (Number((balEl?.textContent || '0').replace(/[^0-9.-]/g, '')) || 0);
-              return {
-                stage: board?.getAttribute('data-delivery-stage') || '',
-                wallet: bal,
-                autoWalk: Boolean(s.autoWalk),
-                routeCardHidden: Boolean(!routeCard || routeCard.hidden),
-                autoVisible: Boolean(autoBtn && !autoBtn.hidden && !autoBtn.disabled && autoBtn.offsetParent !== null),
-                autoText: autoBtn ? (autoBtn.textContent || '').trim() : '',
-                actionVisible: Boolean(actionBtn && !actionBtn.hidden && actionBtn.offsetParent !== null),
-                actionText: actionBtn ? (actionBtn.textContent || '').trim() : '',
-              };
-            }"""
-        ) or {}
-        if snap.get("stage") == "completed" and abs(float(snap.get("wallet") or 0) - 8.0) < 1e-6:
-            return True
-        now = time.monotonic()
-        if snap.get("stage") == "ready" or (snap.get("actionVisible") and any(k in str(snap.get("actionText") or "") for k in ("交货", "送达", "完成"))):
-            page.keyboard.press("KeyE")
-            page.wait_for_timeout(120)
-            if snap.get("actionVisible"):
-                try:
-                    page.locator("#delivery-action").click(timeout=1_000)
-                except Exception:
-                    pass
-        elif (not snap.get("autoWalk") or "重新规划" in str(snap.get("autoText") or "")) and not snap.get("routeCardHidden"):
-            if snap.get("autoVisible") and "暂停" not in str(snap.get("autoText") or "") and "停止" not in str(snap.get("autoText") or "") and (now - last_replan) >= 1.5:
-                last_replan = now
-                try:
-                    page.locator("#auto-walk").click(timeout=1_500)
-                except Exception:
-                    pass
-        page.wait_for_timeout(200)
-    return False
-
-
 def _open_shop_panel(page: Any) -> None:
     """Open #shop-panel via the real visible #phone-toggle -> [data-phone-app="garage"] entry."""
     shop_panel = page.locator("#shop-panel")
@@ -1376,7 +1213,7 @@ def probe_food_order(context: dict[str, Any]) -> dict[str, Any]:
         if bal_start is None:
             return _missing_sample("food_order", "missing_balance")
         if abs(bal_start - 0.0) < 1e-6:
-            if not _earn_starter_delivery_on_page(page):
+            if not _walk_starter_delivery(page)["passed"]:
                 return _missing_sample("food_order", "starter_delivery_prereq_failed")
             _reset_probe_state(page)
             bal_start = _read_wallet_balance(page)
@@ -1856,13 +1693,25 @@ def probe_hospital_clock(context: dict[str, Any]) -> dict[str, Any]:
             }"""
         ) or {}
 
-        # Exit door via visible exit interaction UI only (no direct exitVenue fallback)
-        exit_btn = page.locator('#street-life-bar [data-street-action="venue-exit"], #street-life-bar [data-action="venue-exit"]').first
-        has_exit_ui = exit_btn.count() > 0 and exit_btn.is_visible()
+        # The natural doorway re-arms after walking inside. Only a chunk reload
+        # offers an explicit exit button. Exercise the real controls in both cases.
+        exit_btn = page.locator('#street-life-bar [data-street-action="venue-exit"]:visible')
+        has_exit_ui = exit_btn.is_visible()
         if has_exit_ui:
             exit_btn.click(timeout=2_500)
-            page.wait_for_timeout(300)
-        inside_after_exit = bool(page.evaluate("() => Boolean(window.__game?.world?.getVenueInteraction?.()?.inside)"))
+        elif indoor.get("inside"):
+            page.keyboard.down("w")
+            try:
+                page.wait_for_function("() => window.__game.world.getVenueInteraction()?.exitDist > 1.6", timeout=4_000)
+            finally:
+                page.keyboard.up("w")
+            page.keyboard.down("s")
+            try:
+                page.wait_for_function("() => !window.__game.world.getVenueInteraction()?.inside", timeout=6_000)
+            finally:
+                page.keyboard.up("s")
+        page.locator("#minimap-button").wait_for(state="visible", timeout=4_000)
+        inside_after_exit = bool(page.evaluate("() => Boolean(window.__game.world.getVenueInteraction()?.inside)"))
 
         delta = indoor.get("game_clock_delta")
         ok = bool(
@@ -1871,10 +1720,10 @@ def probe_hospital_clock(context: dict[str, Any]) -> dict[str, Any]:
             and indoor.get("no_office_lobby") is True
             and delta is not None
             and 0.0 < float(delta) <= 4.0
-            and has_exit_ui is True
+            and "口腔医院" in indoor.get("venue_name", "")
             and inside_after_exit is False
         )
-        return {"passed": ok, "sample": {**indoor, "has_exit_ui": has_exit_ui, "inside_after_exit": inside_after_exit}}
+        return {"passed": ok, "sample": {**indoor, "has_exit_ui": has_exit_ui, "exit_method": "button" if has_exit_ui else "walk", "inside_after_exit": inside_after_exit}}
     except Exception as exc:
         _record_error(context, "hospital_clock", exc)
         return _missing_sample("hospital_clock", "probe_exception", str(exc))

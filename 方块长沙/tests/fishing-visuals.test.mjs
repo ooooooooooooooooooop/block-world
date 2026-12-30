@@ -235,12 +235,12 @@ test('fishing-visuals：updateAll 满池换人先回收离场槽位，新角色�
   visuals.dispose();
 });
 
-test('character fish-trophy：8 种鱼配色与重量缩放、未知鱼种安全回退、保持 6.692 头身比与七维捏脸', () => {
+test('character fish-trophy：10 种鱼配色与重量缩放、未知鱼种安全回退、保持 6.692 头身比与七维捏脸', () => {
   const person = makeBlockPerson();
   const { root } = person;
   const hand = root.getObjectByName('street-life-hand');
 
-  // Verify 8 distinct canonical species & heldVisual aliases
+  // Verify distinct canonical species & heldVisual aliases
   const expectedSpecies = [
     ['topmouth-culter', 'silver-culter'],
     ['mandarin-fish', 'spotted-mandarin-fish'],
@@ -250,8 +250,10 @@ test('character fish-trophy：8 种鱼配色与重量缩放、未知鱼种安全
     ['silver-carp', 'pearl-silver-carp'],
     ['bighead-carp', 'mottled-bighead-carp'],
     ['catfish', 'dark-amur-catfish'],
+    ['yellow-catfish', 'golden-yellow-catfish'],
+    ['black-carp', 'ink-black-carp'],
   ];
-  assert.equal(Object.keys(FISH_TROPHY_PALETTE).length, 8);
+  assert.equal(Object.keys(FISH_TROPHY_PALETTE).length, expectedSpecies.length);
   const bodyColors = new Set();
   for (const [speciesId, heldVisual] of expectedSpecies) {
     person.setStreetProp('fish-trophy', { fishId: speciesId, weightG: 600 });
@@ -262,7 +264,7 @@ test('character fish-trophy：8 种鱼配色与重量缩放、未知鱼种安全
     person.setStreetProp(heldVisual, { weightG: 600 });
     assert.equal(hand.children[0].material.color.getHex(), hexById, `alias ${heldVisual} should match ${speciesId}`);
   }
-  assert.equal(bodyColors.size, 8, 'all 8 fish species must have distinct body colors');
+  assert.equal(bodyColors.size, expectedSpecies.length, 'all fish species must have distinct body colors');
 
   // Weight scaling: heavier fish produces a larger mesh than lighter fish
   person.setStreetProp('fish-trophy', { fishId: 'grass-carp', weightG: 120 });

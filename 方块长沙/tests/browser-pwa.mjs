@@ -7,8 +7,8 @@ import {createRequire} from 'node:module';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {PRODUCTS} from '../src/economy-catalog.mjs';
-import {quoteCatch} from '../src/fish-market.mjs';
-import {advanceFishing, basketFish, graphicsStatus, ledger, reachFishingBank, resolveBasketFish} from './browser-fishing.mjs';
+import {quoteFishSale} from '../src/fish-market.mjs';
+import {advanceFishing, basketFish, graphicsStatus, ledger, reachFishingBank, reachStreetShop, resolveBasketFish} from './browser-fishing.mjs';
 
 const drinkPrice = PRODUCTS['iced-drink'].price;
 const braceletPrice = PRODUCTS['glow-bracelet'].price;
@@ -180,7 +180,7 @@ try {
   };
   const openSettings = async () => {
     await openPhoneApp('settings');
-    await page.locator('#phone-app-content button').first().click();
+    await page.locator('#phone-app-content [data-phone-action="game-settings"]').click();
   };
   const close = id => page.locator(`[data-close="${id}"]`).click();
   const capture = async () => {
@@ -196,12 +196,9 @@ try {
   const choices = {hairStyle: '4', hairColor: '4', shirtColor: '5'};
   const expectedAppearance = 'p1-0000445';
   const playerParts = async () => {
-    const handle = await page.evaluateHandle(async () => {
-      const {Scene} = await import('three');
-      const previous = Scene.prototype.onBeforeRender;
-      let scene;
-      Scene.prototype.onBeforeRender = function () { if (this.getObjectByName('block-person-player')) scene = this; };
-      try { window.__game.world.render(); return scene; } finally { Scene.prototype.onBeforeRender = previous; }
+    const handle = await page.evaluateHandle(() => {
+      window.__game.world.render();
+      return window.__game.world.debug.getRoomTestContext().scene;
     });
     try {
       return await handle.evaluate(scene => {
@@ -209,7 +206,12 @@ try {
         if (!player) throw new Error('Offline player mesh was not rendered');
         const part = name => {
           const mesh = player.getObjectByName(name);
-          return mesh && {color: mesh.material.color.getHexString(), scale: mesh.scale.toArray(), position: mesh.position.toArray()};
+          if (!mesh) return null;
+          // Character decorations are merged after the base mesh. The first
+          // vertex retains the base tint even when the material is white.
+          const color = mesh.material.color.clone();
+          if (mesh.material.vertexColors) color.fromBufferAttribute(mesh.geometry.attributes.color, 0);
+          return {color: color.getHexString(), scale: mesh.scale.toArray(), position: mesh.position.toArray()};
         };
         return {visible: player.visible, head: part('head'), hairCap: part('hair-cap'), hairBun: part('hair-bun'),
           shirt: part('shirt-body'), eyeWhite: part('eye-white'), eyePupil: part('eye-pupil'), mouth: part('mouth')};
@@ -242,26 +244,30 @@ try {
   }, {progressKey, qualityKey});
   const completeStreetTrick = async () => {
     await page.evaluate(() => window.__game.setManualSimulation(true));
-    const beforeBalance = Number(await page.locator('#wallet-balance').textContent());
-    const startBtn = page.locator('#street-life-actions [data-street-action="trick-start"]');
-    await startBtn.waitFor({state: 'visible'});
-    await startBtn.click({force: true});
+    const beforeBalance = (await ledger(page)).balance;
+    const drawer = page.locator('#v7-expansion-drawer');
+    await page.locator('#expansion-drawer-button').click();
+    await drawer.locator('[data-expansion-tab="street"]').click();
+    await drawer.locator('[data-action="trick-start"][data-preset-id="changsha-square-dance"]').click();
     await page.waitForFunction(() => window.__game?.world?.getStreetPlayState?.()?.trick?.phase === 'active');
     for (;;) {
       const trick = await page.evaluate(() => window.__game.world.getStreetPlayState().trick);
-      if (trick.phase !== 'active') break;
+      if (trick?.phase !== 'active') break;
       const step = trick.currentStep;
       await advanceFishing(page, (step.windowStart + step.windowEnd) / 2 - trick.elapsedSeconds);
-      await page.locator(`#street-life-actions [data-street-action="trick-input"][data-value="${step.action}"]`).click();
+      await drawer.locator(`[data-action="trick-input"][data-trick-action="${step.action}"]`).click();
     }
+    await drawer.locator('button[aria-label="关闭"]').click();
     await page.waitForFunction(prev => Number(document.querySelector('#wallet-balance')?.textContent) > prev, beforeBalance);
-    const afterBalance = Number(await page.locator('#wallet-balance').textContent());
+    const afterBalance = (await ledger(page)).balance;
+    await page.waitForFunction(balance => Number(document.querySelector('#wallet-balance')?.textContent) === balance, afterBalance);
     assert.ok(afterBalance > beforeBalance, `expected balance to increase after street trick: ${beforeBalance} -> ${afterBalance}`);
     await page.evaluate(() => window.__game.setManualSimulation(false));
     return afterBalance - beforeBalance;
   };
   const buyInShop = async (sku, expectedPrice) => {
-    const beforeBalance = Number(await page.locator('#wallet-balance').textContent());
+    const beforeBalance = (await ledger(page)).balance;
+    await reachStreetShop(page, 'wuyi-tea');
     await openPhoneApp('garage');
     await page.locator('#shop-panel').waitFor({state: 'visible'});
     const btn = page.locator(`#shop-panel [data-economy-action="purchase"][data-sku="${sku}"]`);
@@ -352,9 +358,19 @@ try {
     const {x, z, yaw, pitch} = window.__game.world.getState();
     return {x, z, yaw, pitch};
   });
+  // Visit the counter and bank online before replaying purchases and fishing
+  // offline. Both sites stream tiles outside the starting neighbourhood.
+  await reachStreetShop(page, 'wuyi-tea');
+  await assertStandingSupport();
   await reachFishingBank(page);
+  await assertStandingSupport();
   assert.equal(await page.evaluate(pose => window.__game.world.restore(pose), photoPose), true);
+  await assertStandingSupport();
+  await openSettings();
+  await page.locator('#save-progress').click();
+  await close('settings-panel');
   const before = await saved();
+  assert.ok(Math.hypot(before.position.x - photoPose.x, before.position.z - photoPose.z) < .5);
   assert.equal(before.photos.length, 1);
   assert.ok(before.stamps.length > 0);
   assert.ok(before.photos[0].size > 1000 && before.passport.active);
@@ -395,6 +411,16 @@ try {
 
   await reloadOffline();
   assert.deepEqual(await saved(), offline);
+  // Boot both clients from the offline shell before mutating the ledger.
+  // Neither tab gets a network window, even for the initial document.
+  const page2 = await context.newPage();
+  observe(page2);
+  const res2 = await page2.goto(new URL('?debug=1', baseUrl).href, {waitUntil: 'domcontentloaded'});
+  assert.equal(res2.fromServiceWorker(), true);
+  await page2.waitForFunction(() => navigator.serviceWorker.controller &&
+    document.getElementById('welcome')?.dataset.bootState === 'ready');
+  assert.equal(await page2.evaluate(() => navigator.onLine), false);
+  await page.bringToFront();
   assert.equal(await page.locator('#character-edit').count(), 0);
   await page.locator('#start-button').click();
   await page.locator('#welcome').waitFor({state: 'hidden'});
@@ -410,12 +436,25 @@ try {
   assert.equal(restoredParts.shirt.color, 'b65861');
 
   // Offline reload recovery: continue earning via real street trick challenge, then buy & equip wearable.
-  while (Number(await page.locator('#wallet-balance').textContent()) < braceletPrice + 2 * drinkPrice) {
+  const starterRod = 'bamboo-rod', starterBait = 'plain-bait-pack';
+  const gearCost = PRODUCTS[starterRod].price + PRODUCTS[starterBait].price;
+  await page.evaluate(() => window.__game.setTestTime(13));
+  while ((await ledger(page)).balance < braceletPrice + gearCost + 2 * drinkPrice) {
     const earned = await completeStreetTrick();
     assert.ok(earned >= 20);
   }
   await buyInShop('glow-bracelet', braceletPrice);
   await actInInventory('equip', 'glow-bracelet');
+  // Buy and equip real paid gear before the concurrent purchases consume
+  // the remaining balance. Keep the same two-drink race below.
+  for (const sku of [starterRod, starterBait]) await buyInShop(sku, PRODUCTS[sku].price);
+  await openPhoneApp('garage');
+  const counter = page.locator('#shop-panel');
+  await counter.locator(`[data-economy-action="select-rod"][data-sku="${starterRod}"]`).click();
+  await counter.locator(`[data-economy-action="select-bait"][data-sku="${starterBait}"]`).click();
+  await counter.locator(`article.is-equipped[data-sku="${starterBait}"]`).waitFor();
+  assert.deepEqual((await ledger(page)).fishingLoadout, {rodSku: starterRod, baitSku: starterBait});
+  await close('shop-panel');
   while (Number(await page.locator('#wallet-balance').textContent()) >= 3 * drinkPrice) {
     await buyInShop('iced-drink', drinkPrice);
   }
@@ -426,12 +465,7 @@ try {
     `expected pre-race balance between two and three drinks, got ${preRaceBalance}`);
 
   // Two-tab concurrent IndexedDB race & atomic transaction conservation while fully offline.
-  const page2 = await context.newPage();
-  observe(page2);
   try {
-    const res2 = await page2.goto(new URL('?debug=1', baseUrl).href, {waitUntil: 'domcontentloaded'});
-    assert.equal(res2.fromServiceWorker(), true);
-
     // Race 1: two tabs concurrently submit the same operationId (idempotency + atomicity).
     let balanceBeforeInsufficientRace = preRaceBalance;
     let stockBeforeInsufficientRace = preRaceSaved.economy.inventory['iced-drink'] ?? 0;
@@ -510,11 +544,16 @@ try {
     const beforeSale = (await ledger(page)).balance;
     await resolveBasketFish(page, fish, 'sell-catch');
     const sale = await ledger(page);
-    assert.equal(sale.balance, beforeSale + quoteCatch(fish.saved));
+    const pricing = await page.evaluate(() => {
+      const {hour, weather} = window.__game.world.getClockState({roaming: true});
+      return {hour, weather};
+    });
+    assert.equal(sale.balance, beforeSale + quoteFishSale(fish.saved, pricing, {ruleVersion: sale.fishReceipts[fish.id].ruleVersion}));
     assert.equal(sale.fishReceipts[fish.id].status, 'sold');
     if (sale.balance >= rodPrice) break;
   }
   assert.ok((await ledger(page)).balance >= rodPrice);
+  await page.evaluate(() => window.__game.setManualSimulation(false));
   await buyInShop('elastic-rod', rodPrice);
   const afterFishing = await ledger(page);
   assert.deepEqual(await graphicsStatus(page), {error: 0, lost: false});
@@ -547,13 +586,29 @@ try {
   await context.setOffline(false);
   await page.evaluate(() => caches.open('another-app'));
   revision = upgrade;
-  const nextWorker = context.waitForEvent('serviceworker', {timeout: 90_000});
-  await page.evaluate(async () => { await (await navigator.serviceWorker.ready).update(); });
-  const replacement = await nextWorker;
-  await waitUntil(() => page.evaluate(async () => (await navigator.serviceWorker.ready).waiting?.state === 'installed'),
-    'the replacement worker to finish installing');
+  // The worker calls skipWaiting(). Its installed state can be shorter than
+  // one poll, so subscribe before update and require a new controller.
+  const [replacement] = await Promise.all([
+    context.waitForEvent('serviceworker', {timeout: 90_000}),
+    page.evaluate(async () => {
+      const workers = navigator.serviceWorker;
+      const registration = await workers.ready;
+      const previous = workers.controller;
+      if (!previous) throw Error('No controller before worker upgrade');
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(Error('Replacement worker did not take control')), 90_000);
+        workers.addEventListener('controllerchange', () => {
+          if (workers.controller && workers.controller !== previous) {
+            clearTimeout(timer);
+            resolve();
+          }
+        });
+        registration.update().catch(reject);
+      });
+    }),
+  ]);
   assert.equal(await replacement.evaluate(() => VERSION), upgrade);
-  await page.close(); // Let the new worker activate without a version change mid-session.
+  await page.close();
   await replacement.evaluate(() => new Promise((resolve, reject) => {
     const deadline = Date.now() + 30_000;
     const check = () => {

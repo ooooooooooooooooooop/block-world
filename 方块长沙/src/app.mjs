@@ -80,7 +80,7 @@ import {createBreadcrumbTrail} from './map-navigation.mjs';
 // lazy-loaded via gameplay-runtime-loader.mjs: game-hud.mjs
 import {createPlaySession} from './play-session.mjs';
 import {isWeatherMode} from './city-weather.mjs';
-import {bindGameInput,focusModal,restoreModalFocus} from './game-input.mjs';
+import {bindGameInput,bindMinimapTap,focusModal,restoreModalFocus} from './game-input.mjs';
 import {nearbyPlaceDestinations} from './place-interactions.mjs';
 import {compileDistrictBoundaries,createArrivalBannerTracker,districtAt} from './arrival-banner.mjs';
 import {createDistrictFacadeContext} from './building-facade-look.mjs';
@@ -1643,6 +1643,9 @@ async function bindEconomy(){
               reason:'completed',
               clearBanner:true,
             });
+            if(!session.panel&&!document.hidden){
+              recordDeliveryCompletedBanner({runId:reward.runId,routeId:reward.routeId??null,reward:reward.amount});
+            }
             if(!document.hidden)toast(formatDeliverySettlementNotice(reward.amount,result.snapshot?.balance??reward.amount));
           }
         }
@@ -2325,11 +2328,12 @@ function bindSmartphone(listen){
     if(typeof hud!=='undefined'&&typeof hud?.closePhone==='function')hud.closePhone();
     else shell.close();
   };
-  const addButton=(container,label,action)=>{
+  const addButton=(container,label,action,phoneAction)=>{
     const button=document.createElement('button');
     button.type='button';
     button.textContent=t(label);
     button.onclick=action;
+    if(phoneAction)button.dataset.phoneAction=phoneAction;
     container.append(button);
   };
   const showView=appId=>{
@@ -2369,8 +2373,8 @@ function bindSmartphone(listen){
       select.onchange=()=>setPhoneCameraFilter(select.value);
       label.append(select);
       target.append(label);
-      addButton(target,'打开相机',()=>{closePhone();enterPhoto();});
-      addButton(target,'查看已保存照片',()=>{closePhone();void openAlbum(toggle);});
+      addButton(target,'打开相机',()=>{closePhone();enterPhoto();},'camera');
+      addButton(target,'查看已保存照片',()=>{closePhone();void openAlbum(toggle);},'album');
     }
   }
   function renderPhonePanes(){
@@ -3098,7 +3102,7 @@ function bindSmartphone(listen){
     soundBtn.id='phone-sound-button';
     soundBtn.onclick=()=>$('hud-sound-button')?.click();
     const settings=document.createElement('button');
-    settings.type='button';settings.textContent=t('打开完整游戏设置');
+    settings.type='button';settings.dataset.phoneAction='game-settings';settings.textContent=t('打开完整游戏设置');
     settings.onclick=()=>{
       if(typeof closePhone==='function')closePhone();
       // Native dialog close events are queued. Retire its overlay before opening settings.
@@ -4367,7 +4371,7 @@ async function enterWorld(){
         }
       },
       ()=>{
-        if(!canBackgroundPrewarm())return;
+        if(!canBackgroundPrewarm()||navigator.onLine===false)return;
         void ensureMap().catch(()=>{});
       },
     ]);
@@ -5108,7 +5112,7 @@ function enterPhoto({companionId=null,view=world?.getStreetPlayState?.().held?'s
 function exitPhoto(){
   if(!session.photography)return;cancelCapture();audio?.stopVoiceClip();$('photo-npc-line').hidden=true;world.setPhotoMode(false);session.exitPhoto();document.body.classList.remove('photo-mode');
   syncWeatherControls(world.getClockState().weather);syncClockControls();$('photo-panel').hidden=true;closePanels();for(const id of hudIds)$(id).hidden=false;
-  if(photoReturnFocus){restoreModalFocus(photoReturnFocus,$('world'));photoReturnFocus=null;}
+  restoreModalFocus(photoReturnFocus??$('world'),$('world'));photoReturnFocus=null;
   if(planningPoi||route?.reachable||pendingRoute)$('route-card').hidden=false;
   const stateAfterPhoto=world.getState();hud.update(stateAfterPhoto);
   if(hudPresenter){
@@ -6034,7 +6038,7 @@ function renderPoiSelection(p,fromUser=false,rect){
    section.append(details);
   }
   appendText('p','poi-narrative-note',t('文化导览与取景建议仅作表达性参考'));
-  d.insertBefore(section,d.querySelector('.scenic-stops'));
+  (detailBody??d).insertBefore(section,d.querySelector('.scenic-stops'));
  }
  if(narrativeEn){
   const detailsEn=document.createElement('details');detailsEn.className='poi-narrative-en';detailsEn.lang='en';detailsEn.open=getLocale()==='en';
@@ -6048,7 +6052,7 @@ function renderPoiSelection(p,fromUser=false,rect){
    pg.textContent=`Photo tip (${narrativeEn.photoGuide.suggestedTime||'day'}): ${narrativeEn.photoGuide.visualFocus||''} ${narrativeEn.photoGuide.framing||''}`.trim();
    detailsEn.append(pg);
   }
-  d.insertBefore(detailsEn,d.querySelector('.scenic-stops'));
+  (detailBody??d).insertBefore(detailsEn,d.querySelector('.scenic-stops'));
  }
  const chronicle=getLocale()==='zh-CN'?resolvePoiChronicle(poiChronicles,p.id,currentTime):null;
  if(chronicle){
@@ -6060,9 +6064,9 @@ function renderPoiSelection(p,fromUser=false,rect){
   const essay=document.createElement('p');essay.textContent=chronicle.deepEssay;
   details.append(summary,essay);
   section.append(tag,vignette,details);
-  d.insertBefore(section,d.querySelector('.scenic-stops'));
+  (detailBody??d).insertBefore(section,d.querySelector('.scenic-stops'));
  }
- appendPoiAudioGuide(d,p.id);
+ appendPoiAudioGuide(detailBody??d,p.id);
  if(tour&&located){
   const list=d.querySelector('.scenic-stops');
   const routeBanner=resolveRouteBanner(pack6Art,tour.id);
@@ -6469,7 +6473,9 @@ async function planRoute(p,{track=true,closePanel=true,walk=false,streetAnchor=f
     closeOriginPanel();
     if(walk&&(forceWalk||samePanel||!closePanel)&&explorationVisible())startRouteWalk();
     hud.update(world.getState());saveProgress();toast(t('步行路线已规划。'));return result;
-  }catch(e){if(isCurrent()){if(p.itineraryStopKey){journey.exploration.pause();updatePassport();}const reasons={'navigation-environment-changed':t('附近地图已更新，请重新规划路线。'),'navigation-destination-unavailable':t('目的地地图未能加载，请稍后重试。'),'navigation-chunk-budget':t('这处入口暂时无法准备完整地图，请改选附近地点。')};const errText=reasons[e.message]??t('暂时无法规划步行路线，请选择附近地点重试。');if(p?.sharedDockTrack||String(p?.id??'').startsWith('shared-dock:')){pendingRoute={poi:p,walk:true,retryable:true,reason:e?.message||'plan-error'};$('route-phase').textContent=t('追踪失败');$('route-name').textContent=t(p.name);$('route-distance').textContent=`${errText}\n${t('点击“重新规划路线”重试。')}`;$('auto-walk').textContent=t('重新规划路线');$('auto-walk').disabled=false;$('route-card').hidden=false;}toast(errText);}return null;}
+  }catch(e){if(isCurrent()){if(p.itineraryStopKey){journey.exploration.pause();updatePassport();}const reasons={'navigation-environment-changed':t('附近地图已更新，请重新规划路线。'),'navigation-destination-unavailable':t('目的地地图未能加载，请稍后重试。'),'navigation-chunk-budget':t('这处入口暂时无法准备完整地图，请改选附近地点。')};const errText=reasons[e.message]??t('暂时无法规划步行路线，请选择附近地点重试。');if(p?.sharedDockTrack||String(p?.id??'').startsWith('shared-dock:')){pendingRoute={poi:p,walk:true,retryable:true,reason:e?.message||'plan-error'};$('route-phase').textContent=t('追踪失败');$('route-name').textContent=t(p.name);$('route-distance').textContent=`${errText}\n${t('点击“重新规划路线”重试。')}`;$('auto-walk').textContent=t('重新规划路线');$('auto-walk').disabled=false;$('route-card').hidden=false;}
+    toast(errText,{allowInModal:Boolean(p.itineraryStopKey&&session.panel==='journey-panel')});
+   }return null;}
   finally{
     if(isCurrent()){
       planningPoi=null;$('auto-walk').disabled=false;
@@ -6533,10 +6539,10 @@ function syncRouteLocale(){
     const progressLine=(()=>{
       if(!isBlocked&&(travel?.phase==='arrived'||travel?.canComplete))return routeProgressText(travel);
       if(Number.isFinite(travel?.remainingMeters)&&Number.isFinite(dynamicEtaSec)){
-        const distStr=travel.remainingMeters<1000?`${Math.round(travel.remainingMeters)} 米`:`${(travel.remainingMeters/1000).toFixed(2)} 公里`;
+        const distStr=travel.remainingMeters<1000?message`${Math.round(travel.remainingMeters)} 米`:message`${(travel.remainingMeters/1000).toFixed(2)} 公里`;
         const etaStr=dynamicEtaSec<60
           ? localizedText({zh:`约 ${Math.max(1,Math.round(dynamicEtaSec))} 秒步行`,en:`~${Math.max(1,Math.round(dynamicEtaSec))}s walk`})
-          : localizedText({zh:`约 ${Math.max(1,Math.ceil(dynamicEtaSec/60))} 分钟步行`,en:`~${Math.max(1,Math.ceil(dynamicEtaSec/60))} min walk`});
+          : localizedText({zh:`约 ${Math.max(1,Math.ceil(dynamicEtaSec/60))} 分钟步行`,en:`~${Math.max(1,Math.ceil(dynamicEtaSec/60))} min on foot`});
         const base=`${localizedText({zh:'剩余',en:'Left'})} ${distStr} · ${etaStr}`;
         const stopMsg=travel?.stopReason?.message||travel?.blocked?.message||'';
         return stopMsg?`${base}\n${t(stopMsg)}`:base;
@@ -7565,6 +7571,7 @@ function bind(){
     for(const button of $('toolbar').querySelectorAll('button')){if(button.id==='bike-button'||button.id==='bell-button')continue;button.setAttribute('aria-pressed',String(state.panel===(button.getAttribute('aria-controls')??button.id.replace('-button','-panel'))));}});
   const appListeners=new AbortController();
   const listen=(target,type,fn,options)=>target.addEventListener(type,fn,{...options,signal:appListeners.signal});
+  bindMinimapTap($('minimap-button'),button=>openMap(null,button),listen);
   listen(document,'click',event=>{
     const target=event.target?.closest?.('button, summary, [role="button"]');
     if(target&&!target.disabled&&audioEventBridge?.ingestUi){try{audioEventBridge.ingestUi('chip');}catch{}}
@@ -7670,7 +7677,7 @@ function bind(){
       recovery.hidden=true;
       scheduleTick();
       if(world&&explorationVisible()&&!appSuspended){lastStreetHud=performance.now();syncStreetPlay();}
-      showToast(localizedText({zh:'画面已自动恢复（已切至流畅档）',en:'Graphics recovered automatically (switched to Low).'}));
+      toast(localizedText({zh:'画面已自动恢复（已切至流畅档）',en:'Graphics recovered automatically (switched to Low).'}));
       return;
     }
     recovery.textContent=localizedText({zh:'画面已恢复，刷新页面即可继续。',en:'Graphics recovered. Reload the page to continue.'});
@@ -9196,7 +9203,7 @@ async function deliveryAction(action,value,{fromMap=false}={}){
     }else if(action==='complete'){
       const doneRunId=value??activeDeliveryNavBinding?.runId??null;
       const doneRouteId=activeDeliveryNavBinding?.routeId??null;
-      cleanupDeliveryNavigation({runId:doneRunId,routeId:doneRouteId,reason:'completed',clearBanner:true});
+      cleanupDeliveryNavigation({runId:doneRunId,routeId:doneRouteId,reason:'completed',clearBanner:false});
     }else if(result.effects?.every(effect=>effect.type!=='reward-settled')){
       deliveryFeedback=undefined;
     }
@@ -9295,7 +9302,7 @@ function syncSoloRideChallengeBar(travelState=world?.getTravelState?.()){
   const foreground=session.started&&explorationVisible()&&!appSuspended&&!graphicsPaused&&!soloRideOverlayBlocked();
   const multiplayerActive=isMultiplayerRideChallengeActive();
   if(!foreground||multiplayerActive||!soloRideChallenge.listRoutes().length){
-    bar.hidden=true;
+    if(!bar.hidden)bar.hidden=true;
     return;
   }
   const activeState=soloRideChallenge.getState();
@@ -9303,7 +9310,7 @@ function syncSoloRideChallengeBar(travelState=world?.getTravelState?.()){
   const inTransit=Boolean(travelState?.inTransit||activities?.getSnapshot?.()?.mode==='transit');
   const eligibility=resolveSoloRideEligibility({travelState,insideVenue,inTransit});
   if(!activeState&&!eligibility.ok){
-    bar.hidden=true;
+    if(!bar.hidden)bar.hidden=true;
     return;
   }
   if(!activeState&&travelState){
@@ -9600,7 +9607,7 @@ function handleAction(action,value){
         cleanupDeliveryNavigation({
           runId,routeId,
           reason:action==='delivery-cancel'?'cancelled':'completed',
-          clearBanner:true,
+          clearBanner:action==='delivery-cancel',
         });
       }
       return res;
@@ -10967,6 +10974,8 @@ function prioritizeCatalogs(panel){
    ['guide-panel','place-panel','journey-panel','map-panel'].includes(panel)?
      ['poi-narratives','audio-guides-v2','poi-visuals','poi-chronicles','walk-stories']:[];
  startup?.prioritize(english?['poi-narratives-en','audio-guides-en','walk-stories-en',...keys]:keys);
+ // A requested panel can pause neighborhood building before idle warmup starts.
+ if(keys.length)startup?.allowWarmup();
 }
 
 async function readEntryCity(currentCityId){
@@ -11375,6 +11384,9 @@ async function boot(){try{
     if(typeof window!=='undefined'&&window.__r15WelcomeMaskReleasedAtMs===undefined){
       window.__r15WelcomeMaskReleasedAtMs=performance.now();
     }
+    // A fast confirmation can beat the delayed first welcome render. Never
+    // switch the live spawn back to welcome geometry during that handoff.
+    if(enteringWorld||session.started||pendingStart||resumingJourney)return;
     $('loading').hidden=true;
     if(!isCharacterCreatorOpen()){
       $('welcome').hidden=false;
@@ -11683,6 +11695,9 @@ async function boot(){try{
  let debug=new URLSearchParams(location.search).get('debug')==='1';
  try{debug ||= ['1','true'].includes(localStorage.getItem('debug'));}catch{}
  if(debug)window.__game={world,get audio(){return audio;},get bootSnapshot(){return bootOrchestrator?.getSnapshot?.()??null;},get hudPresenterSnapshot(){return hudPresenter?.getSnapshot?.()??null;},getJourney(){return journey??null;},getActiveInteraction(){const state=world?.getStreetPlayState?.();if(!state)return null;const rawVenue=world?.getVenueInteraction?.();state.venue=rawVenue?.inside?{...rawVenue,allowIndependentExit:true,exitButtonVisible:rawVenue.exitButtonVisible===true}:rawVenue;state.interactionFrame=interactionFrame(state);const {buttons}=streetControls(state);const first=pickPrimaryStreetAction(buttons);if(!first)return null;return {action:String(first.action||''),targetId:String(first.targetId||first.value||first.action||''),label:String(first.label||''),source:'street-controls'};},getActiveRental(){const mobility=world?.getTravelState?.()?.mobility??world?.getState?.()?.mobility;const mode=mobility?.mode||'walk';const ride=phoneEconomy?.sharedRide||null;const nv=world?.getNearestVehicle?.()||null;return {active:Boolean(ride)||mode!=='walk',mounted:mode!=='walk',frameId:mobility?.frameId||nv?.id||'',rentalId:ride?.rideId||'',vehicleType:ride?.kind||(mode!=='walk'?mode:''),mobilityMode:mode,balance:Number(phoneEconomy?.balance??0)};},manifest,pois,get frameMetrics(){return frameMetrics.snapshot();},setTestTime,resetRealtimeClock,get narratives(){return poiNarratives;},get narrativesEn(){return poiNarrativesEn;},get dialogues(){return npcDialogues;},get dialoguesV2(){return npcDialoguesV2;},audioGuides,get audioGuidesV2(){return audioGuidesV2;},get audioGuidesEn(){return audioGuidesEn;},get poiVisuals(){return poiVisuals;},get pack6Art(){return pack6Art;},get walkStories(){return walkStories;},get walkStoriesEn(){return walkStoriesEn;},get poiChronicles(){return poiChronicles;},setManualSimulation(enabled){manualSimulation=Boolean(enabled);world.setClockSuspended(manualSimulation);},get graph(){return graph;},ensureGraph,planRoute,start,get route(){return route;},get pendingRoute(){return pendingRoute?{poiId:pendingRoute.poi.id,name:pendingRoute.poi.name,roadStart:{...pendingRoute.roadStart}}:null;},takePhoto,get photo(){return previewBlob;},get report(){return report;}};
+ // The displayed target is refreshed on the HUD cadence. It may still be
+ // different from the live spatial query just after restoring a distant pose.
+ if(debug)window.__game.getDisplayedInteraction=()=>lastUnifiedInteractionFrame?.primary??null;
  const runAfterWelcomeReady=(fn)=>{
   const welcomeEl=$('welcome');
   if(!welcomeEl||welcomeEl.hidden||welcomeEl.dataset.sceneReady==='true'||session.started){fn();return;}

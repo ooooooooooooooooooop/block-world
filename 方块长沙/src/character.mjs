@@ -205,6 +205,8 @@ export const FISH_TROPHY_PALETTE = Object.freeze({
   'silver-carp': Object.freeze({ body: 0xc4d4da, mid: 0xa5bac2, tail: 0x849ca6, eye: 0x22272b }),
   'bighead-carp': Object.freeze({ body: 0x8a7d6d, mid: 0x726556, tail: 0x584d41, eye: 0x22272b }),
   'catfish': Object.freeze({ body: 0x4f585e, mid: 0x3d454a, tail: 0x2e353a, eye: 0x1e2328 }),
+  'yellow-catfish': Object.freeze({ body: 0xe2b63f, mid: 0xc59a37, tail: 0x3b3526, eye: 0x22272b }),
+  'black-carp': Object.freeze({ body: 0x2e3a44, mid: 0x52616d, tail: 0x7e8f9a, eye: 0x161c20 }),
 });
 
 const FISH_TROPHY_ALIASES = Object.freeze({
@@ -219,6 +221,8 @@ const FISH_TROPHY_ALIASES = Object.freeze({
   'mottled-bighead-carp': 'bighead-carp',
   'dark-amur-catfish': 'catfish',
   'amur-catfish': 'catfish',
+  'golden-yellow-catfish': 'yellow-catfish',
+  'ink-black-carp': 'black-carp',
 });
 
 function resolveFishSpeciesKey(candidate) {

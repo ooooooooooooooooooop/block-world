@@ -10,6 +10,35 @@ import {partitionRenderItems} from '../src/render-batches.mjs';
 import {createBudgetedChunkStreaming,neighborPriority} from '../src/chunk-streaming.mjs';
 import {createFrameBudgetScheduler} from '../src/frame-budget.mjs';
 
+test('paused speculative fetches leave the queue without dropping a promoted destination',async()=>{
+ const clock=createFrameBudgetScheduler({enabled:false});
+ let level=0;
+ const scheduler=Object.create(clock,{degradation:{get:()=>level}});
+ const fetched=[];
+ const stream=createBudgetedChunkStreaming({scheduler,useWorker:false,sources:{a:'a',b:'b',c:'c'},
+  keep:()=>true,priority:()=> 'prefetch',
+  fetchChunk(key){fetched.push(key);return {key,terrain:{resolution:2,size:16,heights:[0,0,0,0]}};},
+  onPublish:key=>key});
+ try{
+  const speculative=stream.request('a');
+  const promoted=stream.request('b');
+  assert.equal(stream.hasCriticalPending(),false);
+  level=2;
+  assert.equal(await stream.request('c'),null);
+  const destination=stream.request('b',true);
+  assert.equal(stream.hasCriticalPending(),true);
+  clock.beginFrame();stream.pump();
+  assert.equal(await speculative,null);
+  await new Promise(setImmediate);
+  clock.beginFrame();stream.pump();
+  assert.equal(await destination,'b');
+  assert.equal(await promoted,'b');
+  assert.deepEqual(fetched,['b']);
+  assert.equal(stream.size,0);
+  assert.equal(stream.hasCriticalPending(),false);
+ }finally{stream.dispose();}
+});
+
 test('budgeted streaming reserves critical capacity, reprioritizes turns and aborts stale fetches',async()=>{
  const scheduler=createFrameBudgetScheduler({enabled:false});
  const sources=Object.fromEntries(['0_0','1_0','-1_0','0_1','0_-1','9_9'].map(key=>[key,key]));

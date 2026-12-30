@@ -1,7 +1,8 @@
+import {waitForLocalGround, walkIntoVenue} from './helpers/play-controls.mjs';
 import assert from 'node:assert/strict';
 import {DELIVERY_ROUTES} from '../src/delivery-routes.mjs';
 import {PRODUCTS} from '../src/economy-catalog.mjs';
-import {economyButton, ledger, openStreetShop, reachStreetShop, withFishingBrowser} from './browser-fishing.mjs';
+import {economyButton, ledger, reachStreetShop, withFishingBrowser} from './browser-fishing.mjs';
 
 const viewport = {width: 844, height: 390};
 const pickupRoute = DELIVERY_ROUTES.find(route => route.routeId === 'fuqing-street');
@@ -65,7 +66,7 @@ async function openLegacyPlayer(browser, baseUrl, errors, {mobile = false} = {})
   }
   await page.locator('#topbar').waitFor();
   await page.locator('#phone-toggle').waitFor();
-  await page.waitForFunction(() => !window.__game.world.getState().loading);
+  await waitForLocalGround(page);
   await page.evaluate(() => window.__game.setTestTime(13));
   return page;
 }
@@ -88,20 +89,7 @@ async function toggleRideViaPhone(page, {tap = false} = {}) {
 
 async function openDealershipShop(page, venueId = 'taiping-dealership', {tap = false} = {}) {
   const trigger = loc => (tap ? loc.tap() : loc.click());
-  const reached = await page.evaluate(async id => {
-    const {VENUES} = await import('/src/venue-registry.mjs');
-    const venue = VENUES.find(v => v.id === id);
-    if (!venue) return null;
-    const {world} = window.__game;
-    const ok = await world.restore({x: venue.door.x, z: venue.door.z, yaw: venue.door.yaw});
-    return ok ? {portalId: venue.portalId} : null;
-  }, venueId);
-  assert.ok(reached, `could not reach dealership door ${venueId}`);
-  await page.waitForFunction(() => !window.__game.world.getState().loading);
-  const enterBtn = page.locator('#street-life-actions [data-street-action="venue-enter"]');
-  await enterBtn.waitFor();
-  await trigger(enterBtn);
-  await page.waitForFunction(() => Boolean(window.__game.world.getVenueInteraction?.()?.inside));
+  await walkIntoVenue(page, venueId);
   const atCounter = await page.evaluate(() => {
     const {world} = window.__game;
     for (let step = 0; step < 240; step++) {
@@ -150,7 +138,7 @@ async function checkDesktop(browser, baseUrl, errors) {
     assert.equal(await page.evaluate(() => window.__game.world.getState().mobility.mode), 'walk');
 
     await reachStreetShop(page, 'wuyi-tea');
-    await openStreetShop(page, 'milk-tea');
+    await openPhoneApp(page, 'garage');
     const bike = page.locator('#vehicle-picker article[data-sku="bike"]');
     assert.equal(await bike.locator('.economy-price').count(), 0);
     assert.equal(await bike.getByRole('button').getAttribute('aria-pressed'), 'true');
@@ -167,11 +155,12 @@ async function checkDesktop(browser, baseUrl, errors) {
     await shop.locator('[data-close]').click();
 
     await openPhoneApp(page, 'settings');
-    await page.locator('#phone-app-content button').first().click();
+    await page.locator('#phone-app-content [data-phone-action="game-settings"]').click();
     await page.locator('#language-setting').selectOption('en');
     assert.equal(await page.locator('html').getAttribute('lang'), 'en');
     await page.locator('#settings-panel [data-close]').click();
-    await openStreetShop(page, 'milk-tea');
+    await openPhoneApp(page, 'garage');
+    await shop.waitFor();
     assert.match(await shop.innerText(), /Electric scooter/);
     assert.match(await shop.innerText(), /Fresh Milk Tea/);
     await assertNoHan(page, '#shop-panel');
@@ -180,7 +169,7 @@ async function checkDesktop(browser, baseUrl, errors) {
     await page.evaluate(async pickup => {
       await window.__game.world.restore({x: pickup.x, y: pickup.y, z: pickup.z, yaw: 0});
     }, pickupRoute.pickup);
-    await page.waitForFunction(() => !window.__game.world.getState().loading);
+    await waitForLocalGround(page);
 
     await openPhoneApp(page, 'delivery');
     await page.locator('#delivery-details').waitFor();
@@ -251,13 +240,13 @@ async function checkPhoneHudAvoidance(page, {
       : null;
     const appView = document.getElementById('phone-app-view');
     const homeView = document.getElementById('phone-home');
-    const scroller = appView && !appView.hidden ? appView : homeView;
+    const scroller = appView && !appView.hidden ? document.getElementById('phone-app-content') : homeView;
     const overflowY = scroller ? getComputedStyle(scroller).overflowY : '';
     let scrolled = false;
     if (scroller && scroller.scrollHeight > scroller.clientHeight + 1) {
       const prev = scroller.scrollTop;
-      scroller.scrollTop = Math.min(24, scroller.scrollHeight - scroller.clientHeight);
-      scrolled = scroller.scrollTop > prev;
+      scroller.scrollTop = prev > 0 ? 0 : Math.min(24, scroller.scrollHeight - scroller.clientHeight);
+      scrolled = scroller.scrollTop !== prev;
       scroller.scrollTop = prev;
     }
     return {
@@ -431,6 +420,7 @@ async function checkMobile(browser, baseUrl, errors) {
     await openPhoneApp(page, 'delivery', {tap: true});
     await page.locator('#delivery-details').waitFor();
     await page.locator('#delivery-offers [data-delivery-route]').first().waitFor();
+    await page.locator('#delivery-offers [data-delivery-route]').first().scrollIntoViewIfNeeded();
     const expanded = await checkLandscapeLayout(page, insets, 0.45, {phoneOpen: true});
     const zeroInsets = {top: 0, right: 0, bottom: 0, left: 0};
     await checkPhoneHudAvoidance(page, {label: 'mobile 844x390 insets', insets, cdp, shortLandscape: true, tap: true});

@@ -368,12 +368,15 @@ async function checkBetaEntry(browser, localUrl) {
     await account.locator('[name=inviteCode]').fill('test-invite');
     await page.locator('#account-submit').click();
     await page.locator('#auth-saved').click();
+    await account.waitFor({state: 'hidden'});
+    await page.locator('#start-button[aria-busy="true"]').waitFor();
+    assert.equal(await creator.isVisible(), false);
+    releaseManifest();
     await creator.waitFor();
     assert.equal(await account.isVisible(), false);
     await page.locator('#character-next').click();
     await page.locator('#character-nickname').fill('湘江行人');
     await page.locator('#character-confirm').click();
-    releaseManifest();
     await city.waitFor({timeout: 120_000});
     assert.deepEqual(requests, ['register']);
     console.log('PASS public beta: invitation registration resumes into character creation and city');
@@ -398,6 +401,7 @@ async function checkBetaEntry(browser, localUrl) {
     console.log('PASS explicit offline mode: city entry needs no account');
   } finally {
     releaseManifest();
+    await page.unrouteAll({behavior: 'wait'});
     await page.close();
   }
 }

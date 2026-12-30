@@ -12,6 +12,30 @@ const MOVEMENT = new Set([...DIRECTION_KEYS,'Space',...SPRINT_KEYS,'KeyQ']);
 const TOUCH_RIDE_ACTIONS = ['touch-brake', 'touch-wheelie'];
 const TOUCH_WALK_ACTIONS = ['touch-sprint', 'touch-jump'];
 
+// A browser may suppress the synthetic click immediately after a two-finger
+// walk/look gesture. Consume only single-finger taps, leaving native mouse
+// and keyboard activation on the button.
+export function bindMinimapTap(button, open, listen) {
+  let start;
+  const cancel = () => { start = null; };
+  const near = touch => start && touch?.identifier === start.identifier &&
+    Math.hypot(touch.clientX - start.clientX, touch.clientY - start.clientY) <= 10;
+  listen(button, 'touchstart', event => {
+    start = event.touches.length === 1 ? event.touches[0] : null;
+  }, {passive:true});
+  listen(button, 'touchmove', event => {
+    if (event.touches.length !== 1 || !near(event.touches[0])) cancel();
+  }, {passive:true});
+  listen(button, 'touchcancel', cancel);
+  listen(button, 'touchend', event => {
+    const tap = !event.touches.length && near(event.changedTouches[0]);
+    cancel();
+    if (!tap || !event.cancelable || button.disabled) return;
+    event.preventDefault();
+    open(button);
+  }, {passive:false});
+}
+
 export function isDirectionTakeoverCode(code) {
   return DIRECTION_KEYS.has(code);
 }

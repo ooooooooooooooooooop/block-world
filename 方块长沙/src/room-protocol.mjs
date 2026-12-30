@@ -1,5 +1,5 @@
 import {PRODUCTS} from './economy-catalog.mjs';
-import {FISHING_CATCH_POOL, FISHING_CATCH_POOL_V2} from './fishing-catalog.mjs';
+import {FISHING_CATCH_POOL_V2} from './fishing-catalog.mjs';
 import {sanitizeRideDisplay, VEHICLE_KINDS, VEHICLE_PART_SLOTS} from './scooter-contract.mjs';
 import {NOODLE_EXTRAS, NOODLE_HEAT, NOODLE_MAINS, NOODLE_SIDES, NOODLE_STATIONS,
   NOODLE_STYLES, noodleEventIdOK, readNoodleReceipt} from './noodle-shop.mjs';
@@ -72,8 +72,7 @@ const sequenceOK = value => Number.isSafeInteger(value) && value >= 0;
 const stationOK = station => NOODLE_STATIONS.includes(station);
 const productIs = (id, test) => typeof id === 'string' && Object.hasOwn(PRODUCTS, id) && test(PRODUCTS[id]);
 const fishingPhases = ['idle', 'charging', 'casting', 'waiting', 'biting', 'fighting', 'caught', 'escaped', 'seated'];
-const fishWeights = new Map(FISHING_CATCH_POOL.map(({id, weightG}) => [id, weightG]));
-const partyFishWeights = new Map(FISHING_CATCH_POOL_V2.map(({id, weightG}) => [id, weightG]));
+const fishWeights = new Map(FISHING_CATCH_POOL_V2.map(({id, weightG}) => [id, weightG]));
 
 function validateRide(input) {
   if (!VEHICLE_KINDS.includes(input?.kind)) {
@@ -154,7 +153,7 @@ export function readPartyEvent(raw) {
     if (kind === 'fishing_contest') {
       const {peerId, bestG, totalG, catches, fishId} = row;
       if (!sequenceOK(bestG) || !sequenceOK(totalG) || !sequenceOK(catches) || totalG < bestG ||
-          (fishId !== undefined && !partyFishWeights.has(fishId))) return null;
+          (fishId !== undefined && !fishWeights.has(fishId))) return null;
       entries.push({peerId, bestG, totalG, catches, ...(fishId !== undefined && {fishId})});
     } else {
       const {peerId, bestMs, trick, score, runs} = row;
@@ -305,7 +304,7 @@ export function validateClientMessage(input) {
       return peerIdOK(input.eventId) ? {v, type, eventId: input.eventId} : null;
     case 'party_fish_catch': {
       const {eventId, catchId, fishId, weightG} = input;
-      const range = partyFishWeights.get(fishId);
+      const range = fishWeights.get(fishId);
       if (!peerIdOK(eventId) || !partySubmissionIdOK(catchId) || !range ||
           !Number.isFinite(weightG) || weightG < range[0] || weightG > range[1]) return null;
       return {v, type, eventId, catchId, fishId, weightG: Math.round(weightG)};

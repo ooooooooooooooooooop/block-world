@@ -1,7 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {buildingIntersectsMinimap,updateFishingMeter} from '../src/game-hud.mjs';
-import {focusModal,modalTabStops} from '../src/game-input.mjs';
+import {bindMinimapTap,focusModal,modalTabStops} from '../src/game-input.mjs';
+
+test('minimap consumes a single tap once and ignores drags, cancellations and multiple fingers',()=>{
+ const events={},button={},point={identifier:1,clientX:44,clientY:50};
+ let opened=0,prevented=0;
+ bindMinimapTap(button,target=>{assert.equal(target,button);opened++;},(_,type,fn)=>{events[type]=fn;});
+ const down=()=>events.touchstart({touches:[point]});
+ const up=()=>events.touchend({touches:[],changedTouches:[point],cancelable:true,preventDefault(){prevented++;}});
+ down();events.touchmove({touches:[{...point,clientX:90}]});up();
+ down();events.touchcancel();up();
+ down();events.touchstart({touches:[point,{...point,identifier:2}]});up();
+ assert.deepEqual([opened,prevented],[0,0]);
+ down();up();up();
+ assert.deepEqual([opened,prevented],[1,1]);
+});
 
 test('minimap includes crossing buildings, edge strokes and object vertices but rejects distant footprints',()=>{
  const cache=new WeakMap(),inside=ring=>buildingIntersectsMinimap(ring,0,0,10,cache);

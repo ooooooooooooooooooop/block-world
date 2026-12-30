@@ -1,3 +1,4 @@
+import {openPlayTool, waitForLocalGround} from './helpers/play-controls.mjs';
 import {createRequire} from 'node:module';
 import {mkdir,writeFile,readFile,access} from 'node:fs/promises';
 import {spawn} from 'node:child_process';
@@ -28,11 +29,9 @@ const photoPoses=[
 ];
 const blockedGatePose={x:-3452.765689355654,z:154.87737352600553,yaw:Math.PI/2,pitch:.0266603484};
 async function readAlbum({includeBytes=false}={}){
- const request=indexedDB.open('block-changsha-album');
- const db=await new Promise((resolve,reject)=>{
-  request.onsuccess=()=>resolve(request.result);
-  request.onerror=()=>reject(request.error);
- });
+ // Opening an uninitialised database without a version creates an empty v1.
+ const {openPhotoAlbum}=await import('/src/photo-album.mjs');
+ const db=await openPhotoAlbum();
  try{
   const tx=db.transaction(['photos','photoStamps'],'readonly');
   const photos=tx.objectStore('photos').getAll(),stamps=tx.objectStore('photoStamps').getAll();
@@ -221,13 +220,10 @@ async function completeCharacterCreation(page,{nickname='橘洲行人',hairStyle
 async function enterNewWorld(page,options={}){
  await page.locator('#start-button').click();
  await completeCharacterCreation(page,options);
+ await waitForLocalGround(page);
 }
 
-async function openSettingsViaPhone(page){
- await page.locator('#phone-toggle').click();
- await page.locator('#smartphone-shell [data-phone-app="settings"]').click();
- await page.locator('#phone-app-content button').first().click();
-}
+const openSettingsViaPhone = page => openPlayTool(page, 'settings');
 
 async function checkCharacterCreator(browser,baseUrl,boot){
  const page=await browser.newPage({viewport,deviceScaleFactor:1,serviceWorkers:'block'});
@@ -245,13 +241,7 @@ async function checkCharacterCreator(browser,baseUrl,boot){
  const comparable=state=>Object.fromEntries(saveKeys.map(key=>[key,state[key]]));
  const reload=async()=>{await page.reload({waitUntil:'domcontentloaded'});await boot(page);};
  const worldParts=async()=>{
-  const handle=await page.evaluateHandle(async()=>{
-   const {Scene}=await import('three');
-   const previous=Scene.prototype.onBeforeRender;
-   let scene;
-   Scene.prototype.onBeforeRender=function(){if(this.getObjectByName('block-person-player'))scene=this;};
-   try{window.__game.world.render();return scene;}finally{Scene.prototype.onBeforeRender=previous;}
-  });
+  const handle=await page.evaluateHandle(()=>window.__game.world.debug.getRoomTestContext().scene);
   try{return await handle.evaluate(readPlayerParts);}finally{await handle.dispose();}
  };
  const url=new URL('?debug=1',baseUrl).href;
@@ -291,7 +281,7 @@ async function checkCharacterCreator(browser,baseUrl,boot){
   await screenshot('cancelled');
   await enterNewWorld(page,{nickname:'橘洲行人',hairStyle:4,hairColor:4,shirtColor:5});
   await page.locator('#topbar').waitFor();
-  await page.waitForFunction(()=>!window.__game.world.getTravelState().loading,null,{timeout:120000});
+  await waitForLocalGround(page,120000);
   const changed=await worldParts();
   assert.equal(changed.visible,true);
   assert.ok(changed.parts['hair-bun']);
@@ -405,8 +395,7 @@ async function checkMobile(browser,baseUrl,boot,viewport){
   await tap('#start-button');
   await completeCharacterCreation(page,{nickname:'触屏行人'});
   await page.locator('#touch-move').waitFor();
-  await tap('#tools-menu-toggle');
-  await tap('#tools-menu #touch-photo');
+  await openPlayTool(page,'camera',tap);
   if(viewport.width===390&&viewport.height===640){
    await page.evaluate(async()=>{
     const frame=document.createElement('iframe');
@@ -432,7 +421,7 @@ async function checkMobile(browser,baseUrl,boot,viewport){
   await page.waitForFunction(()=>document.querySelector('#save-photo').textContent==='已存入相册');
   await close('photo-preview');
   await tap('#exit-photo');
-  await page.waitForFunction(()=>!window.__game.world.getState().loading);
+  await waitForLocalGround(page);
   const checkLayout=async selectors=>{
    const layout=await page.evaluate(selectors=>{
    const rects=selectors.map(selector=>document.querySelector(selector).getBoundingClientRect().toJSON());
@@ -444,7 +433,7 @@ async function checkMobile(browser,baseUrl,boot,viewport){
    },selectors);
    assert.ok(layout.fits,JSON.stringify({orientation,selectors,...layout}));
   };
-  await checkLayout(['#topbar','#minimap-button','#touch-move','#touch-look','#touch-actions','#toolbar']);
+  await checkLayout(['#minimap-button','#touch-move','#touch-actions','#phone-toggle','#hud-sound-button']);
   const checkSeparate=async(a,b,{allowHidden=['#toolbar']}={})=>{
    const result=await page.evaluate(([a,b,allowHidden])=>{
     const ea=document.querySelector(a),eb=document.querySelector(b);
@@ -467,14 +456,16 @@ async function checkMobile(browser,baseUrl,boot,viewport){
    assert.ok(result.ok,`${orientation}: ${result.reason||`${a} overlaps ${b}`}`);
   };
   const budget=await page.evaluate(async()=>{
-   const {Scene}=await import('three');
-   const before=Scene.prototype.onBeforeRender;
    const world=window.__game.world,clock=world.getClockState();
-   let renderer,scene;
-   Scene.prototype.onBeforeRender=function(r){
-    renderer=r;scene=this;
+   const scene=world.debug.getRoomTestContext().scene;
+   const before=scene.onBeforeRender;
+   let renderer;
+   scene.onBeforeRender=function(r,...args){
+    before.call(this,r,...args);
+    renderer=r;
     // Compare frames that both include the shadow pass, independent of its throttle.
     r.shadowMap.needsUpdate=true;
+    scene.traverse(o=>{if(o.isLight&&o.castShadow&&o.shadow)o.shadow.needsUpdate=true;});
    };
    const count=()=>{
     // Use the same sun position and invalidate the static shadow cache for both draws.
@@ -491,7 +482,7 @@ async function checkMobile(browser,baseUrl,boot,viewport){
     return {visible,hidden:count()};
    }finally{
     document.body.setAttribute('data-touch','');
-    Scene.prototype.onBeforeRender=before;
+    scene.onBeforeRender=before;
     world.restoreClock(clock);
    }
   });
@@ -522,20 +513,22 @@ async function checkMobile(browser,baseUrl,boot,viewport){
   const stopped=await state();
   assert.deepEqual([stopped.x,stopped.z],[released.x,released.z],orientation+' release to stop');
   assert.equal(await page.evaluate(()=>document.pointerLockElement),null);
+  // A single tap must work immediately after a two-finger gesture.
   await tap('#minimap-button');
+  await page.locator('#map-panel').waitFor();
   assert.equal(await page.locator('#touch-controls').isVisible(),false);
   await checkLayout(['#map-zoom-in','#map-reset','[data-close="map-panel"]','#poi-search']);
   const mapLayout=await page.evaluate(()=>({
    listOverflow:getComputedStyle(document.querySelector('#poi-list')).overflowY,
-   detailOverflow:getComputedStyle(document.querySelector('#poi-detail')).overflowY,
+   listHasSpace:document.querySelector('#poi-list').clientHeight>0,
    sidebarOverflow:getComputedStyle(document.querySelector('.map-sidebar-scroll')).overflowY,
    resetWhiteSpace:getComputedStyle(document.querySelector('#map-reset')).whiteSpace,
    legendOpen:document.querySelector('#map-metro-legend').open,
    legendContent:getComputedStyle(document.querySelector('.map-legend-content')).display,
   }));
-  assert.equal(mapLayout.listOverflow,'visible');
-  assert.equal(mapLayout.detailOverflow,'visible');
-  assert.equal(mapLayout.sidebarOverflow,'auto');
+  assert.equal(mapLayout.listOverflow,'auto');
+  assert.ok(mapLayout.listHasSpace);
+  assert.equal(mapLayout.sidebarOverflow,'hidden');
   assert.equal(mapLayout.resetWhiteSpace,'nowrap');
   assert.equal(mapLayout.legendOpen,viewport.width>700);
   assert.equal(mapLayout.legendContent,viewport.width<=700?'none':'flex');
@@ -544,18 +537,22 @@ async function checkMobile(browser,baseUrl,boot,viewport){
   }
   await page.locator('#poi-search').fill('橘子洲');
   await page.locator('#poi-list').getByText('橘子洲',{exact:true}).tap();
+  // The detail can be replaced as the POI catalogue finishes loading.
+  // Check visibility and scrollability on the same live node.
+  await page.waitForFunction(()=>{
+   const body=document.querySelector('#poi-detail .poi-detail-body');
+   return body?.clientHeight>0&&getComputedStyle(body).overflowY==='auto';
+  });
   await tap('.poi-route-button');
   await page.waitForFunction(()=>window.__game.route?.reachable===true,null,{timeout:90000});
-  await checkLayout(['#touch-move','#touch-look','#route-card','#touch-actions','#toolbar']);
+  await checkLayout(['#touch-move','#route-card','#touch-actions','#phone-toggle']);
   for(const [button,panel] of [['#journey-button','journey-panel'],['#album-button','album-panel'],['#guide-button','guide-panel'],['#settings-button','settings-panel']]){
-   if(panel!=='settings-panel')await tap('#tools-menu-toggle');
-   await tap(panel==='settings-panel'?button:'#tools-menu '+button);
+   await openPlayTool(page,panel.replace('-panel',''),tap);
    await checkLayout([`[data-close="${panel}"]`]);
    if(panel==='settings-panel')await checkSeparate('#settings-panel','#toolbar');
    await close(panel);
   }
-  await tap('#tools-menu-toggle');
-  await tap('#tools-menu #touch-photo');
+  await openPlayTool(page,'camera',tap);
   assert.equal(await page.locator('#route-card').isVisible(),false);
   assert.equal(await page.locator('#objectives').count(),0);
   await checkLayout(['#exit-photo','#photo-grid','#shutter']);
@@ -614,7 +611,7 @@ async function checkOfflineTravel(browser,baseUrl,boot){
  page.on('console',message=>{
   if(message.type()!=='error')return;
   if(message.text().startsWith('Failed to load resource:')&&message.location().url===ahead)return;
-  failures.push(message.text());
+  failures.push([message.text(),message.location().url]);
  });
  try{
   await page.addInitScript(()=>localStorage.setItem('block-changsha-quality','low'));
@@ -628,9 +625,20 @@ async function checkOfflineTravel(browser,baseUrl,boot){
   await enterNewWorld(page);
   await page.keyboard.press('b');
   await page.locator('#passport-itineraries [data-passport="start"]').first().click();
+  // This case blocks service workers to isolate failure at the next tile.
+  // Finish loading the current journal and its font faces before going offline.
+  await page.waitForFunction(()=>window.__game.report && window.__game.walkStoriesEn && window.__game.dialoguesV2);
+  await page.evaluate(async()=>{
+   await Promise.all([...document.fonts].map(face=>face.load()));
+   await Promise.all([...document.querySelectorAll('#travel-stamps img')].map(img=>{
+    img.loading='eager';
+    return img.decode();
+   }));
+  });
   await close('journey-panel');
   const before=await passport();
   assert.ok(before.active);
+  await page.waitForLoadState('networkidle');
   assert.equal(await page.evaluate(()=>{
    const {world}=window.__game;
    window.__game.setManualSimulation(true);
@@ -685,7 +693,7 @@ async function checkOfflineTravel(browser,baseUrl,boot){
   assert.ok(resumed.supported&&resumed.z>1024&&!resumed.blocked,JSON.stringify(resumed));
   await page.waitForFunction(()=>!window.__game.world.getState().loading);
   assert.equal(await page.evaluate(()=>window.__game.route??null),null);
-  await page.locator('#settings-button').click();
+  await openSettingsViaPhone(page);
   await page.locator('#save-progress').click();
   const restoredProgress=await passport();
   assert.deepEqual(restoredProgress.active,offlineProgress.active);
@@ -726,11 +734,13 @@ async function checkPhotoStamps(browser,baseUrl,boot){
    assert.equal(await page.evaluate(p=>window.__game.world.restore(p),pose),true);
    await page.keyboard.press('c');
    const occlusion=blocked?await page.evaluate(async ()=>{
-    const {Scene,Raycaster,Vector3,Box3}=await import('three');
+    const {Raycaster,Vector3,Box3}=await import('three');
     const {SCENIC_QUERY_LAYER}=await import('/src/scenic-static-batches.mjs');
-    const previous=Scene.prototype.onBeforeRender;
+    const mainScene=window.__game.world.debug.getRoomTestContext().scene;
+    const previous=mainScene.onAfterRender;
     let frame;
-    Scene.prototype.onBeforeRender=function(renderer,scene,camera){
+    mainScene.onAfterRender=function(renderer,scene,camera,...rest){
+     previous.call(this,renderer,scene,camera,...rest);
      const gate=scene.getObjectByName('heritage-taiping-north-gate');
      if(!gate)return;
      const origin=camera.getWorldPosition(new Vector3()),target=new Box3().setFromObject(gate).getCenter(new Vector3());
@@ -750,7 +760,7 @@ async function checkPhotoStamps(browser,baseUrl,boot){
      frame={screen:[projected.x,projected.y,projected.z],front:hits[0]?.distance,gate:gateHit?.distance};
     };
     try{window.__game.world.render();return frame;}
-    finally{Scene.prototype.onBeforeRender=previous;}
+    finally{mainScene.onAfterRender=previous;}
    }):null;
    await page.locator('#shutter').click();
    await page.locator('#photo-preview').waitFor();
@@ -811,8 +821,8 @@ async function checkPhotoStamps(browser,baseUrl,boot){
   let remaining=stampedAlbum.photos.length;
   assert.equal(await removePhoto.count(),remaining);
   while(remaining){
-   page.once('dialog',dialog=>dialog.accept());
    await removePhoto.first().click();
+   await page.locator('#confirm-dialog-accept').click();
    remaining--;
    await page.waitForFunction(count=>document.querySelectorAll('.album-item').length===count,remaining);
   }
@@ -821,7 +831,7 @@ async function checkPhotoStamps(browser,baseUrl,boot){
   const stampSeconds=(performance.now()-stampStarted)/1000;
   evidence.checks.push({name:'real-photo-stamps-and-deletion',passed:true,stamps:stampIds,occlusion:blocked.occlusion,seconds:stampSeconds});
   console.log('QA photo stamp segment seconds',stampSeconds.toFixed(2));
-  await page.locator('#settings-button').click();await page.locator('#save-progress').click();
+  await openSettingsViaPhone(page);await page.locator('#save-progress').click();
   assert.deepEqual([...(await readSave()).journey.photoStamps].sort(),stampIds);
   const clearStampCache=key=>{
    const save=JSON.parse(localStorage.getItem(key));
@@ -884,7 +894,7 @@ try{
   for(let i=0;i<data.length;i+=4){
    const [r,g,b]=data.subarray(i,i+3);
    if(r===116&&g===25&&b===150)marker.push([i/4%size,Math.floor(i/4/size)]);
-   if(r===166&&g===68&&b===40)route++;
+   if(r===217&&g===78&&b===42)route++; // drawMapNavigation uses #d94e2a
   }
   return {size,marker,route};
  });
@@ -952,20 +962,20 @@ try{
  assert.equal(await page.locator('#objectives').count(),0);
  assert.equal(await page.locator('#first-photo-hint').count(),0);
  for(const [button,panel] of [['journey-button','journey-panel'],['album-button','album-panel'],['guide-button','guide-panel'],['camera-button',null]]){
-  await page.locator('#tools-menu-toggle').click();
-  await page.locator('#tools-menu #'+button).click();
+  await openPlayTool(page,button.replace('-button',''));
   if(panel)await page.locator(`#${panel} [data-close]`).click();
   else await page.locator('#exit-photo').click();
  }
  assert.equal(await page.locator('#touch-controls').isVisible(),false);
- await page.locator('#settings-button').click();
+ await openSettingsViaPhone(page);
  await page.evaluate(()=>window.__game.setTestTime(12));
  const sound=page.locator('#sound-button');
  const musicVolume=page.locator('#music-volume');
  assert.equal(await musicVolume.inputValue(),'40');
  await musicVolume.fill('27');
  assert.equal(await page.locator('#sound-volume').inputValue(),'35');
- await sound.click();
+ if(await sound.getAttribute('aria-checked')!=='true')await sound.click();
+ assert.equal(await sound.getAttribute('aria-checked'),'true');
  // The spawn point is inside a mapped green area. Use the existing street
  // photo pose to exercise the clock-driven tracks away from that area.
  await page.waitForFunction(()=>window.__game.audio.evidence().music?.track==='park-green');
@@ -985,26 +995,29 @@ try{
  await page.evaluate(()=>window.__game.audio.stopGuide());
  await page.waitForFunction(()=>window.__game.audio.evidence().music?.target===.27);
  const renderDelta=await page.evaluate(async()=>{
-  const {Scene}=await import('three');
   const {world,audio}=window.__game;
-  const original=Scene.prototype.onBeforeRender;
+  const scene=world.debug.getRoomTestContext().scene,clock=world.getClockState();
+  const original=scene.onBeforeRender;
   let lights=0;
-  Scene.prototype.onBeforeRender=function(...args){
+  scene.onBeforeRender=function(...args){
    original.apply(this,args);
    // Count a shadow pass in both frames, independent of the refresh interval.
    args[0].shadowMap.needsUpdate=true;
    lights=0;
-   this.traverse(object=>{if(object.isPointLight)lights++;});
+   this.traverse(object=>{
+    if(object.isPointLight)lights++;
+    if(object.isLight&&object.castShadow&&object.shadow)object.shadow.needsUpdate=true;
+   });
   };
   try{
-   const counts=()=>{world.render();return [world.getSceneEvidence().renderCalls,lights];};
+   const counts=()=>{world.setTimeOfDay(clock.hour);world.render();return [world.getSceneEvidence().renderCalls,lights];};
    counts(); // Warm the same renderer and camera before measuring both states.
    const audible=counts();
    void audio.setMusicVolume(0);
    const silent=counts();
    void audio.setMusicVolume(.27);
    return audible.map((value,index)=>value-silent[index]);
-  }finally{Scene.prototype.onBeforeRender=original;}
+  }finally{scene.onBeforeRender=original;world.restoreClock(clock);}
  });
  assert.deepEqual(renderDelta,[0,0]);
  await sound.click();
@@ -1026,6 +1039,16 @@ try{
  await page.screenshot({path:artifact('walking.png')});
  console.log('QA keyboard walk passed');
  await page.waitForFunction(()=>{const {x,z}=window.__game.world.getState().velocity;return Math.hypot(x,z)<.35;});
+ // R only mounts a nearby vehicle. Resume a riding save and park the bike
+ // here before exercising remount, pedaling, the bell and dismount.
+ assert.ok(await page.evaluate(async()=>{
+  const {world}=window.__game;
+  const {x,y,z,yaw,distanceWalked}=world.getState();
+  return world.restore({x,y,z,yaw,distanceWalked,mobility:{version:1,vehicleKind:'bike',mode:'ride',heading:yaw,speed:0,distanceRidden:0}});
+ }));
+ assert.equal((await state()).mobility.mode,'ride');
+ await page.keyboard.press('r');
+ await page.waitForFunction(()=>window.__game.world.getState().mobility.mode==='walk');
  await page.keyboard.press('r');
  await page.waitForFunction(()=>window.__game.world.getState().mobility.mode==='ride');
  await move(()=>window.__game.world.getState().mobility.distanceRidden>.8);
@@ -1036,7 +1059,7 @@ try{
  await page.waitForFunction(()=>window.__game.world.getState().mobility.mode==='walk');
  evidence.checks.push({name:'ride-pedal-bell-dismount',passed:true,distance:(await state()).mobility.distanceRidden});
 
- await page.locator('#settings-button').click();
+ await openSettingsViaPhone(page);
  assert.equal(await page.locator('#time-setting,#time-hour,#time-flow').count(),0);
  await close('settings-panel');
  const override=await page.evaluate(()=>{
@@ -1093,13 +1116,14 @@ try{
     const fetchOriginal=window.fetch,target=new URL(source,location.href).href;
     window.fetch=(input,options)=>{
      if(new URL(input,location.href).href!==target)return fetchOriginal(input,options);
-     window.fetch=fetchOriginal;
      window.qaChunkTimedOut=true;
      return Promise.reject(new DOMException('Injected destination fetch timeout','AbortError'));
     };
+    window.qaRestoreDestinationFetch=()=>{window.fetch=fetchOriginal;};
    });
    await go.click();
    await page.waitForFunction(()=>!document.querySelector('#auto-walk').disabled,null,{timeout:90000});
+   await page.evaluate(()=>window.qaRestoreDestinationFetch());
    assert.equal(await page.evaluate(()=>window.qaChunkTimedOut),true);
    assert.match((await page.evaluate(()=>window.qaFinishTimeoutNotices())).join('\n'),/目的地地图未能加载/);
    assert.equal(await page.evaluate(()=>window.__game.route),null);
@@ -1160,7 +1184,8 @@ try{
     // The adjacent source-road node gives a straight approach to this station.
     const adjacent=game.graph.nodes.get(10185630759);
     const {x,z}=stop.destination.world,yaw=Math.atan2(x-adjacent.x,adjacent.z-z);
-    const start={x:(x+adjacent.x)/2,z:(z+adjacent.z)/2,yaw,mobility:{distanceRidden:999}};
+    const start={x:(x+adjacent.x)/2,z:(z+adjacent.z)/2,yaw,
+      mobility:{version:1,vehicleKind:'bike',mode:'ride',heading:yaw,speed:0,distanceRidden:999}};
     return {stop,start,restored:await game.world.restore(start)};
    });
    assert.equal(station.restored,true);
@@ -1180,12 +1205,21 @@ try{
    await page.keyboard.press('b');
    assert.equal(await rideMilestone.textContent(),'999/1000');
    await close('journey-panel');
+   assert.equal((await state()).mobility.mode,'ride');
+   await page.keyboard.press('r');
+   assert.equal((await state()).mobility.mode,'walk');
    await page.keyboard.press('r');
    assert.equal((await state()).mobility.mode,'ride');
    await page.keyboard.press('r');
    assert.equal((await state()).mobility.mode,'walk');
+   // Switching vehicles cancels active guidance. Resume this same pinned
+   // stop from the passport before riding the final approach.
+   assert.equal(await page.evaluate(()=>window.__game.route),null);
+   assert.equal((await readSave()).journey.explorationV1.active.paused,true);
+   await page.keyboard.press('b');
+   await go.click();
+   await page.waitForFunction(key=>window.__game.route?.itineraryStopKey===key,station.stop.key,{timeout:150000});
    assert.equal(await page.evaluate(p=>window.__game.world.restore(p),station.start),true);
-   await page.keyboard.press('r');
    assert.equal((await state()).mobility.mode,'ride');
    const arrival=await page.evaluate(destination=>{
     const {world}=window.__game;
@@ -1226,7 +1260,7 @@ try{
  await close('journey-panel');
  console.log('QA passport route passed');
 
- await page.locator('#map-button').click();
+ await page.keyboard.press('m');
  await page.locator('#map-panel').waitFor();
  assert.equal(await page.locator('#map-panel').isVisible(),true);
  await page.locator('#poi-search').fill('杜甫');await page.locator('.poi-row').first().waitFor();
@@ -1285,7 +1319,7 @@ try{
  await close('photo-preview');await page.locator('#exit-photo').click();
  await page.keyboard.press('p');await page.locator('.album-item').first().waitFor({state:'visible'});assert.equal(await page.locator('.album-item').count(),1);
  await close('album-panel');
- await page.locator('#settings-button').click();
+ await openSettingsViaPhone(page);
  const quality=page.locator('#quality-setting');
  for(const tier of ['high','medium','low']){
   await quality.selectOption(tier);
@@ -1303,7 +1337,7 @@ try{
  await page.locator('#welcome').waitFor({state:'hidden'});
  await page.locator('#help-panel').waitFor();
  await close('help-panel');
- await page.locator('#settings-button').click();
+ await openSettingsViaPhone(page);
  assert.equal(await quality.inputValue(),'low');
  assert.equal(await sound.getAttribute('aria-checked'),'false');
  assert.equal(await page.locator('#sound-volume').inputValue(),'63');
@@ -1336,6 +1370,20 @@ try{
  assert.ok(Number.isInteger(evidence.performance.renderCalls)&&evidence.performance.renderCalls>0);
  evidence.final=await state();
  assert.ok(evidence.final.npcCount>0,'真实道路附近未出现路人');
+ const openNearbyGuide=async title=>{
+  // Restoring a far tile changes the available E target. Wait for the game
+  // to present that target and clear the previous interaction before input.
+  await page.locator('#world').focus();
+  await page.waitForFunction(name=>{
+   const game=window.__game;
+   const shown=game.getDisplayedInteraction(),place=game.world.getPlaceInteractionCandidate()?.place;
+   return !document.body.dataset.panel&&!game.world.getInteractionCandidate()&&
+    shown?.action==='place-interact'&&place?.name===name&&shown.targetId==='place:'+(place.id??place.name);
+  },title);
+  await page.keyboard.press('e');
+  await page.locator('#place-panel').waitFor();
+  assert.equal(await page.locator('#place-title').textContent(),title);
+ };
  for(const [name,sourceKey] of [['贾谊故居','way/1561869870'],['航务局旧址','way/1527129546']]){
   const approach=await page.evaluate(async key=>{
    const {world}=window.__game;
@@ -1345,9 +1393,7 @@ try{
    return world.restore(stop.destination.world);
   },sourceKey);
   assert.equal(approach,true);
-  await page.keyboard.press('e');
-  await page.locator('#place-panel').waitFor();
-  assert.equal(await page.locator('#place-title').textContent(),name);
+  await openNearbyGuide(name);
   assert.match(await page.locator('#place-basis').textContent(),/OSM.*估算/);
   assert.ok((await page.locator('#place-description').textContent()).length>10);
   await close('place-panel');
@@ -1368,9 +1414,7 @@ try{
    return path?world.restore(path.points.at(end)):false;
   },{id,owner,end});
   assert.equal(approach,true,id);
-  await page.keyboard.press('e');
-  await page.locator('#place-panel').waitFor();
-  assert.equal(await page.locator('#place-title').textContent(),name+'建筑导览');
+  await openNearbyGuide(name+'建筑导览');
   assert.match(await page.locator('#place-basis').textContent(),basis);
   assert.match(await page.locator('#place-description').textContent(),description);
   await close('place-panel');
@@ -1414,8 +1458,14 @@ try{
  const crossings=[];
  for(const [from,to] of [bridge.banks,[...bridge.banks].reverse()]){
   const distance=Math.hypot(to.x-from.x,to.z-from.z),yaw=Math.atan2(to.x-from.x,from.z-to.z);
-  assert.equal(await page.evaluate(p=>window.__game.world.restore(p),{...from,yaw}),true);
+  // The isolated bridge fixture has no rental point. Bring a saved bike to
+  // each bank, dismount and remount it through the normal keyboard controls.
+  assert.equal(await page.evaluate(p=>window.__game.world.restore(p),{...from,yaw,
+   mobility:{version:1,vehicleKind:'bike',mode:'ride',heading:yaw,speed:0,distanceRidden:0}}),true);
   assert.ok(bridgeLoads>0);
+  assert.equal((await state()).mobility.mode,'ride');
+  await page.keyboard.press('r');
+  assert.equal((await state()).mobility.mode,'walk');
   await mountAndRing();
   let sample, deck=null;
   for(let batch=0;batch<18;batch++){
@@ -1496,11 +1546,21 @@ try{
    const canceled=!canvas.dispatchEvent(new Event('webglcontextlost',{cancelable:true}));
    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
    const save=JSON.parse(localStorage.getItem(key));
-   canvas.dispatchEvent(new Event('webglcontextrestored'));
+   game.world.pumpStreaming=pump;
    return {pumps,canceled,version:save.worldVersion===game.manifest.buildingExteriors.chunksSha256};
  },storageKey);
  assert.deepEqual(paused,{pumps:0,canceled:true,version:true});
  assert.ok(await legacy.locator('#graphics-recovery').isVisible());
+ // The first recovery automatically resumes the game on low quality.
+ await legacy.evaluate(()=>{
+  const {world}=window.__game,render=world.render;
+  window.qaRestoredFrames=0;
+  world.render=(...args)=>{const result=render(...args);window.qaRestoredFrames++;return result;};
+  document.querySelector('#world').dispatchEvent(new Event('webglcontextrestored'));
+ });
+ await legacy.waitForFunction(()=>window.qaRestoredFrames>=2);
+ assert.ok(await legacy.locator('#graphics-recovery').isHidden());
+ assert.equal(await legacy.locator('#quality-setting').inputValue(),'low');
  await legacy.close();
  const changed=await browser.newPage({viewport});
  await changed.addInitScript(key=>localStorage.setItem(key,JSON.stringify({
@@ -1575,7 +1635,9 @@ async function checkWuyiTransit(browser,baseUrl,boot){
    await page.keyboard.press('e');
    await page.locator('#place-panel').waitFor();
    assert.match(await page.locator('#place-title').textContent(),new RegExp(exit));
-   assert.match(await page.locator('#place-basis').textContent(),/估算重建/);
+   assert.equal(await page.locator('#place-basis').textContent(),'五一广场地下通道');
+   assert.match(await page.locator('#place-basis-disclosure').textContent(),/推算.*尚未按实测站厅还原/);
+   assert.match(await page.locator('#place-description').textContent(),/估算重建/);
    assert.match(await page.locator('#place-description').textContent(),/乘车区域.*未建/);
   };
   const angle=theta=>Math.atan2(Math.sin(theta),Math.cos(theta));
@@ -1699,11 +1761,11 @@ async function checkWuyiTransit(browser,baseUrl,boot){
     const proto=CanvasRenderingContext2D.prototype,{arc,fill}=proto;
     let center;
     proto.arc=function(x,y,radius,...args){
-     if(this.canvas.id==='city-map'&&radius===7)center=[x,y];
+     if(this.canvas.id==='city-map'&&radius===7.5)center=[x,y];
      return arc.call(this,x,y,radius,...args);
     };
     proto.fill=function(...args){
-     if(this.canvas.id==='city-map'&&this.fillStyle==='#375d3e')window.wuyiMapMarker=center;
+     if(this.canvas.id==='city-map'&&this.fillStyle==='#1d6fe8')window.wuyiMapMarker=center;
      return fill.apply(this,args);
     };
    });
@@ -1714,7 +1776,7 @@ async function checkWuyiTransit(browser,baseUrl,boot){
    const {passages}=await page.evaluate(()=>window.__game.world.getWuyiUndergroundMap());
    const [portalC,hall,portalD]=spaces.map(id=>passages.find(p=>p.id===id).points);
    await page.evaluate(async ()=>{
-    const {Scene,Raycaster,Vector3}=await import('three');
+    const {Raycaster,Vector3}=await import('three');
     const {world}=window.__game;
     const first=world.getState().cameraMode==='first';
     const gl=document.querySelector('#world').getContext('webgl2');
@@ -1739,17 +1801,15 @@ async function checkWuyiTransit(browser,baseUrl,boot){
     const {SCENIC_QUERY_LAYER}=await import('/src/scenic-static-batches.mjs');
     ray.layers.enable(SCENIC_QUERY_LAYER);
     let architecture,worldRoot;
-    const previous=Scene.prototype.onAfterRender;
-    Scene.prototype.onAfterRender=function(renderer,scene,camera,...rest){
+    const mainScene=world.debug.getRoomTestContext().scene;
+    const previous=mainScene.onAfterRender;
+    mainScene.onAfterRender=function(renderer,scene,camera,...rest){
      previous.call(this,renderer,scene,camera,...rest);
      const error=gl.getError();
      if(error!==gl.NO_ERROR&&!qa.webgl.includes(error))qa.webgl.push(error);
      if(layer?.level!=='underground')return;
      if(!architecture){
-      let court;
-      this.traverse(object=>{
-       if(object.userData.subjectBinding?.objectId==='site:wuyi-sunken-commercial')court=object;
-      });
+      const court=this.getObjectByName('wuyi-sunken-commercial-assembly');
       architecture=[];
       court?.traverse(object=>{
        if(object.isMesh&&object.visible&&!object.material.transparent&&object.material.opacity>0)architecture.push(object);
@@ -1891,19 +1951,19 @@ async function checkOrangeTip(browser,baseUrl,boot){
   const visit=await page.evaluate(async id=>{
    const {world,pois,graph}=window.__game;
    const poi=pois.find(p=>p.id==='osm-node-3741318540');
-   const route=await world.planPlaceRoute(graph,poi);
+   const route=await world.planPlaceRoute(graph,poi,{interactionRadius:.75});
    if(!route.reachable||route.destination.role!=='observation')throw new Error(JSON.stringify(route));
    world.setRoute(route);
    world.setAutoWalk(true);
    for(let i=0;i<180&&world.getTravelState().autoWalk;i++)world.update(.05,{},false);
-   const state=world.getState();
+   const state=world.getState(),autoWalk=world.getTravelState().autoWalk;
    world.setRoute(null);
    return {state:{x:state.x,y:state.y,z:state.z},arrival:state.arrivals.find(a=>a.objectId===id),
-    target:route.destination.world,autoWalk:world.getTravelState().autoWalk};
+    target:route.destination.world,autoWalk};
   },id);
   assert.equal(visit.autoWalk,false,JSON.stringify(visit));
   assert.equal(visit.arrival?.role,'observation');
-  assert.ok(Math.hypot(visit.state.x-visit.target.x,visit.state.z-visit.target.z)<.8);
+  assert.ok(Math.hypot(visit.state.x-visit.target.x,visit.state.z-visit.target.z)<.8,JSON.stringify(visit));
   for(const time of ['day','night']){
    const view=await page.evaluate(async ({time,target,id})=>{
     const {world}=window.__game;
@@ -1954,12 +2014,12 @@ async function checkOrangeTip(browser,baseUrl,boot){
    },pose)}));
    await settle();
    const comparison=await page.evaluate(async ()=>{
-    const {Scene}=await import('three');
     const {world}=window.__game;
-    const previous=Scene.prototype.onBeforeRender;
+    const scene=world.debug.getRoomTestContext().scene;
+    const previous=scene.onAfterRender;
     const gl=document.querySelector('#world').getContext('webgl2');
-    let renderer,scene;
-    Scene.prototype.onBeforeRender=function(r){renderer=r;scene=this;};
+    let renderer;
+    scene.onAfterRender=function(r,...args){previous.call(this,r,...args);renderer=r;};
     try{
      const count=()=>{
       world.render();
@@ -1977,7 +2037,7 @@ async function checkOrangeTip(browser,baseUrl,boot){
       try{withoutTip=count();}finally{if(root)root.visible=true;}
       return {time,withTip,withoutTip,loaded:Boolean(root),webglError:gl.getError()};
      });
-    }finally{Scene.prototype.onBeforeRender=previous;}
+    }finally{scene.onAfterRender=previous;}
    });
    for(const row of comparison){
     assert.deepEqual(row.withTip,row.withoutTip,`${name} ${row.time}`);

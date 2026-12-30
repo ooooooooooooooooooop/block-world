@@ -561,7 +561,9 @@ export function roadOrTerrainHeight(entry,x,z,referenceHeight=null){
 
 export function hitsUnbridgedWater(entry,x,z,y,supportEntries=[entry]){
   if((entry?.dryGroundRegions??[]).some(r=>pointInPolygon(x,z,r.polygon)&&!(r.holes??[]).some(h=>pointInPolygon(x,z,h))))return false;
-  const areas=(entry?.water??[]).filter(area=>pointInPolygon(x,z,area.polygon)&&!(area.holes??[]).some(ring=>pointInPolygon(x,z,ring)));
+  const water=entry?.water??[];
+  const candidates=entry?.waterIndex?.isCurrent(water)?entry.waterIndex.query(x,z):water;
+  const areas=candidates.filter(area=>pointInPolygon(x,z,area.polygon)&&!(area.holes??[]).some(ring=>pointInPolygon(x,z,ring)));
   if(!areas.length)return false;
   const road=nearestRoadSurface(entry,x,z,y);
   const dry=height=>areas.every(area=>height>waterHeightAt(area,x,z)+.03);
@@ -3499,6 +3501,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       else discardChunkBuild(entry);
     },
   }):createChunkBuildQueue(queueOptions);
+  let pendingPlacePlans=0;
   const streaming=createChunkStreamingScheduler({
     pump:()=>{
       if(frameScheduler){
@@ -3511,6 +3514,9 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
           const curKey=keyAt(player.x,player.z);
           const underfootLoaded=entries.has(curKey);
           const speedSq=moveVelocity.x*moveVelocity.x+moveVelocity.z*moveVelocity.z;
+          // A restore can start mid-stride, before simulation is suspended.
+          // Its landing is foreground work even while the old velocity is held.
+          if(restorePins.size&&inflight.hasCriticalPending())return inflight.pump();
           // During mid-chunk walking/sprinting far from any unloaded chunk boundary, defer
           // background neighbor chunk builds/publishes so movement frames stay stutter-free.
           if(!welcomePreview&&underfootLoaded&&!riding()&&speedSq>=1.0){
@@ -3519,10 +3525,17 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
               return 0;
             }
           }
-          if([...neighborhood].some(key=>inflight.has(key)) && (inflight.getProgress?.()?.urgentPending ?? 0) > 0){
+          // The walking graph belongs to a single spatial revision. Publishing
+          // unrelated neighbors during a stationary search restarts the whole
+          // search. Keep underfoot and requested destinations progressing.
+          if(pendingPlacePlans&&underfootLoaded&&speedSq<.04&&!autoWalk&&!riding()){
+            if(!inflight.hasCriticalPending())return 0;
+            return frameScheduler.drainBudget('chunks',{budgetMs:3.5,forceUrgent:true});
+          }
+          if([...neighborhood].some(key=>inflight.has(key))){
             const movingNow=speedSq>=0.04||autoWalk;
             if(!movingNow||!underfootLoaded){
-              return frameScheduler.drainBudget('chunks',{budgetMs:3.5});
+              return frameScheduler.drainBudget('chunks',{budgetMs:3.5,forceUrgent:!movingNow});
             }
           }
         }
@@ -4649,7 +4662,9 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   }
   function furnitureAcross(from,to,referenceHeight,query=null){
     const floorAt=(x,z)=>sweptFootHeight(from,to,x,z,query?query.surfaceAt(x,z,referenceHeight):walkingSurface(findEntry(x,z),x,z,referenceHeight));
-    for(const entry of entries.values())if(segmentHitsFurniture(entry,from,to,floorAt,ACTOR_BODY))return true;
+    const owners=query?.obstacleOwners&&Math.abs(to.x-from.x)<=1&&Math.abs(to.z-from.z)<=1
+      ?query.obstacleOwners(to.x,to.z):entries.values();
+    for(const entry of owners)if(segmentHitsFurniture(entry,from,to,floorAt,ACTOR_BODY))return true;
     return false;
   }
   function createBodyFootprintQuery(){
@@ -5072,6 +5087,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     const architecturalTrim=visualDetails.architecturalTrim!==false;
     const outlineBounds=({polygon})=>({minX:Math.min(...polygon.map(p=>p[0])),
       maxX:Math.max(...polygon.map(p=>p[0])),minZ:Math.min(...polygon.map(p=>p[1])),maxZ:Math.max(...polygon.map(p=>p[1]))});
+    if(entry.water.length)entry.waterIndex=createPlanarIndex(entry.water,outlineBounds,{cellSize:32});
     const shopObstacles=architecturalTrim?createPlanarIndex([...(data.buildings??[]),...entry.elevatedPublicAreas]
       .filter(r=>r.polygon?.length>=3&&r.polygon.every(p=>p.every(Number.isFinite))),outlineBounds):null;
     entry.roadIndex=createPlanarIndex(entry.roads,r=>{const pad=Math.max(...r.crossSection.bands.flatMap(b=>[Math.abs(b.min),Math.abs(b.max)]))+.1;return{minX:Math.min(...r.points.map(p=>p.x))-pad,maxX:Math.max(...r.points.map(p=>p.x))+pad,minZ:Math.min(...r.points.map(p=>p.z))-pad,maxZ:Math.max(...r.points.map(p=>p.z))+pad};},{cellSize:32});
@@ -5626,13 +5642,19 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     staged.build=buildTerrain(entry,decoded.parsed,decoded.stats.terrain);
     setKind('chunk-build');
   }
+  function chunkSliceDeadline(entry,now,sliceDeadline){
+    // A scheduler grant can arrive after its nominal deadline. While stopped,
+    // let the admitted build or publication slice make bounded progress.
+    if(mobile&&restorePins.has(entry.key))return Math.max(sliceDeadline,now()+4);
+    const idle=!welcomePreview&&!autoWalk&&!riding()&&moveVelocity.x**2+moveVelocity.z**2<.04;
+    return idle?Math.max(sliceDeadline,now()+3.5):sliceDeadline;
+  }
   function advanceChunkBuild({staged,decoded,now,sliceDeadline,setKind}){
     const {entry,build}=staged;
     if(isStaleScenicChunk(entry)){
       throw new DOMException('Scenic compounds changed before build completed','AbortError');
     }
-    // The destination has to make progress even when a mobile frame arrives late.
-    const deadline=mobile&&restorePins.has(entry.key)?Math.max(sliceDeadline,now()+4):sliceDeadline;
+    const deadline=chunkSliceDeadline(entry,now,sliceDeadline);
     const phaseMaxMs=entry.phaseMaxMs??={buildNext:0,finishChunkBuild:0,preparePublish:0,upload:0,publish:0};
     buildingEntry=entry;
     try{
@@ -6355,6 +6377,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       throw new DOMException('Scenic compounds changed before upload','AbortError');
     }
     if(!staged.preparationDone){
+      const deadline=chunkSliceDeadline(staged.entry,now,sliceDeadline);
       staged.preparation??=prepareDetachedChunk(staged.entry,trackResource,queueUpload);
       do{
         if(staged.preparation.next().done){
@@ -6362,7 +6385,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
           staged.preparationDone=true;
           break;
         }
-      }while(now()<sliceDeadline);
+      }while(now()<deadline);
       if(!staged.preparationDone)return 'continue';
     }
     return 'done';
@@ -6792,7 +6815,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     entry.siteGrading?.clearSamples();
     entry.roads.length=0;entry.water.length=0;entry.buildings.length=0;entry.surfaceEvidence.length=0;
     entry.buildingBases?.clear?.();entry.buildingBases=null;
-    entry.staticContacts=null;entry.trafficRoads=null;entry.dryGroundRegions=null;
+    entry.staticContacts=null;entry.trafficRoads=null;entry.dryGroundRegions=null;entry.waterIndex=null;
     entry.groundCover=null;entry.groundOpenings=null;entry.heritageSites=null;
     entry.heritageRoots=null;entry.elevatedPublicAreas=null;entry.refinedLandmarks=null;
     entry.streetCorners=null;entry.ownedTextures?.clear?.();
@@ -7137,9 +7160,9 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     clearRideTiming();
   }
 
-  function staticOccupancy(entry,x,z,groundY,owners){
-    if(furnitureAt(x,z,groundY,owners))return {code:'street-furniture'};
-    if(buildingsAt(x,z,groundY,owners))return {code:'building-collision',message:'前方建筑不可穿行。'};
+  function staticOccupancy(entry,x,z,groundY,owners,obstacles=owners){
+    if(furnitureAt(x,z,groundY,obstacles))return {code:'street-furniture'};
+    if(buildingsAt(x,z,groundY,obstacles))return {code:'building-collision',message:'前方建筑不可穿行。'};
     if(waterAt(entry,x,z,groundY,owners))return {code:'water-collision',message:'前方是水域，请沿真实桥梁或道路通行。'};
     return null;
   }
@@ -8251,7 +8274,30 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     if(walkingGraphCache?.roads===roads&&walkingGraphCache.revision===spatialRevision)return walkingGraphCache;
     if(pendingWalkingNetwork?.roads===roads&&pendingWalkingNetwork.revision===spatialRevision&&pendingWalkingNetwork.isCurrent())return pendingWalkingNetwork.promise;
     const revision=spatialRevision;
-    const query=createWalkQuery({surfaceAt:(x,z,y)=>walkingSurface(findEntry(x,z),x,z,y),occupancyAt:(x,z,y)=>staticOccupancy(findEntry(x,z),x,z,y),isCurrent:()=>{checkRequest();return !disposed&&spatialRevision===revision;}});
+    // Scope the broad phase to this immutable build. Use the actual bounds of
+    // each owner's index, including geometry spanning neighbouring tile edges.
+    // Keep all support owners for water and bridge tests.
+    const cells=new Map(),pad=1+ACTOR_BODY.radius;
+    const obstacleOwners=(x,z)=>{
+      const left=Math.floor(x/32)*32,top=Math.floor(z/32)*32;
+      let row=cells.get(top);
+      if(!row)cells.set(top,row=new Map());
+      if(row.has(left))return row.get(left);
+      const possible=(index,items)=>items?.length&&(!index?.isCurrent(items)||
+        !index.overlaps||index.overlaps(left-pad,top-pad,left+32+pad,top+32+pad));
+      const owners=[];
+      for(const owner of entries.values()){
+        if(possible(owner.furnitureIndex,owner.furniture)||possible(owner.buildingIndex,owner.buildings))owners.push(owner);
+      }
+      row.set(left,owners);
+      return owners;
+    };
+    const query=createWalkQuery({
+      surfaceAt:(x,z,y)=>walkingSurface(findEntry(x,z),x,z,y),
+      occupancyAt:(x,z,y)=>staticOccupancy(findEntry(x,z),x,z,y,undefined,obstacleOwners(x,z)),
+      isCurrent:()=>{checkRequest();return !disposed&&spatialRevision===revision;},
+    });
+    query.obstacleOwners=obstacleOwners;
     const footwayElevations=scenicFootwayElevations(entries.values());
     const roadHeight=p=>walkingSurface(findEntry(p.x,p.z),p.x,p.z,footwayElevations.get(p.id)??p.y);
     const {nativeAreaEdges,nativeAreaNodes}=sourceAreaBindings([...entries.values()].flatMap(entry=>entry.elevatedPublicAreas??[]));
@@ -8274,7 +8320,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       },
       isBlocked:p=>{
         const entry=findEntry(p.x,p.z);
-        return entry?Boolean(buildingsAt(p.x,p.z,p.y)):false;
+        return entry?Boolean(buildingsAt(p.x,p.z,p.y,obstacleOwners(p.x,p.z))):false;
       },
       segmentClear:(a,b)=>staticWalk(a,b,query).allowed,
     };
@@ -8803,7 +8849,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     throw new Error('navigation-environment-changed');
   }
   async function planPlaceRoute(roads,poi,{verifyTargetReachable=false,maxTargetSnapDistance=Infinity,interactionRadius=3,isCurrent=()=>true}={}){
-    return destinationReadiness.run(poi,async retain=>{
+    pendingPlacePlans++;
+    try{return await destinationReadiness.run(poi,async retain=>{
     // Map-only exits are absent from placeBindings. A zero Y in a search
     // entry is a placeholder only when the matching source has no elevation.
     const metro=poi.sourceKind==='metro-exit'&&SURFACE_METRO_EXITS.find(e=>
@@ -8835,9 +8882,9 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         return {reachable:false,reason:'scenic-anchor-unavailable'};
       const playerPosition={x:player.x,y:player.groundY,z:player.z};
       const departure=cityScenicDeparture(playerPosition,placeBindings,(a,b)=>bodyWalk(a,b,{countProbes:false}).allowed);
-      let result=await plan(approach,{roadNodeId,departure});
+      let result=await plan(approach,{roadNodeId,departure,interactionRadius});
       if(!result.reachable)
-        result=await plan(approach,{nearbyScenic:true,departure});
+        result=await plan(approach,{nearbyScenic:true,departure,interactionRadius});
       if(result.reachable){
         if(departure)for(const point of [departure.world,playerPosition]){
           const next=result.points[0],metres=Math.hypot(point.x-next.x,point.y-next.y,point.z-next.z);
@@ -8867,6 +8914,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     });
     return best?.route??failure??planDestination(destination);
     },{isCurrent:()=>!disposed&&isCurrent()});
+    }finally{pendingPlacePlans--;}
   }
 
   function canReachApproach(from){
