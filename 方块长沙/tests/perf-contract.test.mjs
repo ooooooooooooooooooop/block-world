@@ -1158,82 +1158,117 @@ const REGEX_PREFIX_KEYWORDS = new Set([
   'return', 'throw', 'case', 'default', 'delete', 'void', 'typeof',
   'await', 'yield', 'in', 'instanceof', 'new', 'else', 'do', 'of',
 ]);
-const IDENT_START = /[A-Za-z_$]/;
-const IDENT_PART = /[A-Za-z0-9_$]/;
-const NUMBER_START = /[0-9]/;
+function isIdentStart(code) {
+  return (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 95 || code === 36;
+}
+function isIdentPart(code) {
+  return isIdentStart(code) || (code >= 48 && code <= 57);
+}
+function isDigit(code) {
+  return code >= 48 && code <= 57;
+}
+function isWhitespace(code) {
+  return code === 32 || code === 9 || code === 10 || code === 13 || code === 12 || code === 11 || code === 160;
+}
 
 function stripJsComments(source) {
-  let out = '', i = 0, quote = null, templateDepth = 0, expectRegex = true;
+  const len = source.length;
+  const parts = [];
+  let flushStart = 0;
+  let i = 0, quote = 0, templateDepth = 0, expectRegex = true;
   const braceStack = [];
-  while (i < source.length) {
-    const ch = source[i], next = source[i + 1];
+  while (i < len) {
+    const code = source.charCodeAt(i);
+    const next = i + 1 < len ? source.charCodeAt(i + 1) : 0;
     if (quote) {
-      out += ch;
-      if (ch === '\\' && i + 1 < source.length) { out += next; i += 2; continue; }
-      if (quote === '`' && ch === '$' && next === '{') {
-        out += next; braceStack.push(0); templateDepth++; quote = null; expectRegex = true; i += 2; continue;
+      if (code === 92 /* \\ */ && i + 1 < len) { i += 2; continue; }
+      if (quote === 96 /* ` */ && code === 36 /* $ */ && next === 123 /* { */) {
+        braceStack.push(0); templateDepth++; quote = 0; expectRegex = true; i += 2; continue;
       }
-      if (ch === quote) { quote = null; expectRegex = false; }
+      if (code === quote) { quote = 0; expectRegex = false; }
       i++; continue;
     }
-    if (ch === '/' && next === '/') {
-      while (i < source.length && source[i] !== '\n') { out += ' '; i++; }
+    if (code === 47 /* / */ && next === 47 /* / */) {
+      if (i > flushStart) parts.push(source.slice(flushStart, i));
+      const start = i;
+      while (i < len && source.charCodeAt(i) !== 10 /* \n */) i++;
+      parts.push(' '.repeat(i - start));
+      flushStart = i;
       continue;
     }
-    if (ch === '/' && next === '*') {
-      out += '  '; i += 2;
-      while (i < source.length && !(source[i] === '*' && source[i + 1] === '/')) {
-        out += source[i] === '\n' ? '\n' : ' ';
+    if (code === 47 /* / */ && next === 42 /* * */) {
+      if (i > flushStart) parts.push(source.slice(flushStart, i));
+      const commentStart = i;
+      i += 2;
+      let runStart = commentStart;
+      while (i < len && !(source.charCodeAt(i) === 42 && i + 1 < len && source.charCodeAt(i + 1) === 47)) {
+        if (source.charCodeAt(i) === 10 /* \n */) {
+          parts.push(' '.repeat(i - runStart), '\n');
+          runStart = i + 1;
+        }
         i++;
       }
-      if (i < source.length) { out += '  '; i += 2; }
+      if (i < len) i += 2;
+      if (i > runStart) parts.push(' '.repeat(i - runStart));
+      flushStart = i;
       continue;
     }
-    if (ch === '/' && expectRegex) {
-      out += ch; i++;
+    if (code === 47 /* / */ && expectRegex) {
+      i++;
       let inCharClass = false;
-      while (i < source.length) {
-        const rc = source[i];
-        if (rc === '\n' || rc === '\r') break;
-        out += rc; i++;
-        if (rc === '\\' && i < source.length && source[i] !== '\n' && source[i] !== '\r') {
-          out += source[i]; i++; continue;
+      while (i < len) {
+        const rc = source.charCodeAt(i);
+        if (rc === 10 || rc === 13) break;
+        i++;
+        if (rc === 92 /* \\ */ && i < len) {
+          const esc = source.charCodeAt(i);
+          if (esc !== 10 && esc !== 13) { i++; continue; }
         }
-        if (rc === '[' && !inCharClass) { inCharClass = true; continue; }
-        if (rc === ']' && inCharClass) { inCharClass = false; continue; }
-        if (rc === '/' && !inCharClass) break;
+        if (rc === 91 /* [ */ && !inCharClass) { inCharClass = true; continue; }
+        if (rc === 93 /* ] */ && inCharClass) { inCharClass = false; continue; }
+        if (rc === 47 /* / */ && !inCharClass) break;
       }
-      while (i < source.length && /[a-zA-Z]/.test(source[i])) { out += source[i]; i++; }
+      while (i < len) {
+        const fc = source.charCodeAt(i);
+        if ((fc >= 65 && fc <= 90) || (fc >= 97 && fc <= 122)) i++;
+        else break;
+      }
       expectRegex = false;
       continue;
     }
-    if (ch === '\'' || ch === '"' || ch === '`') { quote = ch; out += ch; i++; continue; }
+    if (code === 39 /* ' */ || code === 34 /* " */ || code === 96 /* ` */) { quote = code; i++; continue; }
     if (templateDepth > 0) {
-      if (ch === '{') braceStack[braceStack.length - 1]++;
-      else if (ch === '}') {
-        if (braceStack[braceStack.length - 1] === 0) { braceStack.pop(); templateDepth--; quote = '`'; out += ch; i++; continue; }
+      if (code === 123 /* { */) braceStack[braceStack.length - 1]++;
+      else if (code === 125 /* } */) {
+        if (braceStack[braceStack.length - 1] === 0) { braceStack.pop(); templateDepth--; quote = 96; i++; continue; }
         braceStack[braceStack.length - 1]--;
       }
     }
-    if (/\s/.test(ch)) { out += ch; i++; continue; }
-    if ((ch === '+' && next === '+') || (ch === '-' && next === '-')) { out += ch + next; i += 2; continue; }
-    if (IDENT_START.test(ch)) {
-      let word = ch;
-      out += ch; i++;
-      while (i < source.length && IDENT_PART.test(source[i])) { word += source[i]; out += source[i]; i++; }
-      expectRegex = REGEX_PREFIX_KEYWORDS.has(word);
+    if (isWhitespace(code) || (code > 127 && /\s/.test(source[i]))) { i++; continue; }
+    if ((code === 43 && next === 43) || (code === 45 && next === 45)) { i += 2; continue; }
+    if (isIdentStart(code)) {
+      const wordStart = i;
+      i++;
+      while (i < len && isIdentPart(source.charCodeAt(i))) i++;
+      expectRegex = REGEX_PREFIX_KEYWORDS.has(source.slice(wordStart, i));
       continue;
     }
-    if (NUMBER_START.test(ch) || (ch === '.' && NUMBER_START.test(next))) {
-      out += ch; i++;
-      while (i < source.length && /[0-9A-Za-z_.]/.test(source[i])) { out += source[i]; i++; }
+    if (isDigit(code) || (code === 46 /* . */ && isDigit(next))) {
+      i++;
+      while (i < len) {
+        const nc = source.charCodeAt(i);
+        if (isIdentPart(nc) || nc === 46) i++;
+        else break;
+      }
       expectRegex = false;
       continue;
     }
-    expectRegex = !(')]'.includes(ch));
-    out += ch; i++;
+    expectRegex = code !== 41 /* ) */ && code !== 93 /* ] */;
+    i++;
   }
-  return out;
+  if (flushStart === 0) return source;
+  if (flushStart < len) parts.push(source.slice(flushStart));
+  return parts.join('');
 }
 
 // WP-1B owns startup wiring. Existing UI-local loops and the startup capability
@@ -1259,11 +1294,17 @@ const LEGACY_RAF_ALLOWLIST = new Map([
 
 function auditSourceBoundary(filename, source, legacyRaf = LEGACY_RAF_ALLOWLIST) {
   const normalized = filename.replaceAll('\\', '/');
+  const needsWorkerCheck = normalized === 'chunk-worker.mjs';
+  const hasRafToken = normalized !== 'app.mjs' && source.includes('requestAnimationFrame');
+  const hasPointLightToken = source.includes('PointLight');
+  // Stripping comments never synthesizes a contiguous identifier token that was
+  // absent from the raw source, so files lacking all target tokens pass directly.
+  if (!needsWorkerCheck && !hasRafToken && !hasPointLightToken) return;
   const code = stripJsComments(source);
-  if (normalized === 'chunk-worker.mjs') {
+  if (needsWorkerCheck) {
     assert.doesNotMatch(code, /\b(?:window|document)\s*(?:\?\.|[.\[])|['"`]three(?:[/\w.-]*)['"`]/);
   }
-  if (normalized !== 'app.mjs') {
+  if (hasRafToken) {
     const allowed = [...(legacyRaf.get(normalized) ?? [])];
     for (const line of code.split(/\r?\n/).filter(line => /\brequestAnimationFrame\b/.test(line))) {
       const match = allowed.indexOf(line.trim());
@@ -1271,8 +1312,10 @@ function auditSourceBoundary(filename, source, legacyRaf = LEGACY_RAF_ALLOWLIST)
       allowed.splice(match, 1);
     }
   }
-  const lights = [...code.matchAll(/\bnew\s+(?:THREE\s*\.\s*)?PointLight\b/g)].length;
-  assert.equal(lights, 0, `${normalized} adds a PointLight constructor`);
+  if (hasPointLightToken) {
+    const lights = [...code.matchAll(/\bnew\s+(?:THREE\s*\.\s*)?PointLight\b/g)].length;
+    assert.equal(lights, 0, `${normalized} adds a PointLight constructor`);
+  }
 }
 
 test('source boundaries freeze existing rAF call sites and prohibit PointLight constructors', () => {

@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { homedir } from 'node:os';
+import { availableParallelism, homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -17,6 +17,62 @@ const SUITES = [
   'tests/browser-fishing.mjs',
   'tests/browser-scooter.mjs',
 ];
+
+// Longest-Processing-Time-first weights for parallel scheduling so the heaviest
+// suite (tests/browser.mjs) launches immediately on worker 1 while shorter
+// suites pack into remaining workers.
+const SUITE_WEIGHT = new Map([
+  ['tests/browser.mjs', 100],
+  ['tests/browser-pwa.mjs', 50],
+  ['tests/browser-economy.mjs', 45],
+  ['tests/browser-multiplayer.mjs', 40],
+  ['tests/browser-scooter.mjs', 35],
+  ['tests/browser-fishing.mjs', 30],
+  ['tests/browser-home-menu.mjs', 25],
+  ['tests/browser-a11y-postcard.mjs', 20],
+  ['tests/browser-i18n.mjs', 15],
+  ['tests/browser-account-auth.mjs', 10],
+]);
+
+export function resolveConcurrency(suiteCount, { argv = process.argv, env = process.env, cpus = availableParallelism() } = {}) {
+  const maxAllowed = Math.max(1, suiteCount);
+  let raw = null;
+  let wantsParallel = false;
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === '--concurrency' && i + 1 < argv.length) {
+      raw = argv[i + 1];
+      break;
+    }
+    if (argv[i].startsWith('--concurrency=')) {
+      raw = argv[i].slice('--concurrency='.length);
+      break;
+    }
+    if (argv[i] === '--parallel') {
+      wantsParallel = true;
+    }
+  }
+  if (raw === null && env.BROWSER_TEST_CONCURRENCY !== undefined && env.BROWSER_TEST_CONCURRENCY !== '') {
+    raw = env.BROWSER_TEST_CONCURRENCY;
+  }
+  if (raw !== null) {
+    const parsed = Number.parseInt(String(raw), 10);
+    if (!Number.isFinite(parsed) || parsed < 1) {
+      throw new Error(`Invalid browser test concurrency: ${raw}`);
+    }
+    return Math.min(maxAllowed, parsed);
+  }
+  if (wantsParallel && suiteCount > 1) {
+    // Cap auto parallel headless Chromium fan-out at 3 to balance speedup vs GPU/CPU contention.
+    const autoWorkers = Math.max(2, Math.min(3, Math.floor(cpus / 4) || 2));
+    return Math.min(maxAllowed, autoWorkers);
+  }
+  // Default to sequential so desktop WebGL suites under native GPU never contend for the same GPU.
+  return 1;
+}
+
+export function orderSuitesForParallel(suites) {
+  return [...suites].sort((a, b) => (SUITE_WEIGHT.get(b) ?? 0) - (SUITE_WEIGHT.get(a) ?? 0));
+}
 
 export function resolvePlaywrightPath() {
   if (process.env.PLAYWRIGHT_PATH) return process.env.PLAYWRIGHT_PATH;
@@ -111,24 +167,52 @@ export function resolveChromiumPath() {
   return candidates[0]?.path || '';
 }
 
-function runSuite(scriptPath, env) {
+function runSuite(scriptPath, env, { buffered = false } = {}) {
   return new Promise((resolvePromise, rejectPromise) => {
     const start = performance.now();
     const child = spawn(process.execPath, [scriptPath], {
       env,
-      stdio: 'inherit',
+      stdio: buffered ? ['ignore', 'pipe', 'pipe'] : 'inherit',
       windowsHide: true,
     });
+    const stdoutChunks = [];
+    const stderrChunks = [];
+    if (buffered) {
+      child.stdout?.on('data', chunk => stdoutChunks.push(chunk));
+      child.stderr?.on('data', chunk => stderrChunks.push(chunk));
+    }
     child.on('error', rejectPromise);
     child.on('exit', (code, signal) => {
-      const elapsedSec = ((performance.now() - start) / 1000).toFixed(1);
+      const elapsedMs = performance.now() - start;
+      const elapsedSec = (elapsedMs / 1000).toFixed(1);
+      const stdout = buffered ? Buffer.concat(stdoutChunks).toString('utf8') : '';
+      const stderr = buffered ? Buffer.concat(stderrChunks).toString('utf8') : '';
       if (code === 0) {
-        resolvePromise({ scriptPath, elapsedSec });
+        resolvePromise({ scriptPath, elapsedMs, elapsedSec, stdout, stderr });
       } else {
-        rejectPromise(new Error(`${scriptPath} failed (code=${code ?? 'null'}, signal=${signal ?? 'none'}) after ${elapsedSec}s`));
+        const err = new Error(`${scriptPath} failed (code=${code ?? 'null'}, signal=${signal ?? 'none'}) after ${elapsedSec}s`);
+        err.scriptPath = scriptPath;
+        err.elapsedSec = elapsedSec;
+        err.stdout = stdout;
+        err.stderr = stderr;
+        rejectPromise(err);
       }
     });
   });
+}
+
+function flushBufferedOutput(scriptPath, statusLabel, elapsedSec, stdout, stderr) {
+  console.log(`\n=== ${statusLabel} ${scriptPath} (${elapsedSec}s) ===`);
+  if (stdout) process.stdout.write(stdout.endsWith('\n') ? stdout : `${stdout}\n`);
+  if (stderr) process.stderr.write(stderr.endsWith('\n') ? stderr : `${stderr}\n`);
+}
+
+function selectSuites(onlyArg) {
+  if (!onlyArg) return SUITES;
+  const filters = onlyArg.split(',').map(s => s.trim()).filter(Boolean);
+  return SUITES.filter(s => filters.some(
+    f => s === f || s === `tests/${f}.mjs` || s === `tests/browser-${f}.mjs`
+  ));
 }
 
 async function main() {
@@ -152,27 +236,62 @@ async function main() {
 
   const onlyIdx = process.argv.indexOf('--only');
   const onlyArg = onlyIdx !== -1 ? process.argv[onlyIdx + 1] : null;
-  const selectedSuites = onlyArg
-    ? SUITES.filter((s) => s === onlyArg || s === `tests/${onlyArg}.mjs` || s === `tests/browser-${onlyArg}.mjs`)
-    : SUITES;
+  const selectedSuites = selectSuites(onlyArg);
   if (selectedSuites.length === 0) {
     console.error(`No browser test suite matched --only ${onlyArg}. Available: ${SUITES.join(', ')}`);
     process.exit(1);
   }
 
+  const concurrency = resolveConcurrency(selectedSuites.length);
+  const orderedSuites = concurrency > 1 ? orderSuitesForParallel(selectedSuites) : selectedSuites;
+
   console.log(`[test:browser] PLAYWRIGHT_PATH=${env.PLAYWRIGHT_PATH || '(default resolution)'}`);
   console.log(`[test:browser] CHROMIUM_PATH=${env.CHROMIUM_PATH || '(playwright default)'}`);
+  console.log(`[test:browser] suites=${orderedSuites.length} concurrency=${concurrency}`);
 
   const results = [];
   const totalStart = performance.now();
-  for (const suite of selectedSuites) {
-    console.log(`\n=== Running ${suite} ===`);
-    const res = await runSuite(suite, env);
-    console.log(`=== PASS ${suite} (${res.elapsedSec}s) ===`);
-    results.push(res);
+
+  if (concurrency === 1) {
+    for (const suite of orderedSuites) {
+      console.log(`\n=== Running ${suite} ===`);
+      const res = await runSuite(suite, env, { buffered: false });
+      console.log(`=== PASS ${suite} (${res.elapsedSec}s) ===`);
+      results.push(res);
+    }
+  } else {
+    let cursor = 0;
+    const failures = [];
+    async function worker(workerId) {
+      while (failures.length === 0) {
+        const index = cursor++;
+        if (index >= orderedSuites.length) return;
+        const suite = orderedSuites[index];
+        console.log(`[test:browser] [w${workerId}] start ${suite}`);
+        try {
+          const res = await runSuite(suite, env, { buffered: true });
+          flushBufferedOutput(suite, `PASS w${workerId}`, res.elapsedSec, res.stdout, res.stderr);
+          results.push(res);
+        } catch (err) {
+          flushBufferedOutput(suite, `FAIL w${workerId}`, err.elapsedSec ?? '?', err.stdout ?? '', err.stderr ?? '');
+          failures.push(err);
+          // Let already-running workers exit cleanly so their finally blocks close Chromium.
+          return;
+        }
+      }
+    }
+    await Promise.all(Array.from({ length: concurrency }, (_, i) => worker(i + 1)));
+    if (failures.length > 0) {
+      throw new Error(failures.map(f => f.message).join('; '));
+    }
   }
-  const totalSec = ((performance.now() - totalStart) / 1000).toFixed(1);
-  console.log(`\n[test:browser] All ${results.length}/${selectedSuites.length} suites passed in ${totalSec}s`);
+
+  const totalMs = performance.now() - totalStart;
+  const totalSec = (totalMs / 1000).toFixed(1);
+  const sumMs = results.reduce((acc, r) => acc + r.elapsedMs, 0);
+  const sumSec = (sumMs / 1000).toFixed(1);
+  const speedup = totalMs > 0 ? (sumMs / totalMs).toFixed(2) : '1.00';
+  console.log(`\n[test:browser] All ${results.length}/${orderedSuites.length} suites passed in ${totalSec}s (sum=${sumSec}s, ${speedup}x)`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
