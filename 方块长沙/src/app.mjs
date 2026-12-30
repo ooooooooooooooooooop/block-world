@@ -4936,7 +4936,7 @@ function openNpc(result){
     npcConversation.turn=0;
     syncNpcVoiceButton(entry?.audioPath);
     if(entry?.audioPath)void playNpcVoice(entry.audioPath);
-    showPanel('npc-dialog');
+    showNpcDialog();
     journey.talk({...result,name:dialogue.title,role:dialogue.role,message:$('npc-message').textContent});
     saveProgress();hud.update(world.getState());
     return;
@@ -4979,9 +4979,33 @@ function openNpc(result){
   $('npc-more').hidden=!dialogue;
   $('npc-more').textContent=t('再聊聊');
   syncNpcVoiceButton(greetingAudioPath);
-  showPanel('npc-dialog');
+  showNpcDialog();
   if(greetingAudioPath)void playNpcVoice(greetingAudioPath);
   journey.talk({...result,name:dialogue?roleLabel:result.name,role:roleLabel,roleKey,zoneId,message:$('npc-message').textContent,portraitPath:portrait?.path??null,greetingAudioPath});saveProgress();hud.update(world.getState());
+}
+function showNpcDialog(){
+  showPanel('npc-dialog');
+  // Start on the text instead of the close button. Tab still reaches the controls.
+  const message=$('npc-message');
+  message.tabIndex=-1;
+  message.focus({preventScroll:true});
+}
+function refocusNpcDialogText(event){
+  const panel=$('npc-dialog');
+  if(session.panel!=='npc-dialog'||panel.hidden||!panel.contains(event.target))return;
+  if(event.target.closest('button, a, input, textarea, select, summary, [contenteditable]'))return;
+  $('npc-message').focus({preventScroll:true});
+}
+function advanceNpcDialogKey(event){
+  if(session.panel!=='npc-dialog'||$('npc-dialog')?.hidden!==false||$('npc-more')?.hidden!==false)return;
+  if(event.defaultPrevented||event.repeat||event.ctrlKey||event.metaKey||event.altKey||event.isComposing||event.keyCode===229)return;
+  if(!['Enter','Space','KeyE'].includes(event.code))return;
+  const active=document.activeElement;
+  if(active?.isContentEditable||['BUTTON','A','INPUT','TEXTAREA','SELECT','SUMMARY'].includes(active?.tagName))return;
+  const canAdvance=npcConversation?.namedNpcId ? npcConversation.deepTalkLines?.length : npcConversation?.dialogue;
+  if(!canAdvance)return;
+  event.preventDefault();
+  moreNpc();
 }
 function moreNpc(){
   if(npcConversation?.namedNpcId){
@@ -6142,11 +6166,15 @@ function showRoadApproach(state){
 function updatePassport(){
   if(!journey||!passportLedger||!visible('journey-panel'))return;
   const data=journey.snapshot(),ledger=passportLedger(data),milestones=journey.milestones(ledger);
-  const signature=JSON.stringify([ledger,data.explorationV1,milestones,data.photoCollection,data.quests,data.npcMemory,data.unlocks,data.streetFinds]);
-  if(signature===passportSignature)return;
+  const playerPos=world?.player;
+  const signature=JSON.stringify([ledger,data.explorationV1,milestones,data.photoCollection,data.quests,data.npcMemory,data.unlocks,data.streetFinds,playerPos?.x,playerPos?.z]);
+  if(signature===passportSignature){
+    if(data.quests?.['steamed-egg']?.status==='carrying')_gameHudMod?.syncPassportEggHeat(journey);
+    return;
+  }
   passportSignature=signature;
   const {passport,value}=document.activeElement?.dataset??{};
-  renderPassport({ledger,progress:data.explorationV1,milestones,photoCollection:data.photoCollection,storyData:data});
+  renderPassport({ledger,progress:data.explorationV1,milestones,photoCollection:data.photoCollection,storyData:data,playerPos});
   if(passport){
     const controls=[...$('journey-panel').querySelectorAll('[data-passport]:enabled')];
     (controls.find(b=>b.dataset.passport===passport&&b.dataset.value===value)||
@@ -7391,6 +7419,8 @@ function bind(){
     };
   }
   $('save-progress').onclick=()=>saveProgress(true);
+  $('npc-dialog').onkeydown=advanceNpcDialogKey;
+  $('npc-dialog').onclick=refocusNpcDialogText;
   $('npc-done').onclick=()=>closePanels();$('npc-voice').onclick=()=>{if(npcConversation?.activeVoicePath)void playNpcVoice(npcConversation.activeVoicePath);};$('npc-more').onclick=moreNpc;$('npc-ask').onclick=askNpc;$('npc-photo').onclick=()=>enterPhoto({companionId:npcConversation.npcId,view:'selfie'});$('photo-view').onchange=e=>world.setPhotoView(e.target.value);$('photo-pose').onchange=e=>world.setPhotoMode(true,{pose:e.target.value});$('photo-zoom').oninput=e=>world.setCameraFov(e.target.value);$('exit-photo').onclick=exitPhoto;$('photo-grid').onclick=()=>{$('grid-lines').hidden=!$('grid-lines').hidden;$('photo-grid').setAttribute('aria-pressed',String(!$('grid-lines').hidden));};$('photo-ratio').onchange=syncPhotoFrame;$('photo-npcs').onchange=()=>world.setPhotoMode(true,{hideNpcs:!$('photo-npcs').checked});$('shutter').onclick=takePhoto;$('save-photo').onclick=savePhoto;$('download-photo').onclick=()=>previewBlob&&download(previewBlob,`方块长沙-${t(previewMeta.place)}-${previewMeta.id.slice(0,8)}.png`);
   $('auto-walk').onclick=()=>{
     if(pendingRoute){const {poi,walk}=pendingRoute;void planRoute(poi,{track:!poi.itineraryStopKey,walk:Boolean(walk),streetAnchor:Boolean(poi.streetAnchor),forceWalk:Boolean(poi.sharedDockTrack)});return;}
