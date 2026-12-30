@@ -58,6 +58,7 @@ import {createWalletTicker} from './wallet-ticker.mjs';
 // lazy-loaded via gameplay-runtime-loader.mjs: mobility-sheet-ui.mjs (namespace)
 import {applyStreetActionPriority,pickPrimaryStreetAction} from './street-action-priority.mjs';
 import {applyHudEntryMap} from './hud-entry-map.mjs';
+import {createSoloRideChallenge,formatSoloRideTelemetry,resolveSoloRideEligibility,SOLO_RIDE_REQUIRE_VEHICLE_EN,SOLO_RIDE_REQUIRE_VEHICLE_ZH} from './solo-ride-challenge.mjs';
 import {placeBasisCopy,renderBasisDisclosure} from './place-basis-copy.mjs';
 import {buildEmoteWheel} from './emote-wheel-ui.mjs';
 import {buildPisTicker} from './transit-pis-hud.mjs';
@@ -303,6 +304,7 @@ function hydrateGameplayRuntime(rt){
   _hudMotionA11yMod=rt.hudMotionA11y;
   _housingCatalogMod=rt.housingCatalog;HOUSING_CATALOG=rt.housingCatalog?.HOUSING_CATALOG??{};
   _deliveryRoutesMod=rt.deliveryRoutes;DELIVERY_INTERACTION_ROUTES=rt.deliveryRoutes?.DELIVERY_INTERACTION_ROUTES??[];
+  soloRideChallenge.setDeliveryRoutes(DELIVERY_INTERACTION_ROUTES);
   _storyQuestsMod=rt.storyQuests;
   _photoScoringMod=rt.photoScoring;
   _poiVisualsMod=rt.poiVisualsMod;
@@ -9133,10 +9135,177 @@ async function deliveryAction(action,value,{fromMap=false}={}){
   return result;
 }
 
+const soloRideChallenge=createSoloRideChallenge();
+let soloRideChallengeBar=null,soloRideChallengeText=null,soloRideChallengeRouteBtn=null,soloRideChallengeStartBtn=null;
+
+function isMultiplayerRideChallengeActive(){
+  const view=scooterSession?.view?.();
+  return Boolean(view&&(view.challenge||view.inviting));
+}
+
+function ensureSoloRideChallengeBar(){
+  if(soloRideChallengeBar)return soloRideChallengeBar;
+  if(typeof document==='undefined')return null;
+  const host=document.querySelector('.ride-hud');
+  if(!host)return null;
+  const bar=document.createElement('section');
+  bar.id='solo-ride-challenge-bar';
+  bar.className='ride-hud-card';
+  bar.setAttribute('aria-label',localizedText({zh:'单人环形骑行挑战',en:'Solo Loop Ride Challenge'}));
+  bar.hidden=true;
+  const row=document.createElement('div');
+  row.className='ride-hud-row';
+  const text=document.createElement('span');
+  text.id='solo-ride-challenge-text';
+  text.setAttribute('role','status');
+  const routeBtn=document.createElement('button');
+  routeBtn.id='solo-ride-challenge-route';
+  routeBtn.type='button';
+  routeBtn.addEventListener('click',()=>handleAction('solo-ride-route'));
+  const startBtn=document.createElement('button');
+  startBtn.id='solo-ride-challenge-start';
+  startBtn.type='button';
+  startBtn.addEventListener('click',()=>handleAction('solo-ride-start'));
+  row.append(text,routeBtn,startBtn);
+  bar.append(row);
+  const rideChallengeCard=$('ride-challenge');
+  if(rideChallengeCard&&rideChallengeCard.parentElement===host){
+    rideChallengeCard.insertAdjacentElement('afterend',bar);
+  }else{
+    host.append(bar);
+  }
+  const actionBtn=$('ride-challenge-action');
+  if(actionBtn&&!actionBtn.dataset.soloRideDismissBound){
+    actionBtn.dataset.soloRideDismissBound='true';
+    actionBtn.addEventListener('click',()=>{
+      if(!isMultiplayerRideChallengeActive()&&soloRideChallenge.getState()?.status==='finished'){
+        soloRideChallenge.leave();
+        syncSoloRideChallengeBar();
+      }
+    });
+  }
+  soloRideChallengeBar=bar;
+  soloRideChallengeText=text;
+  soloRideChallengeRouteBtn=routeBtn;
+  soloRideChallengeStartBtn=startBtn;
+  if(globalThis.window){
+    globalThis.window.__soloRideChallenge={
+      getState:()=>soloRideChallenge.getState(),
+      getHudChallenge:()=>soloRideChallenge.getHudChallenge(),
+      listRoutes:()=>soloRideChallenge.listRoutes(),
+      start:routeId=>startSoloRideChallenge(routeId),
+      cycleRoute:()=>handleAction('solo-ride-route'),
+      leave:()=>handleAction('ride-leave'),
+    };
+  }
+  return bar;
+}
+
+function syncSoloRideChallengeBar(travelState=world?.getTravelState?.()){
+  const bar=ensureSoloRideChallengeBar();
+  if(!bar)return;
+  const foreground=Boolean(session.started&&explorationVisible()&&!appSuspended&&!graphicsPaused&&!$('smartphone-shell')?.open);
+  const multiplayerActive=isMultiplayerRideChallengeActive();
+  if(!foreground||multiplayerActive||!soloRideChallenge.listRoutes().length){
+    bar.hidden=true;
+    return;
+  }
+  const activeState=soloRideChallenge.getState();
+  const insideVenue=Boolean(world?.getVenueInteraction?.()?.inside);
+  const inTransit=Boolean(travelState?.inTransit||activities?.getSnapshot?.()?.mode==='transit');
+  const eligibility=resolveSoloRideEligibility({travelState,insideVenue,inTransit});
+  if(!activeState&&!eligibility.ok){
+    bar.hidden=true;
+    return;
+  }
+  if(!activeState&&travelState){
+    soloRideChallenge.pickNearestRoute(travelState);
+  }
+  const selectedRoute=soloRideChallenge.getSelectedRoute();
+  const locale=getLocale();
+  const text=formatSoloRideTelemetry({
+    state:activeState,
+    selectedRoute,
+    playerPos:travelState,
+    locale,
+    translate:t,
+  });
+  if(soloRideChallengeText.textContent!==text)soloRideChallengeText.textContent=text;
+  const showControls=!activeState||activeState.status==='finished';
+  soloRideChallengeRouteBtn.hidden=!showControls||soloRideChallenge.listRoutes().length<2;
+  soloRideChallengeStartBtn.hidden=!showControls;
+  if(showControls){
+    const routeLabel=localizedText({zh:'换线',en:'Route'});
+    const startLabel=activeState?.status==='finished'
+      ?localizedText({zh:'再来一圈',en:'Race Again'})
+      :localizedText({zh:'开始环形挑战',en:'Start Loop'});
+    if(soloRideChallengeRouteBtn.textContent!==routeLabel)soloRideChallengeRouteBtn.textContent=routeLabel;
+    if(soloRideChallengeStartBtn.textContent!==startLabel)soloRideChallengeStartBtn.textContent=startLabel;
+  }
+  bar.hidden=false;
+}
+
+function startSoloRideChallenge(routeId=null){
+  if(isMultiplayerRideChallengeActive())return {ok:false,reason:'multiplayer-active'};
+  if(DELIVERY_INTERACTION_ROUTES.length&&!soloRideChallenge.listRoutes().length){
+    soloRideChallenge.setDeliveryRoutes(DELIVERY_INTERACTION_ROUTES);
+  }
+  const travelState=world?.getTravelState?.()??null;
+  const insideVenue=Boolean(world?.getVenueInteraction?.()?.inside);
+  const inTransit=Boolean(travelState?.inTransit||activities?.getSnapshot?.()?.mode==='transit');
+  const result=soloRideChallenge.start({routeId,travelState,insideVenue,inTransit,atMs:performance.now()});
+  if(!result.ok){
+    const msg=result.reason==='no-routes'||result.reason==='invalid-route'
+      ?localizedText({zh:'当前暂无可用环形路线',en:'No loop routes available right now'})
+      :localizedText({zh:SOLO_RIDE_REQUIRE_VEHICLE_ZH,en:SOLO_RIDE_REQUIRE_VEHICLE_EN});
+    toast(msg,{durationMs:2600});
+    syncSoloRideChallengeBar(travelState);
+    return result;
+  }
+  syncSoloRideChallengeBar(travelState);
+  hud?.syncRideHud?.({...travelState,photoMode:!explorationVisible()});
+  if(result.startedImmediately){
+    toast(localizedText({zh:`已开表：${t(result.state.routeName)}（共 ${result.state.laps} 圈）`,en:`Timer started: ${t(result.state.routeName)} (${result.state.laps} laps)`}),{durationMs:2400});
+  }else{
+    toast(localizedText({zh:`已开启环形挑战：骑到「${t(result.state.routeName)}」起点自动开表`,en:`Loop armed: ride to ${t(result.state.routeName)} start gate`}),{durationMs:2600});
+  }
+  return result;
+}
+
+function stepSoloRideChallenge(nowMs){
+  const travelState=world?.getTravelState?.()??null;
+  if(isMultiplayerRideChallengeActive()){
+    if(soloRideChallenge.isActive())soloRideChallenge.leave();
+    syncSoloRideChallengeBar(travelState);
+    return;
+  }
+  const paused=!session.started||!explorationVisible()||appSuspended||graphicsPaused||Boolean($('smartphone-shell')?.open);
+  const insideVenue=Boolean(world?.getVenueInteraction?.()?.inside);
+  const inTransit=Boolean(travelState?.inTransit||activities?.getSnapshot?.()?.mode==='transit');
+  if(soloRideChallenge.isActive()){
+    const stepRes=soloRideChallenge.step({travelState,paused,insideVenue,inTransit,atMs:nowMs});
+    if(stepRes.changed){
+      if(stepRes.event==='dismounted'){
+        toast(localizedText({zh:'已下车，单人环形挑战已结束',en:'Dismounted; solo loop challenge ended'}),{durationMs:2200});
+      }else if(stepRes.event==='race-started'){
+        toast(localizedText({zh:`已通过起点：${t(stepRes.state.routeName)} 开表！`,en:`Start gate cleared: ${t(stepRes.state.routeName)}! Go!`}),{durationMs:2000});
+      }else if(stepRes.event==='lap'){
+        const lapSec=(stepRes.completedLapMs/1000).toFixed(2);
+        toast(localizedText({zh:`完成第 ${stepRes.split.lap} 圈（${lapSec} 秒）`,en:`Lap ${stepRes.split.lap} complete (${lapSec}s)`}),{durationMs:2000});
+      }else if(stepRes.event==='finished'){
+        const totalSec=(stepRes.totalTimeMs/1000).toFixed(2);
+        toast(localizedText({zh:`环形挑战完赛：${t(stepRes.state.routeName)} · ${totalSec} 秒`,en:`Loop finished: ${t(stepRes.state.routeName)} · ${totalSec}s`}),{durationMs:3200});
+      }
+    }
+  }
+  syncSoloRideChallengeBar(travelState);
+}
+
 function rideChallengeHudState(){
   if(!explorationVisible()||appSuspended||graphicsPaused)return null;
   const view=scooterSession?.view();
-  return view&&(view.challenge||view.inviting)?{...view.challenge,inviting:view.inviting,ride:scooterSession.ride()}:null;
+  if(view&&(view.challenge||view.inviting))return {...view.challenge,inviting:view.inviting,ride:scooterSession.ride()};
+  return soloRideChallenge.getHudChallenge();
 }
 
 function formatRecoveryReason(reason){
@@ -9346,7 +9515,23 @@ function handleAction(action,value){
       return res;
     });
   }
-  if(action==='ride-leave')return scooterSession?.challengeAction('leave');
+  if(action==='ride-leave'){
+    if(isMultiplayerRideChallengeActive())return scooterSession?.challengeAction('leave');
+    if(soloRideChallenge.isActive()){
+      soloRideChallenge.leave();
+      syncSoloRideChallengeBar();
+      hud?.syncRideHud?.({...world?.getTravelState?.(),photoMode:!explorationVisible()});
+      return true;
+    }
+    return scooterSession?.challengeAction('leave');
+  }
+  if(action==='solo-ride-start')return startSoloRideChallenge(value);
+  if(action==='solo-ride-route'){
+    if(isMultiplayerRideChallengeActive())return null;
+    const next=soloRideChallenge.cycleRoute(1);
+    syncSoloRideChallengeBar();
+    return next;
+  }
   if(action==='bike'||action==='bell'){
     if(!explorationVisible())return;
     if(action==='bell'){
@@ -10320,6 +10505,7 @@ function tick(rafTimestamp){
         driverPhoneRefresh?.();
       }
       syncDirectionDHud();
+      stepSoloRideChallenge(now);
       hud?.syncRideHud?.({...world.getTravelState?.(),photoMode:!explorationVisible()});
     }
     if(!preparingWelcome && audio && now-lastAudio>100){lastAudio=now;audio.update(world.getAmbience());}
