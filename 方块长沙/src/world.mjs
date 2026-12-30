@@ -363,8 +363,15 @@ export function hitsBuilding(area,x,z,y=null,body=null){
  return false;
 }
 function buildingAt(entry,x,z,y,body=null){
- const items=entry?.buildings??[],r=body?.radius??0,candidates=entry?.buildingIndex?.isCurrent(items)?entry.buildingIndex.query(x-r,z-r,x+r,z+r):items;
- return candidates.some(area=>hitsBuilding(area,x,z,y,body));
+ const items=entry?.buildings??[];if(!items.length)return false;
+ const r=body?.radius??0,idx=entry?.buildingIndex;
+ let candidates;
+ if(idx?.isCurrent(items)){
+  if(idx.overlaps&&!idx.overlaps(x-r,z-r,x+r,z+r))return false;
+  candidates=idx.query(x-r,z-r,x+r,z+r);
+ }else candidates=items;
+ for(let i=0;i<candidates.length;i++)if(hitsBuilding(candidates[i],x,z,y,body))return true;
+ return false;
 }
 // Stepping reserves the whole up/forward body envelope. Only the selected
 // public tread solids may lie below the raised feet; walls and rails stay solid.
@@ -390,7 +397,13 @@ export function clearStepDescent(entries,from,to,body=ACTOR_BODY){
 export function nearestFootSurface(hits,feetY){return hits.reduce((best,hit)=>!best||Math.abs(hit.point.y-feetY)<Math.abs(best.point.y-feetY)?hit:best,null);}
 
 export function hitsFurniture(entry,x,z,y=null,body=null){
- const items=entry?.furniture??[],r=body?.radius??ACTOR_BODY.radius,height=body?.height??ACTOR_HEIGHT,candidates=entry?.furnitureIndex?.isCurrent(items)?entry.furnitureIndex.query(x-r,z-r,x+r,z+r):items;
+ const items=entry?.furniture??[];if(!items.length)return false;
+ const r=body?.radius??ACTOR_BODY.radius,height=body?.height??ACTOR_HEIGHT,idx=entry?.furnitureIndex;
+ let candidates;
+ if(idx?.isCurrent(items)){
+  if(idx.overlaps&&!idx.overlaps(x-r,z-r,x+r,z+r))return false;
+  candidates=idx.query(x-r,z-r,x+r,z+r);
+ }else candidates=items;
  return candidates.some(a=>{
   if(a.heightTriangle&&y!=null)return triangleSolidHit(a,{x,y,z},body?.radius??ACTOR_BODY.radius,height);
   if(body&&a.kind!=='walking-solid'){
@@ -410,8 +423,17 @@ export function hitsFurniture(entry,x,z,y=null,body=null){
 // neither sampled endpoint lies inside them. Height comes from the same
 // walking surface as the actor, so stepping onto a tread clears its underside.
 export function segmentHitsFurniture(entry,from,to,floorAt=null,body=null){
+ const items=entry?.furniture??[];if(!items.length)return false;
  const dx=to.x-from.x,dz=to.z-from.z;
- const items=entry?.furniture??[],r=body?.radius??ACTOR_BODY.radius,height=body?.height??ACTOR_HEIGHT,candidates=entry?.furnitureIndex?.isCurrent(items)?entry.furnitureIndex.query(Math.min(from.x,to.x)-r,Math.min(from.z,to.z)-r,Math.max(from.x,to.x)+r,Math.max(from.z,to.z)+r):items;
+ const r=body?.radius??ACTOR_BODY.radius,height=body?.height??ACTOR_HEIGHT,idx=entry?.furnitureIndex;
+ let candidates;
+ if(idx?.isCurrent(items)){
+  const minX=(from.x<to.x?from.x:to.x)-r,minZ=(from.z<to.z?from.z:to.z)-r;
+  const maxX=(from.x>to.x?from.x:to.x)+r,maxZ=(from.z>to.z?from.z:to.z)+r;
+  if(idx.overlaps&&!idx.overlaps(minX,minZ,maxX,maxZ))return false;
+  candidates=idx.query(minX,minZ,maxX,maxZ);
+ }else candidates=items;
+ if(!candidates.length)return false;
  return candidates.some(a=>{
   if(a.heightTriangle)return triangleSolidSweep(a,from,to,body?.radius??ACTOR_BODY.radius,height,floorAt);
   const profiles=body&&a.kind!=='walking-solid'?profiledBoundaryTriangles(a):null;
@@ -481,21 +503,46 @@ export function sampleBaseTerrain(entry, x, z) {
 export function sampleTerrain(entry,x,z){return entry?.siteGrading?.sample(x,z)??sampleBaseTerrain(entry,x,z);}
 
 export function nearestRoadSurface(entry, x, z, referenceHeight = null) {
-  const layers=new Map();
+  const roads=entry?.roads??[];
+  if(!roads.length)return null;
+  const idx=entry?.roadIndex;
+  let candidates;
+  if(idx?.isCurrent(roads)){
+    if(idx.overlaps&&!idx.overlaps(x,z))return null;
+    candidates=idx.query(x,z);
+  }else candidates=roads;
+  if(!candidates.length)return null;
   const terrainY = sampleTerrain(entry,x,z) ?? -Infinity;
-  const roads=entry?.roads??[],candidates=entry?.roadIndex?.isCurrent(roads)?entry.roadIndex.query(x,z):roads;
-  for (const road of candidates) {
+  const hasRef = Number.isFinite(referenceHeight);
+  let singleKey, singleCand = null, layers = null;
+  for (let ci = 0; ci < candidates.length; ci++) {
+    const road = candidates[ci];
     const surface=roadSectionSurfaceAt(road,x,z,terrainY);if(!surface)continue;
-    let distance=Infinity;
-    for(let i=1;i<road.points.length;i++){const a=road.points[i-1],b=road.points[i],dx=b.x-a.x,dz=b.z-a.z,t=clamp(((x-a.x)*dx+(z-a.z)*dz)/(dx*dx+dz*dz||1),0,1);distance=Math.min(distance,Math.hypot(x-a.x-dx*t,z-a.z-dz*t));}
-    const score=Number.isFinite(referenceHeight)?Math.abs(surface.y-referenceHeight)+distance*.025:distance;
+    let distSq=Infinity;
+    const pts=road.points;
+    for(let i=1;i<pts.length;i++){
+      const a=pts[i-1],b=pts[i],dx=b.x-a.x,dz=b.z-a.z,lenSq=dx*dx+dz*dz;
+      const t=lenSq?clamp(((x-a.x)*dx+(z-a.z)*dz)/lenSq,0,1):0;
+      const rx=x-a.x-dx*t,rz=z-a.z-dz*t,d2=rx*rx+rz*rz;
+      if(d2<distSq)distSq=d2;
+    }
+    const distance=Math.sqrt(distSq);
+    const score=hasRef?Math.abs(surface.y-referenceHeight)+distance*.025:distance;
     const layer=Number(road.layer)||(road.bridge?1:road.tunnel?-1:0);
     // Different ramps can share a nominal OSM layer while crossing at distinct heights.
-    const key=road.bridge&&Number.isFinite(referenceHeight)?'bridge:'+road.id:layer;
-    const current=layers.get(key);
-    if(!current||surface.y>current.y)layers.set(key,{...surface,score,distance,id:road.id,
-      bridge:surface.bridge??road.bridge,sourceKey:road.sourceKey??road.id,elevationMode:road.elevationMode,historicAlley:isHistoricAlley(road)});
+    const key=road.bridge&&hasRef?'bridge:'+road.id:layer;
+    const nextCand={...surface,score,distance,id:road.id,
+      bridge:surface.bridge??road.bridge,sourceKey:road.sourceKey??road.id,elevationMode:road.elevationMode,historicAlley:isHistoricAlley(road)};
+    if(!layers){
+      if(!singleCand){singleKey=key;singleCand=nextCand;}
+      else if(singleKey===key){if(surface.y>singleCand.y)singleCand=nextCand;}
+      else{layers=new Map([[singleKey,singleCand],[key,nextCand]]);}
+    }else{
+      const current=layers.get(key);
+      if(!current||surface.y>current.y)layers.set(key,nextCand);
+    }
   }
+  if(!layers)return singleCand;
   let closest=null;
   for(const candidate of layers.values())if(!closest||candidate.score<closest.score)closest=candidate;
   return closest;
@@ -4463,8 +4510,10 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       yield keyAt(x+dx,z+dz);
   }
   const intersectsXZ=(box,x,z,r=0)=>x+r>=box.min.x&&x-r<=box.max.x&&z+r>=box.min.z&&z-r<=box.max.z;
-  function* supportOwners(x,z,r=0,owners=entries.values()){
-    for(const entry of owners)if(entry.walkSurfaceIndex&&intersectsXZ(entry.walkBounds,x,z,r))yield entry;
+  function supportOwners(x,z,r=0,owners=entries.values()){
+    const matched=[];
+    for(const entry of owners)if(entry.walkSurfaceIndex&&intersectsXZ(entry.walkBounds,x,z,r))matched.push(entry);
+    return matched;
   }
   function authoredSurface(x,z,referenceHeight=null,owners){return walkSurfaceAt(supportOwners(x,z,0,owners),x,z,referenceHeight);}
   function waterAt(entry,x,z,y,owners=entries.values()){return hitsUnbridgedWater(entry,x,z,y,owners);}

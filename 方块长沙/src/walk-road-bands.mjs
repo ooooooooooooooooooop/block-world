@@ -1,4 +1,5 @@
 import { ACTOR_BODY } from './actor-motion.mjs';
+import { createPlanarIndex } from './planar-index.mjs';
 
 const WALKING_ROAD_RE = /^(footway|path|pedestrian|steps|bridleway|cycleway)$/;
 const MOTOR_ROAD_RE = /^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|service)(_link)?$/;
@@ -287,6 +288,37 @@ function validateRoadsidePolylineWithReason(points, query, { nominalHeights = nu
  * closely spaced frontage lanes. Perpendicular crossings near a junction node
  * are not rejected here: band-crossing edges handle cross-road movement.
  */
+const motorRoadSpatialCache = new WeakMap();
+
+function getMotorRoadSpatialIndex(motorRoadIndex) {
+  const n = motorRoadIndex.length;
+  const cached = motorRoadSpatialCache.get(motorRoadIndex);
+  if (cached && cached.n === n && cached.first === motorRoadIndex[0] && cached.last === motorRoadIndex[n - 1]) {
+    return cached;
+  }
+  const indexed = [];
+  const fallback = [];
+  for (let i = 0; i < n; i++) {
+    const item = motorRoadIndex[i];
+    const b = item?.bounds;
+    if (b && Number.isFinite(b.minX) && Number.isFinite(b.maxX) && Number.isFinite(b.minZ) && Number.isFinite(b.maxZ) &&
+        b.maxX >= b.minX && b.maxZ >= b.minZ) {
+      indexed.push(item);
+    } else if (item) {
+      fallback.push(item);
+    }
+  }
+  const built = {
+    n,
+    first: motorRoadIndex[0],
+    last: motorRoadIndex[n - 1],
+    spatial: indexed.length ? createPlanarIndex(indexed, (item) => item.bounds, { cellSize: 32 }) : null,
+    fallback,
+  };
+  motorRoadSpatialCache.set(motorRoadIndex, built);
+  return built;
+}
+
 export function overlapsParallelOtherCarriageway(points, selfRoad, motorRoadIndex, { angleCos = Math.SQRT1_2, halfWidthMargin = 0.2, maxVerticalDelta = 1.25, sampleStep = 2.0 } = {}) {
   if (!Array.isArray(points) || points.length < 2 || !Array.isArray(motorRoadIndex) || !motorRoadIndex.length) return false;
   let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
@@ -297,11 +329,19 @@ export function overlapsParallelOtherCarriageway(points, selfRoad, motorRoadInde
     if (p.z > maxZ) maxZ = p.z;
   }
   const pad = 20;
+  const { spatial, fallback } = getMotorRoadSpatialIndex(motorRoadIndex);
+  const candidates = spatial ? spatial.query(minX - pad, minZ - pad, maxX + pad, maxZ + pad) : [];
   const nearby = [];
-  for (const item of motorRoadIndex) {
+  for (let i = 0; i < candidates.length; i++) {
+    const item = candidates[i];
+    if (item.road === selfRoad || (item.road.id != null && selfRoad?.id != null && String(item.road.id) === String(selfRoad.id))) continue;
+    nearby.push(item);
+  }
+  for (let i = 0; i < fallback.length; i++) {
+    const item = fallback[i];
     if (item.road === selfRoad || (item.road.id != null && selfRoad?.id != null && String(item.road.id) === String(selfRoad.id))) continue;
     const b = item.bounds;
-    if (b.maxX + pad < minX || b.minX - pad > maxX || b.maxZ + pad < minZ || b.minZ - pad > maxZ) continue;
+    if (b && (b.maxX + pad < minX || b.minX - pad > maxX || b.maxZ + pad < minZ || b.minZ - pad > maxZ)) continue;
     nearby.push(item);
   }
   if (!nearby.length) return false;
@@ -316,11 +356,15 @@ export function overlapsParallelOtherCarriageway(points, selfRoad, motorRoadInde
     for (let s = 0; s <= steps; s++) {
       const t = s / steps;
       const px = a.x + dx * t, pz = a.z + dz * t, py = a.y + (b.y - a.y) * t;
-      for (const item of nearby) {
-        const { halfW } = item;
+      for (let ni = 0; ni < nearby.length; ni++) {
+        const item = nearby[ni];
+        const { halfW, bounds } = item;
         const limitW = halfW - halfWidthMargin;
         if (limitW <= 0) continue;
-        for (const seg of item.segs) {
+        if (bounds && (px < bounds.minX - halfW || px > bounds.maxX + halfW || pz < bounds.minZ - halfW || pz > bounds.maxZ + halfW)) continue;
+        const segs = item.segs;
+        for (let si = 0; si < segs.length; si++) {
+          const seg = segs[si];
           if (px < seg.minX || px > seg.maxX || pz < seg.minZ || pz > seg.maxZ) continue;
           const proj = pointToSegment2D(px, pz, seg.a.x, seg.a.z, seg.b.x, seg.b.z);
           if (proj.dist > limitW) continue;
@@ -643,6 +687,43 @@ function getRoadPolylineBounds(road) {
  * Uses fast road-level and segment-level AABB spatial pre-filtering to skip
  * disjoint roads and segments before sampling.
  */
+const loadedMotorRoadsCache = new WeakMap();
+
+function getLoadedMotorRoadSpatialIndex(loadedRoads) {
+  const n = loadedRoads.length;
+  const cached = loadedMotorRoadsCache.get(loadedRoads);
+  if (cached && cached.n === n && cached.first === loadedRoads[0] && cached.last === loadedRoads[n - 1]) {
+    return cached;
+  }
+  const indexed = [];
+  for (let i = 0; i < n; i++) {
+    const road = loadedRoads[i];
+    if (!isMotorizedCarriagewayRoad(road)) continue;
+    const cw = getCarriagewayBand(road);
+    if (!cw || !Array.isArray(road.points) || road.points.length < 2) continue;
+    const rawHalfW = Math.max(Math.abs(cw.min), Math.abs(cw.max));
+    if (!(rawHalfW > 0)) continue;
+    const rb = getRoadPolylineBounds(road);
+    if (!Number.isFinite(rb.minX) || !Number.isFinite(rb.maxX) || !Number.isFinite(rb.minZ) || !Number.isFinite(rb.maxZ)) continue;
+    indexed.push({
+      road,
+      rawHalfW,
+      minX: rb.minX - rawHalfW,
+      maxX: rb.maxX + rawHalfW,
+      minZ: rb.minZ - rawHalfW,
+      maxZ: rb.maxZ + rawHalfW,
+    });
+  }
+  const built = {
+    n,
+    first: loadedRoads[0],
+    last: loadedRoads[n - 1],
+    spatial: indexed.length ? createPlanarIndex(indexed, (item) => item, { cellSize: 32 }) : null,
+  };
+  loadedMotorRoadsCache.set(loadedRoads, built);
+  return built;
+}
+
 export function segmentOverlapsCarriagewayLongitudinally(
   from,
   to,
@@ -663,28 +744,23 @@ export function segmentOverlapsCarriagewayLongitudinally(
   const segMinY = hasY ? Math.min(from.y, to.y) - 1.5 : -Infinity;
   const segMaxY = hasY ? Math.max(from.y, to.y) + 1.5 : Infinity;
 
+  const { spatial } = getLoadedMotorRoadSpatialIndex(loadedRoads);
+  if (!spatial) return false;
+  const extraPad = carriagewayMargin < 0 ? -carriagewayMargin : 0;
+  const nearbyRoads = spatial.query(segMinX - extraPad, segMinZ - extraPad, segMaxX + extraPad, segMaxZ + extraPad);
+  if (!nearbyRoads.length) return false;
+
   const candidateRoads = [];
-  for (const road of loadedRoads) {
-    if (!isMotorizedCarriagewayRoad(road)) continue;
-    const cw = getCarriagewayBand(road);
-    if (!cw || !Array.isArray(road.points) || road.points.length < 2) continue;
-    const halfW = Math.max(Math.abs(cw.min), Math.abs(cw.max)) - carriagewayMargin;
+  for (let ri = 0; ri < nearbyRoads.length; ri++) {
+    const item = nearbyRoads[ri];
+    const halfW = item.rawHalfW - carriagewayMargin;
     if (halfW <= 0) continue;
-
-    const rb = getRoadPolylineBounds(road);
-    if (
-      rb.maxX + halfW < segMinX ||
-      rb.minX - halfW > segMaxX ||
-      rb.maxZ + halfW < segMinZ ||
-      rb.minZ - halfW > segMaxZ
-    ) {
-      continue;
-    }
-
+    const road = item.road;
+    const pts = road.points;
     const segs = [];
-    for (let i = 1; i < road.points.length; i++) {
-      const a = road.points[i - 1];
-      const b = road.points[i];
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1];
+      const b = pts[i];
       const minX = Math.min(a.x, b.x) - halfW;
       const maxX = Math.max(a.x, b.x) + halfW;
       const minZ = Math.min(a.z, b.z) - halfW;
