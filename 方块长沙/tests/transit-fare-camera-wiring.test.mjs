@@ -94,6 +94,9 @@ function makeCameraSpyRendererFactory(baseFactory) {
         z: lastCam.position.z + oz,
       };
     },
+    getScene() {
+      return lastScene;
+    },
   };
 }
 
@@ -332,6 +335,127 @@ test('10 consecutive board/skip/alight cycles stay free of camera lockups and gr
   }
   assert.equal(ledger.getDebits().length, 10, 'All 10 rides must settle once each');
   assert.ok(ledger.getBalance() <= 80, 'All 10 rides must deduct real fares');
+});
+
+test('remote unhydrated chunk alight never drops to y=0, snaps to real groundY on hydration, and restores player visibility', async (t) => {
+  const { options: { canvas, rendererFactory: baseRf, sourceModelFactory } } = fixture(t);
+  const ledger = makeLedgerDebitAdapter(50);
+  const spy = makeCameraSpyRendererFactory(baseRf);
+
+  const chunkSize = 128;
+  const remoteGroundY = 54.5;
+  let targetKey = null;
+  let targetIx = 0;
+  let targetIz = 0;
+  let releaseRemoteChunk;
+  const remoteChunkGate = new Promise((resolve) => {
+    releaseRemoteChunk = resolve;
+  });
+  let remoteChunkFetched = false;
+
+  const prevFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    const s = String(url);
+    if (s.includes('bus-changsha.json')) return { ok: true, status: 200, async json() { return busDoc; } };
+    if (s.includes('metro-changsha.json')) return { ok: true, status: 200, async json() { return metroDoc; } };
+    if (targetKey && s.includes(`remote-chunk-${targetKey}.json`)) {
+      remoteChunkFetched = true;
+      await remoteChunkGate;
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return {
+            key: targetKey,
+            ix: targetIx,
+            iz: targetIz,
+            terrain: { size: chunkSize, resolution: 17, heights: Array.from({ length: 289 }, () => remoteGroundY) },
+            roads: [],
+            water: [],
+            buildings: [],
+          };
+        },
+      };
+    }
+    return prevFetch(url, init);
+  };
+  t.after(() => { globalThis.fetch = prevFetch; });
+
+  const manifest = makeFlatManifest(42);
+  manifest.origin = { y: 42 };
+
+  const world = await createWorld({
+    canvas,
+    rendererFactory: spy.rendererFactory,
+    sourceModelFactory,
+    manifest,
+    welcomePreview: false,
+    onDebitFare: ledger.onDebitFare,
+  });
+  t.after(() => world.dispose());
+
+  const bridges = await world.ensureExpansionBridgesLoaded();
+  world.update(1 / 60, {}, false, 1, true);
+  world.render();
+
+  // Locate playerMade.root in worldRoot (positioned at spawn (64, 42, 64)).
+  const scene = spy.getScene();
+  const worldRoot = scene?.children?.find((c) => c?.isGroup) ?? null;
+  const spawnState = world.getTravelState();
+  const playerRoot = worldRoot?.children?.find(
+    (c) => c?.isGroup && Math.hypot(c.position.x - spawnState.x, c.position.z - spawnState.z) < 0.01 && Math.abs(c.position.y - spawnState.y) < 0.01,
+  ) ?? null;
+  assert.ok(playerRoot, 'Must locate playerMade.root inside worldRoot');
+  assert.equal(playerRoot.visible, true, 'Player avatar must be visible before boarding');
+
+  const boardRes = await bridges.transit.boardBus({ lineId: '2', stopIndex: 0 });
+  assert.equal(boardRes.ok, true);
+  world.update(0.1, {}, false, 2, true);
+  assert.equal(playerRoot.visible, false, 'Player avatar must be hidden while riding bus');
+
+  const skipRes = bridges.transit.skipToNextStop();
+  assert.equal(skipRes.ok, true);
+  world.update(0.1, {}, false, 3, true);
+
+  // Register the exact destination chunk as a remote unhydrated URL before alighting.
+  const preAlightPos = bridges.transit.getSnapshot().pose.position;
+  targetIx = Math.floor(preAlightPos.x / chunkSize);
+  targetIz = Math.floor(preAlightPos.z / chunkSize);
+  targetKey = `${targetIx}_${targetIz}`;
+  assert.notEqual(targetKey, '0_0', 'Target bus stop must lie in a remote chunk');
+  manifest.chunks[targetKey] = `./data/chunks/remote-chunk-${targetKey}.json`;
+
+  // Alight while remote chunk is still unhydrated (fxGroundAt returns NaN).
+  const alightRes = await bridges.transit.alight();
+  assert.equal(alightRes.ok, true);
+  world.update(1 / 60, {}, false, 4, true);
+  await new Promise((r) => setTimeout(r, 15));
+
+  const interimState = world.getState();
+  assert.ok(interimState.y > 10, `Unhydrated remote alight must NOT drop to y=0 (got y=${interimState.y})`);
+  assert.equal(interimState.groundHit, false, 'groundSampledHit must honestly stay false before chunk hydrates');
+  assert.equal(playerRoot.visible, true, 'Player avatar visibility must be restored immediately upon alight');
+  assert.equal(remoteChunkFetched, true, 'Alighting into an unhydrated chunk must actively request chunk hydration');
+
+  // Now hydrate the remote chunk and advance frames; pendingTransitGroundSnap must snap to real groundY.
+  releaseRemoteChunk();
+  for (let i = 0; i < 12; i += 1) {
+    await new Promise((r) => setTimeout(r, 10));
+    world.update(1 / 60, {}, false, 5 + i, true);
+    if (world.getState().groundHit) break;
+  }
+
+  const snappedState = world.getState();
+  assert.equal(snappedState.groundHit, true, 'Player must snap to real terrain once remote chunk hydrates');
+  assert.ok(
+    Math.abs(snappedState.y - remoteGroundY) < 0.05,
+    `Player y must snap to real remote groundY=${remoteGroundY} (got y=${snappedState.y})`,
+  );
+  assert.ok(
+    Math.abs(snappedState.groundY - remoteGroundY) < 0.05,
+    `Player groundY must match real remote groundY=${remoteGroundY} (got groundY=${snappedState.groundY})`,
+  );
+  assert.equal(playerRoot.visible, true, 'Player avatar must remain visible after terrain snap');
 });
 
 test('app.mjs wiring contract: passes onDebitFare to createWorld and awaits boardBus', () => {
