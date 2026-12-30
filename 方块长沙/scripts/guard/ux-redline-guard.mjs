@@ -55,70 +55,86 @@ function offsetToLine(lineStarts, offset) {
   return hi + 1;
 }
 
+function blankPreservingNewlines(source, start, end) {
+  if (start >= end) return "";
+  const parts = [];
+  let pos = start;
+  for (let i = start; i < end; i++) {
+    const c = source.charCodeAt(i);
+    if (c === 10 || c === 13) {
+      if (i > pos) parts.push(" ".repeat(i - pos));
+      parts.push(c === 10 ? "\n" : "\r");
+      pos = i + 1;
+    }
+  }
+  if (pos < end) parts.push(" ".repeat(end - pos));
+  return parts.join("");
+}
+
 /**
  * Strip JS comments while preserving string literals and exact line/column offsets.
  */
 function stripJsCommentsPreserveOffsets(source) {
-  const out = [];
-  let i = 0;
+  if (!source.includes("//") && !source.includes("/*")) {
+    return source;
+  }
   const n = source.length;
-  let quote = null;
+  const parts = [];
+  let segStart = 0;
+  let i = 0;
+  let quote = 0;
 
   while (i < n) {
-    const ch = source[i];
-    const next = i + 1 < n ? source[i + 1] : "";
+    const c = source.charCodeAt(i);
 
-    if (quote) {
-      out.push(ch);
-      if (ch === "\\" && i + 1 < n) {
-        out.push(source[i + 1]);
+    if (quote !== 0) {
+      if (c === 92 && i + 1 < n) {
         i += 2;
         continue;
       }
-      if (ch === quote) {
-        quote = null;
+      if (c === quote) {
+        quote = 0;
       }
       i += 1;
       continue;
     }
 
-    if (ch === "'" || ch === '"' || ch === "`") {
-      quote = ch;
-      out.push(ch);
+    if (c === 39 || c === 34 || c === 96) {
+      quote = c;
       i += 1;
       continue;
     }
 
-    if (ch === "/" && next === "/") {
-      out.push(" ", " ");
-      i += 2;
-      while (i < n && source[i] !== "\n") {
-        out.push(source[i] === "\r" ? "\r" : " ");
-        i += 1;
+    if (c === 47 && i + 1 < n) {
+      const next = source.charCodeAt(i + 1);
+      if (next === 47) {
+        const start = i;
+        const nl = source.indexOf("\n", i + 2);
+        const end = nl === -1 ? n : nl;
+        if (start > segStart) parts.push(source.slice(segStart, start));
+        parts.push(blankPreservingNewlines(source, start, end));
+        segStart = end;
+        i = end;
+        continue;
       }
-      continue;
+      if (next === 42) {
+        const start = i;
+        const closeIdx = source.indexOf("*/", i + 2);
+        const end = closeIdx === -1 ? n : closeIdx + 2;
+        if (start > segStart) parts.push(source.slice(segStart, start));
+        parts.push(blankPreservingNewlines(source, start, end));
+        segStart = end;
+        i = end;
+        continue;
+      }
     }
 
-    if (ch === "/" && next === "*") {
-      out.push(" ", " ");
-      i += 2;
-      while (i < n) {
-        if (source[i] === "*" && i + 1 < n && source[i + 1] === "/") {
-          out.push(" ", " ");
-          i += 2;
-          break;
-        }
-        out.push(source[i] === "\n" || source[i] === "\r" ? source[i] : " ");
-        i += 1;
-      }
-      continue;
-    }
-
-    out.push(ch);
     i += 1;
   }
 
-  return out.join("");
+  if (segStart === 0) return source;
+  if (segStart < n) parts.push(source.slice(segStart));
+  return parts.join("");
 }
 
 /**
@@ -281,6 +297,7 @@ function checkG2NearestFilterWhitelist(rootDir, violations) {
   for (const { absPath, relPath } of files) {
     if (NEAREST_WHITELIST_SET.has(relPath)) continue;
     const raw = fs.readFileSync(absPath, "utf8");
+    if (!raw.includes("NearestFilter")) continue;
     const code = stripJsCommentsPreserveOffsets(raw);
     const lineStarts = buildLineStarts(raw);
     regex.lastIndex = 0;

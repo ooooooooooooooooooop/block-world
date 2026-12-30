@@ -37,6 +37,17 @@ function runGit(repoRoot, args, options = {}) {
 }
 
 export function resolveRepoRoot(cwd = process.cwd()) {
+  if (!process.env.GIT_DIR && !process.env.GIT_WORK_TREE) {
+    let dir = path.resolve(cwd);
+    while (true) {
+      if (fs.existsSync(path.join(dir, ".git"))) {
+        return dir;
+      }
+      const parent = path.dirname(dir);
+      if (parent === dir) break;
+      dir = parent;
+    }
+  }
   const out = execFileSync("git", ["rev-parse", "--show-toplevel"], {
     cwd,
     encoding: "utf8",
@@ -83,21 +94,46 @@ function parseBaselineEntries(rawText) {
   return map;
 }
 
-function tryReadGitObject(repoRoot, spec) {
-  try {
-    return runGit(repoRoot, ["cat-file", "-p", spec], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    });
-  } catch {
-    return null;
-  }
-}
-
-function tryLoadHeadTreeOids(repoRoot) {
+function tryReadGitObjectsBatch(repoRoot, specs) {
+  const results = new Array(specs.length).fill(null);
+  if (specs.length === 0) return results;
   let raw;
   try {
-    raw = runGit(repoRoot, ["ls-tree", "-r", "-z", "HEAD"], {
+    raw = runGit(repoRoot, ["cat-file", "--batch"], {
+      input: specs.join("\n") + "\n",
+      stdio: ["pipe", "pipe", "ignore"],
+    });
+  } catch {
+    return results;
+  }
+
+  let offset = 0;
+  for (let i = 0; i < specs.length && offset < raw.length; i++) {
+    const nl = raw.indexOf(10, offset);
+    if (nl === -1) break;
+    const header = raw.subarray(offset, nl).toString("utf8").replace(/\r$/, "");
+    offset = nl + 1;
+    if (header.endsWith(" missing")) {
+      results[i] = null;
+      continue;
+    }
+    const parts = header.split(" ");
+    const size = Number.parseInt(parts[2] ?? "", 10);
+    if (!Number.isFinite(size) || size < 0 || offset + size > raw.length) {
+      break;
+    }
+    results[i] = raw.subarray(offset, offset + size).toString("utf8");
+    offset += size;
+    if (offset < raw.length && raw[offset] === 13) offset++;
+    if (offset < raw.length && raw[offset] === 10) offset++;
+  }
+  return results;
+}
+
+function tryLoadHeadTreeWithSizes(repoRoot) {
+  let raw;
+  try {
+    raw = runGit(repoRoot, ["ls-tree", "-r", "-l", "-z", "HEAD"], {
       stdio: ["ignore", "pipe", "ignore"],
     });
   } catch {
@@ -109,15 +145,72 @@ function tryLoadHeadTreeOids(repoRoot) {
   for (const rec of records) {
     const tabIdx = rec.indexOf("\t");
     if (tabIdx === -1) continue;
-    const meta = rec.slice(0, tabIdx).split(" ");
+    const meta = rec.slice(0, tabIdx).trim().split(/\s+/);
     const type = meta[1];
     const oid = meta[2];
+    const size = Number.parseInt(meta[3] ?? "0", 10);
     const relPath = normalizeRepoPath(rec.slice(tabIdx + 1));
     if (type === "blob" && oid && relPath) {
-      map.set(relPath, oid.toLowerCase());
+      map.set(relPath, {
+        oid: oid.toLowerCase(),
+        size: Number.isFinite(size) ? size : 0,
+      });
     }
   }
   return map;
+}
+
+function queryBlobSizesBatch(repoRoot, oids) {
+  const unique = [...new Set(oids.filter(Boolean))];
+  const sizes = new Map();
+  if (unique.length === 0) return sizes;
+  const batchOut = runGit(repoRoot, ["cat-file", "--batch-check=%(objectsize)"], {
+    input: unique.join("\n") + "\n",
+    encoding: "utf8",
+  });
+  const lines = batchOut.trimEnd().split(/\r?\n/);
+  for (let i = 0; i < unique.length; i++) {
+    const size = Number.parseInt(lines[i] ?? "0", 10);
+    sizes.set(unique[i], Number.isFinite(size) ? size : 0);
+  }
+  return sizes;
+}
+
+function parseRawDiffZ(rawBuffer) {
+  const tokens = rawBuffer.toString("utf8").split("\0");
+  const changes = [];
+  let i = 0;
+  while (i < tokens.length) {
+    const header = tokens[i];
+    if (!header) {
+      i++;
+      continue;
+    }
+    if (!header.startsWith(":")) {
+      i++;
+      continue;
+    }
+    const meta = header.slice(1).split(" ");
+    const dstMode = meta[1] ?? "";
+    const dstOid = (meta[3] ?? "").toLowerCase();
+    const status = meta[4] ?? "";
+    const statusCode = status[0] ?? "";
+    if (statusCode === "R" || statusCode === "C") {
+      const oldPath = normalizeRepoPath(tokens[i + 1] ?? "");
+      const newPath = normalizeRepoPath(tokens[i + 2] ?? "");
+      i += 3;
+      if (newPath) {
+        changes.push({ status: statusCode, dstMode, oid: dstOid, oldPath, path: newPath });
+      }
+    } else {
+      const relPath = normalizeRepoPath(tokens[i + 1] ?? "");
+      i += 2;
+      if (relPath) {
+        changes.push({ status: statusCode, dstMode, oid: dstOid, oldPath: relPath, path: relPath });
+      }
+    }
+  }
+  return changes;
 }
 
 function parseBaselineEntriesSafe(rawText) {
@@ -132,10 +225,12 @@ function parseBaselineEntriesSafe(rawText) {
   }
 }
 
-function loadAndValidateBaseline(repoRoot, mode) {
+function loadAndValidateBaseline(repoRoot, mode, preloadedHeadTree = null) {
   const violations = [];
-  const headText = tryReadGitObject(repoRoot, `HEAD:${BASELINE_REL_PATH}`);
-  const indexText = tryReadGitObject(repoRoot, `:${BASELINE_REL_PATH}`);
+  const [headText, indexText] = tryReadGitObjectsBatch(repoRoot, [
+    `HEAD:${BASELINE_REL_PATH}`,
+    `:${BASELINE_REL_PATH}`,
+  ]);
 
   // When HEAD already contains r2-baseline.json, strictly trust HEAD only
   // and block any staged edit that adds entries or changes an existing OID.
@@ -219,7 +314,7 @@ function loadAndValidateBaseline(repoRoot, mode) {
     return { baseline: new Map(), violations };
   }
 
-  const headTree = tryLoadHeadTreeOids(repoRoot);
+  const headTree = preloadedHeadTree ?? tryLoadHeadTreeWithSizes(repoRoot);
   if (headTree === null) {
     if (candidateParsed.entries.size > 0 && (candidateFromIndex || mode === "all")) {
       violations.push({
@@ -235,7 +330,8 @@ function loadAndValidateBaseline(repoRoot, mode) {
   const verifiedBaseline = new Map();
   const invalidEntries = [];
   for (const [relPath, oid] of candidateParsed.entries) {
-    const headOid = headTree.get(relPath);
+    const headEntry = headTree.get(relPath);
+    const headOid = headEntry?.oid;
     if (!headOid) {
       invalidEntries.push(`${relPath}（HEAD 中不存在）`);
     } else if (headOid !== oid) {
@@ -259,22 +355,30 @@ function loadAndValidateBaseline(repoRoot, mode) {
 }
 
 function getStagedEntries(repoRoot) {
-  const raw = runGit(repoRoot, ["diff", "--cached", "--name-only", "-z", "--diff-filter=ACMRT"]);
-  const paths = raw.toString("utf8").split("\0").filter(Boolean);
-  return paths.map((relPath) => {
-    const normalized = normalizeRepoPath(relPath);
-    const oid = runGit(repoRoot, ["rev-parse", `:${normalized}`], { encoding: "utf8" }).trim().toLowerCase();
-    const sizeRaw = runGit(repoRoot, ["cat-file", "-s", oid], { encoding: "utf8" }).trim();
-    const size = Number.parseInt(sizeRaw, 10);
-    return {
-      path: normalized,
-      oid,
-      size: Number.isFinite(size) ? size : 0,
-    };
-  });
+  const raw = runGit(repoRoot, [
+    "diff",
+    "--cached",
+    "--raw",
+    "-z",
+    "--no-abbrev",
+    "--diff-filter=ACMRT",
+  ]);
+  const changes = parseRawDiffZ(raw).filter(
+    (item) => item.dstMode !== "160000" && item.oid && !/^0+$/.test(item.oid)
+  );
+  if (changes.length === 0) return [];
+  const sizes = queryBlobSizesBatch(
+    repoRoot,
+    changes.map((item) => item.oid)
+  );
+  return changes.map((item) => ({
+    path: item.path,
+    oid: item.oid,
+    size: sizes.get(item.oid) ?? 0,
+  }));
 }
 
-function getAllTrackedEntries(repoRoot) {
+function getAllTrackedEntriesFromStage(repoRoot) {
   const raw = runGit(repoRoot, ["ls-files", "--stage", "-z"]);
   const records = raw.toString("utf8").split("\0").filter(Boolean);
   const parsed = [];
@@ -282,7 +386,7 @@ function getAllTrackedEntries(repoRoot) {
     const tabIdx = rec.indexOf("\t");
     if (tabIdx === -1) continue;
     const meta = rec.slice(0, tabIdx).split(" ");
-    const oid = meta[1];
+    const oid = meta[1]?.toLowerCase();
     const relPath = normalizeRepoPath(rec.slice(tabIdx + 1));
     if (oid && relPath) {
       parsed.push({ oid, path: relPath });
@@ -290,29 +394,72 @@ function getAllTrackedEntries(repoRoot) {
   }
   if (parsed.length === 0) return [];
 
-  const batchInput = parsed.map((item) => item.oid).join("\n") + "\n";
-  const batchOut = runGit(repoRoot, ["cat-file", "--batch-check=%(objectsize)"], {
-    input: batchInput,
-    encoding: "utf8",
-  });
-  const lines = batchOut.trimEnd().split(/\r?\n/);
+  const sizes = queryBlobSizesBatch(
+    repoRoot,
+    parsed.map((item) => item.oid)
+  );
 
-  return parsed.map((item, idx) => {
-    const size = Number.parseInt(lines[idx] ?? "0", 10);
-    return {
-      path: item.path,
-      oid: item.oid.toLowerCase(),
-      size: Number.isFinite(size) ? size : 0,
-    };
-  });
+  return parsed.map((item) => ({
+    path: item.path,
+    oid: item.oid,
+    size: sizes.get(item.oid) ?? 0,
+  }));
+}
+
+function getAllTrackedEntries(repoRoot, preloadedHeadTree = null) {
+  const headTree = preloadedHeadTree ?? tryLoadHeadTreeWithSizes(repoRoot);
+  if (headTree === null) {
+    return getAllTrackedEntriesFromStage(repoRoot);
+  }
+
+  const diffRaw = runGit(repoRoot, ["diff", "--cached", "--raw", "-z", "--no-abbrev"]);
+  const changes = parseRawDiffZ(diffRaw);
+  if (changes.length === 0) {
+    const entries = [];
+    for (const [relPath, info] of headTree) {
+      entries.push({ path: relPath, oid: info.oid, size: info.size });
+    }
+    return entries;
+  }
+
+  const merged = new Map(headTree);
+  const needSizeOids = [];
+  for (const ch of changes) {
+    if (ch.status === "D") {
+      merged.delete(ch.path);
+    } else {
+      if (ch.status === "R") {
+        merged.delete(ch.oldPath);
+      }
+      if (ch.dstMode !== "160000" && ch.oid && !/^0+$/.test(ch.oid)) {
+        merged.set(ch.path, { oid: ch.oid, size: null });
+        needSizeOids.push(ch.oid);
+      } else {
+        merged.delete(ch.path);
+      }
+    }
+  }
+
+  const sizes = queryBlobSizesBatch(repoRoot, needSizeOids);
+  const entries = [];
+  for (const [relPath, info] of merged) {
+    entries.push({
+      path: relPath,
+      oid: info.oid,
+      size: info.size !== null ? info.size : (sizes.get(info.oid) ?? 0),
+    });
+  }
+  return entries;
 }
 
 export function runGuard({ mode = "staged", cwd = process.cwd() } = {}) {
   const startMs = Date.now();
   const repoRoot = resolveRepoRoot(cwd);
-  const { baseline, violations } = loadAndValidateBaseline(repoRoot, mode);
+  const headTree = mode === "all" ? tryLoadHeadTreeWithSizes(repoRoot) : null;
+  const { baseline, violations } = loadAndValidateBaseline(repoRoot, mode, headTree);
 
-  const entries = mode === "all" ? getAllTrackedEntries(repoRoot) : getStagedEntries(repoRoot);
+  const entries =
+    mode === "all" ? getAllTrackedEntries(repoRoot, headTree) : getStagedEntries(repoRoot);
   const baselineWarnings = [];
 
   for (const entry of entries) {

@@ -120,220 +120,228 @@ function isRegexStartContext(prevNonSpaceChar, prevWord) {
   return false;
 }
 
+function isIdentStartCode(c) {
+  return (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95 || c === 36;
+}
+
+function isIdentPartCode(c) {
+  return (
+    (c >= 65 && c <= 90) ||
+    (c >= 97 && c <= 122) ||
+    (c >= 48 && c <= 57) ||
+    c === 95 ||
+    c === 36
+  );
+}
+
+function blankPreservingNewlines(source, start, end) {
+  if (start >= end) return "";
+  let firstNl = -1;
+  for (let k = start; k < end; k++) {
+    if (source.charCodeAt(k) === 10) {
+      firstNl = k;
+      break;
+    }
+  }
+  if (firstNl === -1) {
+    return " ".repeat(end - start);
+  }
+  const segs = [];
+  let pos = start;
+  for (let k = firstNl; k < end; k++) {
+    if (source.charCodeAt(k) === 10) {
+      if (k > pos) segs.push(" ".repeat(k - pos));
+      segs.push("\n");
+      pos = k + 1;
+    }
+  }
+  if (pos < end) segs.push(" ".repeat(end - pos));
+  return segs.join("");
+}
+
 /**
  * Masks JS comments (and optionally string literal contents) with spaces while
  * preserving all newline characters so character offsets map to exact 1-based line numbers.
  */
 export function maskSource(source, { maskStrings = false } = {}) {
   const len = source.length;
-  const out = new Array(len);
+  if (len === 0) return "";
+  const parts = [];
+  let segStart = 0;
   let i = 0;
   let prevNonSpaceChar = "";
   let prevWord = "";
   const templateBraceDepths = [];
 
-  const recordTokenChar = (ch) => {
-    if (ch === " " || ch === "\t" || ch === "\r" || ch === "\n") return;
-    prevNonSpaceChar = ch;
-    if (!/[A-Za-z0-9_$]/.test(ch)) {
-      prevWord = "";
-    }
+  const flushMasked = (start, end) => {
+    if (start > segStart) parts.push(source.slice(segStart, start));
+    parts.push(blankPreservingNewlines(source, start, end));
+    segStart = end;
   };
 
   while (i < len) {
-    const ch = source[i];
-    const next = i + 1 < len ? source[i + 1] : "";
+    const code = source.charCodeAt(i);
 
-    // Line comment
-    if (ch === "/" && next === "/") {
-      out[i] = " ";
-      out[i + 1] = " ";
-      i += 2;
-      while (i < len && source[i] !== "\n") {
-        out[i] = " ";
-        i++;
+    // '/' — line comment, block comment, or regex literal
+    if (code === 47) {
+      const nextCode = i + 1 < len ? source.charCodeAt(i + 1) : -1;
+      // Line comment
+      if (nextCode === 47) {
+        const start = i;
+        const nl = source.indexOf("\n", i + 2);
+        i = nl === -1 ? len : nl;
+        flushMasked(start, i);
+        continue;
       }
-      continue;
-    }
-
-    // Block comment
-    if (ch === "/" && next === "*") {
-      out[i] = " ";
-      out[i + 1] = " ";
-      i += 2;
-      while (i < len) {
-        if (source[i] === "*" && i + 1 < len && source[i + 1] === "/") {
-          out[i] = " ";
-          out[i + 1] = " ";
-          i += 2;
-          break;
+      // Block comment
+      if (nextCode === 42) {
+        const start = i;
+        const endIdx = source.indexOf("*/", i + 2);
+        i = endIdx === -1 ? len : endIdx + 2;
+        flushMasked(start, i);
+        continue;
+      }
+      // Regex literal heuristic (prevents `/...\/\/.../` from looking like `//` comment)
+      if (isRegexStartContext(prevNonSpaceChar, prevWord)) {
+        const start = i;
+        i++;
+        let inClass = false;
+        while (i < len) {
+          const c = source.charCodeAt(i);
+          if (c === 10) {
+            i++;
+            break;
+          }
+          if (c === 92) {
+            i += i + 1 < len ? 2 : 1;
+            continue;
+          }
+          if (c === 91) inClass = true;
+          else if (c === 93) inClass = false;
+          else if (c === 47 && !inClass) {
+            i++;
+            while (i < len) {
+              const fc = source.charCodeAt(i);
+              if ((fc >= 65 && fc <= 90) || (fc >= 97 && fc <= 122)) i++;
+              else break;
+            }
+            break;
+          }
+          i++;
         }
-        out[i] = source[i] === "\n" ? "\n" : " ";
-        i++;
+        if (maskStrings) flushMasked(start, i);
+        prevNonSpaceChar = "/";
+        prevWord = "";
+        continue;
       }
+      prevNonSpaceChar = "/";
+      prevWord = "";
+      i++;
       continue;
     }
 
-    // Single or double quoted string
-    if (ch === "'" || ch === '"') {
-      const quote = ch;
-      out[i] = maskStrings ? " " : ch;
+    // Single (39) or double (34) quoted string
+    if (code === 39 || code === 34) {
+      const start = i;
+      const quoteCode = code;
       i++;
       while (i < len) {
-        const c = source[i];
-        if (c === "\\") {
-          out[i] = maskStrings ? " " : c;
-          if (i + 1 < len) {
-            out[i + 1] = source[i + 1] === "\n" ? "\n" : maskStrings ? " " : source[i + 1];
-            i += 2;
-          } else {
-            i++;
-          }
+        const c = source.charCodeAt(i);
+        if (c === 92) {
+          i += i + 1 < len ? 2 : 1;
           continue;
         }
-        if (c === quote) {
-          out[i] = maskStrings ? " " : c;
+        if (c === quoteCode) {
           i++;
           break;
         }
-        out[i] = c === "\n" ? "\n" : maskStrings ? " " : c;
         i++;
       }
-      prevNonSpaceChar = quote;
+      if (maskStrings) flushMasked(start, i);
+      prevNonSpaceChar = quoteCode === 39 ? "'" : '"';
       prevWord = "";
       continue;
     }
 
-    // Template literal
-    if (ch === "`") {
-      out[i] = maskStrings ? " " : "`";
+    // Template literal (96 = '`')
+    if (code === 96) {
+      const start = i;
       i++;
       while (i < len) {
-        const c = source[i];
-        if (c === "\\") {
-          out[i] = maskStrings ? " " : c;
-          if (i + 1 < len) {
-            out[i + 1] = source[i + 1] === "\n" ? "\n" : maskStrings ? " " : source[i + 1];
-            i += 2;
-          } else {
-            i++;
-          }
+        const c = source.charCodeAt(i);
+        if (c === 92) {
+          i += i + 1 < len ? 2 : 1;
           continue;
         }
-        if (c === "$" && i + 1 < len && source[i + 1] === "{") {
-          out[i] = maskStrings ? " " : "$";
-          out[i + 1] = maskStrings ? " " : "{";
+        if (c === 36 && i + 1 < len && source.charCodeAt(i + 1) === 123) {
           i += 2;
           templateBraceDepths.push(0);
           prevNonSpaceChar = "{";
           prevWord = "";
           break;
         }
-        if (c === "`") {
-          out[i] = maskStrings ? " " : "`";
+        if (c === 96) {
           i++;
           prevNonSpaceChar = "`";
           prevWord = "";
           break;
         }
-        out[i] = c === "\n" ? "\n" : maskStrings ? " " : c;
         i++;
       }
+      if (maskStrings) flushMasked(start, i);
       continue;
     }
 
-    // Resume template literal after closing `}` of `${...}`
-    if (ch === "}" && templateBraceDepths.length > 0) {
+    // Resume template literal after closing `}` (125) of `${...}`
+    if (code === 125 && templateBraceDepths.length > 0) {
       const top = templateBraceDepths[templateBraceDepths.length - 1];
       if (top === 0) {
+        const start = i;
         templateBraceDepths.pop();
-        out[i] = maskStrings ? " " : "}";
         i++;
         while (i < len) {
-          const c = source[i];
-          if (c === "\\") {
-            out[i] = maskStrings ? " " : c;
-            if (i + 1 < len) {
-              out[i + 1] = source[i + 1] === "\n" ? "\n" : maskStrings ? " " : source[i + 1];
-              i += 2;
-            } else {
-              i++;
-            }
+          const c = source.charCodeAt(i);
+          if (c === 92) {
+            i += i + 1 < len ? 2 : 1;
             continue;
           }
-          if (c === "$" && i + 1 < len && source[i + 1] === "{") {
-            out[i] = maskStrings ? " " : "$";
-            out[i + 1] = maskStrings ? " " : "{";
+          if (c === 36 && i + 1 < len && source.charCodeAt(i + 1) === 123) {
             i += 2;
             templateBraceDepths.push(0);
             prevNonSpaceChar = "{";
             prevWord = "";
             break;
           }
-          if (c === "`") {
-            out[i] = maskStrings ? " " : "`";
+          if (c === 96) {
             i++;
             prevNonSpaceChar = "`";
             prevWord = "";
             break;
           }
-          out[i] = c === "\n" ? "\n" : maskStrings ? " " : c;
           i++;
         }
+        if (maskStrings) flushMasked(start, i);
         continue;
       } else {
         templateBraceDepths[templateBraceDepths.length - 1] = top - 1;
       }
-    } else if (ch === "{" && templateBraceDepths.length > 0) {
-      templateBraceDepths[templateBraceDepths.length - 1] += 1;
-    }
-
-    // Regex literal heuristic (prevents `/...\/\/.../` from looking like `//` comment)
-    if (ch === "/" && next !== "/" && next !== "*" && isRegexStartContext(prevNonSpaceChar, prevWord)) {
-      out[i] = maskStrings ? " " : "/";
-      i++;
-      let inClass = false;
-      while (i < len) {
-        const c = source[i];
-        if (c === "\n") {
-          out[i] = "\n";
-          i++;
-          break;
-        }
-        if (c === "\\") {
-          out[i] = maskStrings ? " " : c;
-          if (i + 1 < len) {
-            out[i + 1] = source[i + 1] === "\n" ? "\n" : maskStrings ? " " : source[i + 1];
-            i += 2;
-          } else {
-            i++;
-          }
-          continue;
-        }
-        if (c === "[") inClass = true;
-        else if (c === "]") inClass = false;
-        else if (c === "/" && !inClass) {
-          out[i] = maskStrings ? " " : "/";
-          i++;
-          while (i < len && /[a-z]/i.test(source[i])) {
-            out[i] = maskStrings ? " " : source[i];
-            i++;
-          }
-          break;
-        }
-        out[i] = maskStrings ? " " : c;
-        i++;
-      }
-      prevNonSpaceChar = "/";
+      prevNonSpaceChar = "}";
       prevWord = "";
+      i++;
+      continue;
+    } else if (code === 123 && templateBraceDepths.length > 0) {
+      templateBraceDepths[templateBraceDepths.length - 1] += 1;
+      prevNonSpaceChar = "{";
+      prevWord = "";
+      i++;
       continue;
     }
 
     // Track identifier words for regex heuristic
-    if (/[A-Za-z_$]/.test(ch)) {
+    if (isIdentStartCode(code)) {
       const start = i;
-      while (i < len && /[A-Za-z0-9_$]/.test(source[i])) {
-        out[i] = source[i];
+      i++;
+      while (i < len && isIdentPartCode(source.charCodeAt(i))) {
         i++;
       }
       prevWord = source.slice(start, i);
@@ -341,24 +349,38 @@ export function maskSource(source, { maskStrings = false } = {}) {
       continue;
     }
 
-    out[i] = ch;
-    recordTokenChar(ch);
+    // Skip whitespace quickly
+    if (code === 32 || code === 9 || code === 13 || code === 10) {
+      i++;
+      continue;
+    }
+
+    prevNonSpaceChar = source[i];
+    if (!isIdentPartCode(code)) {
+      prevWord = "";
+    }
     i++;
   }
 
-  return out.join("");
+  if (segStart === 0) return source;
+  if (segStart < len) parts.push(source.slice(segStart));
+  return parts.join("");
 }
 
 /**
  * Extracts static import/export-from and dynamic import() specifiers with 1-based line numbers.
  */
-export function extractModuleSpecifiers(source) {
-  const clean = maskSource(source, { maskStrings: false });
-  const lineStarts = buildLineStarts(clean);
+export function extractModuleSpecifiers(source, precomputedClean = null, precomputedLineStarts = null) {
+  if (!source.includes("import") && !(source.includes("export") && source.includes("from"))) {
+    return [];
+  }
+  const clean = precomputedClean ?? maskSource(source, { maskStrings: false });
+  let lineStarts = precomputedLineStarts;
   const specifiers = [];
   const seen = new Set();
 
   const record = (specifier, offset, kind) => {
+    if (!lineStarts) lineStarts = buildLineStarts(clean);
     const line = offsetToLine(lineStarts, offset);
     const key = `${kind}:${line}:${specifier}`;
     if (seen.has(key)) return;
@@ -438,12 +460,20 @@ function collectMjsFiles(dirAbs, rootDir, out = [], { skipTests = false } = {}) 
   return out;
 }
 
-function resolveRelativeSpecifier(fromAbsPath, specifier, rootDir) {
+function resolveRelativeSpecifier(fromAbsPath, specifier, rootDir, knownFiles = null) {
   if (!specifier.startsWith("./") && !specifier.startsWith("../")) {
     return null;
   }
   const cleanSpec = specifier.split(/[?#]/)[0];
   const baseTarget = path.resolve(path.dirname(fromAbsPath), cleanSpec);
+  if (knownFiles) {
+    const baseRel = normalizeRelPath(path.relative(rootDir, baseTarget));
+    if (knownFiles.has(baseRel)) return baseRel;
+    const mjsRel = `${baseRel}.mjs`;
+    if (knownFiles.has(mjsRel)) return mjsRel;
+    const idxMjsRel = `${baseRel}/index.mjs`;
+    if (knownFiles.has(idxMjsRel)) return idxMjsRel;
+  }
   const candidates = [
     baseTarget,
     `${baseTarget}.mjs`,
@@ -729,6 +759,7 @@ function checkBuildHardlinks(rootDir, buildHardlinkMode) {
   if (!fs.existsSync(buildAbs)) return findings;
 
   const source = fs.readFileSync(buildAbs, "utf8");
+  if (!source.includes("link")) return findings;
   const commentFree = maskSource(source, { maskStrings: false });
   const masked = maskSource(source, { maskStrings: true });
   const lineStarts = buildLineStarts(source);
@@ -926,12 +957,22 @@ export function runArchitectureGuard({
 
   for (const file of srcFiles) {
     const source = fs.readFileSync(file.absPath, "utf8");
-    const lineStarts = buildLineStarts(source);
-    const commentFree = maskSource(source, { maskStrings: false });
-    const masked = maskSource(source, { maskStrings: true });
-    const lines = commentFree.split("\n");
     const layer = getLayerForRelPath(file.relPath);
-    const specifiers = extractModuleSpecifiers(source);
+    const isCore = Boolean(layer && layer.name === "core");
+    const hasSpecifiersHint =
+      source.includes("import") || (source.includes("export") && source.includes("from"));
+    const hasPointLightHint = source.includes("PointLight");
+    const hasPinnedHint = source.includes("pinned");
+
+    let lineStarts = null;
+    const getLineStarts = () => (lineStarts ??= buildLineStarts(source));
+
+    const commentFree =
+      hasSpecifiersHint || hasPinnedHint ? maskSource(source, { maskStrings: false }) : null;
+    const masked = isCore || hasPointLightHint ? maskSource(source, { maskStrings: true }) : null;
+    const specifiers = hasSpecifiersHint
+      ? extractModuleSpecifiers(source, commentFree, getLineStarts())
+      : [];
     specifierCache.set(file.relPath, specifiers);
 
     const fullEdges = [];
@@ -944,7 +985,7 @@ export function runArchitectureGuard({
 
     for (const spec of specifiers) {
       // === Rule A1: Core layer must never import three ===
-      if (layer && layer.name === "core" && isThreeSpecifier(spec.specifier)) {
+      if (isCore && isThreeSpecifier(spec.specifier)) {
         violations.push({
           rule: "A1-core-forbidden-import",
           severity: "error",
@@ -954,7 +995,7 @@ export function runArchitectureGuard({
         });
       }
 
-      const targetRel = resolveRelativeSpecifier(file.absPath, spec.specifier, resolvedRoot);
+      const targetRel = resolveRelativeSpecifier(file.absPath, spec.specifier, resolvedRoot, srcNodeSet);
       if (!targetRel) continue;
 
       if (srcNodeSet.has(targetRel)) {
@@ -983,10 +1024,10 @@ export function runArchitectureGuard({
       layeredAdjacency.set(file.relPath, layeredEdges);
 
       // Core layer must never access DOM / browser globals
-      if (layer.name === "core") {
+      if (isCore && masked !== null) {
         const seenDomLines = new Set();
         for (const m of masked.matchAll(CORE_DOM_GLOBAL_REGEX)) {
-          const line = offsetToLine(lineStarts, m.index);
+          const line = offsetToLine(getLineStarts(), m.index);
           const key = `${line}:${m[1]}`;
           if (seenDomLines.has(key)) continue;
           seenDomLines.add(key);
@@ -999,7 +1040,7 @@ export function runArchitectureGuard({
           });
         }
         for (const m of masked.matchAll(CORE_GLOBALTHIS_DOM_REGEX)) {
-          const line = offsetToLine(lineStarts, m.index);
+          const line = offsetToLine(getLineStarts(), m.index);
           const key = `${line}:globalThis.${m[1]}`;
           if (seenDomLines.has(key)) continue;
           seenDomLines.add(key);
@@ -1015,35 +1056,40 @@ export function runArchitectureGuard({
     }
 
     // === Rule A2: Zero new PointLight redline ===
-    for (const m of masked.matchAll(POINT_LIGHT_NEW_REGEX)) {
-      pointLightHits.push({
-        file: file.relPath,
-        line: offsetToLine(lineStarts, m.index),
-        expr: m[0].trim(),
-      });
-    }
-    for (const m of masked.matchAll(POINT_LIGHT_REFLECT_REGEX)) {
-      pointLightHits.push({
-        file: file.relPath,
-        line: offsetToLine(lineStarts, m.index),
-        expr: m[0].trim(),
-      });
+    if (hasPointLightHint && masked !== null) {
+      for (const m of masked.matchAll(POINT_LIGHT_NEW_REGEX)) {
+        pointLightHits.push({
+          file: file.relPath,
+          line: offsetToLine(getLineStarts(), m.index),
+          expr: m[0].trim(),
+        });
+      }
+      for (const m of masked.matchAll(POINT_LIGHT_REFLECT_REGEX)) {
+        pointLightHits.push({
+          file: file.relPath,
+          line: offsetToLine(getLineStarts(), m.index),
+          expr: m[0].trim(),
+        });
+      }
     }
 
     // === Rule A3: Illegal 'pinned' chunk pipeline priority ===
-    const isChunkRelatedFile =
-      CHUNK_FILE_HINT_REGEX.test(file.relPath) || CHUNK_CONTENT_HINT_REGEX.test(commentFree);
-    for (const m of commentFree.matchAll(PINNED_LITERAL_REGEX)) {
-      const line = offsetToLine(lineStarts, m.index);
-      const lineText = lines[line - 1] ?? "";
-      if (isChunkRelatedFile || CHUNK_LINE_CONTEXT_REGEX.test(lineText)) {
-        violations.push({
-          rule: "A3-illegal-chunk-priority",
-          severity: "error",
-          file: file.relPath,
-          line,
-          message: `禁止将非法值 'pinned' 用作 chunk pipeline 优先级（合法枚举：${VALID_CHUNK_PRIORITIES.join(", ")}）`,
-        });
+    if (hasPinnedHint && commentFree !== null) {
+      const lines = commentFree.split("\n");
+      const isChunkRelatedFile =
+        CHUNK_FILE_HINT_REGEX.test(file.relPath) || CHUNK_CONTENT_HINT_REGEX.test(commentFree);
+      for (const m of commentFree.matchAll(PINNED_LITERAL_REGEX)) {
+        const line = offsetToLine(getLineStarts(), m.index);
+        const lineText = lines[line - 1] ?? "";
+        if (isChunkRelatedFile || CHUNK_LINE_CONTEXT_REGEX.test(lineText)) {
+          violations.push({
+            rule: "A3-illegal-chunk-priority",
+            severity: "error",
+            file: file.relPath,
+            line,
+            message: `禁止将非法值 'pinned' 用作 chunk pipeline 优先级（合法枚举：${VALID_CHUNK_PRIORITIES.join(", ")}）`,
+          });
+        }
       }
     }
   }
