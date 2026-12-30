@@ -9,6 +9,11 @@ const DATA = prefix + 'data-' + cacheVersion;
 const MEDIA = prefix + 'media-' + cacheVersion;
 const DATA_BYTES = 300 * 1024 * 1024;
 const MEDIA_BYTES = 150 * 1024 * 1024;
+const QUOTA_TTL_MS = 30 * 1000;
+const LRU_FLUSH_DIRTY_LIMIT = 64;
+const LRU_FLUSH_DELAY_MS = 2000;
+const PARALLEL_BATCH = 16;
+const INSTALL_CONCURRENCY = 6;
 const stampVisualIds = [
   'cs-a-2025-0014', 'cs-a-2025-0017', 'cs-a-2025-0022', 'cs-a-2025-0023', 'cs-a-2025-0051',
   'cs-a-2025-0052', 'cs-a-2025-0068', 'cs-a-2025-0120', 'cs-a-2025-0219', 'cs-a-2025-0231',
@@ -90,6 +95,10 @@ const installUrls = SMALL_SHELL ? ['./','./styles.css','./manifest.webmanifest',
 ].map(path => new URL(path,scope).href) : shellUrls;
 const entry = scope.href;
 
+function isVersionedImmutableUrl(url, path) {
+  return path.startsWith('assets/bundles/') || url.searchParams.has('v');
+}
+
 function classify(url, navigation = false) {
   if (url.origin !== scope.origin || !url.pathname.startsWith(scope.pathname)) return;
   const path = url.pathname.slice(scope.pathname.length);
@@ -98,14 +107,23 @@ function classify(url, navigation = false) {
   if (/^(?:city|health)(?:\/|$)/i.test(decodedPath)) return;
   if (/(?:^|\/)(?:v1|accounts?|[^/]*ticket[^/]*|__game_[^/]*|__stage7_[^/]*)(?:\/|$)/i.test(decodedPath)) return;
   if ([...url.searchParams.keys()].some(key => /ticket|token|session|account/i.test(key))) return;
-  if (path === '' || path === 'index.html') return {name: SHELL, key: entry, navigation: true};
-  if (navigation) return {name: SHELL, key: url.href, navigation: true};
+  if (path === '' || path === 'index.html') return {name: SHELL, key: entry, navigation: true, cacheFirst: false};
+  if (navigation) return {name: SHELL, key: url.href, navigation: true, cacheFirst: false};
   const key = url.href;
-  if (shellUrls.has(key)) return {name: SHELL, key};
+  const built = VERSION !== 'development';
+  if (shellUrls.has(key)) return {name: SHELL, key, cacheFirst: SMALL_SHELL || built};
   if (SMALL_SHELL && path.startsWith('assets/bundles/')) return;
-  if (/^(?:src\/.*\.mjs|data\/(?!raw\/).*\.(?:json|geojson)|(?:assets|vendor)\/.+)$/.test(path)) {
-    if(path.startsWith('src/') || path.startsWith('vendor/'))return {name:SHELL,key};
-    return {name:path.startsWith('data/') ? DATA : MEDIA, key};
+  if (/^(?:src\/.*\.mjs|(?:data|cities)\/(?!raw\/).*\.(?:json|geojson)|(?:assets|vendor|shared-assets)\/.+)$/.test(path)) {
+    if (path.startsWith('src/') || path.startsWith('vendor/')) return {name: SHELL, key, cacheFirst: built};
+    const isData = path.startsWith('data/') || path.startsWith('cities/') ||
+      (path.startsWith('shared-assets/') && /\.(?:json|geojson)$/.test(path));
+    const cacheFirst = built && (
+      /^data\/chunks\/[^/]+\.json$/.test(path) ||
+      path.startsWith('cities/') ||
+      path.startsWith('shared-assets/') ||
+      isVersionedImmutableUrl(url, path)
+    );
+    return {name: isData ? DATA : MEDIA, key, cacheFirst};
   }
 }
 
@@ -127,14 +145,33 @@ function openCache(name) {
 
 self.addEventListener('install', event => {
   event.waitUntil((async () => {
-    const responses = await Promise.all([...installUrls].map(async url => {
-      const response = await fetch(url, {cache: 'reload'});
-      if (!cacheable(response)) throw new Error('Incomplete offline shell');
-      return [url, response];
+    const urls = [...installUrls];
+    const responses = new Array(urls.length);
+    let next = 0;
+    let aborted = false;
+    const workers = Math.min(INSTALL_CONCURRENCY, urls.length);
+    await Promise.all(Array.from({length: workers}, async () => {
+      while (!aborted && next < urls.length) {
+        const index = next++;
+        const url = urls[index];
+        const parsed = new URL(url);
+        const relPath = parsed.pathname.startsWith(scope.pathname)
+          ? parsed.pathname.slice(scope.pathname.length)
+          : '';
+        const immutable = isVersionedImmutableUrl(parsed, relPath);
+        const response = immutable ? await fetch(url) : await fetch(url, {cache: 'reload'});
+        if (!cacheable(response)) {
+          aborted = true;
+          throw new Error('Incomplete offline shell');
+        }
+        responses[index] = [url, response];
+      }
     }));
     const cache = await openCache(SHELL);
     try {
-      await Promise.all(responses.map(([url, response]) => cache.put(url, response)));
+      for (let i = 0; i < responses.length; i += PARALLEL_BATCH) {
+        await Promise.all(responses.slice(i, i + PARALLEL_BATCH).map(([url, response]) => cache.put(url, response)));
+      }
     } catch (error) {
       openCaches.delete(SHELL);
       throw error;
@@ -158,17 +195,63 @@ self.addEventListener('activate', event => {
 // Map insertion order records access order. Persist it across worker restarts
 // separately from response bodies, preserving response URLs and headers.
 const indexes = new Map();
+const indexBytes = new Map();
+const indexTail = new Map();
 const dirty = new Set();
+const dirtyCounts = new Map();
+const flushTimers = new Map();
 const queued = new Map();
 let queuedTotal = 0;
 let batchDepth = 0;
 let cachedQuota;
 let hasCachedQuota = false;
+let cachedQuotaAt = 0;
 let pending = Promise.resolve();
+
+const scheduleTimer = typeof self.setTimeout === 'function' ? self.setTimeout.bind(self)
+  : typeof setTimeout === 'function' ? setTimeout : null;
+const cancelTimer = typeof self.clearTimeout === 'function' ? self.clearTimeout.bind(self)
+  : typeof clearTimeout === 'function' ? clearTimeout : null;
 
 function clearCachedQuota() {
   cachedQuota = undefined;
   hasCachedQuota = false;
+  cachedQuotaAt = 0;
+}
+
+function cancelFlushTimer(name) {
+  const timerId = flushTimers.get(name);
+  if (timerId !== undefined) {
+    flushTimers.delete(name);
+    if (cancelTimer) cancelTimer(timerId);
+  }
+}
+
+function scheduleFlushTimer(name) {
+  if (!scheduleTimer || flushTimers.has(name)) return;
+  const timerId = scheduleTimer(() => {
+    flushTimers.delete(name);
+    if (dirty.has(name) && batchDepth === 0 && (queued.get(name) || 0) === 0) {
+      const job = pending.then(() => {
+        if (batchDepth === 0 && dirty.has(name)) return flushIndex(name);
+      });
+      pending = job.catch(() => {});
+    }
+  }, LRU_FLUSH_DELAY_MS);
+  flushTimers.set(name, timerId);
+}
+
+async function readResponseSize(response, shouldClone = false) {
+  const header = response.headers?.get?.('Content-Length');
+  if (header !== null && header !== undefined) {
+    const trimmed = header.trim();
+    if (/^\d+$/.test(trimmed)) {
+      const parsed = Number(trimmed);
+      if (Number.isSafeInteger(parsed) && parsed >= 0) return parsed;
+    }
+  }
+  const source = shouldClone ? response.clone() : response;
+  return (await source.arrayBuffer()).byteLength;
 }
 
 async function readBudget(name, forceFresh = false) {
@@ -179,20 +262,18 @@ async function readBudget(name, forceFresh = false) {
     clearCachedQuota();
     return {budget: cap, fromCache: false};
   }
+  const now = Date.now();
   let quota;
   let fromCache = false;
-  if (!forceFresh && hasCachedQuota && (batchDepth > 0 || queuedTotal > 0)) {
+  if (!forceFresh && hasCachedQuota && (now - cachedQuotaAt) < QUOTA_TTL_MS) {
     quota = cachedQuota;
     fromCache = true;
   } else {
     try {
       quota = (await storage.estimate())?.quota;
-      if (batchDepth > 0 || queuedTotal > 0) {
-        cachedQuota = quota;
-        hasCachedQuota = true;
-      } else {
-        clearCachedQuota();
-      }
+      cachedQuota = quota;
+      hasCachedQuota = true;
+      cachedQuotaAt = Date.now();
     } catch {
       clearCachedQuota();
       return {budget: cap, fromCache: false};
@@ -203,10 +284,15 @@ async function readBudget(name, forceFresh = false) {
 }
 
 async function flushIndex(name) {
-  if (!dirty.has(name)) return;
+  cancelFlushTimer(name);
+  if (!dirty.has(name)) {
+    dirtyCounts.delete(name);
+    return;
+  }
   const index = indexes.get(name);
   if (!index) {
     dirty.delete(name);
+    dirtyCounts.delete(name);
     return;
   }
   const metadata = await openCache(SHELL);
@@ -218,12 +304,12 @@ async function flushIndex(name) {
     throw error;
   }
   dirty.delete(name);
+  dirtyCounts.delete(name);
 }
 
 function flushDirtyQueued() {
   const job = pending.then(async () => {
     if (batchDepth > 0) return;
-    if (queuedTotal === 0) clearCachedQuota();
     for (const name of [...dirty]) {
       if (batchDepth > 0) break;
       await flushIndex(name);
@@ -246,44 +332,58 @@ function record(cache, target, response) {
   queuedTotal++;
   const job = pending.then(async () => {
     let failed = false;
+    let evicted = false;
+    let repaired = false;
     let jobError;
     try {
       const activeCache = await openCache(name);
-      const metadata = await openCache(SHELL);
-      const id = new URL('__lru/' + name, scope).href;
       let index = indexes.get(name);
       if (!index) {
+        const metadata = await openCache(SHELL);
+        const id = new URL('__lru/' + name, scope).href;
         const saved = await metadata.match(id);
         index = new Map(saved ? await saved.json() : []);
         const keys = new Set((await activeCache.keys()).map(request => request.url ?? request));
-        let repaired = false;
         for (const url of index.keys()) {
           if (!keys.has(url)) {
             index.delete(url);
             repaired = true;
           }
         }
+        const missing = [];
         for (const url of keys) {
-          if (!index.has(url)) {
+          if (!index.has(url)) missing.push(url);
+        }
+        for (let i = 0; i < missing.length; i += PARALLEL_BATCH) {
+          const batch = missing.slice(i, i + PARALLEL_BATCH);
+          const measured = await Promise.all(batch.map(async url => {
             const item = await activeCache.match(url);
-            if (item) {
-              index.set(url, (await item.arrayBuffer()).byteLength);
+            if (!item) return null;
+            return [url, await readResponseSize(item, false)];
+          }));
+          for (const entryItem of measured) {
+            if (entryItem) {
+              index.set(entryItem[0], entryItem[1]);
               repaired = true;
             }
           }
         }
+        let initialSum = 0;
+        let initialTail;
+        for (const [url, n] of index) {
+          initialSum += n;
+          initialTail = url;
+        }
         indexes.set(name, index);
+        indexBytes.set(name, initialSum);
+        indexTail.set(name, initialTail);
         if (repaired) dirty.add(name);
       }
       let {budget, fromCache} = await readBudget(name, false);
-      const size = response ? (await response.clone().arrayBuffer()).byteLength : index.get(key);
+      const size = response ? await readResponseSize(response, true) : index.get(key);
       if (size === undefined) return;
-      let sum = 0;
-      let tailKey;
-      for (const [url, n] of index) {
-        sum += n;
-        tailKey = url;
-      }
+      const sum = indexBytes.get(name) || 0;
+      const tailKey = indexTail.get(name);
       const existingSize = index.get(key);
       let bytes = sum - (existingSize ?? 0) + size;
       if (fromCache && (size > budget || bytes > budget)) {
@@ -291,32 +391,53 @@ function record(cache, target, response) {
       }
       if (size > budget) {
         await activeCache.delete(key);
-        index.delete(key);
+        if (existingSize !== undefined) {
+          index.delete(key);
+          indexBytes.set(name, sum - existingSize);
+          if (tailKey === key) {
+            let last;
+            for (const url of index.keys()) last = url;
+            indexTail.set(name, last);
+          }
+        }
         dirty.add(name);
+        evicted = true;
       } else if (bytes > budget) {
+        const victims = [];
         for (const [url, n] of index) {
           if (bytes <= budget) break;
           if (url === key) continue;
-          await activeCache.delete(url);
-          index.delete(url);
-          dirty.add(name);
+          victims.push([url, n]);
           bytes -= n;
+        }
+        for (let i = 0; i < victims.length; i += PARALLEL_BATCH) {
+          const batch = victims.slice(i, i + PARALLEL_BATCH);
+          await Promise.all(batch.map(([url]) => activeCache.delete(url)));
+          for (const [url] of batch) index.delete(url);
         }
         if (response) await activeCache.put(key, response);
         index.delete(key);
         index.set(key, size);
+        indexBytes.set(name, bytes);
+        indexTail.set(name, key);
         dirty.add(name);
+        evicted = true;
       } else if (response) {
         await activeCache.put(key, response);
+        indexBytes.set(name, bytes);
         if (tailKey !== key || existingSize !== size) {
           index.delete(key);
           index.set(key, size);
+          indexTail.set(name, key);
           dirty.add(name);
+          dirtyCounts.set(name, (dirtyCounts.get(name) || 0) + 1);
         }
       } else if (tailKey !== key) {
         index.delete(key);
         index.set(key, size);
+        indexTail.set(name, key);
         dirty.add(name);
+        dirtyCounts.set(name, (dirtyCounts.get(name) || 0) + 1);
       }
     } catch (error) {
       failed = true;
@@ -329,16 +450,29 @@ function record(cache, target, response) {
       if (remaining <= 0) queued.delete(name);
       else queued.set(name, remaining);
       queuedTotal = Math.max(0, queuedTotal - 1);
-      if (batchDepth === 0 && queuedTotal === 0) clearCachedQuota();
       let flushError;
-      if (((remaining <= 0 && batchDepth === 0) || failed) && dirty.has(name)) {
-        try {
-          await flushIndex(name);
-        } catch (error) {
-          flushError = error;
+      if (dirty.has(name)) {
+        const shouldFlushNow = failed || evicted || repaired ||
+          (remaining <= 0 && batchDepth === 0 && (
+            !scheduleTimer || (dirtyCounts.get(name) || 0) >= LRU_FLUSH_DIRTY_LIMIT
+          ));
+        if (shouldFlushNow) {
+          try {
+            await flushIndex(name);
+          } catch (error) {
+            flushError = error;
+          }
+        } else if (remaining <= 0 && batchDepth === 0) {
+          scheduleFlushTimer(name);
         }
       }
-      if (failed) indexes.delete(name);
+      if (failed) {
+        cancelFlushTimer(name);
+        indexes.delete(name);
+        indexBytes.delete(name);
+        indexTail.delete(name);
+        dirtyCounts.delete(name);
+      }
       if (failed) throw jobError;
       if (flushError) throw flushError;
     }
@@ -366,7 +500,7 @@ self.addEventListener('fetch', event => {
       return hit;
     };
     try {
-      if (SMALL_SHELL && target.name === SHELL && !target.navigation) {
+      if (target.cacheFirst && !target.navigation) {
         const hit = await cached();
         if (hit) return hit;
       }
@@ -388,6 +522,10 @@ self.addEventListener('fetch', event => {
 });
 
 self.addEventListener('message', event => {
+  if (event.data?.type === 'flush-lru') {
+    event.waitUntil(flushDirtyQueued().catch(() => {}));
+    return;
+  }
   if (event.data?.type !== 'seed-offline' || !Array.isArray(event.data.urls)) return;
   event.waitUntil((async () => {
     batchDepth++;
@@ -419,10 +557,7 @@ self.addEventListener('message', event => {
       }));
     } finally {
       batchDepth--;
-      if (batchDepth === 0) {
-        if (queuedTotal === 0) clearCachedQuota();
-        if (dirty.size > 0) flush = flushDirtyQueued();
-      }
+      if (batchDepth === 0 && dirty.size > 0) flush = flushDirtyQueued();
     }
     if (flush) await flush;
   })().catch(() => {}));
