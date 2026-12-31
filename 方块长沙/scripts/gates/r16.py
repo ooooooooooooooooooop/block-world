@@ -922,16 +922,37 @@ def _walk_starter_delivery(page: Any) -> dict[str, Any]:
     close_phone()
     run_id = None
     started = completed = False
+    manual_steps = 0
+    last_manual_pos = None
+    last_target = None
+    recover_clicks = 0
+    detour_idx = 0
+    detour_turns = (0, 2, -2, 1, -1, 4)
     idle_since = None
     snap = {}
     while time.monotonic() - start < 90:
         snap = page.evaluate("""() => {
           const t = window.__game.world.getTravelState();
           const b = document.getElementById('delivery-board').dataset;
+          const poi = window.__game.route?.requestPoi;
+          let step = null;
+          if (!t.autoWalk && poi?.world && poi.id === t.targetId) {
+            const dx = poi.world.x - t.x, dz = poi.world.z - t.z;
+            const distance = Math.hypot(dx, dz);
+            if (distance > poi.interactionRadius && distance <= 15) {
+              const angle = Math.atan2(dx, -dz) - t.yaw;
+              step = Math.round(angle * 4 / Math.PI) | 0;
+            }
+          }
           return {stage:b.deliveryStage, route:b.deliveryRouteId, run:b.deliveryRunId,
-            target:t.targetId, arrived:t.arrived, walking:t.autoWalk,
-            balance:window.__game.getActiveRental().balance};
+            target:t.targetId, arrived:t.arrived, walking:t.autoWalk, step, blocked:t.blocked?.code,
+            x:t.x, z:t.z, balance:window.__game.getActiveRental().balance};
         }""")
+        if snap.get("target") != last_target:
+            last_target = snap.get("target")
+            last_manual_pos = None
+            recover_clicks = 0
+            detour_idx = 0
         if snap["run"]:
             if snap["route"] != "wuyi-walk-starter" or (run_id and run_id != snap["run"]):
                 raise ValueError(f"delivery changed mid-walk: {snap}")
@@ -942,9 +963,11 @@ def _walk_starter_delivery(page: Any) -> dict[str, Any]:
         if snap["walking"]:
             started = True
             idle_since = None
+            last_manual_pos = None
+            detour_idx = 0
         elif idle_since is None:
             idle_since = time.monotonic()
-        elif time.monotonic() - idle_since >= 1:
+        elif time.monotonic() - idle_since >= (0.35 if last_manual_pos is not None else 1.0):
             if (not run_id and snap["arrived"]) or (run_id and snap["stage"] == "ready"):
                 # A generic E after automatic settlement could enter the hospital.
                 open_delivery()
@@ -953,19 +976,58 @@ def _walk_starter_delivery(page: Any) -> dict[str, Any]:
                 if page.locator(control).is_visible():
                     page.locator(control).click(timeout=5_000)
                 close_phone()
+                last_manual_pos = None
+                detour_idx = 0
+            elif (snap.get("blocked") and recover_clicks < 2
+                  and str(snap.get("target")).startswith("delivery:wuyi-walk-starter:")
+                  and page.locator("#route-recover:visible:enabled").count()):
+                page.locator("#route-recover").click(timeout=5_000)
+                recover_clicks += 1
+                last_manual_pos = None
+                page.wait_for_timeout(300)
+                if page.locator("#auto-walk:visible:enabled").count():
+                    page.locator("#auto-walk").click(timeout=5_000)
+            elif (started and snap["step"] is not None and
+                  str(snap.get("target")).startswith("delivery:wuyi-walk-starter:")):
+                # A street route can stop at the curb outside the actual order
+                # radius or stall in carriageway traffic. Walk the last metres
+                # with the player's movement keys, cycling lateral escape turns
+                # if traffic blocks the current heading.
+                cur_pos = (float(snap["x"]), float(snap["z"]))
+                stalled_step = (
+                    last_manual_pos is not None
+                    and ((cur_pos[0] - last_manual_pos[0]) ** 2 + (cur_pos[1] - last_manual_pos[1]) ** 2) ** 0.5 < 0.45
+                )
+                if stalled_step or snap.get("blocked") == "vehicle-collision":
+                    detour_idx = (detour_idx + 1) % len(detour_turns)
+                else:
+                    detour_idx = 0
+                last_manual_pos = cur_pos
+                turn = detour_turns[detour_idx]
+                keys = ("w", "wd", "d", "sd", "s", "sa", "a", "wa")[(int(snap["step"]) + turn) % 8]
+                page.locator("#world").focus()
+                try:
+                    for key in keys:
+                        page.keyboard.down(key)
+                    page.wait_for_timeout(850)
+                finally:
+                    for key in keys:
+                        page.keyboard.up(key)
+                manual_steps += 1
             elif (str(snap.get("target")).startswith("delivery:wuyi-walk-starter:")
                   and not snap["arrived"] and page.locator("#auto-walk:visible:enabled").count()):
                 if page.locator("#route-recover:visible:enabled").count():
                     page.locator("#route-recover").click(timeout=5_000)
                 else:
                     page.locator("#auto-walk").click(timeout=5_000)
+                last_manual_pos = None
             idle_since = None
         page.wait_for_timeout(50)
 
     elapsed = time.monotonic() - start
     return {"passed": bool(run_id and started and completed and elapsed <= 90), "sample": {
         "order_accepted": bool(run_id), "auto_walk_started": started, "completed": completed,
-        "last_stage": snap.get("stage"), "balance_before": balance_before,
+        "last_stage": snap.get("stage"), "balance_before": balance_before, "manual_steps": manual_steps,
         "balance_after": snap.get("balance"), "elapsed_s": round(elapsed, 2),
     }}
 
@@ -1614,6 +1676,25 @@ def probe_ride_kind(context: dict[str, Any]) -> dict[str, Any]:
         return _missing_sample("ride_kind", "probe_exception", str(exc))
 
 
+def _hospital_approach(context: dict[str, Any]) -> dict[str, float]:
+    """Use the same facade estimate as the game, two metres outside its threshold."""
+    script = """
+      import {readFileSync} from 'node:fs';
+      import {computeBuildingEntrance} from './src/world/retail-frontage.mjs';
+      const chunk = JSON.parse(readFileSync('data/chunks/-3_0.json', 'utf8'));
+      const hospital = chunk.buildings.find(b => String(b.id) === '273260415');
+      const {doorCenter, outwardNormal: n} = computeBuildingEntrance(hospital, chunk);
+      const offset = 0.85 + 2;
+      process.stdout.write(JSON.stringify({
+        x: doorCenter.x + n.x * offset, z: doorCenter.z + n.z * offset,
+        yaw: Math.atan2(-n.x, n.z),
+      }));
+    """
+    return json.loads(subprocess.check_output(
+        ["node", "--input-type=module", "-e", script], cwd=_repo_root(context), timeout=15,
+    ))
+
+
 def probe_hospital_clock(context: dict[str, Any]) -> dict[str, Any]:
     """Enter real 长沙口腔医院 indoor, verify medical text (no office lobby), verify real game clock delta > 0, exit."""
     try:
@@ -1623,33 +1704,18 @@ def probe_hospital_clock(context: dict[str, Any]) -> dict[str, Any]:
             return _missing_sample("hospital_clock", "game_handle_unavailable")
         _reset_probe_state(page)
 
-        hosp = page.evaluate(
-            """() => {
-              const w = window.__game?.world;
-              const dir = w?.getNearbyBuildingDirectory?.(-2630, 96, 80, 12) || [];
-              const h = dir.find(b => String(b.id || '').includes('273260415') || String(b.name || '').includes('口腔医院'))
-                || dir.find(b => String(b.name || '').includes('医院'));
-              if (!h) return null;
-              return {
-                x: Number.isFinite(h.cx) ? Number(h.cx) : Number(h.x),
-                z: Number.isFinite(h.cz) ? Number(h.cz) : Number(h.z),
-                half: Math.max(Number(h.footprintWidthM) || 12, Number(h.footprintDepthM) || 12) * 0.5,
-              };
-            }"""
-        )
-        if not isinstance(hosp, dict):
-            return _missing_sample("hospital_clock", "missing_hospital_building")
-
-        _restore_near_point(page, float(hosp["x"]), float(hosp["z"]), [hosp["half"] + 2.5, hosp["half"] + 5.0, hosp["half"] + 8.0])
-        page.wait_for_timeout(250)
-        enter_btn = page.locator('#street-life-bar [data-street-action="venue-enter"], #interact-btn').first
-        if enter_btn.count() > 0 and enter_btn.is_visible():
-            try:
-                enter_btn.click(timeout=2_000)
-            except Exception:
-                page.keyboard.press("KeyE")
-        else:
-            page.keyboard.press("KeyE")
+        if not page.evaluate("pose => window.__game.world.restore(pose)", _hospital_approach(context)):
+            return _missing_sample("hospital_clock", "missing_hospital_approach")
+        page.wait_for_function("""() => {
+          const v = window.__game.world.getVenueInteraction();
+          return v && !v.inside && v.venue.name.includes('口腔医院');
+        }""", timeout=4_000)
+        page.locator("#world").focus()
+        page.keyboard.down("w")
+        try:
+            page.wait_for_function("() => window.__game.world.getVenueInteraction()?.inside", timeout=4_000)
+        finally:
+            page.keyboard.up("w")
         page.wait_for_timeout(400)
 
         indoor = page.evaluate(
