@@ -965,20 +965,36 @@ def _walk_starter_delivery(page: Any) -> dict[str, Any]:
             idle_since = None
             last_manual_pos = None
             detour_idx = 0
-        elif idle_since is None:
-            idle_since = time.monotonic()
-        elif time.monotonic() - idle_since >= (0.35 if last_manual_pos is not None else 1.0):
-            if (not run_id and snap["arrived"]) or (run_id and snap["stage"] == "ready"):
-                # A generic E after automatic settlement could enter the hospital.
+        elif (not run_id and snap["arrived"]) or (run_id and snap["stage"] == "ready"):
+            # A generic E after automatic settlement could enter the hospital.
+            if run_id and snap["stage"] == "ready":
+                direct_btn = page.locator('#delivery-board[data-delivery-stage="ready"] #delivery-action')
+                if direct_btn.is_visible():
+                    try:
+                        direct_btn.click(timeout=2_000)
+                    except Exception:
+                        pass
+                else:
+                    open_delivery()
+                    if direct_btn.is_visible():
+                        try:
+                            direct_btn.click(timeout=2_000)
+                        except Exception:
+                            pass
+                    close_phone()
+            else:
                 open_delivery()
-                control = ('#delivery-board[data-delivery-stage="ready"] #delivery-action'
-                           if run_id else offer + '[data-delivery-pickup="ready"]')
+                control = offer + '[data-delivery-pickup="ready"]'
                 if page.locator(control).is_visible():
                     page.locator(control).click(timeout=5_000)
                 close_phone()
-                last_manual_pos = None
-                detour_idx = 0
-            elif (snap.get("blocked") and recover_clicks < 2
+            idle_since = None
+            last_manual_pos = None
+            detour_idx = 0
+        elif idle_since is None:
+            idle_since = time.monotonic()
+        elif time.monotonic() - idle_since >= (0.15 if snap.get("blocked") else (0.35 if last_manual_pos is not None else 1.0)):
+            if (snap.get("blocked") and recover_clicks < 2
                   and str(snap.get("target")).startswith("delivery:wuyi-walk-starter:")
                   and page.locator("#route-recover:visible:enabled").count()):
                 page.locator("#route-recover").click(timeout=5_000)
