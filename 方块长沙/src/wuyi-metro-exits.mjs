@@ -113,6 +113,22 @@ export const SURFACE_METRO_EXITS = Object.freeze(records.map((record) => deepFre
   profile: record.profile??SURFACE_METRO_EXIT_PROFILE
 })));
 
+// First entry wins for duplicate ids, matching `exits.find(entry => entry.id === id)`.
+export function buildMetroExitIndex(exits) {
+  const byId = new Map();
+  for (const exit of exits) {
+    if (!exit || byId.has(exit.id)) continue;
+    byId.set(exit.id, exit);
+  }
+  return byId;
+}
+
+// SURFACE_METRO_EXITS and its records are frozen at module load, so the id
+// index is built once here instead of scanning the list on every map draw.
+const SURFACE_METRO_EXIT_BY_ID = buildMetroExitIndex(SURFACE_METRO_EXITS);
+
+export const surfaceMetroExitById = (id) => SURFACE_METRO_EXIT_BY_ID.get(id) ?? null;
+
 // Wuyi is a data adapter; all six exits use the same reusable profile implementation.
 export const WUYI_METRO_NETWORK=createMetroEntranceNetwork(SURFACE_METRO_EXITS);
 export const surfaceExitAt=(x,z,margin=0)=>WUYI_METRO_NETWORK.at(x,z,margin);

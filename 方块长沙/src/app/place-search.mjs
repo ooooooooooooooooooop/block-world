@@ -59,6 +59,8 @@ export function mergePlaceEntries(entries = []) {
 
 /**
  * Rank places so exact name/alias matches (e.g. "湘韵茶铺") appear first.
+ * Each entry is scored once; equal scores keep input order and unmatched
+ * (including `undefined`) entries stay at the end.
  */
 export function rankPlacesByQuery(places = [], query = '') {
   const q = String(query || '').trim().toLowerCase();
@@ -74,7 +76,14 @@ export function rankPlacesByQuery(places = [], query = '') {
     if (aliases.some(a => a.includes(q))) return 4;
     return 5;
   };
-  return [...places].sort((a, b) => score(a) - score(b));
+  // Decorate once so the comparator never re-scores; the original index
+  // breaks ties explicitly, independent of engine sort stability. Array sort
+  // always moves `undefined` entries past every scored entry, so they get a
+  // rank above the worst score instead of being scored.
+  return [...places]
+    .map((place, index) => [place === undefined ? 6 : score(place), index, place])
+    .sort((a, b) => a[0] - b[0] || a[1] - b[1])
+    .map(entry => entry[2]);
 }
 
 /**
